@@ -2598,9 +2598,10 @@ async function cutCorners(
  * part was rounded, and that one only when it was wider than the corner).
  * All are read from pictures of the page. And the kinds' colors (the
  * owner, 2026-11-28: "make cache writes on spl;it bar pink-red, input -
- * green, output pastel yellow"; they were amber, grey and green).
+ * green, output pastel yellow"; they were amber, grey and green; then
+ * "make cache writes #ff9fa6", a light pink).
  */
-test("Costs: the Details button's arrow sits at the middle of its label; the Split bar's colors: cache writes pink-red, cache reads blue, input green, output pastel yellow, Uncategorized a grey of its own; the bar is round at both ends", async ({
+test("Costs: the Details button's arrow sits at the middle of its label; the Split bar's colors: cache writes pink, cache reads blue, input green, output pastel yellow, Uncategorized a grey of its own; the bar is round at both ends", async ({
   browser,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -2746,7 +2747,7 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
     ).toEqual({ tl: true, tr: true, bl: true, br: true })
     /*
      * The kinds' colors, in the bar and in the tip's keys alike: cache
-     * writes the favicon's pink-red, cache reads the sky blue of an idle
+     * writes a light pink, cache reads the sky blue of an idle
      * agent's dot, input the green of a working one, output a pastel
      * yellow; each well apart from every other and from Uncategorized.
      */
@@ -2760,7 +2761,8 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
       ).toEqual(part)
       kinds[kind] = rgb(part.color)
     }
-    expect(kinds.write, theme).toEqual([232, 67, 110])
+    // #ff9fa6 (the owner, 2026-11-28, after 1.1.4)
+    expect(kinds.write, theme).toEqual([255, 159, 166])
     expect(kinds.read, theme).toEqual(dark ? [102, 204, 255] : [17, 136, 204])
     expect(kinds.input, theme).toEqual(dark ? [68, 204, 153] : [34, 170, 119])
     // pastel yellow: light, red and green high and near each other, blue

@@ -1093,9 +1093,9 @@ describe('HelpPage', () => {
         'and zone',
       // 1.1.0-rc7: by kind, by Subagents, by what started the turn
       'Split is one bar per agent: its spend by kind over the period',
-      // the owner, 2026-11-28: pink-red, green and pastel yellow
-      'cache writes in pink-red, cache reads in blue, input in green ' +
-        'and output in pastel yellow',
+      // the owner, 2026-11-28: pink, green and pastel yellow
+      'cache writes in pink, cache reads in blue, input in green and ' +
+        'output in pastel yellow',
       // the owner, 2026-11-27: its name, and a grey of its own
       'what could not be divided into kinds is Uncategorized, in a ' +
         'lighter grey on the dark theme and a darker one on the light',
