@@ -3,7 +3,12 @@
  * link remove. A link's token is a file on each side, never on the screen.
  */
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs"
-import { isLinkToken, newLinkToken } from "@autocode/shared"
+import {
+  ApiError,
+  isLinkToken,
+  newLinkToken,
+  Unreachable,
+} from "@autocode/shared"
 import { CliError, type Parsed } from "./args.ts"
 import { local, table } from "./commands.ts"
 import { connect, readTokenFile } from "./connect.ts"
@@ -95,9 +100,24 @@ export async function link(args: Parsed): Promise<number> {
   try {
     res = await c.call("POST", "/v1/links", { server, url, token })
   } catch (err) {
-    // a file made for a link that was refused is not left behind
-    if (made) rmSync(file, { force: true })
-    throw err
+    if (!made) throw err
+    /*
+     * A file made for a link that the server refused is not left behind.
+     * When the server was not reached, or its answer was lost on the way
+     * (it may have taken the link), the file stays: the same command
+     * again reads it.
+     */
+    const refused =
+      err instanceof CliError || (err instanceof ApiError && err.status < 500)
+    if (refused) {
+      rmSync(file, { force: true })
+      throw err
+    }
+    throw new CliError(
+      `${(err as Error).message}\n` +
+        `the new token file ${file} is kept: run the command again`,
+      err instanceof Unreachable ? 3 : 1,
+    )
   }
   const here = made
     ? (await c.call("GET", "/v1/info").catch(() => undefined))?.id

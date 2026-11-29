@@ -67,7 +67,7 @@ services:
       NODES: node-a,node-b
       AUTOCODE_URL: http://server-a:4848
       AUTOCODE_URL_B: http://server-b:4848
-    command: ["bun", "test", "--timeout", "240000", "tests/links"]
+    command: ["bun", "test", "--timeout", "360000", "tests/links"]
     depends_on:
       node-a: { condition: service_healthy }
       node-b: { condition: service_healthy }

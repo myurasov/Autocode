@@ -1044,7 +1044,8 @@ export class Messages {
             throw new AutocodeError(
               "bad_pattern",
               "a pattern is one or more IDs with * wildcards, or " +
-                `SERVER/AGENT, separated by commas (got ${JSON.stringify(text)})`,
+                "SERVER/AGENT, separated by commas " +
+                `(got ${JSON.stringify(text)})`,
             )
           for (const part of parts) parsePattern(part)
           return [item]

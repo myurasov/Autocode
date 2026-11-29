@@ -167,6 +167,7 @@
             type="button"
             class="details days small"
             [attr.aria-expanded]="open() === a.agent && shown() === 'days'"
+            [attr.aria-controls]="controls(a.agent, 'days')"
             (click)="toggle(a.agent, 'days')"
           >
             Days
@@ -175,6 +176,7 @@
             type="button"
             class="details turns small"
             [attr.aria-expanded]="open() === a.agent && shown() === 'turns'"
+            [attr.aria-controls]="controls(a.agent, 'turns')"
             (click)="toggle(a.agent, 'turns')"
           >
             Turns
@@ -184,6 +186,7 @@
       @if (open() === a.agent) {
         <tr
           class="details"
+          [attr.id]="detailsId(a.agent)"
           [attr.data-agent]="a.agent"
           [attr.data-view]="shown()"
         >

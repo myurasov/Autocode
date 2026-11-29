@@ -264,6 +264,78 @@ describe("autocode link", () => {
     expect(await links(A)).toEqual([])
   })
 
+  /*
+   * The review before 1.2.0: a made file went on any error, also when the
+   * server had taken the link and only its answer was lost. It goes only
+   * when the server refused.
+   */
+  test("a new token file is kept when the answer is lost or the server is not reached; the same command again completes it", async () => {
+    // the server is not reached: nothing was added, the file stays for
+    // the next try
+    const away = join(home, "away.link.token")
+    const none = await cli(
+      ["link", "add", "ci-y", "--link-url", B.url, "--link-token-file", away],
+      { AUTOCODE_URL: "http://127.0.0.1:9", AUTOCODE_TOKEN: A.admin },
+    )
+    expect(none.code).toBe(3)
+    expect(none.stderr).toContain("cannot reach the Autocode server")
+    expect(none.stderr).toContain(
+      `the new token file ${away} is kept: run the command again`,
+    )
+    expect(existsSync(away)).toBe(true)
+    expect(none.stdout + none.stderr).not.toContain("acl_")
+    // the server takes the link, and its answer is lost on the way
+    const lost = join(home, "lost.link.token")
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url)
+        await fetch(`${A.url}${url.pathname}`, {
+          method: req.method,
+          headers: {
+            authorization: req.headers.get("authorization") ?? "",
+            "content-type": "application/json",
+          },
+          body: req.method === "GET" ? undefined : await req.text(),
+        })
+        return new Response("Bad Gateway", { status: 502 })
+      },
+    })
+    try {
+      const res = await cli(
+        ["link", "add", "ci-y", "--link-url", B.url, "--link-token-file", lost],
+        {
+          AUTOCODE_URL: `http://127.0.0.1:${proxy.port}`,
+          AUTOCODE_TOKEN: A.admin,
+        },
+      )
+      expect(res.code).toBe(1)
+      expect(res.stderr).toContain(
+        `the new token file ${lost} is kept: run the command again`,
+      )
+    } finally {
+      proxy.stop(true)
+    }
+    expect(existsSync(lost)).toBe(true)
+    const token = readFileSync(lost, "utf8")
+    expect((await links(A)).map((l) => l.server)).toContain("ci-y")
+    // again, to the server itself: the file is read, the link is whole
+    const again = await cli(
+      ["link", "add", "ci-y", "--link-url", B.url, "--link-token-file", lost],
+      owner(A),
+    )
+    expect(again.code, again.stderr).toBe(0)
+    expect(again.stdout).toBe(
+      `linked to server ci-y at ${B.url}, with the link token in ${lost}\n`,
+    )
+    expect(readFileSync(lost, "utf8")).toBe(token)
+    expect(
+      readFileSync(join(A.dataDir, "links", "ci-y.token"), "utf8"),
+    ).toBe(token)
+    await cli(["link", "remove", "ci-y"], owner(A))
+  })
+
   test("an agent's shell has no link commands", async () => {
     for (const args of [["links"], ["link", "remove", "ci-b"]]) {
       const res = await cli(args, {

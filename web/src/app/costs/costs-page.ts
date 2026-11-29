@@ -5,7 +5,7 @@
  * owner, 2026-11-09, in place of Left Today; its context is on the Agents
  * tab), refreshed every 5 s (one
  * refresh at a time) so it follows each model step, with when the data was
- * read. Details shows an agent's spend per day, newest first; agent IDs link to
+ * read. Agent IDs link to
  * the Agents page. Unregistered agents with spend show too, marked; the Agent
  * filter (an ID pattern, kept in the address) applies a second after the last
  * key; a totals row adds up what is listed (the owner, 2026-11-08). The
@@ -505,6 +505,17 @@ export class CostsPage {
   // A bar's width: the share, at most the whole bar.
   protected width(share: number): string {
     return `${Math.min(100, Math.max(0, share))}%`;
+  }
+
+  // The open row's ID, and which button it is the row of (for a screen
+  // reader: the button that is expanded says what it opened).
+  protected detailsId(agent: string): string {
+    return `cost-details-${agent}`;
+  }
+  protected controls(agent: string, view: 'days' | 'turns'): string | null {
+    return this.open() === agent && this.shown() === view
+      ? this.detailsId(agent)
+      : null;
   }
 
   /*

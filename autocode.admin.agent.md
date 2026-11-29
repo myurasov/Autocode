@@ -269,7 +269,9 @@ terminal, not in a session's shell.
 - The form is `autocode link add SERVER --link-url URL --link-token-file FILE`. `SERVER` is the other server's ID,
   as its `autocode info` prints it; `URL` is its address as this server reaches it.
 - The same command again replaces a link's URL and token. For a leaked link token: delete the file, then repeat
-  steps 1 to 3.
+  steps 1 to 3. To change only the URL, name the server's own copy of the token as the file:
+  `--link-token-file ~/.autocode/links/SERVER.token`.
+- Each link has its own token file. One file for two links is refused.
 - `autocode link remove SERVER` ends the link on that machine; run it on both. Messages that still wait for the
   other server are dropped, and their senders are told.
 - Each server keeps its own copy of the token in `~/.autocode/links/`. Do not delete that folder; back it up with

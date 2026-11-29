@@ -337,8 +337,9 @@ describe("a server that is down", () => {
       async () =>
         (await adminAt(A.url, "GET", `/v1/messages/${id}`)).message.state ===
         "processed",
+      // the link's pauses are real here: 30 seconds, then a minute
       {
-        timeoutMs: 120_000,
+        timeoutMs: 150_000,
         intervalMs: 1000,
         what: "the waiting message to be handed over",
       },

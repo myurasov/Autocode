@@ -857,7 +857,9 @@ server `lab` on `machine-b`:
 - **A link token does one thing:** it lets the linked server hand over messages of its own agents. It reads nothing,
   answers no ask, changes no setting, and cannot write as you or to you. No agent holds it.
 - **The server keeps its own copy** of the token, in `links/SERVER.token` in its home (mode 0600), and the token's
-  hash in the database. The file that you named is yours to delete once both servers have it.
+  hash in the database. The file that you named is yours to delete once both servers have it. To change a link's
+  URL later, name the server's own copy: `--link-token-file ~/.autocode/links/SERVER.token`.
+- **Each link has its own token.** A file that already serves another link is refused.
 - **Nothing is checked when a link is added:** the other side may not be set up yet. The first message shows
   whether the link works.
 - **`link add` again** for a server that is linked replaces its URL and token.
@@ -872,16 +874,20 @@ server `lab` on `machine-b`:
 |---|---|
 | the other server takes it | is `processed (link)` here. There it waits for its agent like any message |
 | the other server refuses the message itself: no such agent there, a text that is too long for it | is not sent. Alone, the send is refused (`no_recipient`). In a list it is left out, and the reply says which and why |
-| the other server is not reached, or the link is not right: a wrong token, another server at the URL, a link on one side only | waits here as `queued`. The reply to the send says so, with the reason and until when Autocode tries |
+| the other server is not reached, does not answer within the few seconds that a send waits, or the link is not right: a wrong token, another server at the URL, a link on one side only | waits here as `queued`. The reply to the send says so, with the reason and until when Autocode tries |
 
+- **A message is stored before it is handed over.** A server that stops in the middle still has it, and tries
+  again when it is back: the other server takes one ID once.
 - **A waiting message is tried again** after 30 seconds, then after twice as long each time, at most every 30
   minutes. The link has one clock for all its messages: they arrive in the order they were sent, and a new one
   goes behind those that wait.
 - **After 6 hours** Autocode gives up: the message is `dropped`, and its sender gets the notice
   `[autocode] message not delivered`, with the reason. So a wrong token or URL loses nothing if you mend it in
   that time. A waiting message that the other server refuses on a later try ends the same way, at once.
-- **Before a token is sent to a URL,** the server there is asked for its ID. Another ID than the link's stops the
-  try: the token does not go to a server that it is not for.
+- **Before the token goes to a URL,** the server there is asked for its ID: at the first try after a start or a
+  change of the link, and again after every failure. Another ID than the link's stops the try, so the token does
+  not go to a server that it is not for. A redirect is not followed, and only the other server's own answer
+  counts as taken: a proxy's page does not.
 - **A server takes at most 120 messages an hour** from one linked server. Past that, the sending server keeps the
   message waiting, as for a server that is not reached.
 - **Where a link shows:** `autocode links`, and **Linked Servers** on the Settings tab: state (`unused`, `ok`,
@@ -2347,8 +2353,9 @@ What changes with the machine:
 - **The ID.** Without `--id` and without `config.json`, the server ID is the machine's name, so it would change.
   Machines connected with `--server-id` then refuse the server.
 - **Old shells.** Shells and commands that agents started before the move keep the old address.
-- **Links.** A linked server still has the old address: run `autocode link add` there again, with the new
-  `--link-url` and the same token file. Until then its messages for this server wait, for up to 6 hours.
+- **Links.** A linked server still has the old address. Run `autocode link add` there again, with the new
+  `--link-url` and that server's own copy of the token as the file: `--link-token-file
+  ~/.autocode/links/home.token`. Until then its messages for this server wait, for up to 6 hours.
 
 ### Replace a Leaked Token
 
@@ -2407,8 +2414,8 @@ token instead.
 
 **A link token leaked**
 
-Whoever holds it can send messages to this server's agents under the name of the linked server's agents, and
-nothing else. Replace it on both servers, as when the link was set up:
+Whoever holds it can send messages to the agents of either server under the names of the other server's agents,
+and nothing else. Replace it on both servers, as when the link was set up:
 
 1. On one server's machine, delete the file that you made for the link, if it is still there, and add the link
    again: `autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token`.

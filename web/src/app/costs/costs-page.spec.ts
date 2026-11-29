@@ -315,11 +315,20 @@ describe('CostsPage', () => {
     ))
       expect(b.classList).toContain('details');
 
+    // closed: neither names a row that it opens
+    const controls = (agent: string) =>
+      [...row(page, agent).querySelectorAll('td.actions button')].map((b) =>
+        b.getAttribute('aria-controls'),
+      );
+    expect(controls('kaggle:lead')).toEqual([null, null]);
     press('kaggle:lead', 'days');
     asked('kaggle:lead').flush(answer('kaggle:lead'));
     await settle(fixture);
     expect(pressed('kaggle:lead')).toEqual(['true', 'false']);
     expect(opened().map((r) => r.getAttribute('data-view'))).toEqual(['days']);
+    // the open one's button says which row is its own
+    expect(opened()[0]!.id).toBe('cost-details-kaggle:lead');
+    expect(controls('kaggle:lead')).toEqual(['cost-details-kaggle:lead', null]);
     expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
       'Spend by Day All Time',
     );
@@ -335,6 +344,7 @@ describe('CostsPage', () => {
     await settle(fixture);
     none();
     expect(pressed('kaggle:lead')).toEqual(['false', 'true']);
+    expect(controls('kaggle:lead')).toEqual([null, 'cost-details-kaggle:lead']);
     expect(opened().map((r) => r.getAttribute('data-view'))).toEqual(['turns']);
     expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
       'What Started the Turns All Time',
