@@ -28,6 +28,8 @@
   --err: #c33;
   --accent-soft: #f3f9e8;
   --tint: #e8436e;
+  --pastel-purple: #d69ced;
+  --pastel-orange: #f7b87a;
   --bold: 500;
   --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23666' stroke-width='1.5'/></svg>");
 }
@@ -52,6 +54,7 @@ html.dark {
   --ok: #4c9;
   --idle: #6cf;
   --warn: #d9a03c;
+  --pastel-orange: #fbc890;
   --err: #e77;
   --accent-soft: #22301a;
   --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%239aa4ae' stroke-width='1.5'/></svg>");
@@ -203,7 +206,9 @@ a {
 }
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0;
+  row-gap: 0.25rem;
   margin-bottom: -1px;
   align-items: flex-end;
 }
@@ -224,6 +229,16 @@ nav a.on {
   border-bottom: 2px solid var(--panel);
   padding-top: 10px;
   z-index: 2;
+}
+@media (max-width: 800px) {
+  nav {
+    margin-bottom: 0.4rem;
+  }
+  nav a.on {
+    border-bottom: 1px solid var(--border);
+    padding-top: 0.45rem;
+    box-shadow: inset 0 2px 0 var(--fg-dim);
+  }
 }
 nav a.has-items {
   border-top-color: var(--tint);
@@ -342,6 +357,14 @@ td.session.id-like {
 table.agents td.id {
   min-width: 6rem;
 }
+table.agents td.host {
+  min-width: 6rem;
+}
+td.model .answered {
+  display: block;
+  color: var(--warn);
+  font-size: 0.9em;
+}
 table.agents td.desc {
   min-width: 250px;
   overflow-wrap: anywhere;
@@ -363,7 +386,7 @@ tr[app-fold] > th:focus-visible {
 }
 tr[app-fold] .chevron,
 details.panel > summary::before,
-button.days::before {
+button.details::before {
   content: "";
   display: inline-block;
   width: 0.7rem;
@@ -376,9 +399,14 @@ button.days::before {
 details.panel > summary::before {
   vertical-align: 0px;
 }
+@supports (height: 1cap) {
+  button.details::before {
+    vertical-align: calc(0.5cap - 0.35rem);
+  }
+}
 tr[app-fold].folded .chevron,
 details.panel:not([open]) > summary::before,
-button.days[aria-expanded="false"]::before {
+button.details[aria-expanded="false"]::before {
   transform: rotate(-90deg);
 }
 tr[app-fold] .fold-count {
@@ -545,7 +573,9 @@ table.inbox .ask-buttons input[type="text"] {
 table.costs td.num,
 table.costs th.num,
 table.cost-days td.num,
-table.cost-days th.num {
+table.cost-days th.num,
+table.cost-causes td.num,
+table.cost-causes th.num {
   text-align: right;
 }
 table.costs td.cap,
@@ -594,7 +624,7 @@ table.agents td.context .numbers {
 table.agents td.context {
   width: 9rem;
 }
-table.costs tr.days > td {
+table.costs tr.details > td {
   background: var(--softer);
 }
 table.costs td.week,
@@ -662,6 +692,116 @@ table.costs .graph > .col:hover .tip,
 table.costs .graph > .col:focus-visible .tip {
   display: block;
 }
+table.costs td.split,
+table.costs th.split {
+  width: 110px;
+  min-width: 110px;
+}
+table.costs .split-bar {
+  position: relative;
+  display: block;
+  width: 110px;
+  height: 8px;
+  background: var(--soft);
+  border-radius: 2px;
+  outline: none;
+}
+table.costs .split-bar .segs {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  overflow: hidden;
+}
+table.costs .split-bar .seg {
+  display: block;
+  height: 100%;
+}
+table.costs .split-bar .write,
+table.costs .tip .key.write {
+  background: var(--pastel-purple);
+}
+table.costs .split-bar .read,
+table.costs .tip .key.read {
+  background: var(--ok);
+}
+table.costs .split-bar .input,
+table.costs .tip .key.input {
+  background: var(--idle);
+}
+table.costs .split-bar .output,
+table.costs .tip .key.output {
+  background: var(--pastel-orange);
+}
+table.costs .split-bar .rest,
+table.costs .tip .key.rest {
+  background: var(--fg-label);
+}
+table.costs tr.gone .split-bar .seg {
+  opacity: 0.55;
+}
+table.costs .split-bar:hover .seg,
+table.costs .split-bar:focus .seg {
+  filter: brightness(0.9);
+}
+table.costs .split-bar .tip {
+  display: none;
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  padding: 4px 8px;
+  white-space: nowrap;
+  font-weight: normal;
+  text-align: left;
+  color: var(--fg-strong);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+table.costs .split-bar:hover .tip,
+table.costs .split-bar:focus .tip {
+  display: block;
+}
+table.costs .split-bar .tip .line {
+  display: grid;
+  grid-template-columns: 10px 6.5rem 4.5rem 2.5rem;
+  align-items: center;
+  column-gap: 6px;
+}
+table.costs .split-bar .tip .key {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  border: 1px solid var(--border-soft);
+}
+table.costs .split-bar .tip .usd,
+table.costs .split-bar .tip .share {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+table.costs .split-bar .tip .share,
+table.costs .split-bar .tip .of {
+  color: var(--fg-dim);
+}
+table.costs .split-bar .tip .of {
+  display: block;
+  margin-top: 2px;
+  white-space: normal;
+  width: calc(10px + 13.5rem + 18px);
+}
+table.costs td.actions {
+  white-space: nowrap;
+}
+table.costs td.actions button + button {
+  margin-left: 0.3rem;
+}
+table.cost-days th.group {
+  text-align: center;
+}
 .toolbar .clock {
   font-variant-numeric: tabular-nums;
   color: var(--fg-dim);
@@ -675,7 +815,8 @@ table.costs tfoot tr.totals > td {
   font-weight: var(--bold);
   background: var(--soft);
 }
-table.cost-days {
+table.cost-days,
+table.cost-causes {
   width: auto;
   margin: 0.2rem 0;
 }
@@ -750,6 +891,9 @@ table.jobs td.next .when > span {
 table.runs td.result {
   width: 30%;
 }
+table.runs td.id {
+  min-width: 9rem;
+}
 table.wakes td.text,
 table.wakes td.check code {
   overflow-wrap: anywhere;
@@ -759,6 +903,7 @@ table.wakes th.num {
   text-align: right;
 }
 table.wakes td.week .turns,
+table.wakes td.week .reload,
 table.wakes td.check .limit {
   display: block;
   white-space: nowrap;
@@ -835,6 +980,9 @@ app-markdown {
 table.inbox .answer app-markdown {
   display: inline-block;
   vertical-align: top;
+}
+table.links td.state {
+  white-space: nowrap;
 }
 a.id-link {
   color: inherit;
@@ -1061,6 +1209,9 @@ label.check {
   }
   nav a {
     padding: 0.35rem 0.6rem;
+  }
+  nav a.on {
+    padding-top: 0.35rem;
   }
   #frame {
     padding: 0.7rem;

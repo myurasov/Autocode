@@ -134,14 +134,26 @@
       .map(esc)
       .join('<wbr>');
   }
-  const agentLink = (id, plain = false, gone = false) =>
-    `<a class="id-link" href="#/agents?agent=${encodeURIComponent(id)}${
-      gone ? '&unregistered=1' : ''
-    }" title="Show on the Agents page">${
-      plain
-        ? `<span class="agent-id">${agentIdHtml(id)}</span>`
-        : `<code class="agent-id">${agentIdHtml(id)}</code>`
-    }</a>`;
+  // The server of SERVER/AGENT, an agent of a linked server; '' for a local ID.
+  const serverOf = (id) => {
+    const at = String(id).indexOf('/');
+    return at > 0 ? String(id).slice(0, at) : '';
+  };
+  // An agent's ID as a link to its row on the Agents tab. An agent of a
+  // linked server is not on this server's Agents tab: plain text.
+  const agentLink = (id, plain = false, gone = false) => {
+    const text = plain
+      ? `<span class="agent-id">${agentIdHtml(id)}</span>`
+      : `<code class="agent-id">${agentIdHtml(id)}</code>`;
+    const server = serverOf(id);
+    if (server)
+      return `<span class="id-plain" title="An agent of the server ${esc(server)}">${text}</span>`;
+    return (
+      `<a class="id-link" href="#/agents?agent=${encodeURIComponent(id)}${
+        gone ? '&unregistered=1' : ''
+      }" title="Show on the Agents page">${text}</a>`
+    );
+  };
   const hostLink = (id) =>
     `<a class="id-link" href="#/hosts?host=${encodeURIComponent(id)}" ` +
     `title="Show on the Hosts page"><code>${idHtml(id)}</code></a>`;
@@ -298,6 +310,17 @@
     };
     W.messages.unshift(m);
     if (from !== 'autocode') log('message.sent', agentOf(from), { id: m.id, to, subject });
+    // an agent of a linked server: that server takes it at once
+    const server = serverOf(to);
+    const link = W.links.find((l) => l.server === server);
+    if (link) {
+      m.state = 'processed';
+      m.processed_via = 'link';
+      m.processed_at = m.created_at;
+      link.state = 'ok';
+      link.contact_at = m.created_at;
+      log('message.forwarded', agentOf(from), { id: m.id, to, server });
+    }
     return m;
   }
   // Something for the owner's Inbox.
@@ -453,6 +476,8 @@
         release('staging', a.id);
         send(a.id, 'trailmap:tests', 'v0.19.0 is in production',
           'The owner approved it. v0.19.0 is live; staging is free again.');
+        send(a.id, 'studio/trailmap:docs', 'v0.19.0 is in production',
+          'v0.19.0 is live. Please publish the API pages for 0.19.0.');
         inboxOpen('message', a.id, 'v0.19.0 is in production',
           'v0.19.0 is live. The rollout went in 3 steps (10%, 50%, 100%); smoke tests on production: 42 of 42.\n\n' +
           '- I released the lock `staging`.\n' +
@@ -705,8 +730,204 @@
     deliver();
   }
 
+  // ------------------------------------------- costs by kind and by cause
+
+  /*
+   * What the Costs tab shows beyond each agent's spend: the spend by kind
+   * (cache writes, cache reads, input, output), by day and by what started
+   * the turns. All of it is derived from the agent's own numbers and ID, the
+   * same each time, so that the parts add up to what the row says.
+   */
+  const cents = (n) => Math.round(n * 1e4) / 1e4;
+  // A number from 0 to 1 that a text always gives.
+  function part(text, salt) {
+    let h = 2166136261 ^ (salt * 2654435761);
+    for (const c of String(text)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    return ((h >>> 0) % 10007) / 10007;
+  }
+  /*
+   * How a row's dollars divide by kind: shares that add up to 1. A job's run
+   * is a fresh session, which writes its cache and reads little of it; an
+   * agent that wakes rarely finds its cache cold and writes it again; one
+   * that works all day mostly reads it.
+   */
+  function kindShares(id, cause) {
+    if (cause === 'warming') return { write: 0.06, read: 0.94, input: 0, output: 0 };
+    // a compaction's own cost has no kinds: Uncategorized
+    if (cause === 'compaction' || cause === 'earlier') return { write: 0, read: 0, input: 0, output: 0 };
+    const job = id.startsWith('job:') || cause === 'run';
+    const often = W.wakes.some((w) => w.agent === id && /^(every|idle)/.test(w.trigger));
+    const write = (job ? 0.44 : often ? 0.13 : 0.3) + 0.16 * part(id, 1) + 0.05 * part(cause, 2);
+    const output = (job ? 0.2 : 0.09) + 0.14 * part(id, 3) + 0.04 * part(cause, 4);
+    const input = (job ? 0.07 : 0.02) + 0.06 * part(id, 5);
+    // what is left is read from the cache: at least a little, also for a job
+    const read = Math.max(job ? 0.05 : 0.2, 1 - write - output - input);
+    const sum = write + output + input + read;
+    return { write: write / sum, read: read / sum, input: input / sum, output: output / sum };
+  }
+  const SUBAGENTS = { 'trailmap:api': 0.16, 'home:chief': 0.09, 'trailmap:elevation': 0.05 };
+  // What a turn costs on average, per agent: from its wakes where it has any.
+  function perTurnOf(id) {
+    const own = W.wakes.filter((w) => w.agent === id && w.week.turns > 0);
+    const usd = own.reduce((n, w) => n + w.week.usd, 0);
+    const turns = own.reduce((n, w) => n + w.week.turns, 0);
+    return turns ? Math.max(0.12, usd / turns) : 0.3 + 0.8 * part(id, 6);
+  }
+  // The runs whose cost counts for a row: an agent's own jobs' runs, or for a
+  // job's row the runs that no agent's job started.
+  const runsOf = (row) =>
+    W.runs.filter((r) => (row.job ? r.job === row.job : r.job.startsWith(`${row.agent}:`)));
+  const dayOfIso = (at) => iso(Date.parse(at) - new Date(Date.parse(at)).getTimezoneOffset() * 60000).slice(0, 10);
+
+  /*
+   * A row's days, newest first: its last 7 days as the row has them, and the
+   * days before those back to its first day, which share what its total has
+   * beyond the week (more on the weekdays that the week spent more on).
+   */
+  const earlier = new Map();
+  function daysOf(row) {
+    if (!earlier.has(row.agent)) {
+      const week = row.week;
+      const rest = row.all_usd - week.reduce((n, b) => n + b.usd, 0);
+      const first = Date.parse(`${week[0].day}T12:00:00Z`);
+      const count = Math.max(0, Math.min(40, row.since - week.length));
+      const days = [];
+      if (rest >= 0.005 && count) {
+        const mean = week.reduce((n, b) => n + b.usd, 0) / week.length;
+        const weight = Array.from({ length: count }, (_, i) => {
+          const same = week[(week.length - 1 - (i % 7) + 7 * 9) % week.length]?.usd ?? 0;
+          return (same + mean * 0.04) * (0.7 + 0.6 * part(row.agent, 20 + i));
+        });
+        const sum = weight.reduce((n, w) => n + w, 0) || 1;
+        let left = Math.round(rest * 100) / 100;
+        for (let i = 0; i < count; i++) {
+          const usd = i === count - 1 ? left : Math.min(left, Math.round(((rest * weight[i]) / sum) * 100) / 100);
+          left = Math.round((left - usd) * 100) / 100;
+          days.push({ day: new Date(first - (i + 1) * 864e5).toISOString().slice(0, 10), usd });
+        }
+      }
+      earlier.set(row.agent, days.filter((d) => d.usd > 0));
+    }
+    return [...row.week].reverse().concat(earlier.get(row.agent));
+  }
+
+  // What started a row's turns, with each cause's share of its dollars.
+  function causeShares(row) {
+    if (row.job) return { run: 1 };
+    const id = row.agent;
+    const week = row.week.reduce((n, b) => n + b.usd, 0);
+    const wakes = W.wakes.filter((w) => w.agent === id).reduce((n, w) => n + w.week.usd, 0);
+    const runs = runsOf(row).reduce((n, r) => n + r.cost, 0);
+    const jobs = W.jobs.some((j) => j.to === id);
+    const asks = W.inbox.some((i) => i.agent === id && isAsk(i));
+    const share = {
+      wake: id === 'trailmap:elevation' ? 0.62 : week > 0 ? Math.min(0.82, wakes / week) : 0,
+      owner: id === 'trailmap:api' ? 0.34 : 0.03 + 0.07 * part(id, 7),
+      compaction: 0.015 + 0.03 * part(id, 8),
+      warming: 0.02 + 0.04 * part(id, 9),
+      job: jobs ? 0.04 + 0.04 * part(id, 10) : 0,
+      ask: asks ? 0.03 + 0.05 * part(id, 11) : 0,
+      retry: id === 'home:watch' ? 0.03 : 0.004 * Math.round(3 * part(id, 12)),
+      run: row.all_usd > 0 ? Math.min(0.3, runs / row.all_usd) : 0,
+    };
+    const used = Object.values(share).reduce((n, v) => n + v, 0);
+    // the rest came with messages; an agent with little of it left shares
+    if (used > 0.92) for (const k of Object.keys(share)) share[k] *= 0.92 / used;
+    share.message = 1 - Object.values(share).reduce((n, v) => n + v, 0);
+    return share;
+  }
+  const PER_TURN = { wake: 1, message: 0.6, owner: 1.5, compaction: 1.1, job: 0.5, ask: 0.45, retry: 0.3 };
+  const RELOAD = { wake: 1, message: 0.7, owner: 0.5, job: 0.9, ask: 0.8, retry: 1.3 };
+  // A split of so many dollars: by kind, with its parts.
+  function splitOf(row, usd, cause) {
+    const id = row.agent;
+    const k = kindShares(id, cause);
+    const reload = cause === 'warming' || cause === 'compaction' || cause === 'run' ? 0 : (0.16 + 0.2 * part(id, 13)) * (RELOAD[cause] ?? 1);
+    return {
+      usd: cents(usd),
+      cache_write_usd: cents(usd * k.write),
+      cache_read_usd: cents(usd * k.read),
+      input_usd: cents(usd * k.input),
+      output_usd: cents(usd * k.output),
+      subagents_usd: cents(['wake', 'message', 'owner'].includes(cause) ? usd * (SUBAGENTS[id] ?? 0) : 0),
+      reload_usd: cents(Math.min(0.9, reload) * usd),
+    };
+  }
+  // The causes of a row over so many dollars, largest first.
+  function causesOf(row, usd) {
+    const turn = perTurnOf(row.agent);
+    return Object.entries(causeShares(row))
+      .map(([cause, share]) => {
+        const sum = usd * share;
+        const turns = PER_TURN[cause] ? Math.max(sum >= 0.005 ? 1 : 0, Math.round(sum / (turn * PER_TURN[cause]))) : 0;
+        // cache warming's requests are its steps; a run's steps are its own
+        const steps = cause === 'warming' ? Math.round(sum / 0.011) : Math.max(turns, Math.round(sum * 9.4));
+        return { cause, turns, steps, ...splitOf(row, sum, cause) };
+      })
+      .filter((c) => c.usd >= 0.005)
+      .sort((a, b) => b.usd - a.usd);
+  }
+  // Several splits or causes added up.
+  const SPLIT_KEYS = ['usd', 'cache_write_usd', 'cache_read_usd', 'input_usd', 'output_usd', 'subagents_usd', 'reload_usd', 'warming_usd', 'runs_usd', 'turns'];
+  function splitSum(list) {
+    const sum = {};
+    for (const key of SPLIT_KEYS) sum[key] = cents(list.reduce((n, x) => n + (x[key] ?? 0), 0));
+    return sum;
+  }
+  // A row's split over so many dollars: its causes added up.
+  function splitFor(row, usd, runs) {
+    const causes = causesOf(row, usd);
+    const sum = splitSum(causes);
+    sum.warming_usd = causes.find((c) => c.cause === 'warming')?.usd ?? 0;
+    sum.runs_usd = runs ?? causes.find((c) => c.cause === 'run')?.usd ?? 0;
+    return sum;
+  }
+  // A sum shared out by weights, to four decimals: the parts add up to it.
+  function shared(sum, weights) {
+    const all = weights.reduce((n, w) => n + w, 0);
+    return weights.map((w) => (all > 0 ? cents((sum * w) / all) : 0));
+  }
+  /*
+   * A row of the Costs tab in full: its days in the period (the last `period`
+   * days, or all), each with its split, the period's split and its causes.
+   * The period's numbers are shared out over its days by their dollars, a
+   * little more on one day and less on another.
+   */
+  function costDetails(row, period) {
+    const all = daysOf(row);
+    const from = period
+      ? new Date(Date.parse(`${all[0].day}T12:00:00Z`) - (period - 1) * 864e5).toISOString().slice(0, 10)
+      : '';
+    const days = all.filter((d) => d.day >= from && d.usd > 0);
+    const usd = days.reduce((n, d) => n + d.usd, 0);
+    const split = splitFor(row, usd);
+    const ran = new Map();
+    for (const r of runsOf(row)) ran.set(dayOfIso(r.started), (ran.get(dayOfIso(r.started)) ?? 0) + r.cost);
+    // each number's share of a day: the day's dollars, moved by up to a fifth
+    const parts = {};
+    const KEYS = ['cache_write_usd', 'cache_read_usd', 'input_usd', 'output_usd', 'subagents_usd', 'reload_usd', 'warming_usd'];
+    KEYS.forEach((key, k) => {
+      parts[key] = shared(split[key], days.map((d) => d.usd * (0.8 + 0.4 * part(row.agent + d.day, 40 + k))));
+    });
+    return {
+      usd: cents(usd),
+      days: days.map((d, i) => {
+        const day = { usd: d.usd, turns: usd > 0 ? Math.max(row.job ? 0 : 1, Math.round((split.turns * d.usd) / usd)) : 0 };
+        for (const key of KEYS) day[key] = parts[key][i];
+        // the kinds are parts of the day's dollars: never more than they are
+        const kinds = day.cache_write_usd + day.cache_read_usd + day.input_usd + day.output_usd;
+        if (kinds > d.usd) for (const key of KEYS.slice(0, 4)) day[key] = cents((day[key] * d.usd) / kinds);
+        for (const key of KEYS.slice(4)) day[key] = Math.min(day[key], d.usd);
+        day.runs_usd = row.job ? d.usd : Math.min(d.usd, ran.get(d.day) ?? 0);
+        return { day: d.day, usd: d.usd, steps: Math.max(day.turns, 1, Math.round(d.usd * 9.4)), split: day };
+      }),
+      split,
+      causes: causesOf(row, usd),
+    };
+  }
+
   window.AC = {
-    BASE, now, iso, W, ui, tick, later,
+    BASE, now, iso, W, ui, tick, later, serverOf, costDetails, splitSum, runsOf,
     esc, localTime, timeHtml, dayText, costText, versionText, count,
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
     agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, markdown,

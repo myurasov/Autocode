@@ -75,7 +75,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.1.0-rc6-build1',
+    plugin_version: '1.2.1-build1',
     last_seen: seen ?? iso(base),
   }));
 
@@ -113,7 +113,7 @@ window.DEMO_WORLD = function buildWorld(base) {
   const agents = [
     agent(
       'home:chief',
-      'Chief of staff at home: the morning briefing, what is due and what slips; decides what the others cannot.',
+      'Chief of staff',
       OPUS, 'high', HOME,
       { session: 'ses_7c2f4a91d0be', registered: [16, '08:02'], today: 2.84,
         total: 58.3, context: 164200, compact: 500000, limit: 1000000,
@@ -121,7 +121,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:watch',
-      'Fetches what moved: the bank feed, the mail, portals and watched pages. Files it and tells who cares. Never asks, never sends.',
+      'Fetches watched sources',
       HAIKU, 'medium', HOME,
       { session: 'ses_a3170cd45e68', registered: [16, '08:04'], active: at('09:08:50'),
         today: 0.84, total: 22.1, context: 61300, compact: 100000,
@@ -130,7 +130,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:books',
-      'Bills, subscriptions and spending against the usual. Never pays and never cancels on its own.',
+      'Bills and subscriptions',
       SONNET, 'medium', HOME,
       { session: 'ses_2e70a1c9d384', registered: [16, '08:06'], active: at('09:06'),
         today: 0.74, total: 17.9, context: 72500, compact: 500000,
@@ -138,7 +138,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:mail',
-      "Summarizes threads and drafts answers. Sends nothing in the owner's name without a yes.",
+      'Mail summaries, drafts',
       SONNET, 'medium', HOME,
       { session: 'ses_c05d21fe8843', registered: [16, '08:07'], active: at('08:47'),
         today: 0.42, total: 11.6, context: 58200, compact: 500000,
@@ -146,7 +146,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:house',
-      'The house and the car: maintenance windows, quotes, warranties, the home automation.',
+      'House and car',
       HAIKU, 'low', HOME,
       { session: 'ses_f61c93b82d07', registered: [16, '08:09'], active: at('08:20'),
         today: 0.31, total: 4.35, context: 21200, compact: 100000,
@@ -154,15 +154,15 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:trip',
-      'Project: the winter trip. Budget $6,000. Watches fares and holds options; books only what was approved.',
+      'Winter trip planner',
       SONNET, 'medium', HOME,
       { session: 'ses_4b6d0e9f17c2', registered: [5, '13:02'], active: at('09:03'),
-        today: 1.37, total: 9.84, context: 96400, compact: 500000,
+        today: 1.37, total: 4.77, context: 96400, compact: 500000,
         limit: 1000000, week: [0, 0.2, 1.9, 0.3, 0.6, 0.4] },
     ),
     agent(
       'home:photos',
-      'Sorts the photo library each night: duplicates, faces, albums. Waits its turn for gpu:0.',
+      'Photo library sorter',
       SONNET, 'medium', PHOTOS,
       { session: 'ses_9d42c7b0e1f5', registered: [12, '11:34'], active: at('07:36'),
         today: 8.02, total: 61.4, context: 265900, compact: 500000,
@@ -170,7 +170,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'home:notes',
-      'Files notes from calls and appointments and follows up on what was promised.',
+      'Notes and follow-ups',
       SONNET, 'low', LAPTOP,
       { session: 'ses_08b5e3a6c9d1', registered: [12, '13:20'], active: at('18:04', 3),
         today: 0, total: 3.37, context: 42700, compact: 500000,
@@ -178,7 +178,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'trailmap:api',
-      'Routing API. Now: moving the tile cache from Redis to SQLite (issue 412).',
+      'Routing API',
       SONNET, 'high', CODE,
       { session: 'ses_19e0b77c35aa', registered: [9, '10:05'], today: 7.91,
         total: 104.3, context: 187400, compact: 500000, limit: 1000000,
@@ -186,7 +186,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'trailmap:tests',
-      'Keeps CI green: reruns flaky tests, bisects failures, tells whoever broke it.',
+      'Keeps CI green',
       HAIKU, 'medium', CODE,
       { session: 'ses_e8a94c02b716', registered: [9, '10:08'], today: 2.36,
         total: 39.4, context: 81700, compact: 100000, limit: 200000,
@@ -194,7 +194,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'trailmap:release',
-      "Weekly release: changelog, tag, staging. Production only with the owner's approval.",
+      'Weekly release',
       SONNET, 'medium', CODE,
       { session: 'ses_d1c8a5f02e94', registered: [9, '10:11'], active: at('08:38'),
         today: 1.18, total: 12.66, context: 54100, compact: 500000,
@@ -202,7 +202,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ),
     agent(
       'trailmap:elevation',
-      'Trains the elevation model, one experiment at a time on gpu:0.',
+      'Elevation model training',
       OPUS, 'high', ML,
       { session: 'ses_51fb8e26a09d', registered: [9, '11:30'], active: at('03:56'),
         today: 5.2, total: 143.75, context: 402600, compact: 500000,
@@ -440,6 +440,10 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['m_5e2a8d1c9b0f7346a2d8', at('03:52'), 'home:photos', 'trailmap:elevation', 'gpu:0 is yours',
       "The night's sorting is done: 2,318 photos, 41 minutes. I released gpu:0.", 'processed', 'steer'],
     ['m_b61d0f9e3a7c4825d3f8', at('03:09'), 'autocode', 'trailmap:tests', `result of run ${RUN('nightly-audit', '03:00')}`, AUDIT, 'processed', 'prompt'],
+    ['m_4a1c7e92d05b3f68c7e1', at('08:52'), 'studio/trailmap:docs', 'trailmap:release', 'Re: v0.19.0 on staging',
+      'The API pages for 0.19.0 are drafted on the docs branch: `/routes/nearby` with `radius_m`, and `/tiles` marked as gone. I publish them when you tell me it is live.', 'queued'],
+    ['m_c3f8b1a6e4d05927b6f0', at('01:28'), 'trailmap:release', 'studio/trailmap:docs', 'v0.19.0 on staging',
+      'v0.19.0 is on staging; production waits for the owner. For the docs: `/routes/nearby` takes `radius_m` now, and `/tiles` is gone. The changelog is docs/changelog/0.19.0.md.', 'processed', 'link'],
     ['m_9e3d70b1f5a2c468d0b3', at('01:27'), 'trailmap:release', 'trailmap:tests', 'v0.19.0 on staging',
       'v0.19.0 is tagged and on staging; I hold the lock `staging` until production is decided. Smoke tests: 42 of 42.', 'processed', 'prompt'],
     ['m_8d07e4a2c6f19b35a4c9', at('17:48', 3), 'owner', 'home:chief', 'Next week',
@@ -532,7 +536,13 @@ window.DEMO_WORLD = function buildWorld(base) {
       'scripts/loss-stalled.sh', null, 'trailmap:elevation', at('12:01', 7), at('21:31', 2), 0.74, 1, 336, 335],
   ].map(([agent, name, trigger, text, check, limit, by, set, fired, usd, turns, due, skipped, passes]) => ({
     agent, name, trigger, text, check, check_timeout: limit, set_by: by,
-    updated_at: set, last_fired_at: fired, week: { usd, turns, due, skipped },
+    updated_at: set, last_fired_at: fired,
+    // of the week's dollars, what the first step of each turn cost to load
+    // the context: more for a wake that comes rarely, to a cold cache
+    week: {
+      usd, turns, due, skipped,
+      reload_usd: Math.round(usd * ((/^cron/.test(trigger) ? 0.46 : /^idle/.test(trigger) ? 0.17 : 0.24) + (((name.length * 7 + turns) % 9) - 4) * 0.02) * 100) / 100,
+    },
     passes: passes ?? null,
   }));
 
@@ -588,19 +598,41 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['trailmap:api:pr-review', ms('15:10', 3), 5, 'trailmap:api', 'succeeded', 0.94,
       'Approve. The reroute gesture is covered by tests on touch and mouse; one nit on editor/drag.ts:41 (a listener is added twice on hot reload).', null, false, 'PR 415'],
     ['trailmap:api:pr-review', ms('11:02', 4), 7, 'owner', 'succeeded', 1.31,
-      'Request changes. The migration 0031_tiles.sql drops an index that routes/nearby.go relies on; with 2M rows the query went from 12 ms to 1.9 s here.', null, false, 'PR 409'],
-  ].map(([name, started, took, by, state, cost, result, reason, kept, text]) => ({
-    id: `${name}:${iso(started).slice(0, 16)}`, job: name, by, state,
-    started: iso(started), ended: iso(started + took * MIN),
-    cost, result, reason, session_kept: kept, text,
-  }));
+      'Request changes. The migration 0031_tiles.sql drops an index that routes/nearby.go relies on; with 2M rows the query went from 12 ms to 1.9 s here.', null, false, 'PR 409',
+      [SONNET, 'medium']],
+  ].map(([name, started, took, by, state, cost, result, reason, kept, text, was]) => {
+    // what the run started with: its job's model and effort, or what the job
+    // had then (`was`), when it was set again since
+    const j = jobs.find((x) => x.name === name);
+    const [model, variant] = was ?? [[j.model, j.model_name], j.variant];
+    return {
+      id: `${name}:${iso(started).slice(0, 16)}`, job: name, by, state,
+      started: iso(started), ended: iso(started + took * MIN),
+      model: model[0], model_name: model[1], variant,
+      cost, result, reason, session_kept: kept, text,
+    };
+  });
 
-  // The runs that no agent started: one row per job on the Costs tab.
+  // The runs that no agent started: one row per job on the Costs tab (`since`:
+  // for how many days the job has run).
   const jobCosts = [
-    { agent: 'job:backup-check', job: 'backup-check', today: 0.06, total: 0.83, week: week(0.05, 0.06, 0.05, 0.05, 0.06, 0.05, 0.06) },
-    { agent: 'job:nightly-audit', job: 'nightly-audit', today: 0.87, total: 19.44, week: week(0.8, 0.9, 0.8, 0.8, 0.79, 1.64, 0.87) },
-    { agent: 'job:notes-digest', job: 'notes-digest', today: 0, total: 1.52, week: week(0, 0, 0, 0.38, 0, 0, 0) },
-    { agent: 'job:weekly-costs', job: 'weekly-costs', today: 0.11, total: 0.43, week: week(0, 0, 0, 0, 0, 0, 0.11) },
+    { agent: 'job:backup-check', job: 'backup-check', since: 16, today: 0.06, total: 0.83, week: week(0.05, 0.06, 0.05, 0.05, 0.06, 0.05, 0.06) },
+    { agent: 'job:nightly-audit', job: 'nightly-audit', since: 20, today: 0.87, total: 19.44, week: week(0.8, 0.9, 0.8, 0.8, 0.79, 1.64, 0.87) },
+    { agent: 'job:notes-digest', job: 'notes-digest', since: 30, today: 0, total: 1.52, week: week(0, 0, 0, 0.38, 0, 0, 0) },
+    { agent: 'job:weekly-costs', job: 'weekly-costs', since: 30, today: 0.11, total: 0.43, week: week(0, 0, 0, 0, 0, 0, 0.11) },
+  ];
+
+  /*
+   * A link to another Autocode server: the one of the collaborator who keeps
+   * the route planner's documentation. An agent here writes to an agent there
+   * as studio/AGENT. Only messages cross a link.
+   */
+  const links = [
+    {
+      server: 'studio', url: 'http://studio:4848', state: 'ok',
+      created_at: at('10:40', 5), contact_at: at('08:52'),
+      error: null, error_at: null, retry_at: null, waiting: 0,
+    },
   ];
 
   /*
@@ -633,6 +665,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     [at('08:57'), 'message.sent', 'home:chief', { id: 'm_e03b7d5a9c1f2648a5c0', to: 'home:trip', subject: 'Re: Winter trip: a fare to hold' }],
     [at('08:54'), 'lock.acquired', 'home:trip', { lock: 'browser', ttl: '4h' }],
     [at('08:53'), 'message.sent', 'home:trip', { id: 'm_2f51b9c7d0e64a83f17e', to: 'home:chief', subject: 'Winter trip: a fare to hold' }],
+    [at('08:52'), 'message.received', 'trailmap:release', { id: 'm_4a1c7e92d05b3f68c7e1', from: 'studio/trailmap:docs', server: 'studio' }],
     [at('08:50'), 'wake.due', 'home:trip', { wake: 'fare-watch', check: 'exit 0', output: 'direct fare: $1,284 for 3 (down 11%)' }],
     [at('08:50'), 'message.sent', 'home:chief', { id: 'm_77c0e1b5a8d34f92e61c', to: 'home:mail', subject: 'Re: answer to the dentist' }],
     [at('08:49'), 'ask.escalated', 'home:mail', { id: 'ask_b2a4097d6e1f4c58a3d0', by: 'home:chief', text: "mail in the owner's name is not mine to allow" }],
@@ -685,6 +718,8 @@ window.DEMO_WORLD = function buildWorld(base) {
     [at('02:40'), 'ask.opened', 'home:photos', { kind: 'permission', id: 'ask_0e6b4d91c2a75f38d1b7', routed: 'agent:home:chief', action: 'shell' }],
     [at('02:31'), 'lock.queued', 'home:photos', { lock: 'gpu:0', position: 1 }],
     [at('02:30'), 'wake.fired', 'home:photos', { wake: 'nightly-sort', by: 'schedule' }],
+    [at('01:28'), 'message.forwarded', 'trailmap:release', { id: 'm_c3f8b1a6e4d05927b6f0', to: 'studio/trailmap:docs', server: 'studio' }],
+    [at('01:28'), 'message.sent', 'trailmap:release', { id: 'm_c3f8b1a6e4d05927b6f0', to: 'studio/trailmap:docs', subject: 'v0.19.0 on staging' }],
     [at('01:24'), 'lock.acquired', 'trailmap:release', { lock: 'staging', ttl: '12h' }],
     [at('01:00'), 'wake.fired', 'trailmap:release', { wake: 'weekly-release', by: 'schedule' }],
     [at('23:41', 1), 'turn.resumed', 'trailmap:api', { cut_by: 'opencode restarted' }],
@@ -692,6 +727,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     [at('18:00', 1), 'wake.fired', 'home:chief', { wake: 'weekly-review', by: 'schedule' }],
     [at('09:00', 2), 'wake.fired', 'home:house', { wake: 'upkeep', by: 'schedule' }],
     [at('18:04', 3), 'host.offline', 'home:notes', { machine: 'laptop' }],
+    [at('10:40', 5), 'link.added', null, { server: 'studio', url: 'http://studio:4848' }],
   ].map(([when, kind, id, data], n) => {
     const a = agents.find((x) => x.id === id);
     return {
@@ -751,8 +787,8 @@ window.DEMO_WORLD = function buildWorld(base) {
   };
 
   return {
-    server: { id: 'home', version: '1.1.0-rc6-build1' },
-    hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts,
+    server: { id: 'home', version: '1.2.1-build1' },
+    hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, links,
     history, settings,
   };
 };

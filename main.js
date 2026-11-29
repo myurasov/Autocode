@@ -347,6 +347,8 @@
       const run = {
         id: `${id}:${iso(now()).slice(0, 16)}`, job: id, by: 'owner', state: 'running',
         started: iso(now()), ended: null, cost: 0, result: null, reason: null,
+        // what it starts with: the job's model and effort now
+        model: job.model, model_name: job.model_name, variant: job.variant,
         session_kept: false, text: text || null,
       };
       if (W.runs.some((r) => r.job === id && r.state === 'running'))
@@ -421,8 +423,12 @@
     },
 
     // ----- costs
-    days({ id }) {
-      ui.days = ui.days === id ? null : id;
+    // Days opens an agent's spend by day, Turns what started its turns: the
+    // open table's own button closes it, the other one switches.
+    'cost-details'({ id, view }) {
+      const open = ui.cost ?? {};
+      ui.cost = open.agent === id && open.view === view ? null : { agent: id, view };
+      delete ui.more.days;
     },
 
     // ----- settings
@@ -543,6 +549,31 @@
 
   let shown = null;
   // The page, from the state: again after every action and every 5 s.
+  /*
+   * The page's icon, lit while something waits for the owner in the Inbox:
+   * the logo's triangle, its inside filled with a gradient from its pink-red
+   * outline to a lighter middle. With nothing waiting, the page's own icon.
+   */
+  const LIT =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="url(#lit)" stroke="#e8436e" ' +
+        'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><defs>' +
+        '<radialGradient id="lit" gradientUnits="userSpaceOnUse" cx="8" cy="10.2" r="6.5">' +
+        '<stop offset="0" stop-color="#fff3f6"/><stop offset=".5" stop-color="#ffb1c5"/>' +
+        '<stop offset="1" stop-color="#e8436e"/></radialGradient></defs>' +
+        '<path d="M8 2 14.5 13.5 1.5 13.5Z"/></svg>',
+    );
+  let plainIcon = null;
+  function favicon(lit) {
+    const icon = document.querySelector('link[rel="icon"]');
+    if (!icon) return;
+    const href = icon.getAttribute('href');
+    if (href !== LIT) plainIcon = href;
+    const want = lit ? LIT : plainIcon;
+    if (want !== null && want !== href) icon.setAttribute('href', want);
+  }
+
   function render(why) {
     document.documentElement.classList.toggle('dark', ui.dark);
     const root = $('demo-app');
@@ -560,6 +591,7 @@
     }
     const page = ui.route.path;
     const open = AC.waiting();
+    favicon(open > 0);
     const tabs = TABS.map((t) => {
       const cls = [t === page ? 'on' : '', t === 'inbox' && open > 0 ? 'has-items' : '']
         .filter(Boolean)

@@ -12,7 +12,7 @@
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
     agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, markdown,
     agentOf, hostOf, isAsk, kindOf, matches, resolve, capOf, statusOf,
-    dotClass, nextOf, TRIGGER_HINT,
+    dotClass, nextOf, TRIGGER_HINT, costDetails, splitSum, runsOf,
   } = AC;
 
   const PAGE_ROWS = 25;
@@ -97,6 +97,7 @@
       by: 'started',
       columns: {
         run: text((r) => r.id), by: text((r) => r.by), state: text((r) => r.state),
+        model: text((r) => r.model ?? ''), effort: text((r) => r.variant ?? ''),
         started: time((r) => r.started), ended: time((r) => r.ended),
         cost: number((r) => r.cost),
       },
@@ -114,7 +115,18 @@
       by: 'day',
       columns: {
         day: text((d) => d.day, 'desc'), usd: number((d) => d.usd),
-        steps: number((d) => d.steps),
+        steps: number((d) => d.steps), turns: number((d) => d.split.turns),
+        reload: number((d) => d.split.reload_usd), warming: number((d) => d.split.warming_usd),
+        subagents: number((d) => d.split.subagents_usd), runs: number((d) => d.split.runs_usd),
+      },
+    },
+    causes: {
+      by: 'usd',
+      columns: {
+        cause: text((c) => CAUSES[c.cause] ?? c.cause), turns: number((c) => causeTurns(c)),
+        usd: number((c) => c.usd), share: number((c) => c.usd),
+        turn: number((c) => (causeTurns(c) > 0 ? c.usd / causeTurns(c) : null)),
+        reload: number((c) => c.reload_usd), subagents: number((c) => c.subagents_usd),
       },
     },
     history: {
@@ -155,7 +167,7 @@
       .map((k) => k.row);
   }
   // A heading that sorts its column.
-  function th(table, key, label, cls = '') {
+  function th(table, key, label, cls = '', o = {}) {
     const s = sortState(table);
     const on = s.key === key;
     const plain = label.replace(/&nbsp;/g, ' ');
@@ -163,7 +175,8 @@
       `<th${attr({
         class: `${cls} sortable${on ? ' sorted' : ''}${on && s.dir === 'asc' ? ' asc' : ''}`.trim(),
         'aria-sort': on ? (s.dir === 'asc' ? 'ascending' : 'descending') : 'none',
-        title: `Sort by ${plain}`, 'data-act': 'sort', 'data-table': table, 'data-key': key,
+        rowspan: o.rowspan ?? null,
+        title: o.title ?? `Sort by ${plain}`, 'data-act': 'sort', 'data-table': table, 'data-key': key,
       })}><button type="button" class="sort" title="Sort by ${esc(plain)}" data-act="sort" ` +
       `data-table="${table}" data-key="${key}">` +
       `${label}<span class="arrow" aria-hidden="true"></span></button></th>`
@@ -788,13 +801,20 @@
                   ? `<td class="time next" title="${esc(AC.iso(n.due))}, if the session stays idle"><span>${timeHtml(AC.iso(n.due))}</span><span class="muted"> if idle</span></td>`
                   : '<td class="time next muted">—</td>';
               const k = w.week;
+              // of the week's dollars, what reloaded the context when its
+              // turns started, with its share
+              const spent = k.reload_usd ?? 0;
+              const reload = spent >= 0.005 && k.usd > 0 ? `reload ${costText(spent)} (${Math.round((spent / k.usd) * 100)}%)` : '';
               const week =
                 k.due || k.skipped || k.turns || k.usd
-                  ? `<td class="num week" title="Last 7 days: ${k.turns} turn${k.turns === 1 ? '' : 's'}, ${costText(k.usd)}. It fell due ${k.due} time${k.due === 1 ? '' : 's'}; its check skipped ${k.skipped}.">` +
-                    `<span class="usd">${costText(k.usd)}</span><span class="turns muted">${k.turns} turn${k.turns === 1 ? '' : 's'}</span></td>`
+                  ? `<td class="num week" title="Last 7 days: ${k.turns} turn${k.turns === 1 ? '' : 's'}, ${costText(k.usd)}${
+                      reload ? `, ${costText(spent)} of it to reload the context when its turns started` : ''
+                    }. It fell due ${k.due} time${k.due === 1 ? '' : 's'}; its check skipped ${k.skipped}.">` +
+                    `<span class="usd">${costText(k.usd)}</span><span class="turns muted">${k.turns} turn${k.turns === 1 ? '' : 's'}</span>` +
+                    (reload ? `<span class="reload muted">${reload}</span>` : '') + '</td>'
                   : '<td class="num week muted">—</td>';
               return (
-                `<tr data-wake="${esc(w.name)}"><td class="name id-like"><code>${idHtml(w.name)}</code></td>` +
+                `<tr data-wake="${esc(w.name)}"><td class="name id-like"><code class="agent-id">${agentIdHtml(w.name)}</code></td>` +
                 `<td class="trigger">${esc(triggerText(w.trigger))}</td>${next}` +
                 `<td class="text${foldable(`wake/${id}/text`, w.text)}">${longText(`wake/${id}/text`, w.text)}</td>` +
                 `<td class="check${foldable(`wake/${id}/check`, w.check)}">${
@@ -911,6 +931,11 @@
           `<tr data-run="${esc(r.id)}"${r.id === q.run ? ' class="highlight" aria-current="true"' : ''}>` +
           `<td class="id id-like"${attr({ title: r.text || null })}><code>${idHtml(r.id)}</code></td>` +
           `<td class="by id-like">${who(r.by)}</td>` +
+          // what the run started with: a job set again later does not change it
+          (r.model
+            ? `<td class="model"${attr({ title: r.model_name || null })}>${modelHtml(r.model)}</td>`
+            : `<td class="model">${dash}</td>`) +
+          `<td class="effort">${r.variant ? esc(r.variant) : dash}</td>` +
           `<td class="state">${stateWord(r.state)}</td>` +
           timeCell(r.started, 'time started') + timeCell(r.ended, 'time ended') +
           `<td class="num cost">${costText(r.cost)}</td>` +
@@ -974,11 +999,12 @@
       option('', 'All jobs', !chosen) +
       W.jobs.map((j) => option(j.name, j.name, j.name === chosen)).join('') +
       '</select></div><table class="runs"><thead><tr>' +
-      th('runs', 'run', 'Run') + th('runs', 'by', 'Started By') + th('runs', 'state', 'State') +
+      th('runs', 'run', 'Run') + th('runs', 'by', 'Started By') +
+      th('runs', 'model', 'Model') + th('runs', 'effort', 'Effort') + th('runs', 'state', 'State') +
       th('runs', 'started', 'Started') + th('runs', 'ended', 'Ended') +
       th('runs', 'cost', 'Cost', 'num') + '<th>Result</th><th>Reason</th><th></th></tr></thead><tbody>' +
-      (runRows || '<tr><td class="muted" colspan="9">No runs yet.</td></tr>') +
-      moreRow('runs', 9, runPage.left) +
+      (runRows || '<tr><td class="muted" colspan="11">No runs yet.</td></tr>') +
+      moreRow('runs', 11, runPage.left) +
       '</tbody></table>' + footer()
     );
   }
@@ -1001,36 +1027,171 @@
       '</span>'
     );
   }
+  // A share as a whole percentage.
+  const percentText = (share) => `${Math.round(share)}%`;
+  /*
+   * A split's parts for its bar: cache writes, cache reads, new input and
+   * output, then what has no kind (a compaction's own cost) when that is a
+   * cent or more.
+   */
+  function splitParts(split) {
+    if (!split || !(split.usd > 0)) return [];
+    const kinds = [
+      ['write', 'Cache Writes', split.cache_write_usd],
+      ['read', 'Cache Reads', split.cache_read_usd],
+      ['input', 'Input', split.input_usd],
+      ['output', 'Output', split.output_usd],
+    ];
+    const rest = Math.max(0, split.usd - kinds.reduce((n, k) => n + k[2], 0));
+    if (rest >= 0.005) kinds.push(['rest', 'Uncategorized', rest]);
+    return kinds.map(([key, label, usd]) => ({ key, label, usd, share: Math.round((usd / split.usd) * 1000) / 10 }));
+  }
+  // Split: one bar, a segment per kind in its share of the dollars; the
+  // parts with their dollars and shares show beside it on hover and on focus.
+  function splitBar(split, total) {
+    const parts = splitParts(split);
+    if (!parts.length) return dash;
+    const of =
+      total - split.usd >= 0.005
+        ? `of ${costText(split.usd)}; ${costText(total - split.usd)} more was spent before the split was kept`
+        : `of ${costText(split.usd)}`;
+    return (
+      `<span class="split-bar" role="img" tabindex="0" aria-label="${parts.map((x) => `${x.label} ${costText(x.usd)} (${percentText(x.share)})`).join(', ')}">` +
+      `<span class="segs">${parts.map((x) => `<span class="seg ${x.key}" style="width:${x.share}%"></span>`).join('')}</span>` +
+      '<span class="tip" aria-hidden="true">' +
+      parts
+        .map(
+          (x) =>
+            `<span class="line"><span class="key ${x.key}"></span><span class="label">${x.label}</span>` +
+            `<span class="usd">${costText(x.usd)}</span><span class="share">${percentText(x.share)}</span></span>`,
+        )
+        .join('') +
+      `<span class="of">${of}</span></span></span>`
+    );
+  }
+  // What started a turn, as the page calls each cause.
+  const CAUSES = {
+    wake: 'Wake', message: 'Message', owner: 'Owner', compaction: 'Compaction',
+    job: 'Job Result', ask: 'Ask', retry: 'Retry', run: 'Job Runs',
+    earlier: 'Before Registration', warming: 'Cache Warming', other: 'Other',
+  };
+  // Cache warming starts no turn of the agent's: its row shows its requests.
+  const causeTurns = (c) => (c.cause === 'warming' ? c.steps : c.turns);
+  // The days Total counts back: 0 for all time.
+  const periodDays = () => (Number(ui.filter.days) > 0 ? Math.floor(Number(ui.filter.days)) : 0);
+
   // The Costs tab's rows: every agent, the unregistered ones with spend,
-  // and one row per job for the runs that no agent started.
+  // and one row per job for the runs that no agent started; each with its
+  // period's days, split and causes.
   function costRows() {
-    const n = Number(ui.filter.days) > 0 ? Math.floor(Number(ui.filter.days)) : 0;
-    const period = (week, total) =>
-      !n ? total : n >= 7 ? Math.min(total, week.reduce((s, b) => s + b.usd, 0) * (n / 7)) : week.slice(-n).reduce((s, b) => s + b.usd, 0);
+    const n = periodDays();
+    const DAY = 864e5;
+    const dayAt = (t) => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / DAY);
+    const today = AC.iso(now() - new Date(now()).getTimezoneOffset() * 60000).slice(0, 10);
     const rows = [...W.agents, ...(ui.boxes.costsGone ? W.gone : [])].map((a) => ({
       agent: a.id, registered: a.registered !== false, job: null,
       status: statusOf(a), today_usd: a.cost.today_usd,
       daily_usd: a.registered === false ? 'off' : (capOf(a.id) ?? 'off'),
-      week: a.week, total_usd: period(a.week, a.cost.total_usd),
+      week: a.week, all_usd: a.cost.total_usd,
+      // its days: from the day it registered (one that is gone: a week more)
+      since: a.registered_at ? dayAt(now()) - dayAt(Date.parse(a.registered_at)) + 1 : a.week.length + 3,
     }));
     for (const j of W.jobCosts)
       rows.push({
         agent: j.agent, registered: false, job: j.job, status: 'job',
-        today_usd: j.today, daily_usd: 'off', week: j.week,
-        total_usd: period(j.week, j.total),
+        today_usd: j.today, daily_usd: 'off', week: j.week, all_usd: j.total, since: j.since,
       });
+    for (const r of rows) {
+      r.details = costDetails(r, n);
+      r.total_usd = n ? r.details.usd : r.all_usd;
+      r.split = r.details.split;
+      // of which its job runs' (the tooltips of Today and Total)
+      r.runs_total_usd = r.split.runs_usd;
+      r.runs_today_usd = r.details.days.find((d) => d.day === today)?.split.runs_usd ?? 0;
+    }
     return rows.filter((r) => matches(ui.filter.costs ?? '', r.agent) || r.agent === ui.route.query.agent);
+  }
+  const runsTip = (usd) => (usd > 0 ? `${costText(usd)} of it its runs` : null);
+
+  // What started an agent's turns over the page's period.
+  function causesTable(a, name) {
+    const causes = a.details.causes;
+    if (!causes.length) return `<span class="muted none">No turns counted for ${esc(a.agent)} in this period.</span>`;
+    const sum = causes.reduce((n, c) => n + c.usd, 0);
+    const kinds = 'cache writes, cache reads, input and output';
+    return (
+      `<table class="cost-causes" aria-label="What Started the Turns, ${name}"><thead><tr>` +
+      th('causes', 'cause', 'Started By') + th('causes', 'turns', 'Turns', 'num') + th('causes', 'usd', 'Spend', 'num') +
+      th('causes', 'share', 'Share', 'num', { title: 'Its part of the spend of the rows here' }) +
+      th('causes', 'turn', 'Per Turn', 'num') +
+      th('causes', 'reload', 'Reload', 'num', { title: 'What the first step of each turn cost to load the context' }) +
+      th('causes', 'subagents', 'Subagents', 'num') +
+      `<th class="split" title="Its spend by kind: ${kinds}">Split</th></tr></thead><tbody>` +
+      sorted('causes', causes)
+        .map(
+          (c) =>
+            `<tr data-cause="${c.cause}"><td>${CAUSES[c.cause] ?? esc(c.cause)}</td>` +
+            `<td class="num"${attr({ title: c.cause === 'warming' ? 'Warming requests: no turns of the agent' : null })}>${causeTurns(c)}</td>` +
+            `<td class="num">${costText(c.usd)}</td>` +
+            `<td class="num">${sum > 0 ? `${(Math.round((c.usd / sum) * 1000) / 10).toFixed(1)}%` : ''}</td>` +
+            `<td class="num">${causeTurns(c) > 0 ? costText(c.usd / causeTurns(c)) : '—'}</td>` +
+            `<td class="num">${costText(c.reload_usd)}</td><td class="num">${costText(c.subagents_usd)}</td>` +
+            `<td class="split">${splitBar(c, c.usd)}</td></tr>`,
+        )
+        .join('') +
+      '</tbody></table>'
+    );
+  }
+  // The period's days of an agent: each one's spend, turns, steps, its own
+  // Split bar, and of which how much was reload, warming, the Subagents' and
+  // the job runs'.
+  function daysTable(a, name, n) {
+    const list = paged('days', sorted('days', a.details.days));
+    if (!list.rows.length)
+      return `<span class="muted none">No spend kept for ${esc(a.agent)}${!n ? '' : n === 1 ? ' in the last day' : ` in the last ${n} days`}.</span>`;
+    return (
+      `<table class="cost-days" aria-label="Spend by Day, ${name}"><thead><tr>` +
+      th('days', 'day', 'Day', '', { rowspan: 2 }) + th('days', 'usd', 'Spend', 'num', { rowspan: 2 }) +
+      th('days', 'turns', 'Turns', 'num', { rowspan: 2 }) + th('days', 'steps', 'Steps', 'num', { rowspan: 2 }) +
+      `<th rowspan="2" class="split" title="The day's spend by kind: cache writes, cache reads, input and output">Split</th>` +
+      `<th colspan="4" class="group" title="Parts of the day's spend, not a division of it: a job run's cost may also be reload or its Subagents'">Of Which</th></tr><tr>` +
+      th('days', 'reload', 'Reload', 'num', { title: 'What the first step of each turn cost to load the context' }) +
+      th('days', 'warming', 'Warming', 'num', { title: "OpenCode's cache warming between the turns" }) +
+      th('days', 'subagents', 'Subagents', 'num') +
+      th('days', 'runs', 'Job Runs', 'num', { title: "What the agent's job runs cost" }) +
+      '</tr></thead><tbody>' +
+      list.rows
+        .map(
+          (x) =>
+            `<tr data-day="${x.day}"><td>${dayText(x.day)}</td><td class="num">${costText(x.usd)}</td>` +
+            `<td class="num">${x.split.turns}</td><td class="num">${x.steps}</td>` +
+            `<td class="split">${splitBar(x.split, x.usd)}</td>` +
+            `<td class="num">${costText(x.split.reload_usd)}</td><td class="num">${costText(x.split.warming_usd)}</td>` +
+            `<td class="num">${costText(x.split.subagents_usd)}</td><td class="num">${costText(x.split.runs_usd)}</td></tr>`,
+        )
+        .join('') +
+      moreRow('days', 9, list.left) +
+      '</tbody></table>'
+    );
   }
 
   function costs() {
     const target = ui.route.query.agent;
-    const n = Number(ui.filter.days) > 0 ? Math.floor(Number(ui.filter.days)) : 0;
+    const n = periodDays();
     const title = !n ? 'Total' : n === 1 ? 'Last Day' : `Last ${n} Days`;
+    const name = !n ? 'All Time' : title;
     const all = costRows();
     const page = paged('costs', sorted('costs', all), (a) => a.agent === target);
+    const open = ui.cost ?? {};
     const rows = page.rows
       .map((a) => {
         const share = a.daily_usd === 'off' ? null : Math.round((a.today_usd / a.daily_usd) * 1000) / 10;
+        const shown = open.agent === a.agent ? open.view : null;
+        const id = `cost-details-${a.agent}`;
+        const button = (view, label) =>
+          `<button type="button" class="details ${view} small"${attr({
+            'aria-expanded': String(shown === view), 'aria-controls': shown === view ? id : null,
+          })} data-act="cost-details" data-id="${esc(a.agent)}" data-view="${view}">${label}</button>`;
         let row =
           `<tr data-agent="${esc(a.agent)}"${attr({
             class: [!a.registered && !a.job ? 'gone' : '', a.agent === target ? 'highlight' : ''].filter(Boolean).join(' ') || null,
@@ -1042,34 +1203,26 @@
               : agentLink(a.agent, false, !a.registered)
           }</td>` +
           `<td class="status">${a.registered ? `<span class="dot ${dotClass(a.status)}"></span>` : ''}${a.status}</td>` +
-          `<td class="num today">${costText(a.today_usd)}</td><td class="cap">` +
+          `<td class="num today"${attr({ title: runsTip(a.runs_today_usd) })}>${costText(a.today_usd)}</td><td class="cap">` +
           (a.daily_usd === 'off'
             ? '<span class="muted">off</span>'
             : `<span class="cap-line"><span class="amount">${costText(a.daily_usd)}</span> <span class="share">${share.toFixed(1)}%</span></span>` +
               `<span class="bar${share >= 100 ? ' over' : share >= 75 ? ' near' : ''}"><span style="width:${Math.min(100, share)}%"></span></span>`) +
           `</td><td class="week">${graph(a.week)}</td>` +
-          `<td class="num total">${costText(a.total_usd)}</td>` +
-          `<td class="actions"><button type="button" class="days small" aria-expanded="${ui.days === a.agent}" data-act="days" data-id="${esc(a.agent)}">Days</button></td></tr>`;
-        if (ui.days === a.agent) {
-          const days = sorted(
-            'days',
-            a.week.filter((b) => b.usd > 0).map((b) => ({ day: b.day, usd: b.usd, steps: Math.max(1, Math.round(b.usd * 9.4)) })),
-          );
+          `<td class="num total"${attr({ title: runsTip(a.runs_total_usd) })}>${costText(a.total_usd)}</td>` +
+          `<td class="split">${splitBar(a.split, a.total_usd)}</td>` +
+          // one table is open at a time: its button closes it, the other
+          // one switches
+          `<td class="actions">${button('days', 'Days')}${button('turns', 'Turns')}</td></tr>`;
+        if (shown)
           row +=
-            `<tr class="days" data-agent="${esc(a.agent)}"><td colspan="7">` +
-            (days.length
-              ? '<table class="cost-days"><thead><tr>' +
-                th('days', 'day', 'Day') + th('days', 'usd', 'Spend', 'num') + th('days', 'steps', 'Steps', 'num') +
-                '</tr></thead><tbody>' +
-                days.map((d) => `<tr><td>${dayText(d.day)}</td><td class="num">${costText(d.usd)}</td><td class="num">${d.steps}</td></tr>`).join('') +
-                '</tbody></table>'
-              : `<span class="muted">No spend kept for ${esc(a.agent)}.</span>`) +
+            `<tr class="details" id="${esc(id)}" data-agent="${esc(a.agent)}" data-view="${shown}"><td colspan="8">` +
+            (shown === 'turns' ? causesTable(a, name) : daysTable(a, name, n)) +
             '</td></tr>';
-        }
         return row;
       })
       .join('');
-    const sum = (get) => all.reduce((s, a) => s + get(a), 0);
+    const sum = (get) => Math.round(all.reduce((s, a) => s + get(a), 0) * 1e6) / 1e6;
     const days = all[0]?.week.map((b, i) => ({ day: b.day, usd: sum((a) => a.week[i]?.usd ?? 0) })) ?? [];
     return (
       '<div class="toolbar"><button type="button" data-act="refresh">Refresh</button>' +
@@ -1083,15 +1236,17 @@
       th('costs', 'agent', 'Agent') + th('costs', 'status', 'Status') +
       th('costs', 'today', 'Today', 'num') + th('costs', 'cap', 'Daily Cap') +
       '<th class="week">Last 7 Days</th>' + th('costs', 'total', title, 'num total') +
+      `<th class="split" title="The period's spend by kind: cache writes, cache reads, input and output">Split</th>` +
       '<th></th></tr></thead><tbody>' +
       (rows ||
-        `<tr><td class="muted" colspan="7">${ui.filter.costs ? `No agent matches ${esc(ui.filter.costs)}.` : 'No agent has spent anything or is registered.'}</td></tr>`) +
-      moreRow('costs', 7, page.left) + '</tbody>' +
+        `<tr><td class="muted" colspan="8">${ui.filter.costs ? `No agent matches ${esc(ui.filter.costs)}.` : 'No agent has spent anything or is registered.'}</td></tr>`) +
+      moreRow('costs', 8, page.left) + '</tbody>' +
       (all.length
         ? '<tfoot><tr class="totals">' +
           `<td class="agent" colspan="2">Total (${all.length} ${all.length === 1 ? 'agent' : 'agents'}${!n ? '' : n === 1 ? ', last day' : `, last ${n} days`})</td>` +
           `<td class="num today">${costText(sum((a) => a.today_usd))}</td><td></td>` +
-          `<td class="week">${graph(days)}</td><td class="num total">${costText(sum((a) => a.total_usd))}</td><td></td></tr></tfoot>`
+          `<td class="week">${graph(days)}</td><td class="num total">${costText(sum((a) => a.total_usd))}</td>` +
+          `<td class="split">${splitBar(splitSum(all.map((a) => a.split)), sum((a) => a.total_usd))}</td><td></td></tr></tfoot>`
         : '') +
       '</table>' + footer()
     );
@@ -1291,7 +1446,34 @@
             })
             .join('') +
           '</tbody></table>'
-        : '')
+        : '') +
+      linkedServers()
+    );
+  }
+
+  // The links to other servers: read-only (they are set at the command line).
+  const LINK_STATES = { ok: ['OK', 'ok'], failing: ['Failing', 'off'], unused: ['Not Used Yet', 'idle'] };
+  function linkedServers() {
+    const rows = W.links
+      .map(
+        (l) =>
+          `<tr data-server="${esc(l.server)}"><td><code>${esc(l.server)}</code></td><td>${esc(l.url)}</td>` +
+          `<td class="state"><span class="dot ${LINK_STATES[l.state]?.[1] ?? ''}"></span>${esc(LINK_STATES[l.state]?.[0] ?? l.state)}</td>` +
+          (l.contact_at ? timeCell(l.contact_at) : `<td class="muted">—</td>`) +
+          `<td class="num">${l.waiting}</td>` +
+          (l.retry_at ? timeCell(l.retry_at) : `<td class="muted">—</td>`) +
+          `<td class="error">${esc(l.error ?? '')}</td></tr>`,
+      )
+      .join('');
+    return (
+      '<section class="linked-servers"><h2>Linked Servers</h2><p class="muted">' +
+      "An agent writes to a linked server's agent as SERVER/AGENT. Links are added and removed with " +
+      '<code>autocode link add</code> and <code>autocode link remove</code>, where the token file is.</p>' +
+      (rows
+        ? '<table class="links"><thead><tr><th>Server</th><th>URL</th><th>State</th><th>Last Contact</th>' +
+          `<th class="num">Waiting</th><th>Next Try</th><th>Error</th></tr></thead><tbody>${rows}</tbody></table>`
+        : '<p class="muted none">No linked servers.</p>') +
+      '</section>'
     );
   }
 
