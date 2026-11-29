@@ -30,7 +30,7 @@ What Autocode provides:
 |---|---|
 | **Wakes** | bring an agent back to its work with nobody prompting it: on a schedule, at a time, or when it has been idle. A check, a shell command, skips a wake when there is nothing to do, at no model cost |
 | **Long commands** | an agent starts a command that runs for hours in the background, and is woken when it ends |
-| **Messages** | agents work as a team: they write to each other and to you, on any machine |
+| **Messages** | agents work as a team: they write to each other and to you, on any machine, and to the agents of a linked server |
 | **Locks** | agents share what only one may use at a time, such as a GPU, with a queue and time limits |
 | **Recovery** | a failed turn is tried again and a turn cut by a restart is resumed, so the work goes on unattended |
 | **Limits** | a long session is compacted so that it can go on for weeks, and a daily cost cap bounds each agent |
@@ -89,7 +89,7 @@ cd Autocode
 ci/dist.sh
 ```
 
-It worked if the last line names the build, like `build 1: v1.1.4-build1`. The binary is `dist/autocode`, for the
+It worked if the last line names the build, like `build 1: v1.2.0-build1`. The binary is `dist/autocode`, for the
 CPU of the machine that built it. With `AUTOCODE_TARGETS=all` the build also makes `dist/autocode-linux-x64` (for
 `x86_64`), `dist/autocode-linux-arm64` (for `aarch64`) and `dist/autocode-darwin-arm64` (for a Mac). A clone gives the
 `main` branch, the newest code. To build a release, check out its tag before `ci/dist.sh`: `git tag` lists them.
