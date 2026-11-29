@@ -9,10 +9,11 @@
 import {
   afterNextRender,
   Component,
-  ElementRef,
+  computed,
   effect,
-  Injector,
+  ElementRef,
   inject,
+  Injector,
   input,
   type Signal,
 } from '@angular/core';
@@ -24,18 +25,32 @@ import { AgentId, IdParts } from './breaks';
 @Component({
   selector: 'app-agent-link',
   imports: [AgentId, RouterLink],
-  template: `<a
-    class="id-link"
-    routerLink="/agents"
-    [queryParams]="gone() ? { agent: id(), unregistered: 1 } : { agent: id() }"
-    title="Show on the Agents page"
-    >@if (plain()) {<span [appAgentId]="id()"></span>} @else {<code
-        [appAgentId]="id()"
-      ></code>}</a
-  >`,
+  template: `@if (server(); as s) {<span
+      class="id-plain"
+      [title]="'An agent of the server ' + s"
+      >@if (plain()) {<span [appAgentId]="id()"></span>} @else {<code
+          [appAgentId]="id()"
+        ></code>}</span
+    >} @else {<a
+      class="id-link"
+      routerLink="/agents"
+      [queryParams]="
+        gone() ? { agent: id(), unregistered: 1 } : { agent: id() }
+      "
+      title="Show on the Agents page"
+      >@if (plain()) {<span [appAgentId]="id()"></span>} @else {<code
+          [appAgentId]="id()"
+        ></code>}</a
+    >}`,
 })
 export class AgentLink {
   readonly id = input.required<string>();
+  // An agent of a linked server (SERVER/AGENT, 1.2.0) is not on this
+  // server's Agents page: its ID is plain text. The server's ID, or ''.
+  protected readonly server = computed(() => {
+    const at = this.id().indexOf('/');
+    return at > 0 ? this.id().slice(0, at) : '';
+  });
   // Plain text, not code: in a group's heading row.
   readonly plain = input(false);
   // An unregistered agent: the Agents page shows the gone ones to show it.

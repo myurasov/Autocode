@@ -20,6 +20,7 @@ import {
   addressOf,
   checkId,
   isReservedId,
+  matchesGlob,
   matchesPattern,
   onlyFields,
   parseAddress,
@@ -979,8 +980,25 @@ export class Messages {
     } = {},
   ): (MessageView & { preview: string })[] {
     const limit = Math.min(Math.max(1, filter.limit ?? 200), 1000)
-    const from = filter.from?.trim() ? parsePattern(filter.from) : null
-    const to = filter.to?.trim() ? parsePattern(filter.to) : null
+    // a sender or a recipient may be another server's agent (1.2.0):
+    // SERVER/AGENT, with wildcards on either side of the slash
+    const pattern = (text: string) =>
+      text
+        .split(",")
+        .map((item) => item.trim())
+        .flatMap((item) => {
+          const parts = item.split("/")
+          if (parts.length > 2)
+            throw new AutocodeError(
+              "bad_pattern",
+              "a pattern is one or more IDs with * wildcards, or " +
+                `SERVER/AGENT, separated by commas (got ${JSON.stringify(text)})`,
+            )
+          for (const part of parts) parsePattern(part)
+          return [item]
+        })
+    const from = filter.from?.trim() ? pattern(filter.from) : null
+    const to = filter.to?.trim() ? pattern(filter.to) : null
     const open = filter.processed === false ? "state != 'processed'" : "1"
     if (from || to) {
       /*
@@ -1005,8 +1023,8 @@ export class Messages {
             )
             .iterate()
       for (const r of scan as Iterable<any>) {
-        if (from && !matchesPattern(from, r.from_id)) continue
-        if (to && !matchesPattern(to, r.to_id)) continue
+        if (from && !from.some((item) => matchesGlob(item, r.from_id))) continue
+        if (to && !to.some((item) => matchesGlob(item, r.to_id))) continue
         ids.push(r.n)
         if (ids.length >= limit) break
       }

@@ -98,10 +98,15 @@ describe('SettingsPage', () => {
 
   afterEach(() => http.verify());
 
-  async function open(start = view()): Promise<HTMLElement> {
+  async function open(
+    start = view(),
+    links: unknown[] = [],
+  ): Promise<HTMLElement> {
     signedIn();
     fixture = TestBed.createComponent(SettingsPage);
     http.expectOne('/v1/settings').flush(start);
+    // the links to other servers (1.2.0)
+    http.expectOne('/v1/links').flush({ links });
     await settle(fixture);
     http
       .expectOne((r) => r.url === '/v1/agents')
@@ -131,6 +136,117 @@ describe('SettingsPage', () => {
       ? control.checked
       : control.value;
   }
+
+  /*
+   * 1.2.0 (the owner, 2026-11-28: "1 token file on each side"): the links
+   * to other servers, read-only: they are added and removed with the CLI,
+   * where the token file is.
+   */
+  it('Linked Servers: each link with its state, last contact, what waits for it, the next try and the last error', async () => {
+    const page = await open(view(), [
+      {
+        server: 'lab',
+        url: 'http://lab:4848',
+        state: 'ok',
+        created_at: '2026-11-28T10:00:00.000Z',
+        contact_at: '2026-11-28T12:00:00.000Z',
+        error: null,
+        error_at: null,
+        retry_at: null,
+        waiting: 0,
+      },
+      {
+        server: 'far',
+        url: 'http://far:4848',
+        state: 'failing',
+        created_at: '2026-11-28T10:00:00.000Z',
+        contact_at: null,
+        error: 'cannot reach the Autocode server at http://far:4848',
+        error_at: '2026-11-28T12:00:00.000Z',
+        retry_at: '2026-11-28T12:02:00.000Z',
+        waiting: 3,
+      },
+      {
+        server: 'new',
+        url: 'http://new:4848',
+        state: 'unused',
+        created_at: '2026-11-28T10:00:00.000Z',
+        contact_at: null,
+        error: null,
+        error_at: null,
+        retry_at: null,
+        waiting: 0,
+      },
+    ]);
+    const section = page.querySelector('section.linked-servers')!;
+    expect(text(section.querySelector('h2'))).toBe('Linked Servers');
+    expect(text(section.querySelector('p.muted'))).toBe(
+      "An agent writes to a linked server's agent as SERVER/AGENT. Links " +
+        'are added and removed with autocode link add and autocode link ' +
+        'remove, where the token file is.',
+    );
+    expect(
+      [...section.querySelectorAll('thead th')].map((th) => text(th)),
+    ).toEqual([
+      'Server',
+      'URL',
+      'State',
+      'Last Contact',
+      'Waiting',
+      'Next Try',
+      'Error',
+    ]);
+    const rows = [...section.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => text(td)),
+    );
+    expect(rows.map((r) => [r[0], r[1], r[2], r[4], r[6]])).toEqual([
+      ['lab', 'http://lab:4848', 'OK', '0', ''],
+      [
+        'far',
+        'http://far:4848',
+        'Failing',
+        '3',
+        'cannot reach the Autocode server at http://far:4848',
+      ],
+      ['new', 'http://new:4848', 'Not Used Yet', '0', ''],
+    ]);
+    // the times: a last contact and a next try where there is one
+    expect(rows[0]![3]).toMatch(/^\d\d-[A-Z][a-z]{2}-\d\d \d\d:\d\d/);
+    expect(rows[1]![3]).toBe('—');
+    expect(rows[1]![5]).toMatch(/^\d\d-[A-Z][a-z]{2}-\d\d \d\d:\d\d/);
+    expect(rows[0]![5]).toBe('—');
+    // each state has its dot: ok green, failing red (as an offline host),
+    // not used yet sky blue
+    expect(
+      [...section.querySelectorAll('tbody tr td.state .dot')].map(
+        (dot) => [...dot.classList].find((c) => c !== 'dot') ?? '',
+      ),
+    ).toEqual(['ok', 'off', 'idle']);
+  });
+
+  it('Linked Servers: none says how one is added; a failed load says why', async () => {
+    const page = await open();
+    const section = page.querySelector('section.linked-servers')!;
+    expect(section.querySelector('table')).toBeNull();
+    expect(text(section.querySelector('p.none'))).toBe('No linked servers.');
+    fixture.destroy();
+    signedIn();
+    fixture = TestBed.createComponent(SettingsPage);
+    http.expectOne('/v1/settings').flush(view());
+    http
+      .expectOne('/v1/links')
+      .flush(
+        { error: { code: 'forbidden', message: 'not open to this token' } },
+        { status: 403, statusText: 'Forbidden' },
+      );
+    await settle(fixture);
+    http.expectOne((r) => r.url === '/v1/agents').flush({ agents: [] });
+    http.expectOne((r) => r.url === '/v1/jobs').flush({ jobs: [] });
+    await settle(fixture);
+    expect(
+      text(el(fixture).querySelector('section.linked-servers .errmsg')),
+    ).toContain('not open to this token');
+  });
 
   it('shows every setting: its server value in its edit control, where it comes from, its scope and help', async () => {
     const page = await open(withServer({ history_days: 7 }));

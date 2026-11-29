@@ -102,6 +102,24 @@ export interface CostSplit {
   turns: number;
 }
 
+/*
+ * A link to another server (1.2.0): an agent here writes to its agents as
+ * SERVER/AGENT. unused: nothing was tried yet; ok: the last try went;
+ * failing: it did not, and `error` says why.
+ */
+export interface ServerLink {
+  server: string;
+  url: string;
+  state: 'unused' | 'ok' | 'failing';
+  created_at: string;
+  contact_at: string | null;
+  error: string | null;
+  error_at: string | null;
+  retry_at: string | null;
+  // the messages that wait for it
+  waiting: number;
+}
+
 // An agent's spend under one cause: what started the turn (1.1.0-rc7).
 export interface CostCause {
   cause: string;
@@ -753,6 +771,13 @@ export class Api {
         this.http.get<{ kinds: HistoryKind[] }>('/v1/history/kinds'),
       )
     ).kinds;
+  }
+
+  // The links to other servers (1.2.0).
+  async links(): Promise<ServerLink[]> {
+    return (
+      await this.call(this.http.get<{ links: ServerLink[] }>('/v1/links'))
+    ).links;
   }
 
   async hosts(): Promise<Host[]> {

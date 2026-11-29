@@ -8,6 +8,7 @@ import { Component, inject, linkedSignal } from '@angular/core';
 import type { SettingsView } from '../api';
 import { IdParts } from '../breaks';
 import { AgentValues } from './agent-values';
+import { LinkedServers } from './linked-servers';
 import { ResolvedLookup } from './resolved';
 import { Rules } from './rules';
 import { SettingsMessage } from './settings-message';
@@ -27,6 +28,7 @@ import { ValueInput } from './value-input';
     SettingsMessage,
     Rules,
     AgentValues,
+    LinkedServers,
     ResolvedLookup,
   ],
   providers: [SettingsState],

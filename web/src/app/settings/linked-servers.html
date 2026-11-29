@@ -1,0 +1,67 @@
+<!--
+  The Settings section that lists the links to other servers (1.2.0): each
+  one's server, URL, state, last contact, the messages that wait for it, the
+  next try and the last error. Read-only.
+-->
+
+<section class="linked-servers">
+  <h2>Linked Servers</h2>
+  <p class="muted">
+    An agent writes to a linked server's agent as SERVER/AGENT. Links are
+    added and removed with <code>autocode link add</code> and
+    <code>autocode link remove</code>, where the token file is.
+  </p>
+  @if (error()) {
+    <p class="errmsg" role="alert">{{ error() }}</p>
+  } @else if (links(); as list) {
+    @if (list.length) {
+      <table class="links">
+        <thead>
+          <tr>
+            <th>Server</th>
+            <th>URL</th>
+            <th>State</th>
+            <th>Last Contact</th>
+            <th class="num">Waiting</th>
+            <th>Next Try</th>
+            <th>Error</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (l of list; track l.server) {
+            <tr [attr.data-server]="l.server">
+              <td><code>{{ l.server }}</code></td>
+              <td>{{ l.url }}</td>
+              <td class="state">
+                <span [class]="'dot ' + stateDot(l.state)"></span
+                >{{ stateText(l.state) }}
+              </td>
+              @if (l.contact_at) {
+                <td
+                  class="time"
+                  [title]="l.contact_at"
+                  [appTime]="l.contact_at"
+                ></td>
+              } @else {
+                <td class="muted">—</td>
+              }
+              <td class="num">{{ l.waiting }}</td>
+              @if (l.retry_at) {
+                <td
+                  class="time"
+                  [title]="l.retry_at"
+                  [appTime]="l.retry_at"
+                ></td>
+              } @else {
+                <td class="muted">—</td>
+              }
+              <td class="error">{{ l.error ?? '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    } @else {
+      <p class="muted none">No linked servers.</p>
+    }
+  }
+</section>

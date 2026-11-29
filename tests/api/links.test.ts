@@ -250,6 +250,27 @@ describe("writing to another server's agent", () => {
     ])
   })
 
+  test("the owner's list of messages filters by another server's agent, as a sender or a recipient", async () => {
+    await linked()
+    const sent = await send(A, a, "ci-b/lab:b", "Ready?")
+    const id = sent.body.messages[0].id
+    const list = async (t: TestServer, query: string) => {
+      const res = await admin(t, "GET", `/v1/messages?${query}`)
+      return res.status === 200
+        ? res.body.messages.map((m: any) => m.id)
+        : res.body.error.code
+    }
+    expect(await list(A, "to=ci-b/lab:b")).toEqual([id])
+    expect(await list(A, "to=ci-b/*")).toEqual([id])
+    expect(await list(A, "to=ci-x/*")).toEqual([])
+    expect(await list(B, "from=ci-a/team:a")).toEqual([id])
+    expect(await list(B, "from=ci-a/team:*,lab:b")).toEqual([id])
+    expect(await list(B, "from=ci-a")).toEqual([])
+    // still refused: what is no ID, pattern or address
+    expect(await list(B, "from=a b")).toBe("bad_pattern")
+    expect(await list(B, "from=a/b/c")).toBe("bad_pattern")
+  })
+
   test("in a list beside local agents: one send, one ID each; this server's own name is the local agent", async () => {
     await linked()
     await registered(A, HOST, "ses_c", "team:c")

@@ -16,6 +16,7 @@ import { AgentLink, HostLink } from './links';
     <p class="agent"><app-agent-link id="kaggle:lead" /></p>
     <p class="plain"><app-agent-link id="kaggle:lead" [plain]="true" /></p>
     <p class="dashed"><app-agent-link id="co-work:update-loop-dev" /></p>
+    <p class="far"><app-agent-link id="lab/kaggle:lead" /></p>
     <p class="host"><app-host-link id="machine-b:My-Project:ea8173fe" /></p>
   `,
 })
@@ -65,6 +66,18 @@ describe('AgentLink and HostLink', () => {
     expect(page.querySelector('p.host a code')!.classList).not.toContain(
       'agent-id',
     );
+  });
+
+  // 1.2.0: an agent of a linked server (SERVER/AGENT) is not on this
+  // server's Agents page
+  it("another server's agent is plain text: no link to the Agents page", async () => {
+    const page = await open();
+    expect(page.querySelector('p.far a')).toBeNull();
+    const shown = page.querySelector('p.far .id-plain') as HTMLElement;
+    expect(shown.textContent).toBe('lab/kaggle:lead');
+    expect(shown.getAttribute('title')).toBe('An agent of the server lab');
+    // in code, as a local ID is
+    expect(shown.querySelector('code')).not.toBeNull();
   });
 
   it('a host ID leads to the Hosts page with the host to highlight', async () => {
