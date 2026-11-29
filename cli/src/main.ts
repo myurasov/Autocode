@@ -27,6 +27,7 @@ import {
 import { autocodeHome, inAgentShell, tokenFromFile } from "./connect.ts"
 import webFiles from "./generated/web.ts"
 import { install, uninstall } from "./install.ts"
+import { link, links } from "./links.ts"
 import { pluginInstall, pluginUninstall } from "./plugin.ts"
 import {
   answer,
@@ -154,6 +155,17 @@ Settings and History
                              N (up to 1000)
   hosts rm HOST              remove an offline host's record now; the others
                              go by themselves after host_expire_after
+
+Links to Other Servers
+  An agent writes to a linked server's agent as SERVER/AGENT.
+  links                      the linked servers: state, last contact, the
+                             messages that wait for each
+  link add SERVER --link-url URL --link-token-file FILE
+                             link this server to SERVER, which answers at
+                             URL; FILE holds the token both servers share
+                             (made here when it is not there). Then copy
+                             FILE to SERVER and run link add there
+  link remove SERVER         end the link; what waits for it is dropped
 
 Tokens
   Three forms; give an agent or one flag, never two of them:
@@ -320,6 +332,10 @@ async function main(argv: string[]): Promise<number> {
       return agents(args)
     case "hosts":
       return hosts(args)
+    case "links":
+      return links(args)
+    case "link":
+      return link(args)
     case "token":
       return token(args)
     case "settings":

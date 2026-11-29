@@ -1599,6 +1599,9 @@ are those of `autocode --help`.
 | `autocode settings unset KEY [--agent AGENT \| --match PATTERN]` | clear a value |
 | `autocode history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME] [--limit N]` | what happened, newest first (see [History Kinds](#history-kinds)) |
 | `autocode hosts rm HOST` | remove an offline host's row now. Refused while the host is online, or while an agent, a job or a run needs it. The others go by themselves: see [What the Database Keeps](#what-the-database-keeps) |
+| `autocode links` | the links to other servers: server, URL, state (`unused`, `ok`, `failing`), last contact, the messages that wait for it, the next try and the last error |
+| `autocode link add SERVER --link-url URL --link-token-file FILE` | link this server to `SERVER`, which answers at `URL`. `FILE` holds the token that both servers share: when it is not there, the command makes it (mode 0600) with a new token. Then copy the file to the other server and run `link add` there, with this server's ID and URL. Again for a linked server: its URL and token are replaced. See [Links to Other Servers](#links-to-other-servers) |
+| `autocode link remove SERVER` | end a link. The messages that wait for that server are dropped, and each sender is told |
 | **Tokens** | |
 | `autocode token rotate AGENT` | replace an agent's session token |
 | `autocode token rotate --admin` | replace the admin token. The new one is saved on the server, in `admin.token`, never printed |

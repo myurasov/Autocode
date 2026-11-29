@@ -171,6 +171,20 @@ export async function send(args: Parsed): Promise<number> {
       (report ? ", as a report" : "") +
       (res.skipped?.length
         ? `; skipped (not registered): ${res.skipped.join(", ")}`
+        : "") +
+      // another server's agents (1.2.0): what waits for its server, and
+      // what was not sent, each with the reason
+      (res.waiting ?? [])
+        .map(
+          (w: any) =>
+            `; waiting: ${w.id} to ${w.to} (${w.reason}), tried until ` +
+            local(w.until),
+        )
+        .join("") +
+      (res.refused?.length
+        ? `; not sent: ${res.refused
+            .map((r: any) => `${r.to} (${r.reason})`)
+            .join("; ")}`
         : ""),
   )
   return 0

@@ -121,6 +121,11 @@ export function tokenFromFile(args: Parsed): void {
   if (file === undefined) return
   if (args.flags.token !== undefined)
     throw new CliError("give --token or --token-file, not both", 2)
+  args.flags.token = readTokenFile(file)
+}
+
+// The one token a file holds (a link's token file too: 1.2.0).
+export function readTokenFile(file: string): string {
   let text: string
   try {
     const info = statSync(file)
@@ -152,7 +157,7 @@ export function tokenFromFile(args: Parsed): void {
       `the token file ${file} must hold one token and nothing else`,
       1,
     )
-  args.flags.token = token
+  return token
 }
 
 export function connect(args: Parsed): Connection {
