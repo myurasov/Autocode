@@ -33,12 +33,11 @@ afterAll(async () => {
 
 describe("the version", () => {
   test("is the release plus the build number, or -dev", () => {
-    // 1.2.1 (the owner, 2026-11-28: "3 yes", "when done, do light ci and
-    // publish 1.2.1", "also fold in 1.2.1"): older runs' model and effort
-    // where it is exact, no text above the Days and Turns tables, the
-    // Split bar's colors; the build counter keeps counting
-    expect(RELEASE).toBe("1.2.1")
-    expect(versionOf(RELEASE, "107")).toBe("1.2.1-build107")
+    // 1.2.2 (the owner, 2026-11-29: "yes both, yes on last row"): an
+    // agent reads what each of its runs cost, and the Turns table adds
+    // up to the period's spend; the build counter keeps counting
+    expect(RELEASE).toBe("1.2.2")
+    expect(versionOf(RELEASE, "108")).toBe("1.2.2-build108")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
     expect(versionOf("0.1.0", "")).toBe("0.1.0-dev")
     expect(versionOf("0.1.0")).toBe("0.1.0-dev")
