@@ -30,11 +30,15 @@ export async function apiCall(
   path: string,
   body?: unknown,
   timeoutMs = 15_000,
+  // "manual": a redirect is an answer, not followed (a token stays at the
+  // URL it was meant for)
+  redirect: "follow" | "manual" = "follow",
 ): Promise<any> {
   let res: Response
   try {
     res = await fetch(`${url.replace(/\/+$/, "")}${path}`, {
       method,
+      redirect,
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(body === undefined ? {} : { "content-type": "application/json" }),

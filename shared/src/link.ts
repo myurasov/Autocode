@@ -4,7 +4,7 @@
  */
 
 import { AutocodeError } from "./errors.ts"
-import { isReservedId, isValidId } from "./ids.ts"
+import { isReservedId, isValidId, RESERVED_PREFIX } from "./ids.ts"
 
 // An agent of another server: the server's ID and the agent's.
 export interface Address {
@@ -41,7 +41,11 @@ export function parseAddress(item: string): Address | undefined {
       "an agent of another server is SERVER/AGENT, each an ID of letters, " +
         `digits, -, _, . and : (got ${JSON.stringify(item)})`,
     )
-  if (isReservedId(server) || isReservedId(agent))
+  if (isReservedId(server))
+    throw bad(`no server is called ${server}: ${text} is no address`)
+  if (agent.startsWith(RESERVED_PREFIX))
+    throw bad(`a job's runs are no agent: ${text} is no address`)
+  if (isReservedId(agent))
     throw bad(
       `an agent writes to its own server's owner: ${text} is no address`,
     )

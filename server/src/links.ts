@@ -7,6 +7,14 @@
  * after 6 hours. The token does nothing else. Its hash is in the database,
  * for the calls that come in; the token itself is a file in the data
  * folder (mode 0600), for the calls this server makes.
+ *
+ * A copy for another server is stored first, as a queued message with a
+ * row in the link's outbox, and handed over after: a server that stops in
+ * the middle still has it, and the other server takes one ID once. Every
+ * hand-over is made by the link's pass, one pass per link, oldest copy
+ * first: so messages to one server arrive in the order they were sent. A
+ * send waits a few seconds for its own copy's first try, and says how it
+ * went; past that the copy waits, and the pass goes on.
  */
 import type { Database } from "bun:sqlite"
 import { chmodSync, mkdirSync, readFileSync, rmSync } from "node:fs"
@@ -30,8 +38,15 @@ export const LINK_HOURLY = 120
 // The pause after a try that failed: this, then twice as long each time.
 const FIRST_PAUSE_MS = 30_000
 const MAX_PAUSE_MS = 30 * 60_000
-// One call to the other server.
-const CALL_TIMEOUT_MS = 5000
+// One try, with its two calls to the other server (who is there, then the
+// message), in real time.
+const TRY_MS = 5000
+// How long a send waits for its copies' first try, all of them together:
+// under the 10 seconds that the plugin gives a call.
+export const SEND_WAIT_MS = 6000
+// A server's ID is a file's name here, with ".token" and a temporary
+// suffix: well under a file name's 255 bytes.
+const MAX_SERVER_ID = 200
 
 const iso = (ms: number | null | undefined) =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString()
@@ -42,7 +57,7 @@ export interface LinkView {
   // unused: nothing was tried; ok: the last try went; failing: it did not
   state: "unused" | "ok" | "failing"
   created_at: string
-  // the other server's last answer, or its last message here
+  // the other server's last answer, or its last call here
   contact_at: string | null
   error: string | null
   error_at: string | null
@@ -77,7 +92,14 @@ export type HandOver =
 export interface LinkHooks {
   // a copy that waits, as it is handed over; nothing when it waits no more
   outgoing(id: string): Outgoing | undefined
-  forwarded(id: string, server: string, to: string): void
+  /*
+   * A waiting copy was handed over (to: the agent's ID there). `fresh`: its
+   * send still waits for it and says so itself.
+   */
+  forwarded(id: string, server: string, to: string, fresh: boolean): void
+  // A copy that its send still waits for will not go: it is not kept.
+  unsent(id: string): void
+  // A waiting copy will not go: it is dropped, and its sender is told.
   failed(id: string, server: string, reason: string, expired: boolean): void
 }
 
@@ -96,8 +118,12 @@ interface Row {
 export class Links {
   // the passes over the links' waiting copies that run now, by server
   private readonly running = new Map<string, Promise<void>>()
-  // links whose URL answered with the right ID, since this start
-  private readonly verified = new Set<string>()
+  // the URL of each link that answered with the right ID, since this start
+  private readonly verified = new Map<string, string>()
+  // the copies whose send still waits for their first try
+  private readonly awaited = new Map<string, (result: HandOver) => void>()
+  // the copies that are being handed over now
+  private readonly flying = new Set<string>()
   private closed = false
 
   constructor(
@@ -129,6 +155,17 @@ export class Links {
         .query("SELECT COUNT(*) AS n FROM link_outbox WHERE server = ?")
         .get(server) as { n: number }
     ).n
+  }
+
+  // Whether a copy still waits in its link's outbox.
+  private waits(id: string): boolean {
+    return !!this.db
+      .query("SELECT 1 FROM link_outbox WHERE message_id = ?")
+      .get(id)
+  }
+
+  private leave(id: string) {
+    this.db.query("DELETE FROM link_outbox WHERE message_id = ?").run(id)
   }
 
   private view(row: Row): LinkView {
@@ -181,6 +218,11 @@ export class Links {
           ? `this server is ${server} itself: a link names another server`
           : `no server is called ${server}`,
       )
+    if (server.length > MAX_SERVER_ID)
+      throw new AutocodeError(
+        "bad_request",
+        `a linked server's ID is at most ${MAX_SERVER_ID} characters`,
+      )
     let url: URL | undefined
     try {
       url = typeof body.url === "string" ? new URL(body.url) : undefined
@@ -209,7 +251,19 @@ export class Links {
         "a link token is acl_ and 43 characters: autocode link add makes " +
           "one in the file that --link-token-file names",
       )
-    const address = url.href.replace(/\/+$/, "")
+    // a token names one link: the calls that come in are told apart by it
+    const hash = hashToken(body.token)
+    const holder = this.db
+      .query("SELECT server FROM links WHERE token_hash = ? AND server != ?")
+      .get(hash, server) as { server: string } | null
+    if (holder)
+      throw new AutocodeError(
+        "bad_request",
+        `this link token is the one of the link to server ${holder.server}: ` +
+          "each link has its own (name another file)",
+      )
+    // its origin and path, without an empty query or fragment
+    const address = (url.origin + url.pathname).replace(/\/+$/, "")
     const dir = join(this.dataDir, "links")
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
@@ -223,7 +277,7 @@ export class Links {
            token_hash = excluded.token_hash, contact_at = NULL, error = NULL,
            error_at = NULL, failures = 0, retry_at = NULL`,
       )
-      .run(server, address, hashToken(body.token), this.now())
+      .run(server, address, hash, this.now())
     this.verified.delete(server)
     this.history.record("link.added", {
       data: { server, url: address, ...(replaced ? { replaced: true } : {}) },
@@ -231,7 +285,12 @@ export class Links {
     return this.view(this.row(server)!)
   }
 
-  // The owner ends a link: what waits for that server is dropped.
+  /*
+   * The owner ends a link: what waits for that server will not go. A copy
+   * whose send still waits is that send's answer; the others are dropped,
+   * and their senders told. The token's file goes last: whatever becomes
+   * of it, no copy is left waiting for a link that is gone.
+   */
   remove(server: string): { removed: string; dropped: number } {
     if (!this.has(server))
       throw new AutocodeError("no_link", `no link to server ${server}`, 404)
@@ -240,21 +299,37 @@ export class Links {
         "SELECT message_id FROM link_outbox WHERE server = ? ORDER BY rowid",
       )
       .all(server) as { message_id: string }[]
-    this.db.query("DELETE FROM link_outbox WHERE server = ?").run(server)
-    this.db.query("DELETE FROM links WHERE server = ?").run(server)
-    rmSync(this.file(server), { force: true })
+    this.db.transaction(() => {
+      this.db.query("DELETE FROM link_outbox WHERE server = ?").run(server)
+      this.db.query("DELETE FROM links WHERE server = ?").run(server)
+    })()
     this.verified.delete(server)
-    for (const w of waiting)
-      this.hooks.failed(
-        w.message_id,
-        server,
-        `the link to server ${server} was removed`,
-        false,
+    const reason = `the link to server ${server} was removed`
+    let dropped = 0
+    for (const w of waiting) {
+      const settle = this.awaited.get(w.message_id)
+      if (settle) {
+        this.hooks.unsent(w.message_id)
+        settle({
+          state: "refused",
+          code: "no_link",
+          message: reason,
+          status: 404,
+        })
+      } else {
+        this.hooks.failed(w.message_id, server, reason, false)
+        dropped++
+      }
+    }
+    this.history.record("link.removed", { data: { server, dropped } })
+    try {
+      rmSync(this.file(server), { force: true })
+    } catch (err) {
+      this.log(
+        `link ${server}: its token file stays: ${(err as Error).message}`,
       )
-    this.history.record("link.removed", {
-      data: { server, dropped: waiting.length },
-    })
-    return { removed: server, dropped: waiting.length }
+    }
+    return { removed: server, dropped }
   }
 
   // The linked server whose token a call carries; refused without one.
@@ -274,7 +349,7 @@ export class Links {
     return row.server
   }
 
-  // A linked server handed a message over: it was heard from.
+  // A linked server called with its token: it was heard from.
   received(server: string) {
     this.db
       .query("UPDATE links SET contact_at = ? WHERE server = ?")
@@ -296,28 +371,7 @@ export class Links {
     )
   }
 
-  /*
-   * A new message for a linked server: handed over now, unless copies
-   * wait for that server already (it goes behind them) or the link's last
-   * try failed and its pause is not over.
-   */
-  async send(server: string, message: Outgoing): Promise<HandOver> {
-    const row = this.row(server)
-    if (!row) return { state: "waiting", reason: `no link to server ${server}` }
-    const before = this.waiting(server)
-    if (before)
-      return {
-        state: "waiting",
-        reason:
-          `${before} earlier ${before === 1 ? "message waits" : "messages wait"} ` +
-          `for server ${server}`,
-      }
-    if (row.error && row.retry_at !== null && row.retry_at > this.now())
-      return { state: "waiting", reason: row.error }
-    return this.attempt(row, message)
-  }
-
-  // A copy waits for a server; returns when it expires.
+  // A copy waits for a server, from now on; returns when it expires.
   wait(id: string, server: string): number {
     const expires = this.now() + LINK_EXPIRE_MS
     this.db
@@ -327,6 +381,65 @@ export class Links {
       )
       .run(id, server, this.now(), expires)
     return expires
+  }
+
+  /*
+   * A new copy, stored and in its link's outbox, is handed over now if the
+   * link is free: no pause after a failure, no earlier copy that waits.
+   * Returns how its first try went, or that it waits and why. It waits for
+   * that until `deadline` (real time) at most: the pass goes on without
+   * it, and a copy that is refused later is told by a notice.
+   */
+  async send(server: string, id: string, deadline: number): Promise<HandOver> {
+    let done: HandOver | undefined
+    let wake!: () => void
+    const settled = new Promise<void>((resolve) => {
+      wake = resolve
+    })
+    this.awaited.set(id, (result) => {
+      done = result
+      wake()
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()))
+    })
+    try {
+      while (!done && !this.closed && Date.now() < deadline) {
+        this.start(server)
+        const pass = this.running.get(server)
+        // no pass: the link pauses after a failure, or it is gone
+        if (!pass) break
+        await Promise.race([settled, pass, late])
+      }
+    } finally {
+      clearTimeout(timer)
+      this.awaited.delete(id)
+    }
+    return done ?? { state: "waiting", reason: this.why(server, id) }
+  }
+
+  // Why a copy still waits after its send's own wait.
+  private why(server: string, id: string): string {
+    const row = this.row(server)
+    if (!row) return `no link to server ${server}`
+    const before = (
+      this.db
+        .query(
+          "SELECT COUNT(*) AS n FROM link_outbox WHERE server = ? AND " +
+            "rowid < (SELECT rowid FROM link_outbox WHERE message_id = ?)",
+        )
+        .get(server, id) as { n: number }
+    ).n
+    if (before)
+      return (
+        `${before} earlier ` +
+        `${before === 1 ? "message waits" : "messages wait"} for server ` +
+        server
+      )
+    return (
+      row.error ?? `server ${server} takes longer to answer than a send waits`
+    )
   }
 
   // The last try went: the link is fine.
@@ -353,9 +466,20 @@ export class Links {
     return { state: "waiting", reason }
   }
 
+  // Whether the link is still the one a try started with.
+  private same(row: Row): boolean {
+    const now = this.row(row.server)
+    return now?.url === row.url && now.token_hash === row.token_hash
+  }
+
   // One try to hand a message to the other server.
   private async attempt(row: Row, message: Outgoing): Promise<HandOver> {
     const stopping: HandOver = { state: "waiting", reason: "stopping" }
+    // replaced or removed meanwhile: nothing is said of the new link
+    const changed: HandOver = {
+      state: "waiting",
+      reason: `the link to server ${row.server} changed`,
+    }
     let token: string
     try {
       token = readFileSync(this.file(row.server), "utf8").trim()
@@ -366,42 +490,60 @@ export class Links {
           "link again",
       )
     }
+    const until = Date.now() + TRY_MS
+    const left = () => Math.max(500, until - Date.now())
     try {
       // before the token goes to a URL: who is there
-      if (!this.verified.has(row.server)) {
+      if (this.verified.get(row.server) !== row.url) {
         const info = await apiCall(
           row.url,
           undefined,
           "GET",
           "/v1/info",
           undefined,
-          CALL_TIMEOUT_MS,
+          left(),
+          "manual",
         )
         if (this.closed) return stopping
+        if (!this.same(row)) return changed
         if (info?.id !== row.server)
           return this.failing(
             row,
-            `the server at ${row.url} is ${String(info?.id)}, not ` +
-              row.server,
+            info?.id === undefined
+              ? `server ${row.server} at ${row.url} did not answer as an ` +
+                  "Autocode server does: is that its address?"
+              : `the server at ${row.url} is ${String(info.id)}, not ` +
+                  row.server,
           )
-        this.verified.add(row.server)
+        this.verified.set(row.server, row.url)
       }
+      // a redirect is not followed: the token stays at the link's URL
       const taken = await apiCall(
         row.url,
         token,
         "POST",
         "/v1/links/messages",
         { from_server: this.own, to_server: row.server, message },
-        CALL_TIMEOUT_MS,
+        left(),
+        "manual",
       )
       if (this.closed) return stopping
+      if (!this.same(row)) return changed
+      // only the other server's own answer counts: a proxy's page does not
+      if (taken?.id !== message.id)
+        return this.failing(
+          row,
+          `server ${row.server} at ${row.url} did not answer as an ` +
+            "Autocode server does: is that its address?",
+        )
       this.ok(row.server)
       return {
         state: "taken",
-        to: typeof taken?.to === "string" ? taken.to : message.to,
+        to: typeof taken.to === "string" ? taken.to : message.to,
       }
     } catch (err) {
       if (this.closed) return stopping
+      if (!this.same(row)) return changed
       // the message itself is not taken: the other server said why
       if (
         err instanceof ApiError &&
@@ -426,6 +568,18 @@ export class Links {
     }
   }
 
+  // A pass for a link, unless one runs or its pause is not over.
+  private start(server: string) {
+    if (this.closed || this.running.has(server)) return
+    const row = this.row(server)
+    if (!row) return
+    if (row.retry_at !== null && row.retry_at > this.now()) return
+    const pass = this.pass(server)
+      .catch((err) => this.log(`link ${server}: ${(err as Error).message}`))
+      .finally(() => this.running.delete(server))
+    this.running.set(server, pass)
+  }
+
   /*
    * The server's tick: copies that waited 6 hours are given up; a link
    * whose pause is over, with copies waiting, gets a pass. Passes run
@@ -441,9 +595,9 @@ export class Links {
       )
       .all(now) as { message_id: string; server: string; error: string }[]
     for (const e of expired) {
-      this.db
-        .query("DELETE FROM link_outbox WHERE message_id = ?")
-        .run(e.message_id)
+      // not while it is being handed over: the try's answer decides
+      if (this.flying.has(e.message_id)) continue
+      this.leave(e.message_id)
       this.hooks.failed(
         e.message_id,
         e.server,
@@ -451,20 +605,22 @@ export class Links {
         true,
       )
     }
+    // nothing waits for a link any more: its next message is tried at
+    // once, and a failure then pauses as a first one does
+    this.db
+      .query(
+        "UPDATE links SET failures = 0, retry_at = NULL " +
+          "WHERE retry_at IS NOT NULL AND NOT EXISTS " +
+          "(SELECT 1 FROM link_outbox o WHERE o.server = links.server)",
+      )
+      .run()
     const due = this.db
       .query(
-        "SELECT l.server FROM links l WHERE " +
-          "(l.retry_at IS NULL OR l.retry_at <= ?) AND EXISTS " +
+        "SELECT l.server FROM links l WHERE EXISTS " +
           "(SELECT 1 FROM link_outbox o WHERE o.server = l.server)",
       )
-      .all(now) as { server: string }[]
-    for (const { server } of due) {
-      if (this.running.has(server)) continue
-      const pass = this.pass(server)
-        .catch((err) => this.log(`link ${server}: ${(err as Error).message}`))
-        .finally(() => this.running.delete(server))
-      this.running.set(server, pass)
-    }
+      .all() as { server: string }[]
+    for (const { server } of due) this.start(server)
   }
 
   // One pass over a link's waiting copies, oldest first, until one waits.
@@ -478,21 +634,38 @@ export class Links {
         )
         .get(server) as { message_id: string } | null
       if (!row || !next) return
-      const done = () =>
-        this.db
-          .query("DELETE FROM link_outbox WHERE message_id = ?")
-          .run(next.message_id)
-      const message = this.hooks.outgoing(next.message_id)
+      const id = next.message_id
+      const message = this.hooks.outgoing(id)
       if (!message) {
-        done()
+        // it waits no more (its row is gone): nothing to hand over
+        this.leave(id)
+        this.awaited.get(id)?.({
+          state: "refused",
+          code: "no_message",
+          message: `no message ${id}`,
+          status: 404,
+        })
         continue
       }
-      const result = await this.attempt(row, message)
+      this.flying.add(id)
+      let result: HandOver
+      try {
+        result = await this.attempt(row, message)
+      } finally {
+        this.flying.delete(id)
+      }
+      // the link pauses, or it changed: what waits stays for the next pass
       if (this.closed || result.state === "waiting") return
-      done()
+      // settled elsewhere meanwhile: its link was removed
+      if (!this.waits(id)) continue
+      this.leave(id)
+      const settle = this.awaited.get(id)
       if (result.state === "taken")
-        this.hooks.forwarded(message.id, server, result.to)
-      else this.hooks.failed(message.id, server, result.message, false)
+        this.hooks.forwarded(id, server, result.to, !!settle)
+      // refused on its first try: the send says so, and nothing is kept
+      else if (settle) this.hooks.unsent(id)
+      else this.hooks.failed(id, server, result.message, false)
+      settle?.(result)
     }
   }
 

@@ -76,10 +76,17 @@ describe("the address of another server's agent", () => {
           `${reserved} is no address`,
       ])
     // a job's cost row is no agent there either
-    expect(refused("home/job:mail")[0]).toBe("bad_address")
+    expect(refused("home/job:mail")).toEqual([
+      "bad_address",
+      "a job's runs are no agent: home/job:mail is no address",
+    ])
     // and no server has a reserved name
     for (const reserved of ["owner/team:lead", "autocode/team:lead"])
-      expect(refused(reserved)[0]).toBe("bad_address")
+      expect(refused(reserved)).toEqual([
+        "bad_address",
+        `no server is called ${reserved.split("/")[0]}: ${reserved} is no ` +
+          "address",
+      ])
   })
 })
 

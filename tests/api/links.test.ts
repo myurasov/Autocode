@@ -26,6 +26,8 @@ import { until } from "../helpers/wait.ts"
 
 const HOST = "m:1"
 const TOKEN = `acl_${"L".repeat(43)}`
+// another link's: each link has its own
+const TOKEN2 = `acl_${"K".repeat(43)}`
 const HOUR = 3_600_000
 const sha256 = (text: string) =>
   new Bun.CryptoHasher("sha256").update(text).digest("hex")
@@ -409,7 +411,7 @@ describe("writing to another server's agent", () => {
   test("an agent's status names the linked servers", async () => {
     expect((await call(A.url, a, "GET", "/v1/me")).body.links).toEqual([])
     await linked()
-    await link(A, "ci-c", nowhere)
+    await link(A, "ci-c", nowhere, TOKEN2)
     expect((await call(A.url, a, "GET", "/v1/me")).body.links).toEqual([
       "ci-b",
       "ci-c",
@@ -533,7 +535,7 @@ describe("a server that is not reached", () => {
         `cannot reach the Autocode server at ${nowhere}: `,
     )
     expect(text).toMatch(
-      /\. Autocode tried for 6 hours\. Send it again if it still matters\./,
+      /[^.?!][.?!] Autocode tried for 6 hours\. Send it again if it still matters\./,
     )
     expect(await links(A)).toMatchObject([{ waiting: 0 }])
     expect(await kinds(A, "message.forward")).toEqual([
@@ -754,6 +756,377 @@ describe("what the receiving server takes", () => {
     expect((await seen(A, sent.body.messages[0].id)).state).toBe("processed")
     expect((await waiting(B, b)).length).toBe(121)
   }, 60_000)
+})
+
+/*
+ * What the review before 1.2.0 found (a separate reviewer, 2026-11-28). The
+ * other server here is a small HTTP server with switches for what a real
+ * one never does: it answers late, with a page, or with a redirect.
+ */
+describe("the review before 1.2.0", () => {
+  const stops: (() => void)[] = []
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop()
+  })
+  // a door that an answer waits at until the test opens it
+  const door = () => {
+    let open!: () => void
+    const waits = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    return { waits, open }
+  }
+  function other(
+    id: string,
+    options: {
+      info?: () => Promise<void> | void
+      post?: (body: any) => Promise<Response | undefined> | Response | undefined
+    } = {},
+  ) {
+    const seen: string[] = []
+    const taken: any[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const path = new URL(req.url).pathname
+        seen.push(
+          `${req.method} ${path}` +
+            (req.headers.get("authorization") ? " +token" : ""),
+        )
+        if (path === "/v1/info") {
+          await options.info?.()
+          return Response.json({ id, version: "test" })
+        }
+        if (path === "/v1/links/messages") {
+          const body = await req.json()
+          const own = await options.post?.(body)
+          if (own) return own
+          taken.push(body.message)
+          return Response.json(
+            { id: body.message.id, to: body.message.to },
+            { status: 201 },
+          )
+        }
+        return new Response("not found", { status: 404 })
+      },
+    })
+    stops.push(() => server.stop(true))
+    return { url: `http://127.0.0.1:${server.port}`, seen, taken }
+  }
+  const sleep = (ms: number) => Bun.sleep(ms)
+  const count = (t: TestServer, where: string) =>
+    (
+      t.server.db
+        .query(`SELECT COUNT(*) AS n FROM messages WHERE ${where}`)
+        .get() as { n: number }
+    ).n
+
+  test("a local recipient that unregisters while the other server is asked: the send answers, the rest has its copy, nothing is half done", async () => {
+    const slow = door()
+    const far = other("ci-f", { post: () => slow.waits.then(() => undefined) })
+    await link(A, "ci-f", far.url)
+    const c = await registered(A, HOST, "ses_c", "team:c")
+    await registered(A, HOST, "ses_d", "team:d")
+    const going = send(A, a, ["team:c", "team:d", "ci-f/x:y"], "All?")
+    // the other server is being asked
+    await until(() => far.seen.includes("POST /v1/links/messages +token"))
+    expect((await call(A.url, c, "DELETE", "/v1/me")).status).toBeLessThan(300)
+    slow.open()
+    const sent = await going
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201)
+    expect(sent.body.recipients).toEqual(["ci-f/x:y", "team:c", "team:d"])
+    // the one that stayed has its copy waiting, and it was announced
+    expect(count(A, "to_id = 'team:d' AND state = 'queued'")).toBe(1)
+    expect(
+      (
+        A.server.db
+          .query(
+            "SELECT COUNT(*) AS n FROM queue q JOIN messages m " +
+              "ON m.id = q.message_id WHERE m.to_id = 'team:d'",
+          )
+          .get() as { n: number }
+      ).n,
+    ).toBe(1)
+    // one send in the history, and one hand-over
+    expect(
+      (await kinds(A, "message.")).filter((k) => k === "message.sent").length,
+    ).toBe(1)
+    expect(far.taken.length).toBe(1)
+  })
+
+  test("an answer that is not the other server's own (a page from a proxy) is no hand-over: the copy waits, and the link says why", async () => {
+    const far = other("ci-f", {
+      post: () =>
+        new Response("<html>Sign in</html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+    })
+    await link(A, "ci-f", far.url)
+    const sent = await send(A, a, "ci-f/x:y", "Hello.")
+    expect(sent.status).toBe(201)
+    expect(sent.body.waiting).toMatchObject([
+      {
+        to: "ci-f/x:y",
+        reason:
+          `server ci-f at ${far.url} did not answer as an Autocode ` +
+          "server does: is that its address?",
+      },
+    ])
+    expect(await seen(A, sent.body.messages[0].id)).toMatchObject({
+      state: "queued",
+      processed_via: null,
+    })
+    expect(await links(A)).toMatchObject([{ state: "failing", waiting: 1 }])
+    expect(await kinds(A, "message.forwarded")).toEqual([])
+  })
+
+  test("a redirect is not followed: the token stays at the URL of the link", async () => {
+    const elsewhere = other("ci-f")
+    const far = other("ci-f", {
+      post: () =>
+        new Response(null, {
+          status: 307,
+          headers: { location: `${elsewhere.url}/v1/links/messages` },
+        }),
+    })
+    await link(A, "ci-f", far.url)
+    const sent = await send(A, a, "ci-f/x:y", "Hello.")
+    expect(sent.body.waiting?.length).toBe(1)
+    expect(elsewhere.seen).toEqual([])
+    expect(elsewhere.taken).toEqual([])
+  })
+
+  test("two servers that do not answer: the send comes back within its own wait, and both copies wait", async () => {
+    const never = door()
+    const one = other("ci-f", { info: () => never.waits })
+    const two = other("ci-g", { info: () => never.waits })
+    await link(A, "ci-f", one.url)
+    await link(A, "ci-g", two.url, TOKEN2)
+    const started = Date.now()
+    const sent = await send(A, a, ["ci-f/x:y", "ci-g/x:y"], "Hello.")
+    const took = Date.now() - started
+    never.open()
+    expect(sent.status).toBe(201)
+    // the plugin gives a call 10 seconds
+    expect(took).toBeLessThan(8000)
+    expect(sent.body.waiting.map((w: any) => w.to).sort()).toEqual([
+      "ci-f/x:y",
+      "ci-g/x:y",
+    ])
+    expect(count(A, "state = 'queued'")).toBe(2)
+    expect(
+      A.server.db.query("SELECT COUNT(*) AS n FROM link_outbox").get(),
+    ).toEqual({ n: 2 })
+  }, 30_000)
+
+  test("two links cannot share one token: the second is refused", async () => {
+    expect((await link(A, "ci-b", B.url)).status).toBe(201)
+    const second = await link(A, "ci-c", "http://lab:4848")
+    expect([second.status, second.body.error]).toEqual([
+      400,
+      {
+        code: "bad_request",
+        message:
+          "this link token is the one of the link to server ci-b: each " +
+          "link has its own (name another file)",
+      },
+    ])
+    expect((await links(A)).map((l) => l.server)).toEqual(["ci-b"])
+    // the same server again, with its own token, is a replacement
+    expect((await link(A, "ci-b", B.url)).status).toBe(201)
+  })
+
+  test("a link that is replaced while a try runs: the new URL is asked who it is before it gets the token", async () => {
+    const slow = door()
+    const old = other("ci-f", { info: () => slow.waits })
+    const next = other("ci-f")
+    await link(A, "ci-f", old.url)
+    const going = send(A, a, "ci-f/x:y", "Hello.")
+    await until(() => old.seen.includes("GET /v1/info"))
+    // replaced with the try in flight: another URL, another token
+    const other2 = `acl_${"N".repeat(43)}`
+    expect((await link(A, "ci-f", next.url, other2)).status).toBe(201)
+    slow.open()
+    const sent = await going
+    expect(sent.status).toBe(201)
+    await tick(A)
+    // the old URL got no token; the new one was asked first
+    expect(old.seen.filter((s) => s.endsWith("+token"))).toEqual([])
+    expect(next.seen.slice(0, 2)).toEqual([
+      "GET /v1/info",
+      "POST /v1/links/messages +token",
+    ])
+    expect(next.taken.map((m) => m.text)).toEqual(["Hello."])
+    expect(await links(A)).toMatchObject([{ state: "ok", waiting: 0 }])
+  })
+
+  test("two sends in flight arrive in the order they were sent", async () => {
+    const slow = door()
+    let first = true
+    const far = other("ci-f", {
+      post: async () => {
+        // the first one's answer is late
+        if (first) {
+          first = false
+          await slow.waits
+        }
+        return undefined
+      },
+    })
+    await link(A, "ci-f", far.url)
+    const one = send(A, a, "ci-f/x:y", "One.")
+    await until(() => far.seen.includes("POST /v1/links/messages +token"))
+    const two = send(A, a, "ci-f/x:y", "Two.")
+    await sleep(300)
+    // the second waits its turn behind the first
+    expect(far.seen.filter((s) => s.startsWith("POST")).length).toBe(1)
+    slow.open()
+    expect((await one).status).toBe(201)
+    expect((await two).status).toBe(201)
+    await tick(A)
+    expect(far.taken.map((m) => m.text)).toEqual(["One.", "Two."])
+    expect(count(A, "state = 'processed' AND processed_via = 'link'")).toBe(2)
+  })
+
+  test("a message is stored before it is handed over: a server that stops in the middle still has it, and tries again under the same ID", async () => {
+    const slow = door()
+    const far = other("ci-f", { post: () => slow.waits.then(() => undefined) })
+    await link(A, "ci-f", far.url)
+    const going = send(A, a, "ci-f/x:y", "Hello.")
+    await until(() => far.seen.includes("POST /v1/links/messages +token"))
+    // in flight: the copy is there, queued, in the link's outbox
+    expect(count(A, "to_id = 'ci-f/x:y' AND state = 'queued'")).toBe(1)
+    expect(
+      A.server.db.query("SELECT COUNT(*) AS n FROM link_outbox").get(),
+    ).toEqual({ n: 1 })
+    slow.open()
+    const sent = await going
+    expect(sent.body.waiting).toBeUndefined()
+    expect(far.taken.map((m) => m.id)).toEqual([sent.body.messages[0].id])
+  })
+
+  test("a link removed while a send is in flight: the send says so, and no copy is left waiting for nothing", async () => {
+    const slow = door()
+    const far = other("ci-f", { post: () => slow.waits.then(() => undefined) })
+    await link(A, "ci-f", far.url)
+    const going = send(A, a, "ci-f/x:y", "Hello.")
+    await until(() => far.seen.includes("POST /v1/links/messages +token"))
+    expect((await admin(A, "DELETE", "/v1/links/ci-f")).status).toBe(200)
+    slow.open()
+    const sent = await going
+    expect([sent.status, sent.body.error]).toEqual([
+      404,
+      { code: "no_link", message: "the link to server ci-f was removed" },
+    ])
+    expect(count(A, "state = 'queued'")).toBe(0)
+    expect(
+      A.server.db.query("SELECT COUNT(*) AS n FROM link_outbox").get(),
+    ).toEqual({ n: 0 })
+    // the send's answer said it: no notice on top
+    expect(await waiting(A, a)).toEqual([])
+  })
+
+  test("a copy is not given up while it is being handed over; the pause starts afresh once nothing waits", async () => {
+    await link(A, "ci-f", nowhere)
+    const stuck = await send(A, a, "ci-f/x:y", "One.")
+    expect(stuck.body.waiting?.length).toBe(1)
+    // the owner mends the link, to a server that answers late
+    const slow = door()
+    const far = other("ci-f", { post: () => slow.waits.then(() => undefined) })
+    await link(A, "ci-f", far.url)
+    A.server.tick()
+    await until(() => far.seen.includes("POST /v1/links/messages +token"))
+    // its six hours end with the try in flight
+    clock.advance(6 * HOUR)
+    A.server.tick()
+    expect((await seen(A, stuck.body.messages[0].id)).state).toBe("queued")
+    slow.open()
+    await A.server.linksIdle()
+    expect((await seen(A, stuck.body.messages[0].id)).state).toBe("processed")
+    expect(await waiting(A, a)).toEqual([])
+    // an outage that ends with nothing waiting: the next message is
+    // tried at once, and its failure pauses 30 seconds, not 30 minutes
+    expect((await link(A, "ci-g", nowhere, TOKEN2)).status).toBe(201)
+    await send(A, a, "ci-g/x:y", "Two.")
+    // past its six hours
+    for (let n = 0; n < 13; n++) {
+      clock.advance(31 * 60_000)
+      await tick(A)
+    }
+    expect(await links(A)).toMatchObject([
+      { server: "ci-f" },
+      { server: "ci-g", waiting: 0, retry_at: null },
+    ])
+    const fresh = await send(A, a, "ci-g/x:y", "Three.")
+    expect(fresh.body.waiting?.length).toBe(1)
+    expect((await links(A))[1].retry_at).toBe(
+      new Date(clock.now() + 30_000).toISOString(),
+    )
+  })
+
+  test("small things: a URL's empty query goes, a server's ID has a limit, a refusal still counts as contact, the notice has one period, twice the same address is one", async () => {
+    const made = await link(A, "ci-f", "http://lab:4848/?")
+    expect([made.status, made.body.link?.url]).toEqual([201, "http://lab:4848"])
+    const hash = await link(A, "ci-f", "http://lab:4848/prefix/#")
+    expect(hash.body.link?.url).toBe("http://lab:4848/prefix")
+    await admin(A, "DELETE", "/v1/links/ci-f")
+    const long = await link(A, "x".repeat(201), B.url)
+    expect([long.status, long.body.error?.message]).toEqual([
+      400,
+      "a linked server's ID is at most 200 characters",
+    ])
+    // a refused message is contact too
+    await linked()
+    const before = (await links(B))[0].contact_at
+    expect(before).toBeNull()
+    expect((await send(A, a, "ci-b/lab:x", "Anyone?")).status).toBe(404)
+    expect((await links(B))[0].contact_at).toBe(
+      new Date(clock.now()).toISOString(),
+    )
+    // the same address twice is one recipient: its refusal is the send's
+    const twice = await send(A, a, "ci-b/lab:x,ci-b/lab:x", "Anyone?")
+    expect([twice.status, twice.body.error]).toEqual([
+      404,
+      {
+        code: "no_recipient",
+        message: "no agent lab:x is registered on server ci-b",
+      },
+    ])
+    // a list of which nothing goes says why
+    const none = await send(A, a, ["ci-b/lab:x", "ci-z/q:r"], "Anyone?")
+    expect([none.status, none.body.error]).toEqual([
+      404,
+      {
+        code: "no_recipient",
+        message:
+          "nothing was sent: ci-b/lab:x (no agent lab:x is registered on " +
+          "server ci-b); ci-z/q:r (no link to server ci-z; the owner " +
+          "adds one with autocode link add)",
+      },
+    ])
+    // the notice of a copy given up: its reason, then one period
+    expect((await link(A, "ci-n", nowhere, TOKEN2)).status).toBe(201)
+    const lost = await send(A, a, "ci-n/x:y", "One.")
+    clock.advance(6 * HOUR)
+    await tick(A)
+    // (the notice went out with the same tick's prompt: its text as kept)
+    const text = (
+      A.server.db
+        .query(
+          "SELECT body FROM messages WHERE from_id = 'autocode' AND " +
+            "subject = 'message not delivered' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get() as { body: string }
+    ).body
+    expect(text).toContain(`Message ${lost.body.messages[0].id} to ci-n/x:y`)
+    // the reason ends its own sentence: no second mark after it
+    expect(text).not.toMatch(/[.?!]\.( |$)/)
+    expect(text).toMatch(
+      /[^.?!][.?!] Autocode tried for 6 hours\. Send it again if it still matters\.$/,
+    )
+  })
 })
 
 test("two servers, each with the other's agents: nothing crosses without a link", async () => {

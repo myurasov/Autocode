@@ -27,7 +27,12 @@ import {
   parsePattern,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
-import { type HandOver, LINK_HOURLY, type Outgoing } from "./links.ts"
+import {
+  type HandOver,
+  LINK_HOURLY,
+  type Outgoing,
+  SEND_WAIT_MS,
+} from "./links.ts"
 import { aliasOf } from "./rename.ts"
 
 export const MAX_MESSAGE = 32_000
@@ -51,9 +56,11 @@ export interface Linked {
   // this server's own ID
   own: string
   has(server: string): boolean
-  send(server: string, message: Outgoing): Promise<HandOver>
-  // a copy waits for a server; when it expires
+  // a copy waits for a server, from now on; when it expires
   wait(id: string, server: string): number
+  // a copy that waits is handed over now, if its link is free: how its
+  // first try went, by `deadline` (real time) at the latest
+  send(server: string, id: string, deadline: number): Promise<HandOver>
   overLimit(server: string): boolean
 }
 
@@ -400,90 +407,122 @@ export class Messages {
       }
     if (f.report && !here.to.includes("owner"))
       throw new AutocodeError("bad_request", Messages.REPORT)
-    const single = items.length === 1
+    // one recipient in all: its refusal is the send's error
+    const single = !local.length && remote.length === 1
     const sendId = randomId("s_")
     const toSpec = items.join(",")
     const now = this.now()
+    /*
+     * This server's own copies first: nothing of theirs depends on the
+     * other servers, and what was resolved above is true now (an agent may
+     * unregister while another server is asked).
+     */
+    const own = this.copies(from, f, f.report, here.to, sendId, toSpec)
+    const noLink = (server: string) =>
+      `no link to server ${server}; the owner adds one with autocode link add`
+    if (single && !links.has(remote[0]!.server))
+      throw new AutocodeError("no_link", noLink(remote[0]!.server), 404)
+    /*
+     * Each copy for another server is stored first, queued and in its
+     * link's outbox, then handed over: a server that stops in the middle
+     * still has it. The servers are asked side by side, each one's copies
+     * in their order, and all of them within one wait.
+     */
+    const deadline = Date.now() + SEND_WAIT_MS
+    const insert = this.db.prepare(
+      `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
+         reply_to, body, size, state, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`,
+    )
+    type Outcome =
+      | { r: (typeof remote)[number]; refused: string }
+      | {
+          r: (typeof remote)[number]
+          id: string
+          until: number
+          result: HandOver
+        }
+    const handOver = async (r: (typeof remote)[number]): Promise<Outcome> => {
+      if (!links.has(r.server)) return { r, refused: noLink(r.server) }
+      const id = randomId("m_")
+      const until = this.db.transaction(() => {
+        insert.run(
+          id,
+          sendId,
+          from,
+          r.text,
+          toSpec,
+          f.subject,
+          f.replyTo,
+          f.content,
+          f.content.length,
+          now,
+        )
+        return links.wait(id, r.server)
+      })()
+      return { r, id, until, result: await links.send(r.server, id, deadline) }
+    }
+    const servers = [...new Set(remote.map((r) => r.server))]
+    const outcomes = (
+      await Promise.all(
+        servers.map(async (server) => {
+          const out: Outcome[] = []
+          for (const r of remote.filter((x) => x.server === server))
+            out.push(await handOver(r))
+          return out
+        }),
+      )
+    ).flat()
     const sent: { id: string; to: string }[] = []
     const forwarded: { id: string; to: string; server: string }[] = []
     const refused: { to: string; reason: string }[] = []
     const waiting: { id: string; to: string; until: string; reason: string }[] =
       []
     const renamed = { ...here.renamed }
+    // in the order they were named
     for (const r of remote) {
-      if (!links.has(r.server)) {
-        const message =
-          `no link to server ${r.server}; the owner adds one with ` +
-          "autocode link add"
-        if (single) throw new AutocodeError("no_link", message, 404)
-        refused.push({ to: r.text, reason: message })
+      const o = outcomes.find((x) => x.r === r)!
+      if ("refused" in o) {
+        refused.push({ to: r.text, reason: o.refused })
         continue
       }
-      const id = randomId("m_")
-      const result = await links.send(r.server, {
-        id,
-        send_id: sendId,
-        from,
-        to: r.agent,
-        subject: f.subject,
-        text: f.content,
-        reply_to: f.replyTo,
-      })
-      if (result.state === "refused") {
+      if (o.result.state === "refused") {
         if (single)
-          throw new AutocodeError(result.code, result.message, result.status)
-        refused.push({ to: r.text, reason: result.message })
+          throw new AutocodeError(
+            o.result.code,
+            o.result.message,
+            o.result.status,
+          )
+        refused.push({ to: r.text, reason: o.result.message })
         continue
       }
-      // the agent's ID there, when it was renamed
-      const to =
-        result.state === "taken" && result.to !== r.agent
-          ? addressOf(r.server, result.to)
-          : r.text
-      if (to !== r.text) renamed[r.text] = to
-      const taken = result.state === "taken"
-      this.db
-        .query(
-          `INSERT INTO messages (id, send_id, from_id, to_id, to_spec,
-             subject, reply_to, body, size, state, created_at, processed_at,
-             processed_via)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          sendId,
-          from,
-          to,
-          toSpec,
-          f.subject,
-          f.replyTo,
-          f.content,
-          f.content.length,
-          taken ? "processed" : "queued",
-          now,
-          taken ? this.now() : null,
-          taken ? "link" : null,
-        )
-      if (taken) forwarded.push({ id, to, server: r.server })
-      else
-        waiting.push({
-          id,
-          to,
-          until: iso(links.wait(id, r.server))!,
-          reason: result.reason,
-        })
-      sent.push({ id, to })
+      if (o.result.state === "taken") {
+        // the agent's ID there, when it was renamed
+        const to = addressOf(r.server, o.result.to)
+        if (to !== r.text) renamed[r.text] = to
+        forwarded.push({ id: o.id, to, server: r.server })
+        sent.push({ id: o.id, to })
+        continue
+      }
+      waiting.push({
+        id: o.id,
+        to: r.text,
+        until: iso(o.until)!,
+        reason: o.result.reason,
+      })
+      sent.push({ id: o.id, to: r.text })
     }
-    if (!here.to.length && !sent.length)
+    if (!own.length && !sent.length)
       throw new AutocodeError(
         "no_recipient",
-        `no registered agent matches ${toSpec}`,
+        refused.length
+          ? `nothing was sent: ${refused
+              .map((x) => `${x.to} (${x.reason})`)
+              .join("; ")}`
+          : `no registered agent matches ${toSpec}`,
         404,
       )
-    const messages = [
-      ...sent,
-      ...this.copies(from, f, f.report, here.to, sendId, toSpec),
-    ]
+    const messages = [...sent, ...own]
     const recipients = messages.map((m) => m.to).sort()
     this.history.record("message.sent", {
       agent: from,
@@ -648,8 +687,11 @@ export class Messages {
     }
   }
 
-  // A waiting copy was handed to its server (to: the agent's ID there).
-  forwarded(id: string, server: string, to: string) {
+  /*
+   * A waiting copy was handed to its server (to: the agent's ID there).
+   * `fresh`: its send still waits for it, and records it itself.
+   */
+  forwarded(id: string, server: string, to: string, fresh = false) {
     const row = this.row(id)
     if (!row) return
     const address = addressOf(server, to)
@@ -661,11 +703,19 @@ export class Messages {
             "WHERE id = ? AND state = 'queued'",
         )
         .run(this.now(), address, id).changes > 0
-    if (done)
+    if (done && !fresh)
       this.history.record("message.forwarded", {
         agent: row.from_id,
         data: { id, to: address, server },
       })
+  }
+
+  // A copy that its send still waits for will not go: nothing is kept of
+  // it, and the send says why.
+  unsent(id: string) {
+    this.db
+      .query("DELETE FROM messages WHERE id = ? AND state = 'queued'")
+      .run(id)
   }
 
   /*
@@ -698,7 +748,9 @@ export class Messages {
       "message not delivered",
       `Message ${id} to ${row.to_id}` +
         (row.subject ? `, subject "${row.subject}",` : "") +
-        ` was not delivered: ${reason}.` +
+        // the reason ends its own sentence, or gets a period
+        ` was not delivered: ${reason.trimEnd()}` +
+        (/[.!?]$/.test(reason.trimEnd()) ? "" : ".") +
         (expired ? " Autocode tried for 6 hours." : "") +
         " Send it again if it still matters.",
     )

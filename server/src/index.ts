@@ -267,8 +267,9 @@ export async function startServer(
     now,
     {
       outgoing: (message) => messages.outgoing(message),
-      forwarded: (message, server, to) =>
-        messages.forwarded(message, server, to),
+      forwarded: (message, server, to, fresh) =>
+        messages.forwarded(message, server, to, fresh),
+      unsent: (message) => messages.unsent(message),
       failed: (message, server, reason, expired) =>
         messages.failed(message, server, reason, expired),
     },
@@ -1653,8 +1654,9 @@ export async function startServer(
         "of this server's own",
       handler: async ({ req, body }) => {
         const server = links.authorize(req.headers.get("authorization"))
-        const taken = messages.receive(server, await body())
+        // heard from, whatever becomes of the message
         links.received(server)
+        const taken = messages.receive(server, await body())
         return json(taken.body, taken.status)
       },
     },
