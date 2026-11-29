@@ -157,9 +157,9 @@ describe("setting a link up", () => {
       201,
       "https://proxy.example/autocode",
     ])
-    expect(
-      (await admin(A, "DELETE", "/v1/links/ci-p")).body.removed,
-    ).toBe("ci-p")
+    expect((await admin(A, "DELETE", "/v1/links/ci-p")).body.removed).toBe(
+      "ci-p",
+    )
     for (const token of [A.admin, `acl_${"L".repeat(42)}`, "", undefined])
       expect(await bad({ token })).toEqual([400, "bad_request"])
     expect((await bad({ extra: 1 }))[0]).toBe(400)

@@ -11,7 +11,18 @@ export function admin(
   path: string,
   body?: unknown,
 ): Promise<any> {
-  return fetchJson(`${autocodeUrl}${path}`, {
+  return adminAt(autocodeUrl, method, path, body)
+}
+
+// The same for the server at an address (a topology with two servers,
+// which take the same test tokens).
+export function adminAt(
+  url: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<any> {
+  return fetchJson(`${url}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${adminToken}`,

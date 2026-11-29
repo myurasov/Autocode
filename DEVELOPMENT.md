@@ -116,7 +116,7 @@ bun test tests/unit tests/api
 The suites that need containers run through `ci/run.sh`:
 
 ```sh
-ci/run.sh unit api plugin one two restart power install web
+ci/run.sh unit api plugin one two links restart power install web
 ```
 
 Name the suites you want. **`ci/run.sh` without a name runs all of them, and that includes `agents`, which calls
@@ -130,6 +130,7 @@ fake model server, `ci/fake-model/`.
 | `plugin` | `tests/plugin` | the plugin inside real OpenCode |
 | `one` | `tests/e2e` | end to end, with one OpenCode machine |
 | `two` | `tests/e2e` | the same across two machines, plus a lost machine, a returning one and a network cut |
+| `links` | `tests/links` | two servers, each with its own OpenCode machine, linked with the CLI: agents write to each other as `SERVER/AGENT`; a server that is down, and a link removed |
 | `restart` | `tests/restart` | the server restarted on its data; an OpenCode machine restarted |
 | `power` | `tests/power` | a machine that runs both the server and OpenCode loses power and boots again: real systemd, the installed service, OpenCode's background service |
 | `install` | `tests/install` | `autocode install` and `uninstall` as a systemd user service, and a reboot |

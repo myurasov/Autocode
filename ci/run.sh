@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the test suites:  ci/run.sh [suite...]   (default: all)
-# Suites: unit api plugin one two restart power install web (in Docker) and
-# agents (real models, on the host: ci/agents/run.ts; the owner's word or a
+# Suites: unit api plugin one two links restart power install web (in Docker)
+# and agents (real models, on the host: ci/agents/run.ts; the owner's word or a
 # full run only). Suites run side by side, CI_PARALLEL at a time (default 4). Each
 # Docker suite is its own Compose project (autocode-ci-<suite>) on its own
 # network, removed when it ends. The test output of every suite, and the
@@ -17,7 +17,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 root="$(pwd)"
-all=(unit api plugin one two restart power install web agents)
+all=(unit api plugin one two links restart power install web agents)
 if [ $# -eq 0 ] || [ "$1" = all ]; then
   suites=("${all[@]}")
 else
@@ -50,7 +50,7 @@ limit_for() {
   case "$1" in
     unit | api) echo 600 ;;
     plugin) echo 1500 ;;
-    one | two | restart) echo 1200 ;;
+    one | two | links | restart) echo 1200 ;;
     power) echo 1800 ;;
     install | web) echo 900 ;;
     agents) echo 2700 ;;
@@ -180,6 +180,14 @@ run_suite() {
       >/dev/null 2>&1 ||
       "${compose[@]}" cp machine:/home/dev/.autocode "$dir/server-data" \
         >/dev/null 2>&1 || true
+    # the links suite has two servers
+    if [ "$suite" = links ]; then
+      local s
+      for s in server-a server-b; do
+        "${compose[@]}" cp "$s:/root/.autocode" "$dir/$s-data" \
+          >/dev/null 2>&1 || true
+      done
+    fi
   fi
   if [ "${CI_KEEP:-0}" != 1 ]; then
     "${compose[@]}" down -v --remove-orphans --timeout 5 >/dev/null 2>&1

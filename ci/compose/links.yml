@@ -1,0 +1,78 @@
+# Two servers, each with its own OpenCode machine, and a link between them:
+# an agent of one writes to an agent of the other as SERVER/AGENT (tests/links).
+# The owner's CLI runs in each server's container; the link's token file is in
+# a volume that both have, which stands for copying it from one to the other.
+services:
+  fake-model:
+    extends: { file: common.yml, service: fake-model }
+  server-a:
+    extends: { file: common.yml, service: server }
+    hostname: server-a
+    command:
+      [
+        "/src/dist/autocode",
+        "serve",
+        "--listen",
+        "0.0.0.0:4848",
+        "--id",
+        "ci-a",
+        "--poll-wait",
+        "2",
+        "--offline-after",
+        "6",
+      ]
+    volumes:
+      - server-a-data:/root/.autocode
+      - link-token:/link
+  server-b:
+    extends: { file: common.yml, service: server }
+    hostname: server-b
+    command:
+      [
+        "/src/dist/autocode",
+        "serve",
+        "--listen",
+        "0.0.0.0:4848",
+        "--id",
+        "ci-b",
+        "--poll-wait",
+        "2",
+        "--offline-after",
+        "6",
+      ]
+    volumes:
+      - server-b-data:/root/.autocode
+      - link-token:/link
+  node-a:
+    extends: { file: common.yml, service: node }
+    hostname: node-a
+    environment:
+      FAKE_MODEL_URL: http://fake-model:9000/node-a/v1
+      AUTOCODE_URL: http://server-a:4848
+    depends_on:
+      fake-model: { condition: service_healthy }
+      server-a: { condition: service_healthy }
+  node-b:
+    extends: { file: common.yml, service: node }
+    hostname: node-b
+    environment:
+      FAKE_MODEL_URL: http://fake-model:9000/node-b/v1
+      AUTOCODE_URL: http://server-b:4848
+    depends_on:
+      fake-model: { condition: service_healthy }
+      server-b: { condition: service_healthy }
+  runner:
+    extends: { file: common.yml, service: runner }
+    environment:
+      NODES: node-a,node-b
+      AUTOCODE_URL: http://server-a:4848
+      AUTOCODE_URL_B: http://server-b:4848
+    command: ["bun", "test", "--timeout", "240000", "tests/links"]
+    depends_on:
+      node-a: { condition: service_healthy }
+      node-b: { condition: service_healthy }
+
+volumes:
+  server-a-data:
+  server-b-data:
+  link-token:
