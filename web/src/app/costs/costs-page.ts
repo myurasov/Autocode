@@ -315,10 +315,11 @@ export class CostsPage {
    * table ends with a row for it; 0 when the causes cover the period.
    */
   protected unrecorded(d: CostDays): number {
-    const spent = periodDays(d.days, d.day, d.period_days).reduce(
-      (n, x) => n + x.usd,
-      0,
-    );
+    // over all time the agent's own total: only the last days are kept
+    // (history_days), and the causes of all time are not cut (the review)
+    const spent = d.period_days
+      ? periodDays(d.days, d.day, d.period_days).reduce((n, x) => n + x.usd, 0)
+      : (d.cost?.total_usd ?? 0);
     const known = (d.causes ?? []).reduce((n, x) => n + x.usd, 0);
     return spent - known >= 0.005 ? spent - known : 0;
   }

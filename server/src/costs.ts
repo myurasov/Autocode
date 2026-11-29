@@ -160,36 +160,51 @@ export class Costs {
 
   /*
    * The runs whose cost counts for an agent, of today (1.2.2; the owner,
-   * 2026-11-29: "yes both"): those that spent something today, started
-   * today or still work, newest first. A skipped run never ran. Each with
-   * today's part of its cost and the whole, which a step reported after
-   * its end still adds to.
+   * 2026-11-29: "yes both"): those that spent something today, started or
+   * ended today, or still work, newest first. A skipped run never ran.
+   * Each with today's part of its cost and the whole, which a step
+   * reported after its end still adds to.
+   *
+   * The database picks them (the review: /v1/me is asked often, and an
+   * agent's runs of a month may be thousands): a run that works, one with
+   * a cost row of today, or one that started or ended in the last two
+   * days; which of those were today is settled here, in the server's
+   * zone. The runs have no index on bill_to: the table is read.
    */
   runsToday(agent: string): RunToday[] {
     const day = this.day()
+    // a day is 25 hours at most; two days back takes every run of today
+    const since = this.now() - 2 * 24 * 60 * 60_000
     const at = (ms: number | null) =>
       ms === null || ms === undefined ? null : new Date(ms).toISOString()
+    const today = (ms: number | null) =>
+      ms !== null && ms !== undefined && this.day(ms) === day
     return (
       this.db
         .query(
           `SELECT r.id, r.job, r.state, r.model, r.variant, r.started_at,
              r.ended_at,
              COALESCE((SELECT c.usd FROM run_costs c
-               WHERE c.run_id = r.id AND c.day = ?), 0) AS today,
+               WHERE c.run_id = r.id AND c.day = ?1), 0) AS today,
              COALESCE((SELECT SUM(c.usd) FROM run_costs c
                WHERE c.run_id = r.id), 0) AS whole
            FROM runs r
-           WHERE r.bill_to = ? AND r.state != 'skipped'
+           WHERE r.bill_to = ?2 AND r.state != 'skipped'
+             AND (r.state IN ('starting', 'running')
+               OR r.started_at >= ?3 OR r.ended_at >= ?3
+               OR EXISTS (SELECT 1 FROM run_costs c
+                 WHERE c.run_id = r.id AND c.day = ?1 AND c.usd > 0))
            ORDER BY r.started_at DESC, r.id DESC`,
         )
-        .all(day, agent) as any[]
+        .all(day, agent, since) as any[]
     )
       .filter(
         (r) =>
           r.today > 0 ||
           r.state === "starting" ||
           r.state === "running" ||
-          this.day(r.started_at) === day,
+          today(r.started_at) ||
+          today(r.ended_at),
       )
       .slice(0, RUNS_TODAY_MAX)
       .map((r) => ({

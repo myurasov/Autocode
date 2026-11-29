@@ -738,7 +738,10 @@ test("the reference has the operator's procedures and one answer each", () => {
 test("the reference says how an agent reads its runs' costs, and names the Turns table's last row", () => {
   const ref = flat("reference.md")
   for (const part of [
-    "`[autocode] result of run NAME ($1.02):...`, with what the run cost",
+    "`[autocode] result of run NAME:... ($1.02)`, with what the run cost",
+    "A plus after the figure, `($1.02+)`, says that the run ended inside " +
+      "its last step",
+    "at most the 200 newest",
     "`autocode_me action=status` lists the agent's runs of today: each " +
       "one's state, what it spent today, its whole cost when that is more, " +
       "and its model and effort",

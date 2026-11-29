@@ -1059,7 +1059,7 @@ function runLines(k: any): string[] {
     ...(runs.length > RUNS_SHOWN
       ? [
           `- and ${runs.length - RUNS_SHOWN} more: autocode me --json ` +
-            "lists them all (cost.runs_today)",
+            "lists them (cost.runs_today, the 200 newest at most)",
         ]
       : []),
   ]

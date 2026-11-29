@@ -148,6 +148,37 @@ describe("an agent reads what each of its runs cost", () => {
     expect((await mine()).runs_today).toMatchObject([
       { id: second.id, state: "running", today_usd: 0.05, cost: 0.2 },
     ])
+    // one more day on, it ends without a step of that day: it ended
+    // today, so it is listed (the review before 1.2.2)
+    t.clock.advance(DAY)
+    await as(news.token, "POST", "/v1/me/finish", { result: "Late." })
+    expect((await mine()).runs_today).toMatchObject([
+      { id: second.id, state: "succeeded", today_usd: 0, cost: 0.2 },
+    ])
+    // and the day after that it is gone
+    t.clock.advance(DAY)
+    expect((await mine()).runs_today).toEqual([])
+  })
+
+  test("a run of a job the agent set counts for it, whoever started it, and is listed", async () => {
+    // (the owner lets it set jobs at once)
+    await owner("PATCH", "/v1/settings", {
+      rules: [{ match: "team:*", settings: { job_mode: "allow" } }],
+    })
+    const set = await as(lead, "POST", "/v1/me/jobs", {
+      name: "scan",
+      model: "fake/main",
+      prompt: "Scan.",
+      trigger: "fire-only",
+      run_usd: 5,
+    })
+    expect(set.status, JSON.stringify(set.body)).toBe(201)
+    const run = (await owner("POST", "/v1/jobs/team:lead:scan/run")).body.run
+    const scan = await runs_()
+    await step(scan.session, 0.2, "s1")
+    expect((await mine()).runs_today).toMatchObject([
+      { id: run.id, job: "team:lead:scan", state: "running", today_usd: 0.2 },
+    ])
   })
 
   test("the result notice says the run's cost; a failed run's notice says it in its text", async () => {
@@ -160,9 +191,29 @@ describe("an agent reads what each of its runs cost", () => {
       (await owner("GET", "/v1/messages?agent=team:lead")).body.messages.filter(
         (m: any) => m.from === "autocode",
       )
+    // it ended with finish, inside its last step, which is counted when
+    // it ends: a plus after the figure (the review before 1.2.2)
     expect((await notices()).map((m: any) => m.subject)).toEqual([
-      `result of run ${done.id} ($1.02)`,
+      `result of run ${done.id} ($1.02+)`,
     ])
+    // one that ends idle, its last reply the result: its turn ended, so
+    // the figure is whole
+    t.clock.advance(2 * 60_000)
+    const idle = (await as(lead, "POST", "/v1/jobs/mail/run", {})).body.run
+    const quiet = await runs_()
+    await report(t, HOST, [{ type: "turn.started", session: quiet.session }])
+    await step(quiet.session, 0.3, "s1b")
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: quiet.session,
+        outcome: "succeeded",
+        reply: "Done too.",
+      },
+    ])
+    expect((await notices()).map((m: any) => m.subject)).toContain(
+      `result of run ${idle.id} ($0.30)`,
+    )
     // one that fails: past its cap
     t.clock.advance(2 * 60_000)
     await owner("PUT", "/v1/jobs/mail", {

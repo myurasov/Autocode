@@ -858,17 +858,21 @@ export class Jobs {
       )
     if (typeof body.result !== "string" || !body.result.trim())
       throw new AutocodeError("bad_request", "finish needs a result")
-    this.succeed(run, body.result)
+    // it ends inside the step that called finish
+    this.succeed(run, body.result, true)
     return { finished: run.id }
   }
 
-  private succeed(run: any, result: string) {
+  private succeed(run: any, result: string, inStep = false) {
     const job = this.row(run.job)
     // the whole result stays in the run; the message is cut
     const whole = result.slice(0, 1_000_000)
-    // what it spent up to here; a run that ends with finish ends inside a
-    // step, whose own cost is counted when the step ends
+    // what it spent up to here. A run that ends with finish ends inside
+    // its last step, whose own cost (the context read, the result written)
+    // is counted when the step ends: its figure gets a plus, and the
+    // starter's status has the whole a moment later.
     const cost = this.d.spent(run.id)
+    const said = `$${cost.toFixed(2)}${inStep ? "+" : ""}`
     this.db
       .query(
         "UPDATE runs SET state = 'succeeded', result = ?, ended_at = ?, " +
@@ -883,7 +887,7 @@ export class Jobs {
         this.dest(run, job),
         // with what the run cost (1.2.2; the owner, 2026-11-29): an agent
         // had no other way to read it
-        `result of run ${run.id} ($${cost.toFixed(2)})`,
+        `result of run ${run.id} (${said})`,
         whole.slice(0, MAX_RESULT) +
           (whole.length > MAX_RESULT
             ? "\n\n(cut; the whole result is in the run: autocode job runs " +

@@ -1447,7 +1447,9 @@ autocode job set daily-report --host HOST --model MODEL \
         one with text added to its prompt. The result comes back to that agent
         as a notice,
         <code>[autocode] result of run daily-report:... ($1.02)</code>, with
-        what the run cost.
+        what the run cost. A plus after the figure, ($1.02+), says that the
+        run ended inside its last step, which is counted when it ends: the
+        agent's status has the whole.
       </li>
       <li>
         <code>autocode_me action=status</code> lists the agent's runs of

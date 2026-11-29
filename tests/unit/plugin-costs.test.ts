@@ -512,7 +512,8 @@ describe("status lists the agent's runs of today", () => {
       text.split("\n").filter((l) => l.startsWith("- a:b:scan:")),
     ).toHaveLength(12)
     expect(text).toContain(
-      "- and 3 more: autocode me --json lists them all (cost.runs_today)",
+      "- and 3 more: autocode me --json lists them (cost.runs_today, " +
+        "the 200 newest at most)",
     )
     for (const none of [[], undefined])
       expect(

@@ -831,6 +831,8 @@ describe('HelpPage', () => {
       // each of its runs cost
       '[autocode] result of run daily-report:... ($1.02), with what the ' +
         'run cost',
+      'A plus after the figure, ($1.02+), says that the run ended inside ' +
+        'its last step',
       "autocode_me action=status lists the agent's runs of today, each " +
         'with its state and cost',
       'autocode_me action=finish result=',

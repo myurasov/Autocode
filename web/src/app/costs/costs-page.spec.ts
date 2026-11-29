@@ -925,15 +925,27 @@ describe('CostsPage', () => {
       input_usd: 0,
       output_usd: 0,
     });
-    const answer = (days: { day: string; usd: number; steps: number }[]) => ({
+    const TWO = [cause('owner', 4, 4), cause('wake', 8, 6)];
+    const DAYS = [
+      { day: '2026-11-08', usd: 1.5, steps: 30 },
+      { day: '2026-11-07', usd: 8.5, steps: 210 },
+    ];
+    // an answer: the agent's total over all time, the period, its causes
+    // and the days that are kept
+    const answer = (
+      total: number,
+      period: number | null,
+      causes = TWO,
+      days = DAYS,
+    ) => ({
       agent: 'kaggle:lead',
       registered: true,
       day: '2026-11-08',
       timezone: 'America/Los_Angeles',
-      cost: view().agents[0],
-      period_days: null,
+      cost: { ...view().agents[0], total_usd: total },
+      period_days: period,
       split: { ...SPLIT, usd: 10 },
-      causes: [cause('owner', 4, 4), cause('wake', 8, 6)],
+      causes,
       days,
     });
     const asked = () =>
@@ -942,16 +954,16 @@ describe('CostsPage', () => {
           r.url === '/v1/costs/kaggle%3Alead' ||
           r.url === '/v1/costs/kaggle:lead',
       );
-    turns().click();
-    // $40.25 over all its days, $10.00 of it with a cause
-    asked().flush(
-      answer([
-        { day: '2026-11-08', usd: 1.5, steps: 30 },
-        { day: '2026-11-07', usd: 8.5, steps: 210 },
-        { day: '2026-11-01', usd: 30.25, steps: 400 },
-      ]),
-    );
-    await settle(fixture);
+    // open the table with an answer (closing an open one first)
+    const show = async (body: ReturnType<typeof answer>) => {
+      if (page.querySelector('tr.details[data-agent="kaggle:lead"]')) {
+        turns().click();
+        await settle(fixture);
+      }
+      turns().click();
+      asked().flush(body);
+      await settle(fixture);
+    };
     const opened = () =>
       page.querySelector('tr.details[data-agent="kaggle:lead"]') as HTMLElement;
     const cells = (tr: Element) =>
@@ -963,6 +975,11 @@ describe('CostsPage', () => {
     const foot = () => [
       ...opened().querySelectorAll('table.cost-causes tfoot tr'),
     ];
+
+    // all time: $40.25 in total, $10.00 of it with a cause. Only the last
+    // days are kept (history_days), so the total is the agent's own, not
+    // the days' sum (the review before 1.2.2)
+    await show(answer(40.25, null));
     expect(body()).toEqual([
       'Wake | 8 | $6.00 | 14.9%',
       'Owner | 4 | $4.00 | 9.9%',
@@ -984,23 +1001,43 @@ describe('CostsPage', () => {
     expect(foot().map((tr) => cells(tr).split(' | ')[0])).toEqual([
       'Not Recorded',
     ]);
-    // a period whose causes cover its spend has no such row
-    turns().click();
-    await settle(fixture);
-    turns().click();
-    asked().flush(
-      answer([
-        { day: '2026-11-08', usd: 1.5, steps: 30 },
-        { day: '2026-11-07', usd: 8.5, steps: 210 },
-      ]),
-    );
-    await settle(fixture);
-    // (still sorted by Started By)
+    // causes that cover the total: no such row (still sorted by name)
+    await show(answer(10, null));
     expect(body()).toEqual([
       'Owner | 4 | $4.00 | 40.0%',
       'Wake | 8 | $6.00 | 60.0%',
     ]);
     expect(foot()).toEqual([]);
+    // less than half a cent apart, or the causes above the total: none
+    await show(answer(10.004, null));
+    expect(foot()).toEqual([]);
+    await show(answer(9.5, null));
+    expect(foot()).toEqual([]);
+    // a period of days: the days' dollars in it, whatever the total; here
+    // $12.00 in the last 3 days
+    await show(
+      answer(500, 3, TWO, [
+        ...DAYS,
+        { day: '2026-11-06', usd: 2, steps: 9 },
+        { day: '2026-11-05', usd: 99, steps: 9 },
+      ]),
+    );
+    expect(foot().map(cells)).toEqual([
+      'Not Recorded | — | $2.00 | 16.7% | — | — | — | —',
+    ]);
+    // spend and no cause at all (an agent from before): the row alone
+    await show(answer(7.5, null, []));
+    expect(body()).toEqual([]);
+    expect(foot().map(cells)).toEqual([
+      'Not Recorded | — | $7.50 | 100.0% | — | — | — | —',
+    ]);
+    expect(opened().querySelector('.muted.none')).toBeNull();
+    // nothing spent and no cause: the line that says so, no table
+    await show(answer(0, null, [], []));
+    expect(opened().querySelector('table.cost-causes')).toBeNull();
+    expect(text(opened().querySelector('.muted.none'))).toBe(
+      'No turns counted for kaggle:lead in this period.',
+    );
   });
 
   it('Turns: what started its turns over the period: Started By, Turns, Spend, Share, Per Turn, Reload, Subagents, Split', async () => {

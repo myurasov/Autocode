@@ -369,7 +369,9 @@ describe("the guide's jobs part", () => {
       "action=run job=",
       "`[autocode] result of run",
       // 1.2.2: an agent reads what each of its runs cost
-      "`[autocode] result of run NAME ($1.02):...`, with what the run cost",
+      "`[autocode] result of run NAME:... ($1.02)`, with what the run cost",
+      "A plus after the figure, `($1.02+)`, says that the run ended " +
+        "inside its last step",
       "`autocode_me action=status` lists your runs of today, each with " +
         "its state and its cost",
       "one run at a time",
