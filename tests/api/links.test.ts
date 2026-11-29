@@ -1093,14 +1093,39 @@ describe("the review before 1.2.0", () => {
         "expires_at) VALUES ('m_00000000000000000099', 'ci-q', ?, ?)",
       [clock.now(), clock.now() + 6 * HOUR],
     )
+    // and one whose six hours are over already: the same true reason
+    A.server.db.run(
+      "INSERT INTO messages (id, send_id, from_id, to_id, to_spec, body, " +
+        "size, state, created_at) VALUES ('m_00000000000000000098', " +
+        "'s_00000000000000000098', 'team:a', 'ci-q/x:z', 'ci-q/x:z', " +
+        "'Old.', 4, 'queued', ?)",
+      [clock.now() - 7 * HOUR],
+    )
+    A.server.db.run(
+      "INSERT INTO link_outbox (message_id, server, created_at, " +
+        "expires_at) VALUES ('m_00000000000000000098', 'ci-q', ?, ?)",
+      [clock.now() - 7 * HOUR, clock.now() - HOUR],
+    )
     await tick(A)
+    expect((await seen(A, "m_00000000000000000098")).state).toBe("dropped")
+    expect(
+      (
+        A.server.db
+          .query(
+            "SELECT COUNT(*) AS n FROM messages WHERE from_id = 'autocode' " +
+              "AND body LIKE '%m_00000000000000000098%there is no link to " +
+              "server ci-q.%'",
+          )
+          .get() as { n: number }
+      ).n,
+    ).toBe(1)
     expect((await seen(A, "m_00000000000000000099")).state).toBe("dropped")
     expect(
       (
         A.server.db
           .query(
             "SELECT body FROM messages WHERE from_id = 'autocode' AND " +
-              "subject = 'message not delivered'",
+              "subject = 'message not delivered' AND body LIKE '%0099%'",
           )
           .get() as { body: string }
       ).body,

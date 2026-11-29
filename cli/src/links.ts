@@ -84,8 +84,14 @@ export async function link(args: Parsed): Promise<number> {
      * URL the owner names its token file; for a new token the link is
      * removed first.)
      */
-    const known = (await c.call("GET", "/v1/links")).links as any[]
-    if (known.some((l) => l.server === server))
+    const known = (await c.call("GET", "/v1/links"))?.links
+    if (!Array.isArray(known))
+      throw new CliError(
+        "the server did not answer as an Autocode server does: is --url " +
+          "its address?",
+        1,
+      )
+    if (known.some((l: any) => l.server === server))
       throw new CliError(
         `server ${server} is linked already, and the file ${file} is not ` +
           "there. To change the link's URL, name its token file (this " +

@@ -617,6 +617,25 @@ export class Links {
    */
   tick() {
     const now = this.now()
+    // a copy that waits for a server with no link (a database put back
+    // from a backup) would wait for nothing: it ends now
+    const orphans = this.db
+      .query(
+        "SELECT o.message_id, o.server FROM link_outbox o WHERE NOT EXISTS " +
+          "(SELECT 1 FROM links l WHERE l.server = o.server) ORDER BY o.rowid",
+      )
+      .all() as { message_id: string; server: string }[]
+    for (const o of orphans) {
+      if (this.flying.has(o.message_id) || this.awaited.has(o.message_id))
+        continue
+      this.hooks.failed(
+        o.message_id,
+        o.server,
+        `there is no link to server ${o.server}`,
+        false,
+      )
+      this.leave(o.message_id)
+    }
     const expired = this.db
       .query(
         "SELECT o.message_id, o.server, l.error FROM link_outbox o " +
@@ -638,25 +657,6 @@ export class Links {
         true,
       )
       this.leave(e.message_id)
-    }
-    // a copy that waits for a server with no link (a database put back
-    // from a backup) would wait for nothing: it ends now
-    const orphans = this.db
-      .query(
-        "SELECT o.message_id, o.server FROM link_outbox o WHERE NOT EXISTS " +
-          "(SELECT 1 FROM links l WHERE l.server = o.server) ORDER BY o.rowid",
-      )
-      .all() as { message_id: string; server: string }[]
-    for (const o of orphans) {
-      if (this.flying.has(o.message_id) || this.awaited.has(o.message_id))
-        continue
-      this.hooks.failed(
-        o.message_id,
-        o.server,
-        `there is no link to server ${o.server}`,
-        false,
-      )
-      this.leave(o.message_id)
     }
     // nothing waits for a link any more: its next message is tried at
     // once, and a failure then pauses as a first one does

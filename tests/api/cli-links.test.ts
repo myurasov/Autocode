@@ -329,9 +329,9 @@ describe("autocode link", () => {
       `linked to server ci-y at ${B.url}, with the link token in ${lost}\n`,
     )
     expect(readFileSync(lost, "utf8")).toBe(token)
-    expect(
-      readFileSync(join(A.dataDir, "links", "ci-y.token"), "utf8"),
-    ).toBe(token)
+    expect(readFileSync(join(A.dataDir, "links", "ci-y.token"), "utf8")).toBe(
+      token,
+    )
     await cli(["link", "remove", "ci-y"], owner(A))
   })
 
@@ -383,9 +383,9 @@ describe("autocode link", () => {
     )
     expect(moved.code, moved.stderr).toBe(0)
     expect(hash()).toBe(before)
-    expect(
-      (await links(A)).find((l) => l.server === "ci-k")?.url,
-    ).toBe("http://lab.example:4848")
+    expect((await links(A)).find((l) => l.server === "ci-k")?.url).toBe(
+      "http://lab.example:4848",
+    )
     await cli(["link", "remove", "ci-k"], owner(A))
   })
 
