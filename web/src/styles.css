@@ -1258,6 +1258,13 @@ table.inbox .answer app-markdown {
   vertical-align: top;
 }
 /*
+ * The Settings tab's Linked Servers (1.2.0): a link's state, with its dot,
+ * stays on one line.
+ */
+table.links td.state {
+  white-space: nowrap;
+}
+/*
  * An agent or host ID that leads to its page (the owner, 2026-11-03): it looks
  * like the ID it is, underlined on hover.
  */

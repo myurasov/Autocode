@@ -6087,3 +6087,138 @@ test("the Inbox tab's top edge is red-pink while something waits for the owner, 
   expect((await look("Inbox")).shadow).toBe("none")
   await expect(tab("Inbox")).not.toHaveAttribute("title", /.+/)
 })
+
+/*
+ * 1.2.0: a link between servers (the owner, 2026-11-28: "1 token file on
+ * each side", "2 every agent"). Settings lists the links, read-only: a link
+ * is added and removed with the CLI, where its token file is. A message
+ * from another server's agent names it as SERVER/AGENT, in plain text (it
+ * is not on this server's Agents page), and the From filter takes that
+ * address.
+ */
+test("Linked Servers: Settings lists a link with its state, what waits for it and why; a message from SERVER/AGENT is plain text on Messages, and From filters by it", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const far = "web-far"
+  // nothing listens there
+  const url = "http://127.0.0.1:9"
+  const token = `acl_${"W".repeat(43)}`
+  const hex = () => crypto.randomUUID().replaceAll("-", "").slice(0, 20)
+  const id = `m_${hex()}`
+  try {
+    const info = await (await api.get("/v1/info")).json()
+    const added = await api.post("/v1/links", {
+      headers: bearer(admin),
+      data: { server: far, url, token },
+    })
+    expect(added.status(), await added.text()).toBe(201)
+    const local = await ownAgent(api, "link:local")
+    // the far server hands over a message of one of its agents
+    const taken = await api.post("/v1/links/messages", {
+      headers: bearer(token),
+      data: {
+        from_server: far,
+        to_server: info.id,
+        message: {
+          id,
+          send_id: `s_${hex()}`,
+          from: "far:lead",
+          to: "link:local",
+          subject: "From afar",
+          text: "Hello from another server.",
+          reply_to: null,
+        },
+      },
+    })
+    expect(taken.status(), await taken.text()).toBe(201)
+    // and a local agent answers: nothing is reached at the link's URL, so
+    // its copy waits
+    const sent = await api.post("/v1/messages", {
+      headers: bearer(local),
+      data: { to: `${far}/far:lead`, text: "Anyone there?", reply_to: id },
+    })
+    expect(sent.status(), await sent.text()).toBe(201)
+    const waits = (await sent.json()).waiting
+    expect(waits).toHaveLength(1)
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, admin)
+    await openTab(page, "Settings")
+    const section = page.locator("section.linked-servers")
+    await expect(section.locator("h2")).toHaveText("Linked Servers")
+    await expect(section.locator("thead th")).toHaveText([
+      "Server",
+      "URL",
+      "State",
+      "Last Contact",
+      "Waiting",
+      "Next Try",
+      "Error",
+    ])
+    const cells = section.locator(`tr[data-server="${far}"] td`)
+    await expect(cells).toHaveCount(7)
+    await expect(cells.nth(0)).toHaveText(far)
+    await expect(cells.nth(1)).toHaveText(url)
+    await expect(cells.nth(2)).toHaveText("Failing")
+    await expect(cells.nth(2).locator(".dot.off")).toBeVisible()
+    // a state, with its dot, stays on one line
+    await expect(cells.nth(2)).toHaveCSS("white-space", "nowrap")
+    // the far server was heard from; the next try has its time
+    for (const at of [3, 5])
+      await expect(cells.nth(at)).toHaveText(
+        /\d\d-[A-Z][a-z]{2}-\d\d \d\d:\d\d/,
+      )
+    await expect(cells.nth(4)).toHaveText("1")
+    await expect(cells.nth(6)).toContainText(
+      `cannot reach the Autocode server at ${url}`,
+    )
+    // read-only: nothing to press or fill in
+    await expect(section.locator("button, input, select")).toHaveCount(0)
+    // the section fits the frame, at 1280 and 1024 px
+    for (const width of [1280, 1024]) {
+      await page.setViewportSize({ width, height: 800 })
+      expect(await overflow(page), `Settings at ${width}`).toEqual({
+        frame: 0,
+        page: 0,
+      })
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    await openTab(page, "Messages")
+    const got = page.locator(`table.messages tr[data-message="${id}"]`)
+    const sender = got.locator("td.sender .id-plain")
+    await expect(sender).toHaveText(`${far}/far:lead`)
+    await expect(sender).toHaveAttribute(
+      "title",
+      `An agent of the server ${far}`,
+    )
+    // no link: that agent is not on this server's Agents page
+    await expect(got.locator("td.sender a")).toHaveCount(0)
+    await expect(got.locator("td.recipient a.id-link")).toHaveText("link:local")
+    // the copy that waits for the far server: its recipient is the address
+    const waiting = page.locator(
+      `table.messages tr[data-message="${waits[0].id}"]`,
+    )
+    await expect(waiting.locator("td.recipient .id-plain")).toHaveText(
+      `${far}/far:lead`,
+    )
+    await expect(waiting.locator("td.recipient a")).toHaveCount(0)
+    // From takes the address, slash and all
+    const from = page.locator(".toolbar #message-from")
+    await from.fill(`${far}/far`)
+    await from.press("Enter")
+    await expect(page).toHaveURL(/[?&]from=web-far(%2F|\/)far/)
+    const rows = page.locator("table.messages tbody tr[data-message]")
+    await expect(got).toBeVisible()
+    await expect(waiting).toHaveCount(0)
+    for (const text of await rows.locator("td.sender").allInnerTexts())
+      expect(text.trim()).toBe(`${far}/far:lead`)
+    await from.fill("")
+    await from.press("Enter")
+    await expect(page).not.toHaveURL(/from=/)
+  } finally {
+    await api.delete(`/v1/links/${far}`, { headers: bearer(admin) })
+    await api.dispose()
+  }
+})
