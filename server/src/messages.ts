@@ -4,7 +4,10 @@
  * from the owner, text only (the owner, 2026-11-07); each copy's state: queued,
  * then processed however it got there (the owner, 2026-11-09: one state;
  * 2026-11-10: processed, no longer read; processed_via prompt, steer, read,
- * wait or inbox), or dropped (its agent unregistered first); the agent's list, read and wait (filters from and reply_to,
+ * wait or inbox), or dropped (its agent unregistered first); a copy for an
+ * agent of a linked server (1.2.0: SERVER/AGENT) is handed to that server,
+ * processed via link, and one from there is filed from SERVER/AGENT; the
+ * agent's list, read and wait (filters from and reply_to,
  * Autocode's notices included; what they return is never injected);
  * Autocode's own notices (locks, asks sent to an agent, approvals' answers,
  * cost warnings, runs' results); the inbox of messages to the owner and
@@ -14,13 +17,16 @@
 import type { Database } from "bun:sqlite"
 import {
   AutocodeError,
+  addressOf,
   checkId,
   isReservedId,
   matchesPattern,
   onlyFields,
+  parseAddress,
   parsePattern,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
+import { type HandOver, LINK_HOURLY, type Outgoing } from "./links.ts"
 import { aliasOf } from "./rename.ts"
 
 export const MAX_MESSAGE = 32_000
@@ -29,8 +35,29 @@ export const READ_LIMIT = 32_000
 // A wait ends before the HTTP server's idle limit (255 s); callers wait again.
 export const MAX_WAIT_SECONDS = 240
 
-// How a copy came to be read (the owner, 2026-11-09).
-export type ProcessedVia = "prompt" | "steer" | "read" | "wait" | "inbox"
+// How a copy came to be read (the owner, 2026-11-09); `link`: handed to
+// another server (1.2.0).
+export type ProcessedVia =
+  | "prompt"
+  | "steer"
+  | "read"
+  | "wait"
+  | "inbox"
+  | "link"
+
+// What the messages ask of the links between servers (1.2.0).
+export interface Linked {
+  // this server's own ID
+  own: string
+  has(server: string): boolean
+  send(server: string, message: Outgoing): Promise<HandOver>
+  // a copy waits for a server; when it expires
+  wait(id: string, server: string): number
+  overLimit(server: string): boolean
+}
+
+const MESSAGE_ID = /^m_[0-9a-f]{20}$/
+const SEND_ID = /^s_[0-9a-f]{20}$/
 
 // What the agent's list, read and wait take: one message, or a sender and the
 // message they answer.
@@ -98,6 +125,7 @@ export class Messages {
     // A copy for an agent: the injection queue announces it.
     private readonly announce: (agent: string, message: string) => void,
     private readonly inbox: () => Inbox,
+    private readonly links: () => Linked,
   ) {}
 
   private registered(): string[] {
@@ -172,13 +200,9 @@ export class Messages {
     return { to: [...out].sort(), skipped: [...skipped].sort(), renamed }
   }
 
-  send(from: string, body: any) {
-    if (!body || typeof body !== "object")
-      throw new AutocodeError("bad_request", "the body must be an object")
-    onlyFields(body, ["to", "subject", "text", "reply_to", "report"])
-    if (body.report !== undefined && typeof body.report !== "boolean")
-      throw new AutocodeError("bad_request", "report is true or false")
-    const subject = body.subject ?? ""
+  // A subject and a text, as a message takes them.
+  private content(subjectIn: unknown, text: unknown) {
+    const subject = subjectIn ?? ""
     if (
       typeof subject !== "string" ||
       subject.length > MAX_SUBJECT ||
@@ -188,15 +212,25 @@ export class Messages {
         "bad_request",
         `a subject is one line of at most ${MAX_SUBJECT} characters`,
       )
-    if (typeof body.text !== "string" || !body.text.length)
+    if (typeof text !== "string" || !text.length)
       throw new AutocodeError("bad_request", "a message needs text")
-    const content: string = body.text
-    if (content.length > MAX_MESSAGE)
+    if (text.length > MAX_MESSAGE)
       throw new AutocodeError(
         "too_large",
         `a message is at most ${MAX_MESSAGE} characters; this one is ` +
-          `${content.length}`,
+          `${text.length}`,
       )
+    return { subject, content: text }
+  }
+
+  // A send's fields but its `to`, checked.
+  private fields(from: string, body: any) {
+    if (!body || typeof body !== "object")
+      throw new AutocodeError("bad_request", "the body must be an object")
+    onlyFields(body, ["to", "subject", "text", "reply_to", "report"])
+    if (body.report !== undefined && typeof body.report !== "boolean")
+      throw new AutocodeError("bad_request", "report is true or false")
+    const { subject, content } = this.content(body.subject, body.text)
     let replyTo: string | null = null
     if (body.reply_to !== undefined && body.reply_to !== null) {
       replyTo = String(body.reply_to)
@@ -211,16 +245,22 @@ export class Messages {
       )
         throw new AutocodeError("no_message", `no message ${replyTo}`, 404)
     }
-    const { to, skipped, renamed } = this.recipients(body.to, from)
     // a report (1.1.0) is the owner's copy: it needs no answer
-    const report = body.report === true
-    if (report && !to.includes("owner"))
-      throw new AutocodeError(
-        "bad_request",
-        "report marks a message to the owner: send it to owner",
-      )
-    const sendId = randomId("s_")
-    const toSpec = Array.isArray(body.to) ? body.to.join(",") : String(body.to)
+    return { subject, content, replyTo, report: body.report === true }
+  }
+
+  private static readonly REPORT =
+    "report marks a message to the owner: send it to owner"
+
+  // A send's copies for this server's recipients: stored and announced.
+  private copies(
+    from: string,
+    f: { subject: string; content: string; replyTo: string | null },
+    report: boolean,
+    to: string[],
+    sendId: string,
+    toSpec: string,
+  ): { id: string; to: string }[] {
     const now = this.now()
     const insert = this.db.prepare(
       `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
@@ -237,10 +277,10 @@ export class Messages {
           from,
           recipient,
           toSpec,
-          subject,
-          replyTo,
-          content,
-          content.length,
+          f.subject,
+          f.replyTo,
+          f.content,
+          f.content.length,
           now,
           report && recipient === "owner" ? 1 : 0,
         )
@@ -255,8 +295,8 @@ export class Messages {
           message: m.id,
           title:
             `${report ? "Report" : "Message"} from ${from}` +
-            (subject ? `: "${subject}"` : ""),
-          body: content,
+            (f.subject ? `: "${f.subject}"` : ""),
+          body: f.content,
           report,
         })
       else {
@@ -264,6 +304,17 @@ export class Messages {
         this.wake(m.to)
       }
     }
+    return messages
+  }
+
+  send(from: string, body: any) {
+    const f = this.fields(from, body)
+    const { to, skipped, renamed } = this.recipients(body.to, from)
+    if (f.report && !to.includes("owner"))
+      throw new AutocodeError("bad_request", Messages.REPORT)
+    const sendId = randomId("s_")
+    const toSpec = Array.isArray(body.to) ? body.to.join(",") : String(body.to)
+    const messages = this.copies(from, f, f.report, to, sendId, toSpec)
     this.history.record("message.sent", {
       agent: from === "owner" ? null : from,
       data: {
@@ -271,7 +322,7 @@ export class Messages {
         from,
         to: toSpec,
         recipients: to,
-        size: content.length,
+        size: f.content.length,
       },
     })
     return {
@@ -282,6 +333,374 @@ export class Messages {
       // old IDs that forwarded to renamed agents (1.1.0)
       ...(Object.keys(renamed).length ? { renamed } : {}),
     }
+  }
+
+  /*
+   * A send that may name agents of linked servers, as SERVER/AGENT (1.2.0).
+   * Each such copy is handed to its server now: taken (stored as processed
+   * via link), refused (not stored: the send's error when it is the only
+   * recipient, else left out with the reason), or not reached (stored as
+   * queued; the link tries again and tells the sender if it gives up). The
+   * local recipients are resolved before anything leaves this server.
+   */
+  async sendAny(from: string, body: any) {
+    const links = this.links()
+    const given = body?.to
+    const items: string[] | undefined =
+      typeof given === "string"
+        ? given.split(",").map((s) => s.trim())
+        : Array.isArray(given) && given.every((x) => typeof x === "string")
+          ? given.map((s) => s.trim())
+          : undefined
+    const local: string[] = []
+    const remote: { text: string; server: string; agent: string }[] = []
+    for (const item of items ?? []) {
+      const address = parseAddress(item)
+      // this server's own name: the local agent
+      if (!address) local.push(item)
+      else if (address.server === links.own) local.push(address.agent)
+      else if (
+        !remote.some(
+          (r) => r.server === address.server && r.agent === address.agent,
+        )
+      )
+        remote.push({
+          text: addressOf(address.server, address.agent),
+          ...address,
+        })
+    }
+    if (!items || !remote.length)
+      return this.send(
+        from,
+        items?.some((item) => item.includes("/"))
+          ? { ...body, to: local }
+          : body,
+      )
+    const f = this.fields(from, body)
+    if (from === "owner")
+      throw new AutocodeError(
+        "bad_request",
+        "the owner writes to another server's agents on that server, not " +
+          "through a link",
+      )
+    let here: {
+      to: string[]
+      skipped: string[]
+      renamed: Record<string, string>
+    } = { to: [], skipped: [], renamed: {} }
+    if (local.length)
+      try {
+        here = this.recipients(local, from)
+      } catch (err) {
+        // nobody here: the linked servers' agents may still take it
+        if (!(err instanceof AutocodeError) || err.code !== "no_recipient")
+          throw err
+        here.skipped = [...local].sort()
+      }
+    if (f.report && !here.to.includes("owner"))
+      throw new AutocodeError("bad_request", Messages.REPORT)
+    const single = items.length === 1
+    const sendId = randomId("s_")
+    const toSpec = items.join(",")
+    const now = this.now()
+    const sent: { id: string; to: string }[] = []
+    const forwarded: { id: string; to: string; server: string }[] = []
+    const refused: { to: string; reason: string }[] = []
+    const waiting: { id: string; to: string; until: string; reason: string }[] =
+      []
+    const renamed = { ...here.renamed }
+    for (const r of remote) {
+      if (!links.has(r.server)) {
+        const message =
+          `no link to server ${r.server}; the owner adds one with ` +
+          "autocode link add"
+        if (single) throw new AutocodeError("no_link", message, 404)
+        refused.push({ to: r.text, reason: message })
+        continue
+      }
+      const id = randomId("m_")
+      const result = await links.send(r.server, {
+        id,
+        send_id: sendId,
+        from,
+        to: r.agent,
+        subject: f.subject,
+        text: f.content,
+        reply_to: f.replyTo,
+      })
+      if (result.state === "refused") {
+        if (single)
+          throw new AutocodeError(result.code, result.message, result.status)
+        refused.push({ to: r.text, reason: result.message })
+        continue
+      }
+      // the agent's ID there, when it was renamed
+      const to =
+        result.state === "taken" && result.to !== r.agent
+          ? addressOf(r.server, result.to)
+          : r.text
+      if (to !== r.text) renamed[r.text] = to
+      const taken = result.state === "taken"
+      this.db
+        .query(
+          `INSERT INTO messages (id, send_id, from_id, to_id, to_spec,
+             subject, reply_to, body, size, state, created_at, processed_at,
+             processed_via)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          sendId,
+          from,
+          to,
+          toSpec,
+          f.subject,
+          f.replyTo,
+          f.content,
+          f.content.length,
+          taken ? "processed" : "queued",
+          now,
+          taken ? this.now() : null,
+          taken ? "link" : null,
+        )
+      if (taken) forwarded.push({ id, to, server: r.server })
+      else
+        waiting.push({
+          id,
+          to,
+          until: iso(links.wait(id, r.server))!,
+          reason: result.reason,
+        })
+      sent.push({ id, to })
+    }
+    if (!here.to.length && !sent.length)
+      throw new AutocodeError(
+        "no_recipient",
+        `no registered agent matches ${toSpec}`,
+        404,
+      )
+    const messages = [
+      ...sent,
+      ...this.copies(from, f, f.report, here.to, sendId, toSpec),
+    ]
+    const recipients = messages.map((m) => m.to).sort()
+    this.history.record("message.sent", {
+      agent: from,
+      data: {
+        send: sendId,
+        from,
+        to: toSpec,
+        recipients,
+        size: f.content.length,
+      },
+    })
+    for (const m of forwarded)
+      this.history.record("message.forwarded", {
+        agent: from,
+        data: { id: m.id, to: m.to, server: m.server },
+      })
+    return {
+      send_id: sendId,
+      recipients,
+      skipped: here.skipped,
+      messages,
+      ...(Object.keys(renamed).length ? { renamed } : {}),
+      // left out, and why; and what waits for its server (1.2.0)
+      ...(refused.length ? { refused } : {}),
+      ...(waiting.length ? { waiting } : {}),
+    }
+  }
+
+  /*
+   * A linked server hands a message over (1.2.0): filed under its own ID,
+   * from SERVER/AGENT, and announced like any agent's message. The same ID
+   * again is taken as done: the first answer was lost.
+   */
+  receive(server: string, body: any): { status: number; body: unknown } {
+    const own = this.links().own
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      throw new AutocodeError("bad_request", "the body must be an object")
+    onlyFields(body, ["from_server", "to_server", "message"])
+    if (body.from_server !== server)
+      throw new AutocodeError(
+        "forbidden",
+        `this link token is server ${server}'s, not ` +
+          `${String(body.from_server)}'s`,
+        403,
+      )
+    if (body.to_server !== own)
+      throw new AutocodeError(
+        "wrong_server",
+        `this server is ${own}, not ${String(body.to_server)}`,
+        409,
+      )
+    const m = body.message
+    if (!m || typeof m !== "object" || Array.isArray(m))
+      throw new AutocodeError("bad_request", "message must be an object")
+    onlyFields(m, [
+      "id",
+      "send_id",
+      "from",
+      "to",
+      "subject",
+      "text",
+      "reply_to",
+    ])
+    if (typeof m.id !== "string" || !MESSAGE_ID.test(m.id))
+      throw new AutocodeError(
+        "bad_request",
+        "a message's ID is m_ and 20 hex digits",
+      )
+    if (
+      m.send_id !== undefined &&
+      (typeof m.send_id !== "string" || !SEND_ID.test(m.send_id))
+    )
+      throw new AutocodeError(
+        "bad_request",
+        "a send's ID is s_ and 20 hex digits",
+      )
+    const sender = checkId(m.from, "sender")
+    if (isReservedId(sender))
+      throw new AutocodeError("bad_id", `${sender} is no agent's ID`)
+    const named = checkId(m.to, "recipient")
+    const { subject, content } = this.content(m.subject, m.text)
+    if (
+      m.reply_to !== undefined &&
+      m.reply_to !== null &&
+      (typeof m.reply_to !== "string" || !MESSAGE_ID.test(m.reply_to))
+    )
+      throw new AutocodeError("bad_request", "reply_to is a message's ID")
+    const from = addressOf(server, sender)
+    const existing = this.db
+      .query("SELECT from_id, to_id FROM messages WHERE id = ?")
+      .get(m.id) as { from_id: string; to_id: string } | null
+    if (existing) {
+      if (existing.from_id !== from)
+        throw new AutocodeError(
+          "conflict",
+          `a message ${m.id} exists already`,
+          409,
+        )
+      return {
+        status: 200,
+        body: { id: m.id, to: existing.to_id, duplicate: true },
+      }
+    }
+    if (this.links().overLimit(server))
+      throw new AutocodeError(
+        "too_many",
+        `server ${server} sent ${LINK_HOURLY} messages in the last hour, ` +
+          "the most a link takes; try later",
+        429,
+      )
+    const agents = this.registered()
+    // an agent that was renamed: its old ID forwards
+    const alias = agents.includes(named) ? undefined : aliasOf(this.db, named)
+    const to = alias && agents.includes(alias) ? alias : named
+    if (isReservedId(to) || !agents.includes(to))
+      throw new AutocodeError(
+        "no_recipient",
+        `no agent ${named} is registered on server ${own}`,
+        404,
+      )
+    this.db
+      .query(
+        `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
+           reply_to, body, size, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        m.id,
+        m.send_id ?? randomId("s_"),
+        from,
+        to,
+        named,
+        subject,
+        m.reply_to ?? null,
+        content,
+        content.length,
+        this.now(),
+      )
+    this.announce(to, m.id)
+    this.wake(to)
+    this.history.record("message.received", {
+      agent: to,
+      data: { id: m.id, from, to, size: content.length },
+    })
+    return { status: 201, body: { id: m.id, to } }
+  }
+
+  // A copy that waits for a linked server, as it is handed over.
+  outgoing(id: string): Outgoing | undefined {
+    const row = this.row(id)
+    if (row?.state !== "queued") return undefined
+    const address = parseAddress(row.to_id)
+    if (!address) return undefined
+    return {
+      id: row.id,
+      send_id: row.send_id,
+      from: row.from_id,
+      to: address.agent,
+      subject: row.subject,
+      text: row.body,
+      reply_to: row.reply_to ?? null,
+    }
+  }
+
+  // A waiting copy was handed to its server (to: the agent's ID there).
+  forwarded(id: string, server: string, to: string) {
+    const row = this.row(id)
+    if (!row) return
+    const address = addressOf(server, to)
+    const done =
+      this.db
+        .query(
+          "UPDATE messages SET state = 'processed', processed_at = ?, " +
+            "processed_via = 'link', to_id = ? " +
+            "WHERE id = ? AND state = 'queued'",
+        )
+        .run(this.now(), address, id).changes > 0
+    if (done)
+      this.history.record("message.forwarded", {
+        agent: row.from_id,
+        data: { id, to: address, server },
+      })
+  }
+
+  /*
+   * A waiting copy will not reach its server: refused there on a later
+   * try, given up after 6 hours, or its link was removed. It is dropped,
+   * and its sender, if it is still registered, is told.
+   */
+  failed(id: string, server: string, reason: string, expired: boolean) {
+    const row = this.row(id)
+    if (!row) return
+    const done =
+      this.db
+        .query(
+          "UPDATE messages SET state = 'dropped' " +
+            "WHERE id = ? AND state = 'queued'",
+        )
+        .run(id).changes > 0
+    if (!done) return
+    this.history.record("message.forward_failed", {
+      agent: row.from_id,
+      data: { id, to: row.to_id, server, reason, expired },
+    })
+    const agents = this.registered()
+    const alias = agents.includes(row.from_id)
+      ? row.from_id
+      : aliasOf(this.db, row.from_id)
+    if (!alias || !agents.includes(alias)) return
+    this.notice(
+      alias,
+      "message not delivered",
+      `Message ${id} to ${row.to_id}` +
+        (row.subject ? `, subject "${row.subject}",` : "") +
+        ` was not delivered: ${reason}.` +
+        (expired ? " Autocode tried for 6 hours." : "") +
+        " Send it again if it still matters.",
+    )
   }
 
   /*

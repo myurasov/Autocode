@@ -36,6 +36,7 @@ import { History } from "./history.ts"
 import { Hosts } from "./hosts.ts"
 import { json, openapi, type Route, router } from "./http.ts"
 import { type JobDef, Jobs } from "./jobs.ts"
+import { Links } from "./links.ts"
 import {
   type EnsureService,
   ensureService,
@@ -109,6 +110,8 @@ export interface RunningServer {
   maintenance(): void
   // One scheduler run: due wakes, checks, injections.
   tick(): void
+  // The passes over the links' waiting copies are done (for tests).
+  linksIdle(): Promise<void>
   enqueue(host: string, type: string, payload: unknown): string
   instruction(
     id: string,
@@ -253,6 +256,23 @@ export async function startServer(
     now,
     delivery.enqueueMessage,
     () => inbox,
+    () => links,
+  )
+  // Links between servers (1.2.0): an agent here writes to SERVER/AGENT.
+  const links = new Links(
+    db,
+    options.dataDir,
+    id,
+    history,
+    now,
+    {
+      outgoing: (message) => messages.outgoing(message),
+      forwarded: (message, server, to) =>
+        messages.forwarded(message, server, to),
+      failed: (message, server, reason, expired) =>
+        messages.failed(message, server, reason, expired),
+    },
+    log,
   )
   // Locks and semaphores (tier 0c): grants, expiries and the owner's
   // releases are notices, messages from autocode.
@@ -1074,6 +1094,8 @@ export async function startServer(
             // how the agent's periodic wakes are gated (1.1.0-rc5)
             wake_mode: value("wake_mode"),
           },
+          // the linked servers: their agents are SERVER/AGENT (1.2.0)
+          links: links.names(),
           ...(agent
             ? {
                 wakes: wakes.summary(agent),
@@ -1591,7 +1613,50 @@ export async function startServer(
       access: ["session", "admin"],
       summary: "send a message to an agent, a pattern, a list or the owner",
       handler: async ({ caller, body }) =>
-        json(messages.send(actor(caller), await body()), 201),
+        json(await messages.sendAny(actor(caller), await body()), 201),
+    },
+    // links between servers (1.2.0)
+    {
+      method: "GET",
+      path: "/v1/links",
+      access: ["admin"],
+      summary:
+        "the links to other servers: each one's server, URL, state " +
+        "(unused, ok, failing), last contact, last error, next try and " +
+        "the messages that wait for it",
+      handler: () => ({ links: links.list() }),
+    },
+    {
+      method: "POST",
+      path: "/v1/links",
+      access: ["admin"],
+      summary:
+        "add a link to another server, or replace it ({server, url, " +
+        "token}: the token both servers share, acl_...)",
+      handler: async ({ body }) => json({ link: links.add(await body()) }, 201),
+    },
+    {
+      method: "DELETE",
+      path: "/v1/links/:server",
+      access: ["admin"],
+      summary:
+        "remove a link; the messages that wait for that server are dropped",
+      handler: ({ params }) => links.remove(params.server!),
+    },
+    {
+      method: "POST",
+      path: "/v1/links/messages",
+      access: "public",
+      summary:
+        "a linked server hands over a message of one of its agents " +
+        "({from_server, to_server, message}); the link's token, not one " +
+        "of this server's own",
+      handler: async ({ req, body }) => {
+        const server = links.authorize(req.headers.get("authorization"))
+        const taken = messages.receive(server, await body())
+        links.received(server)
+        return json(taken.body, taken.status)
+      },
     },
     // the agent's list, read and wait (the owner, 2026-11-09)
     {
@@ -2179,8 +2244,9 @@ export async function startServer(
       asks.checkAnswers(answerAck, answerAlert)
       costs.tick()
       jobs.tick()
+      links.tick()
     } catch (err) {
-      log(`locks, asks and caps: ${(err as Error).message}`)
+      log(`locks, asks, caps and links: ${(err as Error).message}`)
     }
     try {
       delivery.tick()
@@ -2207,8 +2273,10 @@ export async function startServer(
       asks.checkAnswers(answerAck, answerAlert)
       costs.tick()
       jobs.tick()
+      links.tick()
       delivery.tick()
     },
+    linksIdle: () => links.idle(),
     enqueue: (host, type, payload) => hosts.enqueue(host, type, payload),
     instruction: (instructionId) => hosts.instruction(instructionId),
     checkpoint: async () => {
@@ -2221,6 +2289,7 @@ export async function startServer(
       hosts.close()
       messages.close()
       asks.close()
+      links.close()
       await Promise.all(servers.map((s) => s.stop(true)))
       db.close()
     },

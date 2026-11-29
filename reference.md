@@ -1667,6 +1667,9 @@ by one kind, or by a group such as `wake.*`.
 | `injection.failed`, `injection.no_turn` | a prompt did not reach its session; it reached OpenCode, but no turn started |
 | `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered |
 | `message.read` | an agent took a message with `read` or `wait`, or its Inbox item was answered or closed; the data says which. A message that arrived in a prompt or in a running turn is in `injection.sent` |
+| `message.forwarded`, `message.forward_failed` | a message for an agent of a linked server was handed to that server; or was not: refused there later, given up after 6 hours, or its link was removed (the data says the reason) |
+| `message.received` | a linked server handed over a message of one of its agents |
+| `link.added`, `link.removed` | the owner added or replaced a link to another server; or removed one (the data says how many waiting messages were dropped) |
 | `inbox.opened`, `inbox.answered`, `inbox.closed` | an Inbox item was opened, answered or closed. `inbox.closed` has `by` and `why` when an agent closed its own item, and `why` when Autocode did (`report`, `recovered`) |
 | `ask.opened`, `ask.sent` | an agent asked a question, met a permission prompt or asked for an approval; the ask was sent to another agent, or to a run of a job |
 | `ask.answered`, `ask.escalated` | an ask was answered; an agent handed it to the owner |

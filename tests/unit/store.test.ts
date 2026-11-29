@@ -669,6 +669,152 @@ describe("store", () => {
    * step, whether its turn runs or not: its next step is no reload (the
    * review before 1.1.0-rc7: a late step of an idle session was one).
    */
+  /*
+   * 1.2.0: a link between servers. Its tables, and a message's way of
+   * being processed gains `link` (handed to the other server), which takes
+   * a rebuild of the table: every message, with its report mark, stays.
+   */
+  test("migration 32 adds the links and their outbox; a message may be processed via link; every message stays", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 31))
+    const insert =
+      "INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject, " +
+      "reply_to, body, size, state, created_at, processed_at, " +
+      "processed_via, report) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    old.run(insert, [
+      "m_1",
+      "s_1",
+      "a:b",
+      "owner",
+      "owner",
+      "done",
+      null,
+      "text",
+      4,
+      "processed",
+      10,
+      20,
+      "inbox",
+      1,
+    ])
+    old.run(insert, [
+      "m_2",
+      "s_2",
+      "a:b",
+      "c:d",
+      "c:*",
+      "",
+      "m_1",
+      "more",
+      4,
+      "queued",
+      11,
+      null,
+      null,
+      0,
+    ])
+    expect(() =>
+      old.run("UPDATE messages SET processed_via = 'link' WHERE id = 'm_2'"),
+    ).toThrow()
+    expect(schemaVersion(old)).toBe(31)
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(32)
+    expect(db.query("SELECT * FROM messages ORDER BY id").all()).toEqual([
+      {
+        id: "m_1",
+        send_id: "s_1",
+        from_id: "a:b",
+        to_id: "owner",
+        to_spec: "owner",
+        subject: "done",
+        reply_to: null,
+        body: "text",
+        mime: null,
+        size: 4,
+        state: "processed",
+        created_at: 10,
+        processed_at: 20,
+        processed_via: "inbox",
+        report: 1,
+      },
+      {
+        id: "m_2",
+        send_id: "s_2",
+        from_id: "a:b",
+        to_id: "c:d",
+        to_spec: "c:*",
+        subject: "",
+        reply_to: "m_1",
+        body: "more",
+        mime: null,
+        size: 4,
+        state: "queued",
+        created_at: 11,
+        processed_at: null,
+        processed_via: null,
+        report: 0,
+      },
+    ])
+    // handed to another server
+    db.run(
+      "UPDATE messages SET state = 'processed', processed_via = 'link' " +
+        "WHERE id = 'm_2'",
+    )
+    expect(() =>
+      db.run("UPDATE messages SET processed_via = 'mail' WHERE id = 'm_2'"),
+    ).toThrow()
+    // the indexes came back with the table
+    expect(
+      (
+        db
+          .query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' " +
+              "AND tbl_name = 'messages' AND name NOT LIKE 'sqlite_%' " +
+              "ORDER BY name",
+          )
+          .all() as { name: string }[]
+      ).map((r) => r.name),
+    ).toEqual(["messages_at", "messages_to"])
+    // a link: the other server's ID, its URL, the token's hash, how the
+    // last tries went; one per server
+    db.run(
+      "INSERT INTO links (server, url, token_hash, created_at) " +
+        "VALUES ('lab', 'http://lab:4848', 'abc', 5)",
+    )
+    expect(db.query("SELECT * FROM links").all()).toEqual([
+      {
+        server: "lab",
+        url: "http://lab:4848",
+        token_hash: "abc",
+        created_at: 5,
+        contact_at: null,
+        error: null,
+        error_at: null,
+        failures: 0,
+        retry_at: null,
+      },
+    ])
+    expect(() =>
+      db.run(
+        "INSERT INTO links (server, url, token_hash, created_at) " +
+          "VALUES ('lab', 'http://x', 'd', 6)",
+      ),
+    ).toThrow()
+    // a copy that waits for a server: one row per message
+    db.run(
+      "INSERT INTO link_outbox (message_id, server, created_at, expires_at) " +
+        "VALUES ('m_2', 'lab', 11, 99)",
+    )
+    expect(() =>
+      db.run(
+        "INSERT INTO link_outbox (message_id, server, created_at, " +
+          "expires_at) VALUES ('m_2', 'lab', 12, 99)",
+      ),
+    ).toThrow()
+    db.close()
+  })
+
   test("migration 31 adds the costs by kind and by cause; no old session waits for a first step", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 30))

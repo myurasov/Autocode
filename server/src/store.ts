@@ -808,6 +808,68 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN answered_model TEXT;
   ALTER TABLE agents ADD COLUMN requested_model TEXT;
   `,
+  /*
+   * 32 (1.2.0; the owner, 2026-11-28: "1 token file on each side", "2
+   * every agent"): a link between two servers, so that an agent writes to
+   * SERVER/AGENT under its own name. `links`: the other server's ID, its
+   * URL, the hash of the token both share (the token itself is a file in
+   * the data folder), the last contact, why the last try failed and when,
+   * the tries that failed in a row and when the next is due (one clock
+   * per link). `link_outbox`: a copy that waits for a server that was not
+   * reached, until it expires. A copy handed over is `processed` via
+   * `link`: one more way, which takes a rebuild of `messages` (as in 14
+   * to 19). A message from a linked server needs no column: its from_id
+   * is SERVER/AGENT.
+   */
+  `
+  CREATE TABLE links (
+    server TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    contact_at INTEGER,
+    error TEXT,
+    error_at INTEGER,
+    failures INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER
+  );
+  CREATE TABLE link_outbox (
+    message_id TEXT PRIMARY KEY,
+    server TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX link_outbox_server ON link_outbox (server, created_at);
+  CREATE TABLE messages_new (
+    id TEXT PRIMARY KEY,
+    send_id TEXT NOT NULL,
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    to_spec TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    reply_to TEXT,
+    body TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued'
+      CHECK (state IN ('queued', 'processed', 'dropped')),
+    created_at INTEGER NOT NULL,
+    processed_at INTEGER,
+    processed_via TEXT CHECK (processed_via IN
+      ('prompt', 'steer', 'read', 'wait', 'inbox', 'link')),
+    report INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO messages_new (id, send_id, from_id, to_id, to_spec, subject,
+      reply_to, body, mime, size, state, created_at, processed_at,
+      processed_via, report)
+    SELECT id, send_id, from_id, to_id, to_spec, subject, reply_to, body,
+      mime, size, state, created_at, processed_at, processed_via, report
+    FROM messages;
+  DROP TABLE messages;
+  ALTER TABLE messages_new RENAME TO messages;
+  CREATE INDEX messages_to ON messages (to_id, state, created_at);
+  CREATE INDEX messages_at ON messages (created_at);
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

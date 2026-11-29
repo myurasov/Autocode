@@ -64,7 +64,7 @@ function checkPreset(kind: "admin" | "consumer", value: string): string {
 
 // Saves a token file 0600 in one step (a temporary file, then a rename), so it
 // is either whole or not there.
-function saveTokenFile(path: string, value: string) {
+export function saveTokenFile(path: string, value: string) {
   const temp = `${path}.${process.pid}.tmp`
   try {
     writeFileSync(temp, `${value}\n`, { mode: 0o600 })
