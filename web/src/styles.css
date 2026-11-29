@@ -29,9 +29,10 @@
   --accent-soft: #f3f9e8;
   /* The favicon's pink-red. */
   --tint: #e8436e;
-  /* Cache writes in the Costs tab's Split bar: a light pink, the same in
-     both themes (the owner, 2026-11-28: "make cache writes #ff9fa6"). */
-  --pastel-pink: #ff9fa6;
+  /* Cache writes in the Costs tab's Split bar: a pink, the same in both
+     themes (the owner, 2026-11-28: "make #ff95db color of cache writes";
+     #ff9fa6 before it). */
+  --pastel-pink: #ff95db;
   /* Output in the Costs tab's Split bar: a pastel yellow, a little deeper
      on the light theme, where it lies on white. */
   --pastel-yellow: #edd15c;
@@ -899,7 +900,8 @@ table.costs .graph > .col:focus-visible .tip {
  * saves), cache reads blue, new input green, output pastel yellow (the
  * owner, 2026-11-28: "make cache writes on spl;it bar pink-red, input -
  * green, output pastel yellow"; they were amber, grey and green; then, of
- * the favicon's pink-red: "make cache writes #ff9fa6"), and what could not
+ * the favicon's pink-red: "make cache writes #ff9fa6", and "make #ff95db
+ * color of cache writes"), and what could not
  * be divided into kinds, Uncategorized, in a
  * grey of its own (the owner, 2026-11-27: "make "not split" more distinct
  * from bg color", then, of a hatch: "make it light grey color (on dark),
