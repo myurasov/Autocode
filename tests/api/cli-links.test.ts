@@ -269,9 +269,8 @@ describe("autocode link", () => {
    * server had taken the link and only its answer was lost. It goes only
    * when the server refused.
    */
-  test("a new token file is kept when the answer is lost or the server is not reached; the same command again completes it", async () => {
-    // the server is not reached: nothing was added, the file stays for
-    // the next try
+  test("a server that is not reached: no file is made; an answer that is lost: the new file is kept, and the same command again completes the link", async () => {
+    // the server is not reached: nothing was started, no file is made
     const away = join(home, "away.link.token")
     const none = await cli(
       ["link", "add", "ci-y", "--link-url", B.url, "--link-token-file", away],
@@ -279,11 +278,7 @@ describe("autocode link", () => {
     )
     expect(none.code).toBe(3)
     expect(none.stderr).toContain("cannot reach the Autocode server")
-    expect(none.stderr).toContain(
-      `the new token file ${away} is kept: run the command again`,
-    )
-    expect(existsSync(away)).toBe(true)
-    expect(none.stdout + none.stderr).not.toContain("acl_")
+    expect(existsSync(away)).toBe(false)
     // the server takes the link, and its answer is lost on the way
     const lost = join(home, "lost.link.token")
     const proxy = Bun.serve({
@@ -291,7 +286,7 @@ describe("autocode link", () => {
       hostname: "127.0.0.1",
       async fetch(req) {
         const url = new URL(req.url)
-        await fetch(`${A.url}${url.pathname}`, {
+        const res = await fetch(`${A.url}${url.pathname}`, {
           method: req.method,
           headers: {
             authorization: req.headers.get("authorization") ?? "",
@@ -299,6 +294,10 @@ describe("autocode link", () => {
           },
           body: req.method === "GET" ? undefined : await req.text(),
         })
+        // what is asked comes back; what is added is taken, and the
+        // answer to it is lost
+        if (req.method === "GET")
+          return new Response(await res.text(), { status: res.status })
         return new Response("Bad Gateway", { status: 502 })
       },
     })
@@ -334,6 +333,60 @@ describe("autocode link", () => {
       readFileSync(join(A.dataDir, "links", "ci-y.token"), "utf8"),
     ).toBe(token)
     await cli(["link", "remove", "ci-y"], owner(A))
+  })
+
+  /*
+   * The review before 1.2.0: to change a link's URL the owner names the
+   * token's file again. A path typed wrong made a new token there, and so
+   * gave a working link another key without a word of warning.
+   */
+  test("no new token is made for a server that is linked already: a file that is not there is refused, and the link stays as it is", async () => {
+    const file = join(home, "kept.link.token")
+    const first = await cli(
+      ["link", "add", "ci-k", "--link-url", B.url, "--link-token-file", file],
+      owner(A),
+    )
+    expect(first.code, first.stderr).toBe(0)
+    const hash = () =>
+      (
+        A.server.db
+          .query("SELECT token_hash FROM links WHERE server = 'ci-k'")
+          .get() as { token_hash: string }
+      ).token_hash
+    const before = hash()
+    const typo = join(home, "kept.link.tokem")
+    const again = await cli(
+      ["link", "add", "ci-k", "--link-url", B.url, "--link-token-file", typo],
+      owner(A),
+    )
+    expect(again.code).toBe(1)
+    expect(again.stderr.trim()).toBe(
+      `server ci-k is linked already, and the file ${typo} is not there. ` +
+        "To change the link's URL, name its token file (this server " +
+        "keeps a copy in its home: links/ci-k.token). For a new token, " +
+        "remove the link first: autocode link remove ci-k",
+    )
+    expect(existsSync(typo)).toBe(false)
+    expect(hash()).toBe(before)
+    // with the file that is there: the URL changes, the token stays
+    const moved = await cli(
+      [
+        "link",
+        "add",
+        "ci-k",
+        "--link-url",
+        "http://lab.example:4848",
+        "--link-token-file",
+        file,
+      ],
+      owner(A),
+    )
+    expect(moved.code, moved.stderr).toBe(0)
+    expect(hash()).toBe(before)
+    expect(
+      (await links(A)).find((l) => l.server === "ci-k")?.url,
+    ).toBe("http://lab.example:4848")
+    await cli(["link", "remove", "ci-k"], owner(A))
   })
 
   test("an agent's shell has no link commands", async () => {

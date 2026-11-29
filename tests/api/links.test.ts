@@ -1012,25 +1012,105 @@ describe("the review before 1.2.0", () => {
     expect(far.taken.map((m) => m.id)).toEqual([sent.body.messages[0].id])
   })
 
-  test("a link removed while a send is in flight: the send says so, and no copy is left waiting for nothing", async () => {
+  test("a link removed while a send is in flight: a copy the other server took is sent; one it did not take is the send's error; no copy is left waiting for nothing", async () => {
+    const none = () => {
+      expect(count(A, "state = 'queued'")).toBe(0)
+      expect(
+        A.server.db.query("SELECT COUNT(*) AS n FROM link_outbox").get(),
+      ).toEqual({ n: 0 })
+    }
+    // the other server takes it, a moment after the link went
     const slow = door()
     const far = other("ci-f", { post: () => slow.waits.then(() => undefined) })
     await link(A, "ci-f", far.url)
     const going = send(A, a, "ci-f/x:y", "Hello.")
     await until(() => far.seen.includes("POST /v1/links/messages +token"))
-    expect((await admin(A, "DELETE", "/v1/links/ci-f")).status).toBe(200)
+    const gone = await admin(A, "DELETE", "/v1/links/ci-f")
+    // the copy in flight is its try's to settle: not dropped here
+    expect([gone.status, gone.body]).toEqual([
+      200,
+      { removed: "ci-f", dropped: 0 },
+    ])
     slow.open()
     const sent = await going
-    expect([sent.status, sent.body.error]).toEqual([
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201)
+    expect(sent.body.waiting).toBeUndefined()
+    expect(await seen(A, sent.body.messages[0].id)).toMatchObject({
+      state: "processed",
+      processed_via: "link",
+    })
+    expect(far.taken.length).toBe(1)
+    none()
+    expect(await links(A)).toEqual([])
+    // the other server does not take it: the send says the link went, and
+    // nothing is kept of the copy
+    const slow2 = door()
+    const far2 = other("ci-g", {
+      post: () => slow2.waits.then(() => new Response("busy", { status: 503 })),
+    })
+    await link(A, "ci-g", far2.url, TOKEN2)
+    const going2 = send(A, a, "ci-g/x:y", "Hello.")
+    await until(() => far2.seen.includes("POST /v1/links/messages +token"))
+    expect((await admin(A, "DELETE", "/v1/links/ci-g")).status).toBe(200)
+    slow2.open()
+    const sent2 = await going2
+    expect([sent2.status, sent2.body.error]).toEqual([
       404,
-      { code: "no_link", message: "the link to server ci-f was removed" },
+      { code: "no_link", message: "the link to server ci-g was removed" },
     ])
-    expect(count(A, "state = 'queued'")).toBe(0)
+    none()
+    expect(count(A, "to_id = 'ci-g/x:y'")).toBe(0)
+    // the send's answer said it: no notice on top
+    expect(await waiting(A, a)).toEqual([])
+  })
+
+  test("the IDs in a send's answer stand in the order of its recipients, local and linked ones together", async () => {
+    await linked()
+    // a local ID that sorts before the other server's, and one after it
+    await registered(A, HOST, "ses_c", "alpha:c")
+    await registered(A, HOST, "ses_d", "zeta:d")
+    const sent = await send(A, a, ["zeta:d", "ci-b/lab:b", "alpha:c"], "All.")
+    expect(sent.status).toBe(201)
+    expect(sent.body.recipients).toEqual(["alpha:c", "ci-b/lab:b", "zeta:d"])
+    expect(sent.body.messages.map((m: any) => m.to)).toEqual(
+      sent.body.recipients,
+    )
+    // each ID is its recipient's own copy
+    for (const m of sent.body.messages)
+      expect((await seen(A, m.id)).to).toBe(m.to)
+  })
+
+  test("a copy that waits for a server with no link (a database put back) is ended at once, with the true reason", async () => {
+    A.server.db.run(
+      "INSERT INTO messages (id, send_id, from_id, to_id, to_spec, body, " +
+        "size, state, created_at) VALUES ('m_00000000000000000099', " +
+        "'s_00000000000000000099', 'team:a', 'ci-q/x:y', 'ci-q/x:y', " +
+        "'Lost.', 5, 'queued', ?)",
+      [clock.now()],
+    )
+    A.server.db.run(
+      "INSERT INTO link_outbox (message_id, server, created_at, " +
+        "expires_at) VALUES ('m_00000000000000000099', 'ci-q', ?, ?)",
+      [clock.now(), clock.now() + 6 * HOUR],
+    )
+    await tick(A)
+    expect((await seen(A, "m_00000000000000000099")).state).toBe("dropped")
+    expect(
+      (
+        A.server.db
+          .query(
+            "SELECT body FROM messages WHERE from_id = 'autocode' AND " +
+              "subject = 'message not delivered'",
+          )
+          .get() as { body: string }
+      ).body,
+    ).toBe(
+      "Message m_00000000000000000099 to ci-q/x:y was not delivered: " +
+        "there is no link to server ci-q. Send it again if it still matters.",
+    )
     expect(
       A.server.db.query("SELECT COUNT(*) AS n FROM link_outbox").get(),
     ).toEqual({ n: 0 })
-    // the send's answer said it: no notice on top
-    expect(await waiting(A, a)).toEqual([])
   })
 
   test("a copy is not given up while it is being handed over; the pause starts afresh once nothing waits", async () => {

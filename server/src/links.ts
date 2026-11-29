@@ -124,6 +124,8 @@ export class Links {
   private readonly awaited = new Map<string, (result: HandOver) => void>()
   // the copies that are being handed over now
   private readonly flying = new Set<string>()
+  // what ends each send's wait when the server stops
+  private readonly wakes = new Set<() => void>()
   private closed = false
 
   constructor(
@@ -288,40 +290,48 @@ export class Links {
   /*
    * The owner ends a link: what waits for that server will not go. A copy
    * whose send still waits is that send's answer; the others are dropped,
-   * and their senders told. The token's file goes last: whatever becomes
-   * of it, no copy is left waiting for a link that is gone.
+   * and their senders told. A copy that is being handed over this moment
+   * is left to its try: if the other server takes it, it was sent. The
+   * rows and what becomes of each copy change together; the token's file
+   * goes last, and whatever becomes of it, no copy is left waiting for a
+   * link that is gone.
    */
   remove(server: string): { removed: string; dropped: number } {
     if (!this.has(server))
       throw new AutocodeError("no_link", `no link to server ${server}`, 404)
-    const waiting = this.db
-      .query(
-        "SELECT message_id FROM link_outbox WHERE server = ? ORDER BY rowid",
-      )
-      .all(server) as { message_id: string }[]
+    const reason = `the link to server ${server} was removed`
+    const answers: (() => void)[] = []
+    let dropped = 0
     this.db.transaction(() => {
-      this.db.query("DELETE FROM link_outbox WHERE server = ?").run(server)
+      const waiting = this.db
+        .query(
+          "SELECT message_id FROM link_outbox WHERE server = ? ORDER BY rowid",
+        )
+        .all(server) as { message_id: string }[]
+      for (const { message_id: id } of waiting) {
+        if (this.flying.has(id)) continue
+        const settle = this.awaited.get(id)
+        if (settle) {
+          this.hooks.unsent(id)
+          answers.push(() =>
+            settle({
+              state: "refused",
+              code: "no_link",
+              message: reason,
+              status: 404,
+            }),
+          )
+        } else {
+          this.hooks.failed(id, server, reason, false)
+          dropped++
+        }
+        this.leave(id)
+      }
       this.db.query("DELETE FROM links WHERE server = ?").run(server)
+      this.history.record("link.removed", { data: { server, dropped } })
     })()
     this.verified.delete(server)
-    const reason = `the link to server ${server} was removed`
-    let dropped = 0
-    for (const w of waiting) {
-      const settle = this.awaited.get(w.message_id)
-      if (settle) {
-        this.hooks.unsent(w.message_id)
-        settle({
-          state: "refused",
-          code: "no_link",
-          message: reason,
-          status: 404,
-        })
-      } else {
-        this.hooks.failed(w.message_id, server, reason, false)
-        dropped++
-      }
-    }
-    this.history.record("link.removed", { data: { server, dropped } })
+    for (const answer of answers) answer()
     try {
       rmSync(this.file(server), { force: true })
     } catch (err) {
@@ -400,12 +410,20 @@ export class Links {
       done = result
       wake()
     })
-    let timer: ReturnType<typeof setTimeout> | undefined
+    // its own timer ends the wait, not a look at the clock: a clock that
+    // is set back must not hold the loop; the server's stop ends it too
+    let over = false
+    let finish!: () => void
     const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()))
+      finish = () => {
+        over = true
+        resolve()
+      }
     })
+    const timer = setTimeout(finish, Math.max(0, deadline - Date.now()))
+    this.wakes.add(finish)
     try {
-      while (!done && !this.closed && Date.now() < deadline) {
+      while (!done && !this.closed && !over) {
         this.start(server)
         const pass = this.running.get(server)
         // no pass: the link pauses after a failure, or it is gone
@@ -414,9 +432,13 @@ export class Links {
       }
     } finally {
       clearTimeout(timer)
+      this.wakes.delete(finish)
       this.awaited.delete(id)
     }
-    return done ?? { state: "waiting", reason: this.why(server, id) }
+    if (done) return done
+    // the server stops: the copy is kept, and tried after the next start
+    if (this.closed) return { state: "waiting", reason: "the server stops" }
+    return { state: "waiting", reason: this.why(server, id) }
   }
 
   // Why a copy still waits after its send's own wait.
@@ -528,22 +550,29 @@ export class Links {
         "manual",
       )
       if (this.closed) return stopping
-      if (!this.same(row)) return changed
+      /*
+       * The other server answered. What it said of the message holds also
+       * when the link was replaced or removed meanwhile: a copy that it
+       * took was sent. Only the link's own row is then left alone.
+       */
+      const same = this.same(row)
       // only the other server's own answer counts: a proxy's page does not
       if (taken?.id !== message.id)
-        return this.failing(
-          row,
-          `server ${row.server} at ${row.url} did not answer as an ` +
-            "Autocode server does: is that its address?",
-        )
-      this.ok(row.server)
+        return same
+          ? this.failing(
+              row,
+              `server ${row.server} at ${row.url} did not answer as an ` +
+                "Autocode server does: is that its address?",
+            )
+          : changed
+      if (same) this.ok(row.server)
       return {
         state: "taken",
         to: typeof taken.to === "string" ? taken.to : message.to,
       }
     } catch (err) {
       if (this.closed) return stopping
-      if (!this.same(row)) return changed
+      const same = this.same(row)
       // the message itself is not taken: the other server said why
       if (
         err instanceof ApiError &&
@@ -551,7 +580,7 @@ export class Links {
           (err.status === 404 && err.code === "no_recipient") ||
           (err.status === 409 && err.code === "conflict"))
       ) {
-        this.ok(row.server)
+        if (same) this.ok(row.server)
         return {
           state: "refused",
           code: err.code,
@@ -559,6 +588,7 @@ export class Links {
           status: err.status,
         }
       }
+      if (!same) return changed
       return this.failing(
         row,
         err instanceof ApiError
@@ -599,13 +629,34 @@ export class Links {
       // while its send still waits for it (a few seconds: the next tick)
       if (this.flying.has(e.message_id) || this.awaited.has(e.message_id))
         continue
-      this.leave(e.message_id)
+      // the message first, then its place in the outbox: a copy never
+      // waits without a row here that tries or ends it
       this.hooks.failed(
         e.message_id,
         e.server,
         e.error ?? `server ${e.server} was not reached`,
         true,
       )
+      this.leave(e.message_id)
+    }
+    // a copy that waits for a server with no link (a database put back
+    // from a backup) would wait for nothing: it ends now
+    const orphans = this.db
+      .query(
+        "SELECT o.message_id, o.server FROM link_outbox o WHERE NOT EXISTS " +
+          "(SELECT 1 FROM links l WHERE l.server = o.server) ORDER BY o.rowid",
+      )
+      .all() as { message_id: string; server: string }[]
+    for (const o of orphans) {
+      if (this.flying.has(o.message_id) || this.awaited.has(o.message_id))
+        continue
+      this.hooks.failed(
+        o.message_id,
+        o.server,
+        `there is no link to server ${o.server}`,
+        false,
+      )
+      this.leave(o.message_id)
     }
     // nothing waits for a link any more: its next message is tried at
     // once, and a failure then pauses as a first one does
@@ -656,9 +707,21 @@ export class Links {
       } finally {
         this.flying.delete(id)
       }
-      // the link pauses, or it changed: what waits stays for the next pass
-      if (this.closed || result.state === "waiting") return
-      // settled elsewhere meanwhile: its link was removed
+      if (this.closed) return
+      if (result.state === "waiting") {
+        // the link pauses, or it was replaced: what waits stays for the
+        // next pass
+        if (this.has(server)) return
+        // the link was removed during the try, and the other server did
+        // not take the copy: it will not go
+        result = {
+          state: "refused",
+          code: "no_link",
+          message: `the link to server ${server} was removed`,
+          status: 404,
+        }
+      }
+      // settled elsewhere meanwhile
       if (!this.waits(id)) continue
       const settle = this.awaited.get(id)
       if (result.state === "taken")
@@ -678,7 +741,9 @@ export class Links {
     while (this.running.size) await Promise.all([...this.running.values()])
   }
 
+  // The server stops: no new try, and no send waits on.
   close() {
     this.closed = true
+    for (const wake of [...this.wakes]) wake()
   }
 }

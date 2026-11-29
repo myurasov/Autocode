@@ -78,6 +78,21 @@ export async function link(args: Parsed): Promise<number> {
   const made = !existsSync(file)
   let token: string
   if (made) {
+    /*
+     * No new token for a server that is linked already: a path typed
+     * wrong would give a working link another key. (To change a link's
+     * URL the owner names its token file; for a new token the link is
+     * removed first.)
+     */
+    const known = (await c.call("GET", "/v1/links")).links as any[]
+    if (known.some((l) => l.server === server))
+      throw new CliError(
+        `server ${server} is linked already, and the file ${file} is not ` +
+          "there. To change the link's URL, name its token file (this " +
+          `server keeps a copy in its home: links/${server}.token). For ` +
+          `a new token, remove the link first: autocode link remove ${server}`,
+        1,
+      )
     token = newLinkToken()
     try {
       writeFileSync(file, `${token}\n`, { mode: 0o600, flag: "wx" })

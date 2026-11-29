@@ -862,7 +862,9 @@ server `lab` on `machine-b`:
 - **Each link has its own token.** A file that already serves another link is refused.
 - **Nothing is checked when a link is added:** the other side may not be set up yet. The first message shows
   whether the link works.
-- **`link add` again** for a server that is linked replaces its URL and token.
+- **`link add` again** for a server that is linked replaces its URL, and its token when the file holds another
+  one. It makes no new token for a linked server: a file that is not there is refused, so that a path typed wrong
+  does not give a working link another key.
 - **`autocode link remove SERVER`** ends the link on this server. The messages that wait for that server are
   dropped, and each sender is told. Remove it on the other server too.
 - **The servers speak plain HTTP,** as the CLI and the plugin do: link them over a private network, such as a
@@ -2415,15 +2417,14 @@ token instead.
 **A link token leaked**
 
 Whoever holds it can send messages to the agents of either server under the names of the other server's agents,
-and nothing else. Replace it on both servers, as when the link was set up:
+and nothing else. Replace it on both servers:
 
-1. On one server's machine, delete the file that you made for the link, if it is still there, and add the link
-   again: `autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token`.
-   The command makes a new token in the file.
-2. Copy the file to the other server's machine, and run `autocode link add` there with it.
-
-Between the two steps the servers hold different tokens: their messages for each other wait, and go once both have
-the new one. To shut the old token out at once, without a new one: `autocode link remove SERVER`.
+1. Remove the link on both servers: `autocode link remove lab` on `machine-a`, `autocode link remove home` on
+   `machine-b`. The old token stops working at once. Messages that wait for the other server are dropped, and
+   their senders are told.
+2. Delete the file that you made for the link, wherever a copy of it is left.
+3. Set the link up again, as in [Links to Other Servers](#links-to-other-servers): the first `link add` makes a
+   new token.
 
 **The admin token is lost**
 

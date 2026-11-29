@@ -345,11 +345,12 @@ export class Messages {
 
   /*
    * A send that may name agents of linked servers, as SERVER/AGENT (1.2.0).
-   * Each such copy is handed to its server now: taken (stored as processed
-   * via link), refused (not stored: the send's error when it is the only
-   * recipient, else left out with the reason), or not reached (stored as
-   * queued; the link tries again and tells the sender if it gives up). The
-   * local recipients are resolved before anything leaves this server.
+   * This server's own copies are made first. Each copy for another server
+   * is stored, queued and in its link's outbox, and then handed over: taken
+   * (processed via link), refused (not kept: the send's error when it is
+   * the only recipient, else left out with the reason), or not handed over
+   * within the send's wait (it stays queued; the link tries again and
+   * tells the sender if it gives up).
    */
   async sendAny(from: string, body: any) {
     const links = this.links()
@@ -442,25 +443,31 @@ export class Messages {
           until: number
           result: HandOver
         }
+    // (it never throws: one server's trouble does not undo what went to
+    // another, and the send's history stays whole)
     const handOver = async (r: (typeof remote)[number]): Promise<Outcome> => {
       if (!links.has(r.server)) return { r, refused: noLink(r.server) }
       const id = randomId("m_")
-      const until = this.db.transaction(() => {
-        insert.run(
-          id,
+      let until: number
+      try {
+        until = this.store(insert, id, r, {
           sendId,
           from,
-          r.text,
           toSpec,
-          f.subject,
-          f.replyTo,
-          f.content,
-          f.content.length,
+          f,
           now,
-        )
-        return links.wait(id, r.server)
-      })()
-      return { r, id, until, result: await links.send(r.server, id, deadline) }
+        })
+      } catch (err) {
+        return { r, refused: `not stored: ${(err as Error).message}` }
+      }
+      try {
+        const result = await links.send(r.server, id, deadline)
+        return { r, id, until, result }
+      } catch (err) {
+        // stored, and in the outbox: the link's pass tries it
+        const reason = (err as Error).message
+        return { r, id, until, result: { state: "waiting", reason } }
+      }
     }
     const servers = [...new Set(remote.map((r) => r.server))]
     const outcomes = (
@@ -522,8 +529,11 @@ export class Messages {
           : `no registered agent matches ${toSpec}`,
         404,
       )
-    const messages = [...sent, ...own]
-    const recipients = messages.map((m) => m.to).sort()
+    // in the order of the recipients: an ID stands where its recipient does
+    const messages = [...sent, ...own].sort((x, y) =>
+      x.to < y.to ? -1 : x.to > y.to ? 1 : 0,
+    )
+    const recipients = messages.map((m) => m.to)
     this.history.record("message.sent", {
       agent: from,
       data: {
@@ -549,6 +559,37 @@ export class Messages {
       ...(refused.length ? { refused } : {}),
       ...(waiting.length ? { waiting } : {}),
     }
+  }
+
+  // A copy for another server: a queued message and its place in the
+  // link's outbox, together; returns when it expires.
+  private store(
+    insert: ReturnType<Database["prepare"]>,
+    id: string,
+    r: { text: string; server: string },
+    of: {
+      sendId: string
+      from: string
+      toSpec: string
+      f: { subject: string; content: string; replyTo: string | null }
+      now: number
+    },
+  ): number {
+    return this.db.transaction(() => {
+      insert.run(
+        id,
+        of.sendId,
+        of.from,
+        r.text,
+        of.toSpec,
+        of.f.subject,
+        of.f.replyTo,
+        of.f.content,
+        of.f.content.length,
+        of.now,
+      )
+      return this.links().wait(id, r.server)
+    })()
   }
 
   /*
