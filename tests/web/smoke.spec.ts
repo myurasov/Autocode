@@ -2695,9 +2695,10 @@ async function cutCorners(
  * owner, 2026-11-28: "make cache writes on spl;it bar pink-red, input -
  * green, output pastel yellow"; they were amber, grey and green; then
  * "make cache writes #ff9fa6", and "make #ff95db color of cache writes", a
- * pink).
+ * pink; then, for 1.2.1: "make cache writes d69ced color / make cache reads
+ * green / make input sky blue / make output pastel light orange").
  */
-test("Costs: the arrow of the Days and Turns buttons sits at the middle of its label; the Split bar's colors: cache writes pink, cache reads blue, input green, output pastel yellow, Uncategorized a grey of its own; the bar is round at both ends", async ({
+test("Costs: the arrow of the Days and Turns buttons sits at the middle of its label; the Split bar's colors: cache writes light purple, cache reads green, input sky blue, output pastel orange, Uncategorized a grey of its own; the bar is round at both ends", async ({
   browser,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -2850,9 +2851,9 @@ test("Costs: the arrow of the Days and Turns buttons sits at the middle of its l
     ).toEqual({ tl: true, tr: true, bl: true, br: true })
     /*
      * The kinds' colors, in the bar and in the tip's keys alike: cache
-     * writes a light pink, cache reads the sky blue of an idle
-     * agent's dot, input the green of a working one, output a pastel
-     * yellow; each well apart from every other and from Uncategorized.
+     * writes a light purple, cache reads the green of a working agent's
+     * dot, input the sky blue of an idle one, output a pastel light
+     * orange; each well apart from every other and from Uncategorized.
      */
     const kinds: Record<string, number[]> = {}
     for (const kind of ["write", "read", "input", "output", "rest"]) {
@@ -2864,25 +2865,40 @@ test("Costs: the arrow of the Days and Turns buttons sits at the middle of its l
       ).toEqual(part)
       kinds[kind] = rgb(part.color)
     }
-    // #ff95db (the owner, 2026-11-28, after 1.1.4; #ff9fa6 for a day)
-    expect(kinds.write, theme).toEqual([255, 149, 219])
-    expect(kinds.read, theme).toEqual(dark ? [102, 204, 255] : [17, 136, 204])
-    expect(kinds.input, theme).toEqual(dark ? [68, 204, 153] : [34, 170, 119])
-    // pastel yellow: light, red and green high and near each other, blue
-    // well under them but not gone
-    const [yr, yg, yb] = kinds.output as [number, number, number]
-    expect(yr, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(225)
-    expect(yg, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(195)
-    expect(yr - yg, `${theme} ${kinds.output}`).toBeLessThanOrEqual(40)
-    expect(yg - yb, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(70)
-    expect(yb, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(80)
+    // #d69ced (the owner, 2026-11-28, for 1.2.1; #ff95db before)
+    expect(kinds.write, theme).toEqual([214, 156, 237])
+    // green and sky blue changed places
+    expect(kinds.read, theme).toEqual(dark ? [68, 204, 153] : [34, 170, 119])
+    expect(kinds.input, theme).toEqual(dark ? [102, 204, 255] : [17, 136, 204])
+    // pastel light orange: light, red highest, green well under it and
+    // blue well under green, but not gone
+    const [or, og, ob] = kinds.output as [number, number, number]
+    expect(or, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(235)
+    expect(og, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(170)
+    expect(or - og, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(45)
+    expect(og - ob, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(45)
+    expect(ob, `${theme} ${kinds.output}`).toBeGreaterThanOrEqual(100)
+    /*
+     * Apart: one channel differs by 60 or more. Or one is a grey and the
+     * other a color: the owner's light purple and Uncategorized's light
+     * grey on the dark theme are nearer than that (45), and differ by
+     * color, not by lightness.
+     */
+    const spread = (c: number[]) => Math.max(...c) - Math.min(...c)
     const names = Object.keys(kinds)
     for (const [i, a] of names.entries())
-      for (const b of names.slice(i + 1))
+      for (const b of names.slice(i + 1)) {
+        const far = Math.max(
+          ...kinds[a]!.map((v, n) => Math.abs(v - kinds[b]![n]!)),
+        )
+        const greyAndColor =
+          Math.min(spread(kinds[a]!), spread(kinds[b]!)) <= 30 &&
+          Math.max(spread(kinds[a]!), spread(kinds[b]!)) >= 60
         expect(
-          Math.max(...kinds[a]!.map((v, n) => Math.abs(v - kinds[b]![n]!))),
+          far >= 60 || (far >= 40 && greyAndColor),
           `${theme}: ${a} ${kinds[a]} and ${b} ${kinds[b]}`,
-        ).toBeGreaterThanOrEqual(60)
+        ).toBe(true)
+      }
     await page.getByRole("button", { name: "Light or dark" }).click()
   }
   // however wide its first and last parts are: the parts sit in a box of
