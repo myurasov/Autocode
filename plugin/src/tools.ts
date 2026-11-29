@@ -390,7 +390,12 @@ export async function runMe(
         )
       // spend today and in total, the cap and what is left, the context and
       // its share of the compaction threshold (tiers 0e, 0g)
-      if (me.cost) lines.push(costLine(me.cost), ...splitLines(me.cost))
+      if (me.cost)
+        lines.push(
+          costLine(me.cost),
+          ...splitLines(me.cost),
+          ...runLines(me.cost),
+        )
       // open questions, permissions and approvals (tier 0d)
       if (me.asks?.length)
         lines.push(
@@ -1019,6 +1024,45 @@ function splitLines(k: any): string[] {
     lines.push(`Today by what started the turn: ${parts.join(", ")}.`)
   }
   return lines
+}
+
+// How many of an agent's runs of today status lists, the newest.
+const RUNS_SHOWN = 12
+
+/*
+ * The agent's runs of today (1.2.2; the owner, 2026-11-29: "yes both"; an
+ * older server says none): how many and their dollars of today, then a
+ * line for each of the newest: its state, what it spent today, the whole
+ * when that is more (a run that began before today), its model and effort.
+ */
+function runLines(k: any): string[] {
+  const runs: any[] = Array.isArray(k?.runs_today) ? k.runs_today : []
+  if (!runs.length) return []
+  const line = (r: any) => {
+    const today = Number(r.today_usd) || 0
+    const whole = Number(r.cost) || 0
+    const working = r.state === "starting" || r.state === "running"
+    const spent =
+      whole - today >= 0.005
+        ? `${dollars(today)} today of ${dollars(whole)}`
+        : `${dollars(today)}${working ? " so far" : ""}`
+    const model = r.model
+      ? `, on ${r.model}${r.variant ? ` (${r.variant})` : ""}`
+      : ""
+    return `- ${r.id}: ${r.state}, ${spent}${model}`
+  }
+  const sum =
+    k.runs_today_usd ?? runs.reduce((n, r) => n + (Number(r.today_usd) || 0), 0)
+  return [
+    `Your runs today: ${runs.length}, ${dollars(sum)}.`,
+    ...runs.slice(0, RUNS_SHOWN).map(line),
+    ...(runs.length > RUNS_SHOWN
+      ? [
+          `- and ${runs.length - RUNS_SHOWN} more: autocode me --json ` +
+            "lists them all (cost.runs_today)",
+        ]
+      : []),
+  ]
 }
 
 /*

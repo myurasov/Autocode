@@ -181,7 +181,8 @@ describe("jobs across machines", () => {
     expect(done).toMatchObject({ by: "owner", result: `report ${run} done` })
     // the owner's result: an inbox item of its own
     const item = (await admin("GET", "/v1/inbox?all=1")).items.find(
-      (i: any) => i.title === `Result of run ${done.id}`,
+      // its title ends with the run's cost (1.2.2)
+      (i: any) => String(i.title).startsWith(`Result of run ${done.id} ($`),
     )
     expect(item?.body).toBe(`report ${run} done`)
   }, 240_000)

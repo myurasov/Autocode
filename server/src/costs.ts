@@ -72,6 +72,25 @@ export interface CompactDue {
 // How long the resume prompt waits for OpenCode's own resume of a cut turn.
 export const RESUME_WAIT_MS = 5000
 
+/*
+ * One of an agent's runs of today (1.2.2): what it spent today and in all
+ * (so far, for one that works).
+ */
+export interface RunToday {
+  id: string
+  job: string
+  state: string
+  model: string | null
+  variant: string | null
+  started: string
+  ended: string | null
+  today_usd: number
+  cost: number
+}
+
+// The most runs that an agent's status lists.
+export const RUNS_TODAY_MAX = 200
+
 export interface CostView {
   today_usd: number
   total_usd: number
@@ -137,6 +156,53 @@ export class Costs {
           .get(run) as any
       )?.usd ?? 0
     return round(usd)
+  }
+
+  /*
+   * The runs whose cost counts for an agent, of today (1.2.2; the owner,
+   * 2026-11-29: "yes both"): those that spent something today, started
+   * today or still work, newest first. A skipped run never ran. Each with
+   * today's part of its cost and the whole, which a step reported after
+   * its end still adds to.
+   */
+  runsToday(agent: string): RunToday[] {
+    const day = this.day()
+    const at = (ms: number | null) =>
+      ms === null || ms === undefined ? null : new Date(ms).toISOString()
+    return (
+      this.db
+        .query(
+          `SELECT r.id, r.job, r.state, r.model, r.variant, r.started_at,
+             r.ended_at,
+             COALESCE((SELECT c.usd FROM run_costs c
+               WHERE c.run_id = r.id AND c.day = ?), 0) AS today,
+             COALESCE((SELECT SUM(c.usd) FROM run_costs c
+               WHERE c.run_id = r.id), 0) AS whole
+           FROM runs r
+           WHERE r.bill_to = ? AND r.state != 'skipped'
+           ORDER BY r.started_at DESC, r.id DESC`,
+        )
+        .all(day, agent) as any[]
+    )
+      .filter(
+        (r) =>
+          r.today > 0 ||
+          r.state === "starting" ||
+          r.state === "running" ||
+          this.day(r.started_at) === day,
+      )
+      .slice(0, RUNS_TODAY_MAX)
+      .map((r) => ({
+        id: r.id,
+        job: r.job,
+        state: r.state,
+        model: r.model ?? null,
+        variant: r.variant ?? null,
+        started: at(r.started_at)!,
+        ended: at(r.ended_at),
+        today_usd: round(r.today),
+        cost: round(r.whole),
+      }))
   }
 
   // Of an agent's spend, its runs' (today, in total).

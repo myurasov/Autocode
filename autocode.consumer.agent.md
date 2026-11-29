@@ -485,11 +485,16 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
 - `autocode_me action=jobs` lists the ones you can run;
   `action=run job=NAME text=...` starts one (your text is added to its
   prompt, marked as yours). Its result comes to you as a notice:
-  `[autocode] result of run NAME:...`. A job has one run at a time:
+  `[autocode] result of run NAME ($1.02):...`, with what the run cost
+  when it ended. A job has one run at a time:
   starting one while it runs is refused, with the running run's ID.
 - A run you start costs you: each of its steps counts toward your spend
   and your daily cap (the runs it starts too). Start runs only when you
-  need their result.
+  need their result. `autocode_me action=status` lists your runs of
+  today, each with its state and its cost (so far, for one that works);
+  `autocode me --json` has them as `cost.runs_today`. The last step of a
+  run is counted a moment after its notice, so the list may say a few
+  cents more than the notice did.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
   model=... prompt=... trigger=... run_usd=...` (optional `host`, your own
   folder by default; `to`, you by default; `timeout`, `variant`,

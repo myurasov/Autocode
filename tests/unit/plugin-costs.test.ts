@@ -429,6 +429,98 @@ test("status says how much of the spend was its runs'", async () => {
   )
 })
 
+// 1.2.2 (the owner, 2026-11-29: "yes both"): status lists the agent's runs
+// of today, each with its cost.
+describe("status lists the agent's runs of today", () => {
+  const view = (runs: unknown) => async () => ({
+    registered: true,
+    session: "ses_a",
+    agent: { id: "a:b", description: "", status: "idle", machine: "m" },
+    server: { id: "s", time: "2026-10-28T12:00:00.000Z", timezone: "UTC" },
+    settings: { min_interval: "1m" },
+    wakes: { count: 0, next: null },
+    waiting: 0,
+    cost: {
+      today_usd: 5,
+      total_usd: 9,
+      runs_today_usd: 1.44,
+      runs_total_usd: 3,
+      daily_usd: "off",
+      left_usd: null,
+      context: null,
+      context_limit: null,
+      compact_at: null,
+      context_share: null,
+      ...(runs === undefined ? {} : { runs_today: runs }),
+    },
+  })
+  const run = (more: Record<string, unknown>) => ({
+    id: "a:b:scan:2026-10-28T11:00",
+    job: "a:b:scan",
+    state: "succeeded",
+    model: "hub/opus",
+    variant: "high",
+    started: "2026-10-28T11:00:00.000Z",
+    ended: "2026-10-28T11:20:00.000Z",
+    today_usd: 1.02,
+    cost: 1.02,
+    ...more,
+  })
+
+  test("a line per run: state, today's dollars, the whole when it is more, the model and effort", async () => {
+    const text = await runMe(
+      { action: "status" },
+      view([
+        run({
+          id: "a:b:build:2026-10-28T11:30",
+          job: "a:b:build",
+          state: "running",
+          model: "hub/haiku",
+          variant: null,
+          ended: null,
+          today_usd: 0.4,
+          cost: 0.4,
+        }),
+        run({}),
+        // began yesterday: today's part, and the whole
+        run({
+          id: "a:b:scan:2026-10-27T23:50",
+          state: "failed",
+          today_usd: 0.02,
+          cost: 0.75,
+        }),
+      ]) as any,
+    )
+    expect(text).toContain(
+      [
+        "Your runs today: 3, $1.44.",
+        "- a:b:build:2026-10-28T11:30: running, $0.40 so far, on hub/haiku",
+        "- a:b:scan:2026-10-28T11:00: succeeded, $1.02, on hub/opus (high)",
+        "- a:b:scan:2026-10-27T23:50: failed, $0.02 today of $0.75, on " +
+          "hub/opus (high)",
+      ].join("\n"),
+    )
+  })
+
+  test("the 12 newest of more; nothing for an agent without runs today or an older server", async () => {
+    const many = Array.from({ length: 15 }, (_, n) =>
+      run({ id: `a:b:scan:2026-10-28T10:${String(59 - n).padStart(2, "0")}` }),
+    )
+    const text = await runMe({ action: "status" }, view(many) as any)
+    expect(text).toContain("Your runs today: 15, $1.44.")
+    expect(
+      text.split("\n").filter((l) => l.startsWith("- a:b:scan:")),
+    ).toHaveLength(12)
+    expect(text).toContain(
+      "- and 3 more: autocode me --json lists them all (cost.runs_today)",
+    )
+    for (const none of [[], undefined])
+      expect(
+        await runMe({ action: "status" }, view(none) as any),
+      ).not.toContain("Your runs today")
+  })
+})
+
 describe("the guide's costs part", () => {
   test("the daily cap, its warning and pause, compaction, resume, expiry", () => {
     expect(TOPICS).toContain("costs")

@@ -1109,6 +1109,8 @@ export async function startServer(
                 inbox: inbox.of(agent),
                 cost: {
                   ...costs.view(agent),
+                  // its runs of today, each with its cost (1.2.2)
+                  runs_today: costs.runsToday(agent),
                   // today's spend by kind and by what started the turn
                   // (1.1.0-rc7)
                   today_split: costParts.split(agent, 1),

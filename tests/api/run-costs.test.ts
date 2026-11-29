@@ -79,6 +79,111 @@ beforeEach(async () => {
 })
 afterEach(() => t.stop())
 
+/*
+ * 1.2.2 (the owner, 2026-11-29: "yes both", to a wish of the Kaggle side):
+ * an agent reads what each of its runs cost. Its status lists the runs of
+ * today whose cost counts for it; the result notice says the run's cost.
+ */
+describe("an agent reads what each of its runs cost", () => {
+  const DAY = 24 * 60 * 60_000
+  const mine = async (token = lead) =>
+    (await as(token, "GET", "/v1/me")).body.cost
+
+  test("status lists its runs of today, newest first: job, state, model, effort, today's dollars and the whole", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, variant: "high" })
+    await owner("PUT", "/v1/jobs/news", JOB)
+    expect((await mine()).runs_today).toEqual([])
+    const first = (await as(lead, "POST", "/v1/jobs/mail/run", {})).body.run
+    const mail = await runs_()
+    await step(mail.session, 0.25, "s1")
+    expect(
+      (await as(mail.token, "POST", "/v1/me/finish", { result: "Done." }))
+        .status,
+    ).toBe(200)
+    t.clock.advance(2 * 60_000)
+    const second = (await as(lead, "POST", "/v1/jobs/news/run", {})).body.run
+    const news = await runs_()
+    await step(news.session, 0.15, "s2")
+    // a run the owner started is its job's, not the lead's
+    await owner("PUT", "/v1/jobs/own", JOB)
+    await owner("POST", "/v1/jobs/own/run")
+    const own = await runs_()
+    await step(own.session, 0.5, "s3")
+    const cost = await mine()
+    expect(cost.runs_today_usd).toBe(0.4)
+    expect(cost.runs_today).toEqual([
+      {
+        id: second.id,
+        job: "news",
+        state: "running",
+        model: "fake/main",
+        variant: null,
+        started: second.started,
+        ended: null,
+        today_usd: 0.15,
+        cost: 0.15,
+      },
+      {
+        id: first.id,
+        job: "mail",
+        state: "succeeded",
+        model: "fake/main",
+        variant: "high",
+        started: first.started,
+        ended: expect.any(String),
+        today_usd: 0.25,
+        cost: 0.25,
+      },
+    ])
+    // no other agent sees them
+    const other = await registered(t, HOST, "ses_other", "team:other")
+    expect((await mine(other)).runs_today).toEqual([])
+    // the next day: the one that ended is gone; the one that still works
+    // stays, with what it spends today beside its whole cost
+    t.clock.advance(DAY)
+    expect((await mine()).runs_today).toMatchObject([
+      { id: second.id, state: "running", today_usd: 0, cost: 0.15 },
+    ])
+    await step(news.session, 0.05, "s4")
+    expect((await mine()).runs_today).toMatchObject([
+      { id: second.id, state: "running", today_usd: 0.05, cost: 0.2 },
+    ])
+  })
+
+  test("the result notice says the run's cost; a failed run's notice says it in its text", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, to: "team:lead" })
+    const done = (await as(lead, "POST", "/v1/jobs/mail/run", {})).body.run
+    const mail = await runs_()
+    await step(mail.session, 1.016, "s1")
+    await as(mail.token, "POST", "/v1/me/finish", { result: "Done." })
+    const notices = async () =>
+      (await owner("GET", "/v1/messages?agent=team:lead")).body.messages.filter(
+        (m: any) => m.from === "autocode",
+      )
+    expect((await notices()).map((m: any) => m.subject)).toEqual([
+      `result of run ${done.id} ($1.02)`,
+    ])
+    // one that fails: past its cap
+    t.clock.advance(2 * 60_000)
+    await owner("PUT", "/v1/jobs/mail", {
+      ...JOB,
+      to: "team:lead",
+      run_usd: 0.1,
+    })
+    const bad = (await as(lead, "POST", "/v1/jobs/mail/run", {})).body.run
+    const again = await runs_()
+    await turn(again.session, () => step(again.session, 0.42, "s2"))
+    const failed = (await notices()).find(
+      (m: any) => m.subject === `run ${bad.id} failed`,
+    )
+    expect(failed).toBeDefined()
+    const whole = (await owner("GET", `/v1/messages/${failed.id}`)).body.message
+    expect(whole.text).toBe(
+      "It failed: run cap ($0.42 of $0.10). It cost $0.42.",
+    )
+  })
+})
+
 describe("whom a run's cost counts for", () => {
   test("a run an agent started counts for that agent; no row for the run", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)

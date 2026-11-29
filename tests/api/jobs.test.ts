@@ -324,7 +324,8 @@ describe("runs", () => {
       result: "Five lines of mail.",
     })
     const item = (await owner("GET", "/v1/inbox")).body.items[0]
-    expect(item.title).toBe("Result of run mail:2026-10-28T12:00")
+    // with the run's cost (1.2.2)
+    expect(item.title).toBe("Result of run mail:2026-10-28T12:00 ($0.00)")
     expect(item.body).toBe("Five lines of mail.")
     expect(
       (await owner("GET", "/v1/agents/mail:2026-10-28T12:00")).status,
@@ -369,7 +370,7 @@ describe("runs", () => {
     expect(mine).toMatchObject([
       {
         from: "autocode",
-        subject: "result of run mail:2026-10-28T12:00",
+        subject: "result of run mail:2026-10-28T12:00 ($0.00)",
       },
     ])
   })
@@ -969,10 +970,10 @@ describe("review of 0f", () => {
     const token = await tokenOf("ses_run1")
     await as(token, "POST", "/v1/me/finish", { result: "done" })
     const item = (await owner("GET", "/v1/inbox")).body.items[0]
-    expect(item.title).toBe("Result of run mail:2026-10-28T12:00")
+    expect(item.title).toBe("Result of run mail:2026-10-28T12:00 ($0.00)")
     const mine = (await owner("GET", "/v1/messages?agent=team:lead")).body
       .messages
-    expect(mine[0].subject).toBe("result of run mail:2026-10-28T12:00")
+    expect(mine[0].subject).toBe("result of run mail:2026-10-28T12:00 ($0.00)")
   })
 
   test("a long result is kept whole in the run; the message is cut", async () => {

@@ -866,19 +866,24 @@ export class Jobs {
     const job = this.row(run.job)
     // the whole result stays in the run; the message is cut
     const whole = result.slice(0, 1_000_000)
+    // what it spent up to here; a run that ends with finish ends inside a
+    // step, whose own cost is counted when the step ends
+    const cost = this.d.spent(run.id)
     this.db
       .query(
         "UPDATE runs SET state = 'succeeded', result = ?, ended_at = ?, " +
           "cost = ? WHERE id = ?",
       )
-      .run(whole, this.d.now(), this.d.spent(run.id), run.id)
+      .run(whole, this.d.now(), cost, run.id)
     this.d.history.record("run.finished", {
       data: { id: run.id, job: run.job, result: whole.slice(0, 2000) },
     })
     try {
       this.d.tell(
         this.dest(run, job),
-        `result of run ${run.id}`,
+        // with what the run cost (1.2.2; the owner, 2026-11-29): an agent
+        // had no other way to read it
+        `result of run ${run.id} ($${cost.toFixed(2)})`,
         whole.slice(0, MAX_RESULT) +
           (whole.length > MAX_RESULT
             ? "\n\n(cut; the whole result is in the run: autocode job runs " +
@@ -891,19 +896,24 @@ export class Jobs {
 
   private fail(run: any, reason: string) {
     const job = this.row(run.job)
+    const cost = this.d.spent(run.id)
     this.db
       .query(
         "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
           "cost = ? WHERE id = ?",
       )
-      .run(reason, this.d.now(), this.d.spent(run.id), run.id)
+      .run(reason, this.d.now(), cost, run.id)
     this.d.history.record("run.failed", {
       data: { id: run.id, job: run.job, reason },
     })
     const dest = this.dest(run, job)
     if (dest !== "owner")
       try {
-        this.d.tell(dest, `run ${run.id} failed`, `It failed: ${reason}.`)
+        this.d.tell(
+          dest,
+          `run ${run.id} failed`,
+          `It failed: ${reason}. It cost $${cost.toFixed(2)}.`,
+        )
       } catch {}
     const session = this.runRow(run.id)?.session_id
     this.d.alert(
