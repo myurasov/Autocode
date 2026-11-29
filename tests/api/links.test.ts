@@ -982,6 +982,11 @@ describe("the review before 1.2.0", () => {
     await sleep(300)
     // the second waits its turn behind the first
     expect(far.seen.filter((s) => s.startsWith("POST")).length).toBe(1)
+    // six hours pass in that moment (a clock that jumps): neither is
+    // given up while its send still waits for it
+    clock.advance(6 * HOUR)
+    A.server.tick()
+    expect(count(A, "state = 'dropped'")).toBe(0)
     slow.open()
     expect((await one).status).toBe(201)
     expect((await two).status).toBe(201)

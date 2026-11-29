@@ -595,8 +595,10 @@ export class Links {
       )
       .all(now) as { message_id: string; server: string; error: string }[]
     for (const e of expired) {
-      // not while it is being handed over: the try's answer decides
-      if (this.flying.has(e.message_id)) continue
+      // not while it is being handed over (the try's answer decides), nor
+      // while its send still waits for it (a few seconds: the next tick)
+      if (this.flying.has(e.message_id) || this.awaited.has(e.message_id))
+        continue
       this.leave(e.message_id)
       this.hooks.failed(
         e.message_id,
@@ -658,13 +660,15 @@ export class Links {
       if (this.closed || result.state === "waiting") return
       // settled elsewhere meanwhile: its link was removed
       if (!this.waits(id)) continue
-      this.leave(id)
       const settle = this.awaited.get(id)
       if (result.state === "taken")
         this.hooks.forwarded(id, server, result.to, !!settle)
       // refused on its first try: the send says so, and nothing is kept
       else if (settle) this.hooks.unsent(id)
       else this.hooks.failed(id, server, result.message, false)
+      // out of the outbox once the message says what became of it: a
+      // copy never waits without a row here that tries or ends it
+      this.leave(id)
       settle?.(result)
     }
   }
