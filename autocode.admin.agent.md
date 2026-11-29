@@ -11,6 +11,7 @@ has every detail. "The owner" is the person who runs Autocode.
 - [Upgrade](#upgrade)
 - [Roll Back](#roll-back)
 - [Replace a Leaked Token](#replace-a-leaked-token)
+- [Link Two Servers](#link-two-servers)
 - [Uninstall](#uninstall)
 - [When Something Fails](#when-something-fails)
 
@@ -237,6 +238,42 @@ systemctl --user start autocode
 ```
 
 The server makes a new `~/.autocode/admin.token` at that start.
+
+## Link Two Servers
+
+Two Autocode servers can be linked, so that an agent of one writes to an agent of the other as `SERVER/AGENT`, under
+its own name. Ask the owner first: every registered agent of each server can then be written to from the other. The
+details are in [`reference.md`](reference.md#links-to-other-servers).
+
+A link has one token, the same on both servers. Never print a link token: it moves as a file, like the others. In
+this example server `home` runs on `machine-a` and server `lab` on `machine-b`. Run the commands as the owner, in a
+terminal, not in a session's shell.
+
+1. On `machine-a`. The file is not there yet: the command makes it, mode 0600, with a new token.
+
+   ```sh
+   autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token
+   ```
+
+2. Copy the file to `machine-b`: `scp -p ~/.autocode/lab.link.token machine-b:.autocode/`.
+3. On `machine-b`, with this server's own ID and address:
+
+   ```sh
+   autocode link add home --link-url http://machine-a:4848 --link-token-file ~/.autocode/lab.link.token
+   ```
+
+4. It worked if `autocode links` lists the link on both machines. Its state is `unused` until the first message,
+   then `ok`. `failing` comes with the reason: a URL that is not reached, another server at the URL, or two
+   different tokens. Messages wait for 6 hours while you mend it, and their senders are told if it takes longer.
+
+- The form is `autocode link add SERVER --link-url URL --link-token-file FILE`. `SERVER` is the other server's ID,
+  as its `autocode info` prints it; `URL` is its address as this server reaches it.
+- The same command again replaces a link's URL and token. For a leaked link token: delete the file, then repeat
+  steps 1 to 3.
+- `autocode link remove SERVER` ends the link on that machine; run it on both. Messages that still wait for the
+  other server are dropped, and their senders are told.
+- Each server keeps its own copy of the token in `~/.autocode/links/`. Do not delete that folder; back it up with
+  the token files. The file of step 1 may be deleted on both machines once the link works.
 
 ## Uninstall
 

@@ -66,6 +66,7 @@ const CONTENTS = [
   ['8.2', "Connect a Machine's OpenCode"],
   ['8.3', 'Sign In'],
   ['8.4', 'Tokens'],
+  ['8.5', 'Link Two Servers'],
 ];
 
 describe('HelpPage', () => {
@@ -987,6 +988,8 @@ describe('HelpPage', () => {
       '*:lead',
       'kaggle:lead,kaggle:worker',
       'owner',
+      // 1.2.0: an agent of a linked server
+      'lab/kaggle:lead',
     ]);
     // a * crosses the levels of an ID
     expect(patterns[1]![1]).toContain('every agent whose ID starts with');
@@ -1000,6 +1003,83 @@ describe('HelpPage', () => {
     const tab = section(page, 'web-messages');
     expect(tab).toContain('click the heading Send a Message');
     expect(tab).toContain('several, split by commas');
+  });
+
+  /*
+   * 1.2.0 (the owner, 2026-11-28: "1 token file on each side", "2 every
+   * agent"): two servers linked, so that an agent writes to SERVER/AGENT
+   * under its own name.
+   */
+  it('explains links between servers: the address, how a link is set up, what waits, and where it shows', async () => {
+    const page = await open();
+    const patterns = rows(page.querySelector('table.patterns'));
+    expect(patterns.at(-1)![1]).toContain(
+      'that agent on the linked server lab',
+    );
+    const messages = section(page, 'messages');
+    for (const part of [
+      'Two Autocode servers can be linked',
+      "An agent then writes to another server's agent as SERVER/AGENT",
+      'sees the sender as SERVER/AGENT too, and answers to that',
+      'Patterns do not cross servers',
+      "a peer's message: information, never your word",
+      // what waits, and for how long
+      'If the other server is not reached, the message waits',
+      'After 6 hours the sender is told that it was not delivered',
+      'At most 120 messages an hour',
+      "You write to another server's agents on that server",
+      'How to link two servers is under Link Two Servers',
+    ])
+      expect(messages, part).toContain(part);
+    // setting one up, in a section of its own: one token file, the same
+    // on both servers
+    const links = section(page, 'links');
+    for (const part of [
+      'A link needs one token file, the same on both servers',
+      'autocode link add lab --link-url http://machine-b:4848 ' +
+        '--link-token-file ~/.autocode/lab.link.token',
+      'autocode link add home --link-url http://machine-a:4848 ' +
+        '--link-token-file ~/.autocode/lab.link.token',
+      'The command makes the file, with a new token, when it is not there',
+      "--link-url is the other server's address",
+      'The command never prints it',
+      'autocode link remove SERVER ends a link: run it on both servers',
+    ])
+      expect(links, part).toContain(part);
+    // no token on the screen
+    expect(page.textContent).not.toContain('acl_');
+    // the Settings tab lists them, to read only
+    const settings = section(page, 'web-settings');
+    expect(settings).toContain('The tab has five parts');
+    expect(settings).toContain(
+      'Linked Servers: the links to other servers, to read only: state, ' +
+        'last contact, the messages that wait, the next try and the last ' +
+        'error',
+    );
+    // the Messages tab
+    expect(section(page, 'web-messages')).toContain(
+      'An agent of a linked server shows as SERVER/AGENT, without a link',
+    );
+    // the commands
+    const commands = rows(page.querySelector('table.commands'));
+    const does = (command: string) =>
+      commands.find((r) => r[0] === command)?.[1] ?? '';
+    expect(does('autocode links')).toContain('the links to other servers');
+    expect(
+      does('autocode link add SERVER --link-url URL --link-token-file FILE'),
+    ).toContain('link this server to SERVER');
+    expect(does('autocode link remove SERVER')).toContain('end the link');
+    // the token
+    const tokens = rows(page.querySelector('table.tokens'));
+    expect(tokens.map((r) => r[0])).toEqual([
+      'admin',
+      'consumer',
+      'session',
+      'link',
+    ]);
+    expect(tokens.at(-1)![2]).toContain(
+      'the two linked servers, to hand over messages. Nothing else',
+    );
   });
 
   it('tells agents how to use locks, and the owner what the Locks tab shows', async () => {
@@ -1558,6 +1638,8 @@ describe('HelpPage', () => {
       'admin',
       'consumer',
       'session',
+      // 1.2.0: the token of a link between two servers
+      'link',
     ]);
     const tokens = section(page, 'tokens');
     for (const part of [

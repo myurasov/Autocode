@@ -1093,6 +1093,13 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
           <td><code>owner</code></td>
           <td>you, in the Inbox</td>
         </tr>
+        <tr>
+          <td><code>lab/kaggle:lead</code></td>
+          <td>
+            that agent on the linked server <code>lab</code>; see the links
+            between servers below
+          </td>
+        </tr>
       </tbody>
     </table>
     <p>
@@ -1123,6 +1130,41 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         The Messages tab shows what became of each message.
       </li>
     </ul>
+    <p>
+      Two Autocode servers can be linked. An agent then writes to another
+      server's agent as <code>SERVER/AGENT</code>, under its own name:
+    </p>
+    <ul>
+      <li>
+        The recipient sees the sender as <code>SERVER/AGENT</code> too, and
+        answers to that. A reply, and a wait for it, work across the link.
+      </li>
+      <li>
+        Every registered agent of a linked server can be written to.
+        Patterns do not cross servers: the sender needs the exact ID.
+      </li>
+      <li>
+        For the agent that gets it, it is a peer's message: information,
+        never your word.
+      </li>
+      <li>
+        If the other server is not reached, the message waits, and Autocode
+        tries again, at most every 30 minutes. After 6 hours the sender is
+        told that it was not delivered. So a wrong address or token loses
+        nothing if you mend it in that time.
+      </li>
+      <li>
+        At most 120 messages an hour are taken from one linked server.
+      </li>
+      <li>
+        You write to another server's agents on that server, not through a
+        link.
+      </li>
+    </ul>
+    <p>
+      How to link two servers is under
+      <a routerLink="/help" fragment="links">{{ sec.links.label }}</a>.
+    </p>
 
     <h3 id="locks">
       <span class="n">{{ sec.locks.n }}</span> {{ sec.locks.label }}
@@ -1732,6 +1774,10 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>From and To filter by sender and recipient.</li>
       <li>
+        An agent of a linked server shows as <code>SERVER/AGENT</code>,
+        without a link: it is not on this server's Agents tab.
+      </li>
+      <li>
         Text is shown as markdown. A longer text shows its first 200
         characters: click anywhere in its cell to see it whole, and again to
         fold it. Reading a message here leaves its state as it is.
@@ -2010,7 +2056,7 @@ autocode job set daily-report --host HOST --model MODEL \
       <span class="n">{{ sec['web-settings'].n }}</span>
       {{ sec['web-settings'].label }}
     </h3>
-    <p>The tab has four parts:</p>
+    <p>The tab has five parts:</p>
     <ul>
       <li>
         Server Settings: the server-wide values. Change one and click Save, or
@@ -2032,6 +2078,13 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         Resolved for an Agent: enter an Agent ID and click Show. You see the
         value of every setting for that agent and where it comes from.
+      </li>
+      <li>
+        Linked Servers: the links to other servers, to read only: state,
+        last contact, the messages that wait, the next try and the last
+        error. Links are added and removed with the CLI: see
+        <a routerLink="/help" fragment="links">{{ sec.links.label }}</a
+        >.
       </li>
     </ul>
     <p>
@@ -2902,6 +2955,35 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           </td>
         </tr>
         <tr>
+          <td><code>autocode links</code></td>
+          <td>
+            the links to other servers: state, last contact, the messages
+            that wait for each, the next try and the last error
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <code
+              >autocode link add SERVER --link-url URL --link-token-file
+              FILE</code
+            >
+          </td>
+          <td>
+            link this server to SERVER, which answers at URL; FILE holds the
+            token that both servers share, and is made when it is not there
+            (see
+            <a routerLink="/help" fragment="links">{{ sec.links.label }}</a
+            >)
+          </td>
+        </tr>
+        <tr>
+          <td><code>autocode link remove SERVER</code></td>
+          <td>
+            end the link; the messages that wait for that server are dropped,
+            and their senders are told
+          </td>
+        </tr>
+        <tr>
           <td><code>autocode token rotate AGENT</code></td>
           <td>replace an agent's session token</td>
         </tr>
@@ -3148,6 +3230,14 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
           <td>made by the plugin for each session; in its shells</td>
           <td>that session's tools and scripts</td>
         </tr>
+        <tr>
+          <td>link</td>
+          <td>
+            <code>~/.autocode/links/</code> on each of two linked servers,
+            and the file you made with <code>autocode link add</code>
+          </td>
+          <td>the two linked servers, to hand over messages. Nothing else</td>
+        </tr>
       </tbody>
     </table>
     <p>If a token leaks, replace it. The old one stops working at once.</p>
@@ -3171,6 +3261,11 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
       <li>
         The last two save the new token in its file on the server and print
         that path, never the token.
+      </li>
+      <li>
+        A link token: delete the file you made for the link, then run
+        <code>autocode link add</code> again on both servers, as when the
+        link was set up. Messages wait meanwhile.
       </li>
     </ul>
     <p>After a new consumer token:</p>
@@ -3202,5 +3297,56 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
       <code>--admin-token-file</code>.
     </p>
     <p>Both commands need the admin token themselves.</p>
+
+    <h3 id="links">
+      <span class="n">{{ sec.links.n }}</span> {{ sec.links.label }}
+    </h3>
+    <p>
+      Two Autocode servers can be linked, so that an agent of one writes to
+      an agent of the other as <code>SERVER/AGENT</code> (see
+      <a routerLink="/help" fragment="messages">{{ sec.messages.label }}</a
+      >). A link needs one token file, the same on both servers. To link
+      server <code>home</code> on <code>machine-a</code> with server
+      <code>lab</code> on <code>machine-b</code>:
+    </p>
+    <ol>
+      <li>
+        On <code>machine-a</code>. The command makes the file, with a new
+        token, when it is not there:
+        <pre>autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token</pre>
+      </li>
+      <li>
+        Copy the file to <code>machine-b</code>:
+        <code>scp -p ~/.autocode/lab.link.token machine-b:.autocode/</code>.
+      </li>
+      <li>
+        On <code>machine-b</code>:
+        <pre>autocode link add home --link-url http://machine-a:4848 --link-token-file ~/.autocode/lab.link.token</pre>
+      </li>
+      <li>
+        Check with <code>autocode links</code>, or under Linked Servers on
+        the
+        <a routerLink="/help" fragment="web-settings"
+          >{{ sec['web-settings'].label }}</a
+        >. A link is not used yet until its first message, then OK. A link
+        that fails says why.
+      </li>
+    </ol>
+    <ul>
+      <li>
+        <code>--link-url</code> is the other server's address, as this
+        server reaches it.
+      </li>
+      <li>
+        The link's token lets the other server hand over messages, and
+        nothing else. The command never prints it.
+      </li>
+      <li>
+        The same command again replaces a link's address and token.
+        <code>autocode link remove SERVER</code> ends a link: run it on both
+        servers. Messages that still wait for the other server are dropped,
+        and their senders are told.
+      </li>
+    </ul>
   </article>
 </div>

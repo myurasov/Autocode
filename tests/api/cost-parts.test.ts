@@ -718,9 +718,9 @@ describe("where the split shows", () => {
     ).toBe(0.276)
     expect(list.totals.split.runs_usd).toBe(0.276)
     // the agent's own status: today's
-    expect(
-      (await as(a, "GET", "/v1/me")).body.cost.today_split.runs_usd,
-    ).toBe(0.276)
+    expect((await as(a, "GET", "/v1/me")).body.cost.today_split.runs_usd).toBe(
+      0.276,
+    )
     // and it is what the causes say of the runs
     expect((await causes()).run).toEqual([1, 0.276])
   })

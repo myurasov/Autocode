@@ -138,6 +138,28 @@ describe("setting a link up", () => {
       expect((await bad({ server }))[0]).toBe(400)
     for (const url of ["lab:4848", "ftp://lab", "http://", "", 7, undefined])
       expect(await bad({ url })).toEqual([400, "bad_request"])
+    // a URL is shown to the owner and kept in the history: it carries no
+    // password, and nothing after its path
+    for (const url of [
+      "http://user:secret@lab:4848",
+      "http://user@lab:4848",
+      "http://lab:4848/?key=1",
+      "http://lab:4848/#part",
+    ])
+      expect(await bad({ url })).toEqual([400, "bad_request"])
+    // a path before the API is fine (a proxy)
+    const proxied = await admin(A, "POST", "/v1/links", {
+      server: "ci-p",
+      url: "https://proxy.example/autocode/",
+      token: TOKEN,
+    })
+    expect([proxied.status, proxied.body.link?.url]).toEqual([
+      201,
+      "https://proxy.example/autocode",
+    ])
+    expect(
+      (await admin(A, "DELETE", "/v1/links/ci-p")).body.removed,
+    ).toBe("ci-p")
     for (const token of [A.admin, `acl_${"L".repeat(42)}`, "", undefined])
       expect(await bad({ token })).toEqual([400, "bad_request"])
     expect((await bad({ extra: 1 }))[0]).toBe(400)

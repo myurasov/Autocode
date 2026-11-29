@@ -1368,7 +1368,7 @@ test("Help: the last tab, with numbered contents that stay in view", async ({
   const toc = page.locator("nav.toc")
   await expect(toc.locator("a").first()).toHaveText("1 What Autocode Is")
   // installing comes last: it is needed once (the 1.0.0 documentation pass)
-  await expect(toc.locator("a").last()).toHaveText("8.4 Tokens")
+  await expect(toc.locator("a").last()).toHaveText("8.5 Link Two Servers")
   const look = await page.evaluate(() => {
     const toc = document.querySelector("nav.toc")!
     const number = (a: Element) => a.querySelector(".n")!

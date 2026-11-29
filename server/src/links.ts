@@ -187,10 +187,21 @@ export class Links {
     } catch {
       url = undefined
     }
-    if (!url || !["http:", "https:"].includes(url.protocol) || !url.hostname)
+    // shown to the owner and kept in the history: no password in it, and
+    // nothing after its path
+    if (
+      !url ||
+      !["http:", "https:"].includes(url.protocol) ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
       throw new AutocodeError(
         "bad_request",
-        "a link's URL is the other server's, like http://host:4848",
+        "a link's URL is the other server's, like http://host:4848 " +
+          "(no user name, password, query or fragment)",
       )
     if (!isLinkToken(body.token))
       throw new AutocodeError(

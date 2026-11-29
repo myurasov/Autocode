@@ -65,6 +65,7 @@ const LIST = [
   { id: 'connect', n: '8.2', label: "Connect a Machine's OpenCode", sub: true },
   { id: 'sign-in', n: '8.3', label: 'Sign In', sub: true },
   { id: 'tokens', n: '8.4', label: 'Tokens', sub: true },
+  { id: 'links', n: '8.5', label: 'Link Two Servers', sub: true },
 ] as const;
 type Id = (typeof LIST)[number]['id'];
 

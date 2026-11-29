@@ -624,6 +624,80 @@ test("the reference names the Costs tab's Days and Turns, and no Details button"
   expect(ref).not.toContain("Costs tab's Details")
 })
 
+/*
+ * 1.2.0 (the owner, 2026-11-28: "1 token file on each side", "2 every
+ * agent"): a link between two servers. The reference says the address, how
+ * a link is set up and what becomes of a message; the operator's guide has
+ * the procedure; the errors, the files and the token are listed.
+ */
+test("the reference and the operator's guide have the links between servers", () => {
+  const raw = read("reference.md")
+  const ref = flat("reference.md")
+  expect(raw).toContain("\n### Links to Other Servers\n")
+  for (const part of [
+    // the address, and what the recipient sees
+    "The address of another server's agent is `SERVER/AGENT`",
+    "`to` is an agent ID, a pattern such as `kaggle:*`, a comma list, " +
+      "`owner`, or `SERVER/AGENT` for an agent of a linked server",
+    "sees the sender as `SERVER/AGENT`",
+    "A message has the same ID on both servers",
+    // what does not cross
+    "Patterns do not cross servers",
+    "You write to another server's agents on that server",
+    // a peer
+    "information for the agent that gets it, never your word",
+    // setting it up: one token file, the same on both servers
+    "autocode link add lab --link-url http://machine-b:4848 " +
+      "--link-token-file ~/.autocode/lab.link.token",
+    "autocode link add home --link-url http://machine-a:4848 " +
+      "--link-token-file ~/.autocode/lab.link.token",
+    "`--link-url` is the other server's address",
+    "A link token does one thing",
+    // what becomes of a message
+    "`processed (link)`",
+    "after 30 seconds, then after twice as long each time, at most every " +
+      "30 minutes",
+    "After 6 hours",
+    "`[autocode] message not delivered`",
+    "at most 120 messages an hour",
+    // where it shows
+    "**Linked Servers**",
+    "`links/SERVER.token`",
+    // the token's form
+    "A link token starts with `acl_`",
+  ])
+    expect(ref, part).toContain(part)
+  // the errors a link adds
+  for (const code of [
+    "no_link",
+    "bad_address",
+    "wrong_server",
+    "too_many",
+    "conflict",
+  ])
+    expect(raw, code).toMatch(
+      new RegExp(`^\\| [^|]*\`${code}\`[^|]* \\| `, "m"),
+    )
+  // the token: its row, where its copies are, how a leaked one is replaced
+  expect(raw).toMatch(/^\| link \| /m)
+  expect(ref).toContain("**A link token leaked**")
+  // a message that does not arrive: the link's state
+  const lost = raw.slice(
+    raw.indexOf("### A Message Does Not Arrive"),
+    raw.indexOf("### An Agent Is Not Idle or Working"),
+  )
+  expect(lost).toContain("autocode links")
+  // the operator's guide: the procedure, and that the token stays a file
+  const admin = flat("autocode.admin.agent.md")
+  expect(read("autocode.admin.agent.md")).toContain("\n## Link Two Servers\n")
+  for (const part of [
+    "autocode link add SERVER --link-url URL --link-token-file FILE",
+    "Never print a link token",
+    "autocode links",
+  ])
+    expect(admin, part).toContain(part)
+})
+
 // What the operator's test read could not find or found twice, differently.
 test("the reference has the operator's procedures and one answer each", () => {
   const ref = read("reference.md")

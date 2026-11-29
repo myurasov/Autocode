@@ -43,6 +43,8 @@ async function start(options: Parameters<typeof testServer>[0]) {
 }
 
 const TOKEN = /^ac[acs]_[A-Za-z0-9_-]{43}$/
+// any token in a text: the owner's and a session's kinds, and a link's
+const ANY_TOKEN = /ac[acls]_[A-Za-z0-9_-]{43}/
 
 describe("owner tokens", () => {
   test("the first start creates admin and consumer tokens, saved 0600 in a 0700 folder and shown once", async () => {
@@ -103,14 +105,41 @@ describe("owner tokens", () => {
         },
       ],
     })
+    // a link to another server (1.2.0): its token is a file, the database
+    // has its hash; a message that waits for that server carries none
+    const link = `acl_${"T".repeat(43)}`
+    expect(
+      (
+        await call(t.url, t.admin, "POST", "/v1/links", {
+          server: "far",
+          url: "http://127.0.0.1:9",
+          token: link,
+        })
+      ).status,
+    ).toBe(201)
+    const waits = await call(t.url, fresh, "POST", "/v1/messages", {
+      to: "far/x:y",
+      text: "Anyone?",
+    })
+    expect(waits.body.waiting?.length).toBe(1)
+    expect(readFileSync(join(dir, "links", "far.token"), "utf8")).toBe(
+      `${link}\n`,
+    )
     await t.server.checkpoint()
     const raw = readFileSync(join(dir, "autocode.db")).toString("latin1")
-    for (const token of [t.admin, t.consumer, old, fresh])
+    for (const token of [t.admin, t.consumer, old, fresh, link])
       expect(raw.includes(token)).toBe(false)
-    expect(/ac[acs]_[A-Za-z0-9_-]{43}/.test(raw)).toBe(false)
+    expect(ANY_TOKEN.test(raw)).toBe(false)
     expect(
       JSON.stringify(t.server.db.query("SELECT * FROM instructions").all()),
-    ).not.toMatch(/ac[acs]_/)
+    ).not.toMatch(/ac[acls]_/)
+    // nor does the history, or what the owner reads of the link
+    expect(
+      JSON.stringify(t.server.db.query("SELECT * FROM history").all()),
+    ).not.toMatch(/ac[acls]_/)
+    expect(
+      JSON.stringify((await call(t.url, t.admin, "GET", "/v1/links")).body),
+    ).not.toMatch(/ac[acls]_/)
   })
 
   test("a first start that cannot save the token files commits nothing, so the next start makes working ones", async () => {

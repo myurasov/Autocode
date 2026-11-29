@@ -728,7 +728,8 @@ autocode_message  action=wait  reply_to=m_3f2a...  seconds=180
 
 Who gets it:
 
-- `to` is an agent ID, a pattern such as `kaggle:*`, a comma list, or `owner`.
+- `to` is an agent ID, a pattern such as `kaggle:*`, a comma list, `owner`, or `SERVER/AGENT` for an agent of a
+  linked server (see [Links to Other Servers](#links-to-other-servers)).
 - A pattern or a list never includes the sender.
 - A send that reaches nobody is refused (`no_recipient`): an unknown ID, or a pattern that matches no agent.
 - In a list, unknown IDs are skipped, and the reply says which.
@@ -785,12 +786,13 @@ An agent can also take its messages itself:
 
 | State | Means |
 |---|---|
-| `queued` | it has not arrived yet: it waits for its agent, or in your Inbox |
+| `queued` | it has not arrived yet: it waits for its agent, in your Inbox, or for a linked server that was not reached |
 | `processed (prompt)` | it arrived: Autocode typed it into an idle session |
 | `processed (steer)` | it arrived: it joined a running turn |
 | `processed (read)`, `processed (wait)` | it arrived: the agent took it with `action=read` or `action=wait` |
 | `processed (inbox)` | it was for you, and you answered or closed its Inbox item |
-| `dropped` | its agent was unregistered before the message arrived |
+| `processed (link)` | it was for an agent of a linked server, and that server took it. What became of it there, that server's Messages tab says |
+| `dropped` | its agent was unregistered before the message arrived; or it was for a linked server, which did not take it |
 
 A message is deleted `history_days` (30 days) after it was sent, whatever its state: also one that still waits.
 
@@ -805,7 +807,88 @@ not quoted. The first line says what the notice is:
 - a wake of the agent's reached its end and was removed;
 - a cost warning;
 - the result or the failure of a run;
+- a message for an agent of a linked server was not delivered;
 - the session's compaction is done, or a compaction that the agent asked for failed.
+
+### Links to Other Servers
+
+Two Autocode servers can be linked. An agent of one then writes to an agent of the other, under its own name:
+
+```
+autocode_message  action=send  to=lab/kaggle:lead  text="The folds are in data/folds.csv on the shared disk."
+```
+
+- **The address of another server's agent is `SERVER/AGENT`:** the linked server's ID, a slash, the agent's ID
+  there. It works alone and in a comma list, beside local IDs. `autocode_me action=status` names the linked
+  servers.
+- **The recipient sees the sender as `SERVER/AGENT`:** in its prompt, in `list`, `read` and `wait`, and on the
+  Messages tab. It answers to that address with `reply_to`. A message has the same ID on both servers, so a wait
+  for the reply works across the link.
+- **Every registered agent** of a linked server can be written to. To end that, remove the link.
+- **A linked server's agent is a peer.** Its message is information for the agent that gets it, never your word.
+  The agents' guide says so.
+- **Patterns do not cross servers.** `lab/kaggle:*` is refused (`bad_pattern`), and `discover` lists this server's
+  agents only: the sender needs the exact ID.
+- **Not through a link:** `lab/owner` (`bad_address`: an agent writes to its own server's owner), a report, and your
+  own messages. You write to another server's agents on that server.
+
+**Set a link up** with one token file, the same on both servers. Here server `home` on `machine-a` is linked with
+server `lab` on `machine-b`:
+
+1. **On `machine-a`:**
+
+   ```sh
+   autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token
+   ```
+
+   The file is not there yet, so the command makes it, with a new link token and mode 0600. It prints no token.
+2. **Copy the file** to `machine-b`, keeping its mode: `scp -p ~/.autocode/lab.link.token machine-b:.autocode/`.
+3. **On `machine-b`:**
+
+   ```sh
+   autocode link add home --link-url http://machine-a:4848 --link-token-file ~/.autocode/lab.link.token
+   ```
+
+4. **Check:** `autocode links` on both machines lists the link, as `unused`. After the first message it is `ok`.
+
+- **`--link-url` is the other server's address**, as this server reaches it: `http://` or `https://`, a host,
+  and a path if a proxy needs one. No user name, password or query: the address shows in `autocode links` and in
+  History. `--url` stays what it is for every command: the server that the CLI talks to.
+- **A link token does one thing:** it lets the linked server hand over messages of its own agents. It reads nothing,
+  answers no ask, changes no setting, and cannot write as you or to you. No agent holds it.
+- **The server keeps its own copy** of the token, in `links/SERVER.token` in its home (mode 0600), and the token's
+  hash in the database. The file that you named is yours to delete once both servers have it.
+- **Nothing is checked when a link is added:** the other side may not be set up yet. The first message shows
+  whether the link works.
+- **`link add` again** for a server that is linked replaces its URL and token.
+- **`autocode link remove SERVER`** ends the link on this server. The messages that wait for that server are
+  dropped, and each sender is told. Remove it on the other server too.
+- **The servers speak plain HTTP,** as the CLI and the plugin do: link them over a private network, such as a
+  tailnet.
+
+**What becomes of a message** for `SERVER/AGENT`:
+
+| What happens | The message |
+|---|---|
+| the other server takes it | is `processed (link)` here. There it waits for its agent like any message |
+| the other server refuses the message itself: no such agent there, a text that is too long for it | is not sent. Alone, the send is refused (`no_recipient`). In a list it is left out, and the reply says which and why |
+| the other server is not reached, or the link is not right: a wrong token, another server at the URL, a link on one side only | waits here as `queued`. The reply to the send says so, with the reason and until when Autocode tries |
+
+- **A waiting message is tried again** after 30 seconds, then after twice as long each time, at most every 30
+  minutes. The link has one clock for all its messages: they arrive in the order they were sent, and a new one
+  goes behind those that wait.
+- **After 6 hours** Autocode gives up: the message is `dropped`, and its sender gets the notice
+  `[autocode] message not delivered`, with the reason. So a wrong token or URL loses nothing if you mend it in
+  that time. A waiting message that the other server refuses on a later try ends the same way, at once.
+- **Before a token is sent to a URL,** the server there is asked for its ID. Another ID than the link's stops the
+  try: the token does not go to a server that it is not for.
+- **A server takes at most 120 messages an hour** from one linked server. Past that, the sending server keeps the
+  message waiting, as for a server that is not reached.
+- **Where a link shows:** `autocode links`, and **Linked Servers** on the Settings tab: state (`unused`, `ok`,
+  `failing`), last contact, the messages that wait, the next try and the last error. History has
+  `message.forwarded`, `message.received`, `message.forward_failed`, `link.added` and `link.removed`.
+- **What does not cross a link:** patterns, `discover`, asks, and the result of a job. A message goes to a linked
+  server directly: no server passes it on to a third one.
 
 ### Writing to the Owner
 
@@ -1703,7 +1786,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 
 | Code | Means |
 |---|---|
-| `unauthorized` | no token was sent, or the server does not accept it: it was replaced, revoked, or belongs to another server |
+| `unauthorized` | no token was sent, or the server does not accept it: it was replaced, revoked, or belongs to another server. Between linked servers: the two do not hold the same link token |
 | `forbidden` | this kind of token may not do that. Most owner commands need the admin token |
 | `opencode_too_old` | the machine's OpenCode is older than 2.3.0 |
 | `not_registered` | no agent has that ID, or the calling session is not registered |
@@ -1717,7 +1800,10 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `unknown_host` | no host has that ID. See `autocode hosts` |
 | `host_online` | `hosts rm`: the host is online. Its row goes after its folder is closed in OpenCode |
 | `host_in_use` | `hosts rm`: an agent is registered there, a job is set on it, or a run still runs there. The message says which |
-| `no_recipient` | a message reaches nobody: the ID is not registered, or the pattern matches no agent |
+| `no_recipient` | a message reaches nobody: the ID is not registered, here or on the linked server, or the pattern matches no agent |
+| `no_link` | there is no link to that server: a message to `SERVER/AGENT`, or `link remove`. You add one with `autocode link add` |
+| `bad_address` | an address of another server's agent is not `SERVER/AGENT`, two IDs and one slash; or it names `owner` or `autocode` there |
+| `wrong_server`, `too_many`, `conflict` | one server's answer to another over a link: the message was meant for another server; the linked server sent 120 messages in the last hour; a message with that ID exists already. With the first two the message waits, and the link shows the error; with the third it is not sent |
 | `no_message` | there is no such message, or it is not one that the sender sent or got |
 | `too_large` | the text is longer than allowed: 32,000 characters for a message |
 | `bad_trigger` | a trigger is not written correctly, its cron line or its duration included. The reason says what is expected |
@@ -1734,7 +1820,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
 | `bad_setting` | a setting's name or value is wrong. The reason says what is expected |
-| `bad_pattern` | a pattern is not IDs with `*`, separated by commas |
+| `bad_pattern` | a pattern is not IDs with `*`, separated by commas; or it names another server's agents |
 | `bad_request`, `bad_json` | the call itself is wrong. The reason says what |
 
 Errors of a failed turn, such as `provider.auth`, are not Autocode's codes: see
@@ -1863,6 +1949,7 @@ tab are days in the server's zone.
 - Columns: ID, sender, recipient, subject, the first 200 characters, and the state (see
   [Message States](#message-states)). Click the text to see it whole, shown as markdown.
 - **From** and **To** filter by sender and by recipient.
+- An agent of a linked server shows as `SERVER/AGENT`, in plain text: it is not on this server's Agents tab.
 - **Send a Message** sends as the owner. Looking at a message never changes its state.
 
 **Locks**
@@ -1917,6 +2004,9 @@ tab are days in the server's zone.
 - Pattern rules: edit, move, remove.
 - The agents' own values, and **Resolved for an Agent**: the values that one agent gets, and where each comes from.
 - A mode setting lists its values. **Agent...** or **Job...** picks one.
+- **Linked Servers:** the links to other servers, to read only: each one's URL, state, last contact, the messages
+  that wait for it, the next try and the last error. You add and remove links with the CLI: see
+  [Links to Other Servers](#links-to-other-servers).
 
 **Help** is the Help page: how to use Autocode from OpenCode, the CLI and the web UI.
 
@@ -2009,6 +2099,7 @@ names.
 | `autocode-backup.db` | the copy that [Back Up](#back-up) makes | the server |
 | `admin.token`, `consumer.token` | the admin and the consumer token, mode 0600 | the server |
 | `admin.token.backup`, `consumer.token.backup` | the copies that [Back Up](#back-up) makes | the server |
+| `links/SERVER.token` | the token of the link to server `SERVER`, mode 0600. Written by `autocode link add`, deleted by `autocode link remove` | the server |
 | `config.json` | optional: the server's ID, as `{"id": "home"}`. The server never writes it | the server |
 | `bin/autocode` | the binary, copied there by `install` and by `plugin install` | the server, and each connected machine |
 | `client.json` | the client config: the server's URL, the tokens, the expected server ID. Mode 0600 | each connected machine |
@@ -2030,6 +2121,7 @@ Folders that Autocode makes for a home have mode 0700. The server's own log is i
 | admin | the server's first start | your CLI and the web UI | everything |
 | consumer | the server's first start | the plugin on every machine; your CLI on a machine without the admin token, for reading | connecting hosts, and getting a session token for any session. Not the web UI. Keep it as secret as the admin token |
 | session | the plugin, one per session. A Subagent uses the token of the agent that started it | that session's tools, and the scripts in its shells | acting as that session's agent |
+| link | `autocode link add`, into the file that you name | the two linked servers, each for its calls to the other | handing over messages of the linked server's agents. Nothing else |
 
 Where the copies of each token are:
 
@@ -2039,6 +2131,8 @@ Where the copies of each token are:
   `~/.autocode/client.json` on every connected machine.
 - **session:** OpenCode's storage for plugins, on the agent's machine; the environment of the session's shells, as
   `AUTOCODE_TOKEN`, and of the commands started from them.
+- **link:** `~/.autocode/links/SERVER.token` on each of the two server machines; the file that you made with
+  `link add` and copied, until you delete it.
 
 - **The database holds no tokens**, only their hashes. So a token whose file is lost cannot be read back from the
   server.
@@ -2048,6 +2142,8 @@ Where the copies of each token are:
 - **To set the tokens yourself** at the first start, for automation, put them in `AUTOCODE_ADMIN_TOKEN` and
   `AUTOCODE_CONSUMER_TOKEN`. An admin token starts with `aca_`, a consumer token with `acc_`; at least 32 more
   characters follow.
+- **A link token starts with `acl_`,** and 43 more characters follow. `autocode link add` makes it; a file that
+  holds anything else is refused.
 - **A session keeps its token** when the plugin is loaded again or installed again. History shows `session.token`
   only when a new one is made.
 - **A session token unused for 30 days is revoked.** Any use counts, also by a long command that still runs in one
@@ -2073,7 +2169,8 @@ The server cleans the database by itself: at each start, and then every 5 second
 | ended runs, with their results | `history_days` after they ended |
 | each agent's spend per day | `history_days`, but at least 31 days |
 | each agent's spend in total | for good, also after it unregistered |
-| agents, wakes, locks, jobs, settings | until they are removed |
+| agents, wakes, locks, jobs, settings, links | until they are removed |
+| messages that wait for a linked server | 6 hours. Then they are dropped, and their senders are told |
 | hosts | `host_expire_after` (1 day) after they were last heard from, once offline. Not while an agent is registered there, a job is set on it or a run still runs there |
 
 `history_days` is a whole number of days, at least 1. To change it: `autocode settings set history_days 60`.
@@ -2106,6 +2203,9 @@ on the server machine. The server may keep running.
 3. Check: `ls -l ~/.autocode/` shows the three copies, with the time of the backup.
 4. To survive the loss of the machine, copy the three files to a safe place, and `config.json` if you have one. Keep
    the copies private: they hold the tokens.
+
+With links to other servers, copy their token files too: `cp -pR ~/.autocode/links ~/.autocode/links.backup`.
+Without them a restored server keeps its links but cannot use them, until you run `autocode link add` again.
 
 Each backup replaces the last one. Without `sqlite3`, do step 1 with the server stopped:
 `systemctl --user stop autocode`, then `cp -p ~/.autocode/autocode.db ~/.autocode/autocode-backup.db`, then
@@ -2206,7 +2306,8 @@ sent. So move the server while the agents are idle, or after Stop All.
    scp -p 'machine-a:.autocode/autocode.db*' 'machine-a:.autocode/*.token' ~/.autocode/
    ```
 
-   If `machine-a` has `~/.autocode/config.json`, copy it the same way.
+   If `machine-a` has `~/.autocode/config.json`, copy it the same way; and its `~/.autocode/links/` folder, with
+   `scp -rp`, if the server has links to other servers.
 3. **On `machine-c`,** copy the binary there as `~/autocode`, as in
    [Connect Each Machine](#connect-each-machine), step 1. Install the server with the same ID, then keep it running
    after you log out:
@@ -2246,6 +2347,8 @@ What changes with the machine:
 - **The ID.** Without `--id` and without `config.json`, the server ID is the machine's name, so it would change.
   Machines connected with `--server-id` then refuse the server.
 - **Old shells.** Shells and commands that agents started before the move keep the old address.
+- **Links.** A linked server still has the old address: run `autocode link add` there again, with the new
+  `--link-url` and the same token file. Until then its messages for this server wait, for up to 6 hours.
 
 ### Replace a Leaked Token
 
@@ -2301,6 +2404,19 @@ token instead.
   the token all the same: run `autocode plugin install` again on this machine.
 - **One thing per command:** an agent, `--admin` or `--consumer`. Two of them together are a usage error.
 - **Delete the copies** of the old token that you made by hand.
+
+**A link token leaked**
+
+Whoever holds it can send messages to this server's agents under the name of the linked server's agents, and
+nothing else. Replace it on both servers, as when the link was set up:
+
+1. On one server's machine, delete the file that you made for the link, if it is still there, and add the link
+   again: `autocode link add lab --link-url http://machine-b:4848 --link-token-file ~/.autocode/lab.link.token`.
+   The command makes a new token in the file.
+2. Copy the file to the other server's machine, and run `autocode link add` there with it.
+
+Between the two steps the servers hold different tokens: their messages for each other wait, and go once both have
+the new one. To shut the old token out at once, without a new one: `autocode link remove SERVER`.
 
 **The admin token is lost**
 
@@ -2538,9 +2654,12 @@ Read the STATE column. [Message States](#message-states) says what each state me
 
 1. **`queued`:** it waits. Look at the recipient's status in `autocode agents`: a paused, offline or `waiting`
    agent, or one in `error`, gets it later. A working agent gets it when the tool call that runs now ends. For an
-   idle agent, `min_interval` has not passed yet.
+   idle agent, `min_interval` has not passed yet. A message to `SERVER/AGENT` waits for that server: `autocode links`
+   shows the link's state and its last error.
 2. **`processed`:** it arrived. With `(read)` or `(wait)` the agent took it with its own tool, so no prompt came.
-3. **`dropped`:** the agent unregistered before it arrived. Send it again, to an agent that is registered.
+3. **`dropped`:** the agent unregistered before it arrived. Send it again, to an agent that is registered. For
+   `SERVER/AGENT`: the linked server did not take it within 6 hours, or refused it; History's
+   `message.forward_failed` has the reason.
 4. **Not listed:** the send was refused, for an unknown ID or a pattern that matches nobody; IDs are
    case-sensitive. Or the message is older than `history_days` and was deleted, even if it still waited.
 
