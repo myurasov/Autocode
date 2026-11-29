@@ -348,9 +348,13 @@ export class CostsPage {
       this.pattern.set(match);
       this.daysTyped.set(days);
       if (this.loaded && match === this.match() && days === this.days()) return;
+      const period = days !== this.days();
       this.match.set(match);
       this.days.set(days);
       void this.refresh();
+      // open Details follow the period (the owner, 2026-11-28)
+      const open = this.open();
+      if (open && period) void this.loadDays(open);
     });
     scrollToHighlight(
       this.target,
@@ -442,12 +446,26 @@ export class CostsPage {
     this.open.set(agent);
     this.perDay.set(null);
     this.daysError.set('');
+    await this.loadDays(agent);
+  }
+
+  /*
+   * The open agent's numbers over the page's own period (1.1.0-rc7). Read
+   * when its Details open, and again when the period changes (the owner,
+   * 2026-11-28: "make details section react to change in X days
+   * selection"): what is on show stays until the answer is in, and an
+   * answer for another agent or an earlier period is dropped.
+   */
+  private async loadDays(agent: string): Promise<void> {
+    const days = this.days();
+    const mine = () => this.open() === agent && this.days() === days;
     try {
-      // over the page's own period (1.1.0-rc7)
-      const days = await this.api.costDays(agent, this.days());
-      if (this.open() === agent) this.perDay.set(days);
+      const view = await this.api.costDays(agent, days);
+      if (!mine()) return;
+      this.perDay.set(view);
+      this.daysError.set('');
     } catch (err) {
-      if (this.open() === agent) this.daysError.set(errorText(err));
+      if (mine()) this.daysError.set(errorText(err));
     }
   }
 }

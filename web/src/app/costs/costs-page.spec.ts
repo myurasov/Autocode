@@ -894,6 +894,115 @@ describe('CostsPage', () => {
     ]);
   });
 
+  /*
+   * The owner, 2026-11-28: "make details section react to change in X days
+   * selection". An agent's Details were read once, when they were opened,
+   * for the period of the Days field at that moment.
+   */
+  it('open Details follow the Days field: read again for the new period, the old ones on show until the answer; an older answer does not replace a newer one', async () => {
+    const page = await open();
+    const field = page.querySelector('#cost-days') as HTMLInputElement;
+    const refresh = async (days: string) => {
+      type(field, days);
+      (button(page, 'Refresh') as HTMLElement).click();
+      await settle(fixture);
+      load(
+        days ? { ...view(), days: Number(days) } : view(),
+        undefined,
+        days || undefined,
+      );
+      await settle(fixture);
+    };
+    // the agent's own numbers, asked over a period
+    const asked = (days: string | null) => {
+      const req = http.expectOne(
+        (r) =>
+          r.url === '/v1/costs/kaggle%3Alead' ||
+          r.url === '/v1/costs/kaggle:lead',
+      );
+      expect(req.request.params.get('days')).toBe(days);
+      return req;
+    };
+    const details = (period: number | null, turns: number) => ({
+      agent: 'kaggle:lead',
+      registered: true,
+      day: '2026-11-08',
+      timezone: 'America/Los_Angeles',
+      cost: view().agents[0],
+      period_days: period,
+      split: SPLIT,
+      causes: [
+        {
+          cause: 'wake',
+          turns,
+          steps: turns * 5,
+          usd: turns,
+          subagents_usd: 0,
+          reload_usd: 0,
+          cache_write_usd: 0,
+          cache_read_usd: 0,
+          input_usd: 0,
+          output_usd: 0,
+        },
+      ],
+      days: [{ day: '2026-11-08', usd: 1.5, steps: 30, split: SPLIT }],
+    });
+    const title = () =>
+      text(
+        page.querySelector('tr.days[data-agent="kaggle:lead"] .causes-title'),
+      );
+    const wakes = () =>
+      text(
+        page.querySelector(
+          'tr.days[data-agent="kaggle:lead"] table.cost-causes tbody td.num',
+        ),
+      );
+    (
+      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+    ).click();
+    asked(null).flush(details(null, 40));
+    await settle(fixture);
+    expect(title()).toBe('What Started the Turns All Time');
+    expect(wakes()).toBe('40');
+    // the period changes: the open Details are asked again, for it
+    await refresh('7');
+    const week = asked('7');
+    // what was on show stays until the answer is in
+    expect(title()).toBe('What Started the Turns All Time');
+    expect(wakes()).toBe('40');
+    week.flush(details(7, 8));
+    await settle(fixture);
+    expect(title()).toBe('What Started the Turns Last 7 Days');
+    expect(wakes()).toBe('8');
+    // two changes in a row: the first one's answer, coming last, is not
+    // shown
+    await refresh('3');
+    const three = asked('3');
+    await refresh('1');
+    const one = asked('1');
+    one.flush(details(1, 2));
+    three.flush(details(3, 5));
+    await settle(fixture);
+    expect(title()).toBe('What Started the Turns Last Day');
+    expect(wakes()).toBe('2');
+    // back to all time
+    await refresh('');
+    asked(null).flush(details(null, 40));
+    await settle(fixture);
+    expect(title()).toBe('What Started the Turns All Time');
+    // closed Details ask for nothing when the period changes
+    (
+      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+    ).click();
+    await settle(fixture);
+    await refresh('7');
+    http.expectNone(
+      (r) =>
+        r.url === '/v1/costs/kaggle%3Alead' ||
+        r.url === '/v1/costs/kaggle:lead',
+    );
+  });
+
   it('a split as its parts, a cause by its name, splits added up', () => {
     expect(splitParts(SPLIT).map((p) => [p.key, p.usd, p.share])).toEqual([
       ['write', 4.5, 45],

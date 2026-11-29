@@ -2435,6 +2435,16 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; D
   ).toHaveText(/^\s*\$(?!0\.00)\d+\.\d\d\s*$/)
   // with the days open the page still fits
   expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+  // the open Details follow the Days field (the owner, 2026-11-28: "make
+  // details section react to change in X days selection")
+  await page.locator("#cost-days").fill("1")
+  await expect(open.locator(".causes-title")).toHaveText(
+    /^\s*What Started the Turns\s+Last Day\s*$/,
+  )
+  await page.locator("#cost-days").fill("")
+  await expect(open.locator(".causes-title")).toHaveText(
+    /^\s*What Started the Turns\s+All Time\s*$/,
+  )
   // a table of one agent: its row's tip and the totals row's are whole too
   await row.getByRole("button", { name: "Details", exact: true }).click()
   await page.locator("#cost-match").fill("smoke:agent")
