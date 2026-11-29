@@ -827,6 +827,12 @@ describe('HelpPage', () => {
       'autocode_me action=run job=',
       'text=',
       '[autocode] result of run',
+      // 1.2.2 (the owner, 2026-11-29: "yes both"): an agent reads what
+      // each of its runs cost
+      '[autocode] result of run daily-report:... ($1.02), with what the ' +
+        'run cost',
+      "autocode_me action=status lists the agent's runs of today, each " +
+        'with its state and cost',
       'autocode_me action=finish result=',
       'one run at a time',
       // the owner, 2026-11-09 (rc2): whom a run counts for; agents' jobs
@@ -1201,6 +1207,10 @@ describe('HelpPage', () => {
       "Turns opens what started the agent's turns: for each cause the " +
         'turns, the spend and its share, the spend per turn, the reload, ' +
         "the Subagents' part and the cause's own Split bar",
+      // 1.2.2 (the owner, 2026-11-29: "yes on last row")
+      'A last row, Not Recorded, holds what the period spent before ' +
+        'Autocode began to record what started a turn, so the table adds ' +
+        "up to the period's spend",
     ])
       expect(costs, part).toContain(part);
     // 1.1.4: the table has no Subagents column (the owner, 2026-11-28);

@@ -1330,7 +1330,8 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         Without <code>--to</code> the result goes to you: it comes to your
-        Inbox as an alert, "Result of run daily-report:...".
+        Inbox as an alert, "Result of run daily-report:... ($1.02)", with
+        what the run cost.
         <code>--to myproject:reviewer</code> sends it to that agent instead; a
         pattern or a list works too.
       </li>
@@ -1444,7 +1445,15 @@ autocode job set daily-report --host HOST --model MODEL \
         <code>autocode_me action=jobs</code> lists the jobs, and
         <code>autocode_me action=run job=daily-report text=...</code> starts
         one with text added to its prompt. The result comes back to that agent
-        as a notice, <code>[autocode] result of run daily-report:...</code>.
+        as a notice,
+        <code>[autocode] result of run daily-report:... ($1.02)</code>, with
+        what the run cost.
+      </li>
+      <li>
+        <code>autocode_me action=status</code> lists the agent's runs of
+        today, each with its state and cost: what it spent today, and the
+        whole when the run began earlier. An agent sees only the runs whose
+        cost counts for it.
       </li>
       <li>
         Agents can set jobs of their own with
@@ -1995,7 +2004,9 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         Turns opens what started the agent's turns: for each cause the
         turns, the spend and its share, the spend per turn, the reload, the
-        Subagents' part and the cause's own Split bar.
+        Subagents' part and the cause's own Split bar. A last row, Not
+        Recorded, holds what the period spent before Autocode began to record
+        what started a turn, so the table adds up to the period's spend.
       </li>
       <li>
         Enter a number in the Days field above the table: Total and the

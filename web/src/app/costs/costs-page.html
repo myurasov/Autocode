@@ -268,7 +268,7 @@
                           >
                           <td class="num">{{ costText(c.usd) }}</td>
                           <td class="num">
-                            {{ causeShare(c, d.causes) }}
+                            {{ causeShare(c.usd, d) }}
                           </td>
                           <td class="num">{{ perTurn(c) }}</td>
                           <td class="num">{{ costText(c.reload_usd) }}</td>
@@ -284,6 +284,26 @@
                         </tr>
                       }
                     </tbody>
+                    <!-- What the period spent before causes were kept
+                         (1.2.2): the table adds up to the period's spend.
+                         In the foot, so it stays last under any sorting. -->
+                    @if (unrecorded(d); as rest) {
+                      <tfoot>
+                        <tr
+                          class="unrecorded"
+                          title="Spent before Autocode began to record what started a turn"
+                        >
+                          <td>Not Recorded</td>
+                          <td class="num"><span class="muted">—</span></td>
+                          <td class="num">{{ costText(rest) }}</td>
+                          <td class="num">{{ causeShare(rest, d) }}</td>
+                          <td class="num"><span class="muted">—</span></td>
+                          <td class="num"><span class="muted">—</span></td>
+                          <td class="num"><span class="muted">—</span></td>
+                          <td class="split"><span class="muted">—</span></td>
+                        </tr>
+                      </tfoot>
+                    }
                   </table>
                 } @else {
                   <span class="muted none"

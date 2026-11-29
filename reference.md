@@ -1311,7 +1311,9 @@ per wake, so you see which turns pay mostly to get started.
     the day's spend, not a division of it: a run's cost may also be reload or its Subagents'. A day from before
     the split was kept shows a dash there.
   - **Turns** opens what started the agent's turns: each cause's turns, spend, share, spend per turn, reload,
-    Subagents' part and its own Split bar.
+    Subagents' part and its own Split bar. A last row, **Not Recorded**, holds what the period spent before
+    Autocode began to record what started a turn (version 1.1.0-rc7), so the table adds up to the period's
+    spend.
 - **`autocode costs`:** the shares by kind and the Subagents' dollars; `autocode costs AGENT` adds the causes and
   each day.
 - **The Wakes tab, `autocode wakes` and `autocode_wake action=list`:** each wake's reload in its last 7 days.
@@ -1422,7 +1424,8 @@ The Jobs tab does the same: **Set a Job**, **Edit**, **Run Now**, **Delete**.
 - **On schedule:** the trigger starts runs.
 - **By you:** `autocode job run NAME`, with `--text "..."` to add to the prompt; or **Run Now**.
 - **By an agent:** `autocode_me action=run job=NAME text=...`. Its text is added to the prompt, marked as its own.
-  The result comes back to it as a notice, `[autocode] result of run NAME:...`.
+  The result comes back to it as a notice, `[autocode] result of run NAME ($1.02):...`, with what the run cost
+  when it ended.
 - **By an ask:** an ask routed to `job:<name>` starts a run. The run answers the ask with
   `autocode_message action=answer`, then finishes.
 
@@ -1491,6 +1494,13 @@ what was spent. Which row is decided when the run starts:
 - **How much was runs.** The tooltip on an agent's Today and Total says how much of it was its runs'. So do
   `autocode_me action=status` and `autocode costs AGENT`.
 - **One run's cost** is on the Jobs tab and in `autocode job runs`. `run_usd` caps it.
+- **An agent reads its runs' costs** in two places. The result notice says what the run cost when it ended; a
+  failed run's notice says it in its text. And `autocode_me action=status` lists the agent's runs of today: each
+  one's state, what it spent today, its whole cost when that is more, and its model and effort.
+  `autocode me --json` has them as `cost.runs_today`, with `today_usd` and `cost` for each; the `today_usd` add up
+  to `runs_today_usd`. Listed are the runs that spent something today, started today or still work, newest
+  first. An agent sees only the runs whose cost counts for it. A run that ends with `finish` ends inside a step,
+  which is counted a moment later: the list may say a few cents more than the notice did.
 - IDs that start with `job:` are reserved for the jobs' rows.
 
 ### Jobs That Agents Set

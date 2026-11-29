@@ -732,3 +732,20 @@ test("the reference has the operator's procedures and one answer each", () => {
     /\b(Agents|Hosts|Wakes|Jobs|Locks|Messages|Settings) page\b/,
   )
 })
+
+// 1.2.2 (the owner, 2026-11-29: "yes both, yes on last row"): an agent
+// reads what each of its runs cost; the Turns table adds up.
+test("the reference says how an agent reads its runs' costs, and names the Turns table's last row", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "`[autocode] result of run NAME ($1.02):...`, with what the run cost",
+    "`autocode_me action=status` lists the agent's runs of today: each " +
+      "one's state, what it spent today, its whole cost when that is more, " +
+      "and its model and effort",
+    "`autocode me --json` has them as `cost.runs_today`",
+    "An agent sees only the runs whose cost counts for it",
+    "A last row, **Not Recorded**, holds what the period spent before " +
+      "Autocode began to record what started a turn",
+  ])
+    expect(ref, part).toContain(part)
+})

@@ -903,6 +903,106 @@ describe('CostsPage', () => {
    * table", then "YES" to these): Turns is what started the agent's turns
    * over the period, with each cause's share and its own Split bar.
    */
+  /*
+   * 1.2.2 (the owner, 2026-11-29: "why turns table shows number that is
+   * less than total?", then "yes on last row"): what started a turn is
+   * recorded since 1.1.0-rc7, so an older day's spend has no cause. The
+   * table ends with a row for it, and adds up to the period's spend.
+   */
+  it('Turns: a last row, Not Recorded, for what the period spent before causes were kept; the shares are of all of it', async () => {
+    const page = await open();
+    const turns = () =>
+      row(page, 'kaggle:lead').querySelector('button.turns') as HTMLElement;
+    const cause = (name: string, n: number, usd: number) => ({
+      cause: name,
+      turns: n,
+      steps: n * 5,
+      usd,
+      subagents_usd: 0,
+      reload_usd: 0,
+      cache_write_usd: 0,
+      cache_read_usd: 0,
+      input_usd: 0,
+      output_usd: 0,
+    });
+    const answer = (days: { day: string; usd: number; steps: number }[]) => ({
+      agent: 'kaggle:lead',
+      registered: true,
+      day: '2026-11-08',
+      timezone: 'America/Los_Angeles',
+      cost: view().agents[0],
+      period_days: null,
+      split: { ...SPLIT, usd: 10 },
+      causes: [cause('owner', 4, 4), cause('wake', 8, 6)],
+      days,
+    });
+    const asked = () =>
+      http.expectOne(
+        (r) =>
+          r.url === '/v1/costs/kaggle%3Alead' ||
+          r.url === '/v1/costs/kaggle:lead',
+      );
+    turns().click();
+    // $40.25 over all its days, $10.00 of it with a cause
+    asked().flush(
+      answer([
+        { day: '2026-11-08', usd: 1.5, steps: 30 },
+        { day: '2026-11-07', usd: 8.5, steps: 210 },
+        { day: '2026-11-01', usd: 30.25, steps: 400 },
+      ]),
+    );
+    await settle(fixture);
+    const opened = () =>
+      page.querySelector('tr.details[data-agent="kaggle:lead"]') as HTMLElement;
+    const cells = (tr: Element) =>
+      [...tr.querySelectorAll(':scope > td')].map((td) => text(td)).join(' | ');
+    const body = () =>
+      [...opened().querySelectorAll('table.cost-causes tbody tr')].map((tr) =>
+        cells(tr).split(' | ').slice(0, 4).join(' | '),
+      );
+    const foot = () => [
+      ...opened().querySelectorAll('table.cost-causes tfoot tr'),
+    ];
+    expect(body()).toEqual([
+      'Wake | 8 | $6.00 | 14.9%',
+      'Owner | 4 | $4.00 | 9.9%',
+    ]);
+    expect(foot().map(cells)).toEqual([
+      'Not Recorded | — | $30.25 | 75.2% | — | — | — | —',
+    ]);
+    expect(foot()[0]!.getAttribute('title')).toBe(
+      'Spent before Autocode began to record what started a turn',
+    );
+    // it stays last however the table is sorted
+    (
+      opened().querySelector(
+        'table.cost-causes thead th:nth-child(1) button',
+      ) as HTMLElement
+    ).click();
+    await settle(fixture);
+    expect(body().map((r) => r.split(' | ')[0])).toEqual(['Owner', 'Wake']);
+    expect(foot().map((tr) => cells(tr).split(' | ')[0])).toEqual([
+      'Not Recorded',
+    ]);
+    // a period whose causes cover its spend has no such row
+    turns().click();
+    await settle(fixture);
+    turns().click();
+    asked().flush(
+      answer([
+        { day: '2026-11-08', usd: 1.5, steps: 30 },
+        { day: '2026-11-07', usd: 8.5, steps: 210 },
+      ]),
+    );
+    await settle(fixture);
+    // (still sorted by Started By)
+    expect(body()).toEqual([
+      'Owner | 4 | $4.00 | 40.0%',
+      'Wake | 8 | $6.00 | 60.0%',
+    ]);
+    expect(foot()).toEqual([]);
+  });
+
   it('Turns: what started its turns over the period: Started By, Turns, Spend, Share, Per Turn, Reload, Subagents, Split', async () => {
     // the page's period: the last 7 days, typed into Days
     const page = await open();

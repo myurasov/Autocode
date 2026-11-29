@@ -308,10 +308,26 @@ export class CostsPage {
   protected causeRows(causes: readonly CostCause[]) {
     return this.causeSorting.sort(causes);
   }
-  // A cause's share of the dollars of the table's rows ('' with none).
-  protected causeShare(c: CostCause, causes: readonly CostCause[]): string {
-    const sum = causes.reduce((n, x) => n + x.usd, 0);
-    return sum > 0 ? shareText(Math.round((c.usd / sum) * 1000) / 10) : '';
+  /*
+   * What the period spent that no cause covers (1.2.2; the owner,
+   * 2026-11-29: "yes on last row"): what started a turn is recorded since
+   * 1.1.0-rc7, so an older day's spend has a total and no cause. The Turns
+   * table ends with a row for it; 0 when the causes cover the period.
+   */
+  protected unrecorded(d: CostDays): number {
+    const spent = periodDays(d.days, d.day, d.period_days).reduce(
+      (n, x) => n + x.usd,
+      0,
+    );
+    const known = (d.causes ?? []).reduce((n, x) => n + x.usd, 0);
+    return spent - known >= 0.005 ? spent - known : 0;
+  }
+  // A row's share of the dollars of the table's rows, the last one's
+  // among them ('' with none).
+  protected causeShare(usd: number, d: CostDays): string {
+    const sum =
+      (d.causes ?? []).reduce((n, x) => n + x.usd, 0) + this.unrecorded(d);
+    return sum > 0 ? shareText(Math.round((usd / sum) * 1000) / 10) : '';
   }
   // Why the Days table is empty: nothing kept, or nothing in the period.
   protected noDays(d: CostDays, agent: string): string {
