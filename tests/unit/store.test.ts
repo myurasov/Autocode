@@ -674,6 +674,58 @@ describe("store", () => {
    * being processed gains `link` (handed to the other server), which takes
    * a rebuild of the table: every message, with its report mark, stays.
    */
+  /*
+   * 1.2.1 (the owner, 2026-11-28: "3 yes"): an older run gets its job's
+   * model and effort where that is exact: the job is still there and was
+   * last set before the run started.
+   */
+  test("migration 33 fills an older run's model and effort from its job where that is exact, and nowhere else", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 32))
+    const job =
+      "INSERT INTO jobs (name, host_id, model, variant, prompt, trigger, " +
+      "timeout_ms, created_at, updated_at) VALUES (?, 'm:1', ?, ?, 'Do.', " +
+      "'fire-only', 60000, 1, ?)"
+    // set again at 100; never set again since 10
+    old.run(job, ["mail", "fake/main", "high", 100])
+    old.run(job, ["plain", "fake/plain", null, 10])
+    const run =
+      "INSERT INTO runs (id, job, started_by, state, started_at, model, " +
+      "variant) VALUES (?, ?, 'owner', ?, ?, ?, ?)"
+    for (const row of [
+      // started after its job was last set: the job's are its own
+      ["mail:after", "mail", "succeeded", 200, null, null],
+      ["plain:after", "plain", "failed", 20, null, null],
+      // started before its job was set again, or in that millisecond:
+      // nothing exact is known
+      ["mail:before", "mail", "succeeded", 50, null, null],
+      ["mail:same", "mail", "succeeded", 100, null, null],
+      // a skipped run never ran
+      ["mail:skipped", "mail", "skipped", 300, null, null],
+      // a run of 1.2.0 says its own
+      ["mail:own", "mail", "running", 400, "fake/other", null],
+      // its job is gone
+      ["gone:1", "gone", "succeeded", 500, null, null],
+    ])
+      old.run(run, row)
+    expect(schemaVersion(old)).toBe(32)
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(33)
+    expect(
+      db.query("SELECT id, model, variant FROM runs ORDER BY id").all(),
+    ).toEqual([
+      { id: "gone:1", model: null, variant: null },
+      { id: "mail:after", model: "fake/main", variant: "high" },
+      { id: "mail:before", model: null, variant: null },
+      { id: "mail:own", model: "fake/other", variant: null },
+      { id: "mail:same", model: null, variant: null },
+      { id: "mail:skipped", model: null, variant: null },
+      { id: "plain:after", model: "fake/plain", variant: null },
+    ])
+    db.close()
+  })
+
   test("migration 32 adds the links and their outbox; a message may be processed via link; every message stays", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 31))

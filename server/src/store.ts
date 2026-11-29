@@ -874,6 +874,21 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN model TEXT;
   ALTER TABLE runs ADD COLUMN variant TEXT;
   `,
+  /*
+   * 33 (1.2.1; the owner, 2026-11-28: "3 yes"): a run from before 1.2.0
+   * gets its job's model and variant where that is exact: the job is still
+   * there and was last set before the run started (a job set in the run's
+   * own millisecond does not count). A skipped run never ran. Every other
+   * older run keeps none: its job is gone or was set again.
+   */
+  `
+  UPDATE runs SET
+    model = (SELECT j.model FROM jobs j WHERE j.name = runs.job),
+    variant = (SELECT j.variant FROM jobs j WHERE j.name = runs.job)
+  WHERE model IS NULL AND state != 'skipped'
+    AND EXISTS (SELECT 1 FROM jobs j
+      WHERE j.name = runs.job AND j.updated_at < runs.started_at);
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

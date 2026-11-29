@@ -1053,6 +1053,36 @@ describe("review of 0f", () => {
     )
   })
 
+  /*
+   * 1.2.1: a run is spawned with its job as it is THEN. One whose host was
+   * offline at its start, and whose job was set again before the spawn,
+   * says what it was spawned with.
+   */
+  test("a run that is spawned late says the model and effort it was spawned with", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, variant: "high" })
+    t.server.db.query("UPDATE hosts SET online = 0 WHERE id = ?").run(HOST)
+    await owner("POST", "/v1/jobs/mail/run")
+    expect((await runs("mail"))[0]).toMatchObject({
+      state: "starting",
+      model: "fake/main",
+      variant: "high",
+    })
+    // set again while the run waits for its host: another model, no effort
+    expect(
+      (await owner("PUT", "/v1/jobs/mail", { ...JOB, model: "fake/other" }))
+        .status,
+    ).toBe(200)
+    await hello(t, HOST)
+    const out = await sent()
+    expect(out.find((i) => i.type === "spawn")?.payload).toMatchObject({
+      model: "fake/other",
+    })
+    expect((await runs("mail"))[0]).toMatchObject({
+      model: "fake/other",
+      variant: null,
+    })
+  })
+
   test("a job's host offline: the run waits for it (up to the time limit) and the loader is asked", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     t.server.db.query("UPDATE hosts SET online = 0 WHERE id = ?").run(HOST)

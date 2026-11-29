@@ -584,12 +584,21 @@ export class Jobs {
       ...(job.variant ? { variant: job.variant } : {}),
       ...(job.agent ? { agent: job.agent } : {}),
     })
+    // the run says what it was spawned with: its job may have been set
+    // again since it started, while its host was offline (1.2.1)
     this.db
       .query(
         "UPDATE runs SET instruction_id = ?, spawn_host = ?, " +
-          "spawned_at = ? WHERE id = ?",
+          "spawned_at = ?, model = ?, variant = ? WHERE id = ?",
       )
-      .run(instruction, job.host_id, this.d.now(), run.id)
+      .run(
+        instruction,
+        job.host_id,
+        this.d.now(),
+        job.model,
+        job.variant ?? null,
+        run.id,
+      )
   }
 
   /*
