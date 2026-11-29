@@ -4113,6 +4113,14 @@ test("Jobs: the layout with jobs and runs at 1280 and 1024", async ({
       if (width === 1280)
         expect(over, `${width}`).toEqual({ frame: 0, page: 0 })
       else expect(over.page, `${width}`).toBe(0)
+      // a run's ID keeps room for its minute on one line, with the Model
+      // and Effort columns beside it (1.2.0: with them it was squeezed to
+      // four letters a line at 1024 px)
+      const ids = await page
+        .locator("table.runs tr[data-run] td.id")
+        .evaluateAll((all) => all.map((td) => td.getBoundingClientRect().width))
+      expect(ids.length).toBeGreaterThan(1)
+      for (const w of ids) expect(w, `${width}`).toBeGreaterThanOrEqual(140)
       const buttons = await page
         .locator("table.jobs button, table.runs button")
         .evaluateAll((all) =>
