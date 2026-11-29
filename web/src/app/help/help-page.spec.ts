@@ -1175,8 +1175,10 @@ describe('HelpPage', () => {
         'totals row then count only that many last days',
       "Two buttons in a row open that agent's numbers over the period of " +
         'the Days field; one is open at a time',
-      'Days opens Spend by Day, newest first: Day, Spend, Turns and Steps, ' +
-        "the day's own Split bar",
+      // no heading names an open table (the owner, 2026-11-28: "remove
+      // text before tables in expanded views for days and details")
+      "Days opens the agent's spend by day, newest first: Day, Spend, " +
+        "Turns and Steps, the day's own Split bar",
       "Of Which: how much of the day's spend was Reload, Warming, the " +
         "Subagents' and its Job Runs'",
       'A day from before the split was kept shows a dash',
@@ -1194,9 +1196,9 @@ describe('HelpPage', () => {
         'lighter grey on the dark theme and a darker one on the light',
       'Hover over the bar, or tab to it, for the dollars and the share of ' +
         'each',
-      'Turns opens What Started the Turns: for each cause the turns, the ' +
-        'spend and its share, the spend per turn, the reload, the ' +
-        "Subagents' part and the cause's own Split bar",
+      "Turns opens what started the agent's turns: for each cause the " +
+        'turns, the spend and its share, the spend per turn, the reload, ' +
+        "the Subagents' part and the cause's own Split bar",
     ])
       expect(costs, part).toContain(part);
     // 1.1.4: the table has no Subagents column (the owner, 2026-11-28);

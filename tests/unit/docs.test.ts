@@ -609,10 +609,12 @@ test("the reference names the Costs tab's Days and Turns, and no Details button"
   for (const part of [
     "Two buttons in an agent's row open its numbers over that period, one " +
       "at a time",
-    "**Days** opens **Spend by Day**: each day's spend, turns and steps, " +
-      "its own Split bar, and under **Of Which** how much of it was " +
-      "reload, warming, the Subagents' and its job runs'",
-    "**Turns** opens **What Started the Turns**: each cause's turns, " +
+    // no heading names an open table (the owner, 2026-11-28: "remove text
+    // before tables in expanded views for days and details")
+    "**Days** opens the agent's spend by day: each day's spend, turns and " +
+      "steps, its own Split bar, and under **Of Which** how much of it " +
+      "was reload, warming, the Subagents' and its job runs'",
+    "**Turns** opens what started the agent's turns: each cause's turns, " +
       "spend, share, spend per turn, reload, Subagents' part and its own " +
       "Split bar",
     "- **Days** and **Turns**, in a row, open that agent's spend by day " +

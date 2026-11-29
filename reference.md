@@ -1306,11 +1306,11 @@ per wake, so you see which turns pay mostly to get started.
 
 - **The Costs tab:** a **Split** bar for each agent, over the period of the **Days** field. Two buttons in an
   agent's row open its numbers over that period, one at a time:
-  - **Days** opens **Spend by Day**: each day's spend, turns and steps, its own Split bar, and under **Of Which**
-    how much of it was reload, warming, the Subagents' and its job runs'. These four are parts of the day's
-    spend, not a division of it: a run's cost may also be reload or its Subagents'. A day from before the split
-    was kept shows a dash there.
-  - **Turns** opens **What Started the Turns**: each cause's turns, spend, share, spend per turn, reload,
+  - **Days** opens the agent's spend by day: each day's spend, turns and steps, its own Split bar, and under
+    **Of Which** how much of it was reload, warming, the Subagents' and its job runs'. These four are parts of
+    the day's spend, not a division of it: a run's cost may also be reload or its Subagents'. A day from before
+    the split was kept shows a dash there.
+  - **Turns** opens what started the agent's turns: each cause's turns, spend, share, spend per turn, reload,
     Subagents' part and its own Split bar.
 - **`autocode costs`:** the shares by kind and the Subagents' dollars; `autocode costs AGENT` adds the causes and
   each day.

@@ -2400,8 +2400,18 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; T
   await expect(open).toHaveAttribute("data-view", "turns")
   await expect(turns).toHaveAttribute("aria-expanded", "true")
   await expect(days).toHaveAttribute("aria-expanded", "false")
-  await expect(open.locator(".details-title")).toHaveText(
-    /^\s*What Started the Turns\s+All Time\s*$/,
+  // no text above the table (the owner, 2026-11-28: "remove text before
+  // tables in expanded views for days and details"): the table is the
+  // cell's first thing; its name says what it is and its period
+  await expect(open.locator(".details-title, h3")).toHaveCount(0)
+  expect(
+    await open
+      .locator("> td")
+      .evaluate((td) => td.firstElementChild?.tagName ?? ""),
+  ).toBe("TABLE")
+  await expect(open.locator("table.cost-causes")).toHaveAttribute(
+    "aria-label",
+    "What Started the Turns, All Time",
   )
   await expect(open.locator("table.cost-causes thead th")).toHaveText([
     "Started By",
@@ -2447,9 +2457,16 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; T
   await expect(open).toHaveAttribute("data-view", "days")
   await expect(days).toHaveAttribute("aria-expanded", "true")
   await expect(turns).toHaveAttribute("aria-expanded", "false")
-  await expect(open.locator(".details-title")).toHaveText(
-    /^\s*Spend by Day\s+All Time\s*$/,
+  await expect(open.locator(".details-title, h3")).toHaveCount(0)
+  await expect(open.locator("table.cost-days")).toHaveAttribute(
+    "aria-label",
+    "Spend by Day, All Time",
   )
+  expect(
+    await open
+      .locator("> td")
+      .evaluate((td) => td.firstElementChild?.tagName ?? ""),
+  ).toBe("TABLE")
   await expect(open.locator("table.cost-causes")).toHaveCount(0)
   // two heading rows: the last four under Of Which
   await expect(open.locator("table.cost-days thead th")).toHaveText([
@@ -2495,18 +2512,21 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; T
   // the open table follows the Days field (the owner, 2026-11-28: "make
   // details section react to change in X days selection")
   await page.locator("#cost-days").fill("1")
-  await expect(open.locator(".details-title")).toHaveText(
-    /^\s*Spend by Day\s+Last Day\s*$/,
+  await expect(open.locator("table.cost-days")).toHaveAttribute(
+    "aria-label",
+    "Spend by Day, Last Day",
   )
   // only the period's days: one day
   await expect(open.locator("table.cost-days tbody tr")).toHaveCount(1)
   await turns.click()
-  await expect(open.locator(".details-title")).toHaveText(
-    /^\s*What Started the Turns\s+Last Day\s*$/,
+  await expect(open.locator("table.cost-causes")).toHaveAttribute(
+    "aria-label",
+    "What Started the Turns, Last Day",
   )
   await page.locator("#cost-days").fill("")
-  await expect(open.locator(".details-title")).toHaveText(
-    /^\s*What Started the Turns\s+All Time\s*$/,
+  await expect(open.locator("table.cost-causes")).toHaveAttribute(
+    "aria-label",
+    "What Started the Turns, All Time",
   )
   // the open one's button closes it
   await turns.click()

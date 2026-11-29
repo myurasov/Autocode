@@ -130,6 +130,11 @@ function view(): CostsView {
   };
 }
 
+// The name of an opened row's table (its aria-label): what it is and its
+// period. No text above the table says it (the owner, 2026-11-28).
+const label = (opened: Element, table: 'cost-days' | 'cost-causes') =>
+  opened.querySelector(`table.${table}`)?.getAttribute('aria-label') ?? null;
+
 describe('CostsPage', () => {
   let http: HttpTestingController;
   let fixture: ComponentFixture<CostsPage>;
@@ -329,9 +334,14 @@ describe('CostsPage', () => {
     // the open one's button says which row is its own
     expect(opened()[0]!.id).toBe('cost-details-kaggle:lead');
     expect(controls('kaggle:lead')).toEqual(['cost-details-kaggle:lead', null]);
-    expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
-      'Spend by Day All Time',
+    // no text above the table (the owner, 2026-11-28: "remove text before
+    // tables in expanded views for days and details"): the table is the
+    // cell's first thing, and its name says what it is and its period
+    expect(opened()[0]!.querySelector('.details-title, h3')).toBeNull();
+    expect(opened()[0]!.querySelector('td')!.firstElementChild!.tagName).toBe(
+      'TABLE',
     );
+    expect(label(opened()[0]!, 'cost-days')).toBe('Spend by Day, All Time');
     expect(opened()[0]!.querySelector('table.cost-days')).not.toBeNull();
     expect(opened()[0]!.querySelector('table.cost-causes')).toBeNull();
     // it spans the table's eight columns
@@ -346,8 +356,12 @@ describe('CostsPage', () => {
     expect(pressed('kaggle:lead')).toEqual(['false', 'true']);
     expect(controls('kaggle:lead')).toEqual([null, 'cost-details-kaggle:lead']);
     expect(opened().map((r) => r.getAttribute('data-view'))).toEqual(['turns']);
-    expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
-      'What Started the Turns All Time',
+    expect(opened()[0]!.querySelector('.details-title, h3')).toBeNull();
+    expect(opened()[0]!.querySelector('td')!.firstElementChild!.tagName).toBe(
+      'TABLE',
+    );
+    expect(label(opened()[0]!, 'cost-causes')).toBe(
+      'What Started the Turns, All Time',
     );
     expect(opened()[0]!.querySelector('table.cost-causes')).not.toBeNull();
     expect(opened()[0]!.querySelector('table.cost-days')).toBeNull();
@@ -952,8 +966,8 @@ describe('CostsPage', () => {
     const opened = page.querySelector(
       'tr.details[data-agent="kaggle:lead"]',
     ) as HTMLElement;
-    expect(text(opened.querySelector('.details-title'))).toBe(
-      'What Started the Turns Last 7 Days',
+    expect(label(opened, 'cost-causes')).toBe(
+      'What Started the Turns, Last 7 Days',
     );
     // the days are the other button's
     expect(opened.querySelector('table.cost-days')).toBeNull();
@@ -1108,9 +1122,7 @@ describe('CostsPage', () => {
     const opened = page.querySelector(
       'tr.details[data-agent="kaggle:lead"]',
     ) as HTMLElement;
-    expect(text(opened.querySelector('.details-title'))).toBe(
-      'Spend by Day Last 7 Days',
-    );
+    expect(label(opened, 'cost-days')).toBe('Spend by Day, Last 7 Days');
     expect(opened.querySelector('table.cost-causes')).toBeNull();
     // two heading rows: the last four columns under Of Which
     const head = [...opened.querySelectorAll('table.cost-days thead tr')].map(
@@ -1201,9 +1213,7 @@ describe('CostsPage', () => {
     load(view());
     asked().flush(answer(null));
     await settle(fixture);
-    expect(text(opened.querySelector('.details-title'))).toBe(
-      'Spend by Day All Time',
-    );
+    expect(label(opened, 'cost-days')).toBe('Spend by Day, All Time');
     expect(rows().length).toBe(4);
     // a period without a day of spend says so
     type(page.querySelector('#cost-days') as HTMLInputElement, '1');
@@ -1274,11 +1284,11 @@ describe('CostsPage', () => {
       ],
       days: [{ day: '2026-11-08', usd: 1.5, steps: 30, split: SPLIT }],
     });
+    // the open table's name, with its period (no heading says it)
     const title = () =>
-      text(
-        page.querySelector(
-          'tr.details[data-agent="kaggle:lead"] .details-title',
-        ),
+      label(
+        page.querySelector('tr.details[data-agent="kaggle:lead"]')!,
+        'cost-causes',
       );
     const wakes = () =>
       text(
@@ -1291,17 +1301,17 @@ describe('CostsPage', () => {
     ).click();
     asked(null).flush(details(null, 40));
     await settle(fixture);
-    expect(title()).toBe('What Started the Turns All Time');
+    expect(title()).toBe('What Started the Turns, All Time');
     expect(wakes()).toBe('40');
     // the period changes: the open table is asked again, for it
     await refresh('7');
     const week = asked('7');
     // what was on show stays until the answer is in
-    expect(title()).toBe('What Started the Turns All Time');
+    expect(title()).toBe('What Started the Turns, All Time');
     expect(wakes()).toBe('40');
     week.flush(details(7, 8));
     await settle(fixture);
-    expect(title()).toBe('What Started the Turns Last 7 Days');
+    expect(title()).toBe('What Started the Turns, Last 7 Days');
     expect(wakes()).toBe('8');
     // two changes in a row: the first one's answer, coming last, is not
     // shown
@@ -1312,13 +1322,13 @@ describe('CostsPage', () => {
     one.flush(details(1, 2));
     three.flush(details(3, 5));
     await settle(fixture);
-    expect(title()).toBe('What Started the Turns Last Day');
+    expect(title()).toBe('What Started the Turns, Last Day');
     expect(wakes()).toBe('2');
     // back to all time
     await refresh('');
     asked(null).flush(details(null, 40));
     await settle(fixture);
-    expect(title()).toBe('What Started the Turns All Time');
+    expect(title()).toBe('What Started the Turns, All Time');
     // a closed table asks for nothing when the period changes
     (
       row(page, 'kaggle:lead').querySelector('button.turns') as HTMLElement

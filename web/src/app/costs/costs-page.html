@@ -196,13 +196,13 @@
             } @else if (perDay(); as d) {
               @if (shown() === 'turns') {
                 <!-- What started its turns, over the page's period
-                     (1.1.0-rc7). -->
-                <h3 class="details-title">
-                  What Started the Turns
-                  <small class="muted">{{ periodOf(d) }}</small>
-                </h3>
+                     (1.1.0-rc7). No text above the table (the owner,
+                     2026-11-28): its name and period are its label. -->
                 @if (d.causes?.length) {
-                  <table class="cost-causes">
+                  <table
+                    class="cost-causes"
+                    [attr.aria-label]="tableName('turns', d)"
+                  >
                     <thead>
                       <tr>
                         <th appSort="cause" [sorting]="causeSorting">
@@ -291,14 +291,14 @@
                   >
                 }
               } @else {
-                <!-- The period's days (1.2.0). -->
-                <h3 class="details-title">
-                  Spend by Day
-                  <small class="muted">{{ periodOf(d) }}</small>
-                </h3>
+                <!-- The period's days (1.2.0), with no text above them
+                     either. -->
                 @if (dayRows(d); as list) {
                   @if (list.rows.length) {
-                    <table class="cost-days">
+                    <table
+                      class="cost-days"
+                      [attr.aria-label]="tableName('days', d)"
+                    >
                       <thead>
                         <tr>
                           <th rowspan="2" appSort="day" [sorting]="daySorting">

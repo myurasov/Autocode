@@ -389,6 +389,14 @@ export class CostsPage {
     return !n ? 'All Time' : n === 1 ? 'Last Day' : `Last ${n} Days`;
   }
 
+  // An open table's name for assistive technology: what it is and its
+  // period. No text above the table says it (the owner, 2026-11-28: "remove
+  // text before tables in expanded views for days and details").
+  protected tableName(view: 'days' | 'turns', d: CostDays): string {
+    const what = view === 'days' ? 'Spend by Day' : 'What Started the Turns';
+    return `${what}, ${this.periodOf(d)}`;
+  }
+
   private inFlight = 0;
   private typing?: ReturnType<typeof setTimeout>;
   private loaded = false;
