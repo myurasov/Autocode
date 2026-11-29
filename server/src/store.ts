@@ -819,7 +819,9 @@ export const MIGRATIONS: string[] = [
    * reached, until it expires. A copy handed over is `processed` via
    * `link`: one more way, which takes a rebuild of `messages` (as in 14
    * to 19). A message from a linked server needs no column: its from_id
-   * is SERVER/AGENT.
+   * is SERVER/AGENT. And a run keeps the model and the variant (effort)
+   * that its job had when it started (the owner, 2026-11-28: "also,
+   * display model/effort in runs table"); the runs from before say none.
    */
   `
   CREATE TABLE links (
@@ -869,6 +871,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE messages_new RENAME TO messages;
   CREATE INDEX messages_to ON messages (to_id, state, created_at);
   CREATE INDEX messages_at ON messages (created_at);
+  ALTER TABLE runs ADD COLUMN model TEXT;
+  ALTER TABLE runs ADD COLUMN variant TEXT;
   `,
 ]
 

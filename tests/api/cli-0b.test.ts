@@ -545,6 +545,8 @@ describe("owner commands", () => {
         "fire-only",
         "--run-usd",
         "2",
+        "--variant",
+        "high",
       ],
       asAdmin(),
     )
@@ -566,8 +568,14 @@ describe("owner commands", () => {
     expect(twice.code).toBe(1)
     expect(twice.stderr).toContain("job digest is running")
     const runs = await cli(["job", "runs", "digest"], asAdmin())
-    expect(runs.stdout).toMatch(/RUN\s+BY\s+STATE\s+STARTED\s+COST\s+RESULT/)
-    expect(runs.stdout).toMatch(/digest:\S+\s+owner\s+starting/)
+    // the model each run started with, its effort after it (the owner,
+    // 2026-11-28: "also, display model/effort in runs table")
+    expect(runs.stdout).toMatch(
+      /RUN\s+BY\s+STATE\s+STARTED\s+MODEL\s+COST\s+RESULT/,
+    )
+    expect(runs.stdout).toMatch(
+      /digest:\S+\s+owner\s+starting\s+.*\s+fake\/main \(high\)\s+\$0\.00/,
+    )
     const del = await cli(["job", "delete", "digest"], asAdmin())
     expect(del.stdout).toContain("deleted job digest")
     for (const i of await instructions(t, "m:1")) await ack(t, "m:1", i.id)

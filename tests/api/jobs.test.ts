@@ -132,6 +132,55 @@ describe("jobs", () => {
     expect((await runs("mail")).length).toBe(1)
   })
 
+  /*
+   * 1.2.0 (the owner, 2026-11-28: "also, display model/effort in runs
+   * table"): a run keeps the model and the effort its job had when it
+   * started.
+   */
+  test("a run says the model and effort it started with; a job set again does not change its earlier runs'", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, variant: "high" })
+    const first = await owner("POST", "/v1/jobs/mail/run")
+    expect(first.body.run).toMatchObject({
+      model: "fake/main",
+      model_name: null,
+      variant: "high",
+    })
+    await started()
+    const { sessionToken } = await import("../helpers/server.ts")
+    const token = await sessionToken(t, HOST, "ses_run1")
+    expect(
+      (await as(token, "POST", "/v1/me/finish", { result: "Done." })).status,
+    ).toBe(200)
+    // another model, and no effort
+    expect(
+      (await owner("PUT", "/v1/jobs/mail", { ...JOB, model: "fake/other" }))
+        .status,
+    ).toBe(200)
+    t.clock.advance(2 * MIN)
+    expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(201)
+    // newest first: each with its own
+    expect(
+      (await runs("mail")).map((r: any) => [r.model, r.variant, r.state]),
+    ).toEqual([
+      ["fake/other", null, "starting"],
+      ["fake/main", "high", "succeeded"],
+    ])
+    // the model's name, once a step of that model said it
+    await report(t, HOST, [
+      {
+        type: "cost",
+        session: "ses_lead",
+        usd: 0.01,
+        model: "fake/other",
+        model_name: "Fake Other 2",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({
+      model: "fake/other",
+      model_name: "Fake Other 2",
+    })
+  })
+
   test("a job is checked: name, host, prompt, trigger, destination, limits", async () => {
     const bad: [string, unknown][] = [
       ["bad name", JOB],

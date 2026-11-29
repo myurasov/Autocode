@@ -276,6 +276,11 @@ export interface Run {
   by: string;
   // the text the starter added to the prompt
   text?: string;
+  // the model and the effort (its variant) the run started with; none
+  // for a run from before 1.2.0
+  model?: string | null;
+  model_name?: string | null;
+  variant?: string | null;
   session: string | null;
   state: 'starting' | 'running' | 'succeeded' | 'failed' | 'skipped';
   // why it failed or was skipped

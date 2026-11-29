@@ -90,6 +90,10 @@ const RUNS: Run[] = [
     id: 'mail:2026-11-08T09:00',
     job: 'mail',
     by: 'schedule',
+    // what it ran with (1.2.0)
+    model: 'hub/claude-opus-5-5',
+    model_name: 'Claude Opus 5.5',
+    variant: 'high',
     session: 'ses_1',
     state: 'succeeded',
     reason: null,
@@ -103,6 +107,9 @@ const RUNS: Run[] = [
     id: 'team:nightly:2026-11-08T02:00',
     job: 'team:nightly',
     by: 'team:lead',
+    model: 'fake/main',
+    model_name: null,
+    variant: null,
     text: 'Only the tests.',
     session: 'ses_2',
     state: 'failed',
@@ -353,6 +360,10 @@ describe('JobsPage', () => {
     ).toEqual([
       'Run',
       'Started By',
+      // the model and effort a run started with (the owner, 2026-11-28:
+      // "also, display model/effort in runs table")
+      'Model',
+      'Effort',
       'State',
       'Started',
       'Ended',
@@ -378,6 +389,28 @@ describe('JobsPage', () => {
       '00',
     ]);
     expect(cell(done, 'by')).toBe('schedule');
+    // its model as on the jobs' table: provider/model, the provider in
+    // grey, the model's name in the tooltip; its effort beside it
+    expect(text(done.querySelector('td.model code'))).toBe(
+      'hub/claude-opus-5-5',
+    );
+    expect(done.querySelector('td.model code .provider')!.classList).toContain(
+      'muted',
+    );
+    expect(done.querySelector('td.model')!.getAttribute('title')).toBe(
+      'Claude Opus 5.5',
+    );
+    expect(cell(done, 'effort')).toBe('high');
+    // a model without an effort: a dash; a run from before 1.2.0 says
+    // neither
+    const plain = run(page, 'team:nightly:2026-11-08T02:00');
+    expect(text(plain.querySelector('td.model code'))).toBe('fake/main');
+    expect(plain.querySelector('td.model')!.getAttribute('title')).toBeNull();
+    expect(cell(plain, 'effort')).toBe('—');
+    const old = run(page, 'mail:2026-11-08T08:00:skipped');
+    expect(cell(old, 'model')).toBe('—');
+    expect(old.querySelector('td.model code')).toBeNull();
+    expect(cell(old, 'effort')).toBe('—');
     // who started it never breaks inside a word; the run's ID may break
     // anywhere (the owner, 2026-11-23)
     expect(done.querySelector('td.by span')!.classList).toContain('agent-id');
@@ -431,6 +464,8 @@ describe('JobsPage', () => {
     expect(sortable('runs')).toEqual([
       'Run',
       'Started By',
+      'Model',
+      'Effort',
       'State',
       'Started',
       'Ended',

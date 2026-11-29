@@ -851,6 +851,12 @@ describe('HelpPage', () => {
       expect(jobs, part).toContain(part);
     expect(jobs).not.toMatch(/kaggle|casmi/i);
     const tab = section(page, 'web-jobs');
+    // a run's model and effort (the owner, 2026-11-28: "also, display
+    // model/effort in runs table")
+    expect(tab).toContain(
+      'The columns: Run, Started By, Model and Effort (what the run ' +
+        'started with: a job set again later does not change them), State',
+    );
     for (const part of [
       'Run Now',
       'Set a Job',

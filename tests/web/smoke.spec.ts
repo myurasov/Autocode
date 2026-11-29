@@ -3954,9 +3954,10 @@ test("Jobs: a job set through the form on the fixture's host", async ({
 
 /*
  * Run Now starts a run with the text typed beside it (the fixture's host has
- * no plugin, so it stays starting); its row shows below, and the job's Last
- * Run links to it; a second Run Now is refused while it runs; the Job filter
- * shows that job's runs.
+ * no plugin, so it stays starting); its row shows below, with the model and
+ * the effort it started with (the owner, 2026-11-28: "also, display
+ * model/effort in runs table"), and the job's Last Run links to it; a second
+ * Run Now is refused while it runs; the Job filter shows that job's runs.
  */
 test("Jobs: Run Now starts a run; a second one is refused", async ({
   page,
@@ -3964,9 +3965,22 @@ test("Jobs: Run Now starts a run; a second one is refused", async ({
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
   const name = `smoke-run-${Date.now()}`
   try {
-    await setJob(api, name)
+    await setJob(api, name, { variant: "high" })
     await signIn(page, admin)
     await openTab(page, "Jobs")
+    await expect(page.locator("table.runs thead th")).toHaveText([
+      "Run",
+      "Started By",
+      "Model",
+      "Effort",
+      "State",
+      "Started",
+      "Ended",
+      "Cost",
+      "Result",
+      "Reason",
+      "",
+    ])
     const row = page.locator(`table.jobs tr[data-job="${name}"]`)
     await row.getByRole("textbox", { name: "Text for the run" }).fill("Now.")
     await row.getByRole("button", { name: "Run Now", exact: true }).click()
@@ -3978,6 +3992,16 @@ test("Jobs: Run Now starts a run; a second one is refused", async ({
     const run = page.locator(`table.runs tr[data-run="${id}"]`)
     await expect(run.locator("td.state")).toHaveText(/^(Starting|Running)$/)
     await expect(run.locator("td.by")).toHaveText("owner")
+    // what it started with, shown as on the jobs' table
+    await expect(run.locator("td.model code")).toHaveText("test/model")
+    await expect(run.locator("td.model code .provider")).toHaveText("test/")
+    await expect(run.locator("td.effort")).toHaveText("high")
+    // the job set again with another model: this run keeps its own
+    await setJob(api, name, { model: "test/other" })
+    await page.getByRole("button", { name: "Refresh", exact: true }).click()
+    await expect(row.locator("td.model code")).toHaveText("test/other")
+    await expect(run.locator("td.model code")).toHaveText("test/model")
+    await expect(run.locator("td.effort")).toHaveText("high")
     await expect(row.locator("td.last")).toHaveText(/^(Starting|Running) /)
     await row.locator("td.last a.run-link").click()
     await expect(page).toHaveURL(/\/jobs\?run=/)

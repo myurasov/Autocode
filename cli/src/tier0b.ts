@@ -495,12 +495,14 @@ export async function job(args: Parsed): Promise<number> {
               r.by,
               r.state,
               local(r.started),
+              // the model it started with, its effort after it
+              r.model ? `${r.model}${r.variant ? ` (${r.variant})` : ""}` : "—",
               `$${Number(r.cost ?? 0).toFixed(2)}`,
               String(r.result ?? r.reason ?? "")
                 .split("\n")[0]!
                 .slice(0, 60),
             ]),
-            ["RUN", "BY", "STATE", "STARTED", "COST", "RESULT"],
+            ["RUN", "BY", "STATE", "STARTED", "MODEL", "COST", "RESULT"],
           )
         : "no runs",
     )

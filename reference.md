@@ -1686,7 +1686,7 @@ are those of `autocode --help`.
 | `autocode job set NAME --host HOST --model PROVIDER/MODEL --prompt TEXT --trigger TRIGGER [OPTIONS]` | set or replace a job. `OPTIONS` are the other flags of [Define a Job](#define-a-job) |
 | `autocode job list` | the jobs: name, where, model, trigger, next run, last run, who set it |
 | `autocode job run NAME [--text TEXT]` | start a run now |
-| `autocode job runs [NAME]` | the runs: ID, who started each, state, start, cost, and the result or the reason of a failure |
+| `autocode job runs [NAME]` | the runs: ID, who started each, state, start, the model it started with (its effort in parentheses), cost, and the result or the reason of a failure |
 | `autocode job delete NAME` | delete a job. The history of its runs stays |
 | `autocode job delete-session RUN` | delete the session that an ended run left |
 | **Settings and History** | |
@@ -1981,8 +1981,9 @@ tab are days in the server's zone.
 - The jobs: where, model and effort (both as on the Agents tab), trigger, next run, where results go, Last Run,
   and **Set By**: the owner, or the agent that set it.
 - **Run Now**, with optional text; **Edit**; **Delete**; **Set a Job**, on a host that is online.
-- Below, the runs, newest first: who started it, state, times, its own cost, result, and why one failed or was
-  skipped. **Delete Session** removes the kept session of a failed run.
+- Below, the runs, newest first: who started it, the model and effort it started with, state, times, its own
+  cost, result, and why one failed or was skipped. A job set again later does not change what its earlier runs
+  say. **Delete Session** removes the kept session of a failed run.
 - A link to a job from the Costs tab highlights it.
 
 **Costs**

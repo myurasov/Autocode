@@ -335,6 +335,9 @@
     <tr>
       <th appSort="run" [sorting]="runSorting">Run</th>
       <th appSort="by" [sorting]="runSorting">Started By</th>
+      <!-- the model and effort it started with (the owner, 2026-11-28) -->
+      <th appSort="model" [sorting]="runSorting">Model</th>
+      <th appSort="effort" [sorting]="runSorting">Effort</th>
       <th appSort="state" [sorting]="runSorting">State</th>
       <th appSort="started" [sorting]="runSorting">Started</th>
       <th appSort="ended" [sorting]="runSorting">Ended</th>
@@ -359,6 +362,23 @@
             <app-agent-link [id]="r.by" />
           } @else {
             <span [appAgentId]="r.by"></span>
+          }
+        </td>
+        <!-- as on the jobs' table: provider/model with the provider in
+             grey, the model's name in the tooltip; a run from before 1.2.0
+             says neither -->
+        <td class="model" [attr.title]="r.model_name || null">
+          @if (r.model; as model) {
+            <app-model [model]="model" [name]="r.model_name" />
+          } @else {
+            <span class="muted">—</span>
+          }
+        </td>
+        <td class="effort">
+          @if (r.variant) {
+            {{ r.variant }}
+          } @else {
+            <span class="muted">—</span>
           }
         </td>
         <td class="state">{{ stateText(r.state) }}</td>
@@ -412,14 +432,14 @@
       </tr>
     } @empty {
       <tr>
-        <td class="muted" colspan="9">
+        <td class="muted" colspan="11">
           {{ loaded() ? 'No runs yet.' : 'Loading...' }}
         </td>
       </tr>
     }
     <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
     @if (runPage().left) {
-      <tr app-more [columns]="9" [left]="runPage().left" (more)="paging.more('runs')"></tr>
+      <tr app-more [columns]="11" [left]="runPage().left" (more)="paging.more('runs')"></tr>
     }
   </tbody>
 </table>

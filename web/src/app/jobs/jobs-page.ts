@@ -108,6 +108,8 @@ export class JobsPage {
     columns: {
       run: { text: (r) => r.id },
       by: { text: (r) => r.by },
+      model: { text: (r) => r.model ?? '' },
+      effort: { text: (r) => r.variant ?? '' },
       state: { text: (r) => stateText(r.state) },
       started: { time: (r) => r.started },
       ended: { time: (r) => r.ended },

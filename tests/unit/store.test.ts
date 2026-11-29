@@ -801,6 +801,24 @@ describe("store", () => {
           "VALUES ('lab', 'http://x', 'd', 6)",
       ),
     ).toThrow()
+    // a run says the model and effort it started with (the owner,
+    // 2026-11-28: "also, display model/effort in runs table"); nothing is
+    // known of the runs from before
+    db.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at, model, " +
+        "variant) VALUES ('mail:1', 'mail', 'owner', 'running', 1, " +
+        "'fake/main', 'high')",
+    )
+    db.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('mail:0', 'mail', 'owner', 'succeeded', 0)",
+    )
+    expect(
+      db.query("SELECT id, model, variant FROM runs ORDER BY id").all(),
+    ).toEqual([
+      { id: "mail:0", model: null, variant: null },
+      { id: "mail:1", model: "fake/main", variant: "high" },
+    ])
     // a copy that waits for a server: one row per message
     db.run(
       "INSERT INTO link_outbox (message_id, server, created_at, expires_at) " +

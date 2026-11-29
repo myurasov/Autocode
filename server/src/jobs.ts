@@ -117,10 +117,6 @@ export class Jobs {
           "AND state != 'skipped' ORDER BY started_at DESC LIMIT 1",
       )
       .get(row.name) as any
-    // its model's name, as the agents' steps said it (the owner, 2026-11-17)
-    const named = this.db
-      .query("SELECT name FROM model_names WHERE model = ?")
-      .get(row.model) as { name: string } | null
     return {
       name: row.name,
       description: row.description,
@@ -129,7 +125,7 @@ export class Jobs {
       directory: host?.directory ?? null,
       online: !!host?.online,
       model: row.model,
-      model_name: named?.name ?? null,
+      model_name: this.modelName(row.model),
       ...(row.variant ? { variant: row.variant } : {}),
       ...(row.agent ? { agent: row.agent } : {}),
       prompt: row.prompt,
@@ -149,6 +145,17 @@ export class Jobs {
     }
   }
 
+  // A model's name, as the agents' steps said it (the owner, 2026-11-17).
+  private modelName(model: string): string | null {
+    return (
+      (
+        this.db
+          .query("SELECT name FROM model_names WHERE model = ?")
+          .get(model) as { name: string } | null
+      )?.name ?? null
+    )
+  }
+
   runView(r: any) {
     return {
       id: r.id,
@@ -162,6 +169,11 @@ export class Jobs {
           ? r.started_by
           : "agent"),
       ...(r.extra ? { text: r.extra } : {}),
+      // the model and the effort it started with (1.2.0); a run from
+      // before says none
+      model: r.model ?? null,
+      model_name: r.model ? this.modelName(r.model) : null,
+      variant: r.variant ?? null,
       session: r.session_id ?? null,
       state: r.state,
       reason: r.reason ?? null,
@@ -494,8 +506,8 @@ export class Jobs {
     this.db
       .query(
         `INSERT INTO runs (id, job, started_by, how, extra, state,
-           started_at, ask_id, bill_to, timeout_ms, run_usd)
-         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?)`,
+           started_at, ask_id, bill_to, timeout_ms, run_usd, model, variant)
+         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -509,6 +521,9 @@ export class Jobs {
         // its limits, should its job be deleted under it
         job.timeout_ms,
         job.run_usd,
+        // what it runs with, should its job be set again later
+        job.model,
+        job.variant ?? null,
       )
     this.d.history.record("run.started", {
       data: { id, job: name, by, how },
