@@ -49,7 +49,7 @@ type Topic = (typeof TOPICS)[number]
  * owner, 2026-11-09: the source of the skill agents get), embedded in the
  * plugin's bundle. Its marks: "topic: NAME" starts a part; "if shell values",
  * "if no shell values", "else" and "end" keep what fits this server's shells;
- * {{server}} and {{tools}} are filled in.
+ * {{server}}, {{server_id}} and {{tools}} are filled in.
  */
 export function parseGuide(text: string): Record<Topic, string> {
   // the file's own header comment (not a topic's mark) goes
@@ -74,19 +74,23 @@ const PARTS = parseGuide(guideSource)
 // One part, for this server: its shell values' text kept, the rest filled in.
 function render(part: string, f: GuideFacts): string {
   const server = f.serverId ? `\`${f.serverId}\` at ${f.url}` : f.url
-  return part
-    .replace(
-      /<!-- if shell values -->\n([\s\S]*?)<!-- else -->\n([\s\S]*?)<!-- end -->\n/g,
-      (_, yes: string, no: string) => (f.shellValues ? yes : no),
-    )
-    .replace(/<!-- if no shell values -->([\s\S]*?)<!-- end -->/g, (_, no) =>
-      f.shellValues ? "" : no,
-    )
-    .replace("{{server}}", server)
-    .replace(
-      "{{tools}}",
-      f.tools.map((t) => `- \`${t.name}\`: ${t.description}`).join("\n"),
-    )
+  return (
+    part
+      .replace(
+        /<!-- if shell values -->\n([\s\S]*?)<!-- else -->\n([\s\S]*?)<!-- end -->\n/g,
+        (_, yes: string, no: string) => (f.shellValues ? yes : no),
+      )
+      .replace(/<!-- if no shell values -->([\s\S]*?)<!-- end -->/g, (_, no) =>
+        f.shellValues ? "" : no,
+      )
+      .replace("{{server}}", server)
+      // the server's ID alone, as in another server's address of an agent
+      .replaceAll("{{server_id}}", f.serverId ?? "THIS-SERVER")
+      .replace(
+        "{{tools}}",
+        f.tools.map((t) => `- \`${t.name}\`: ${t.description}`).join("\n"),
+      )
+  )
 }
 
 function sections(f: GuideFacts): Record<Topic, string[]> {

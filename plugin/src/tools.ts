@@ -374,6 +374,12 @@ export async function runMe(
           "Wakes: you set them yourself, at once; no approval is needed " +
             "(wake_mode allow).",
         )
+      // the linked servers: their agents are SERVER/AGENT (1.2.0)
+      if (Array.isArray(me.links) && me.links.length)
+        lines.push(
+          `Linked servers: ${me.links.join(", ")}. Write to an agent ` +
+            "there as SERVER/AGENT.",
+        )
       // how many messages wait (for a prompt, a steer or a read)
       if (me.waiting !== undefined)
         lines.push(
@@ -646,7 +652,8 @@ export const MESSAGE_TOOL = {
     "Autocode messages between agents and the owner. Messages to you come " +
     "whole, in your turn's next step while it runs, else in an injected " +
     "prompt. Actions: send (to: an agent ID, a pattern like team:*, a " +
-    "comma list, or owner; subject; text; reply_to; report: true for one " +
+    "comma list, owner, or SERVER/AGENT for an agent of a linked server; " +
+    "subject; text; reply_to; report: true for one " +
     "to the owner that needs no answer), list (what waits for " +
     "you; from, reply_to), read (take what waits now, whole: id, from, " +
     "reply_to; then it is not injected), wait (read that waits for a " +
@@ -668,7 +675,8 @@ export const MESSAGE_TOOL = {
         type: "string",
         description:
           "send: an agent ID (team:b), a pattern (team:*, never you), a " +
-          "comma list (a:b,c:d), or owner (the person who runs Autocode)",
+          "comma list (a:b,c:d), owner (the person who runs Autocode), or " +
+          "an agent of a linked server as SERVER/AGENT",
       },
       subject: { type: "string", description: "send: a short subject" },
       text: {
@@ -1318,13 +1326,37 @@ export async function runMessage(
       const renamed = Object.entries(res.renamed ?? {})
         .map(([old, now]) => ` ${old} is ${now} now: use that ID.`)
         .join("")
+      /*
+       * Another server's agents (1.2.0): a copy that waits for a server
+       * that was not reached, and what was not sent, each with its reason.
+       */
+      const waits: any[] = res.waiting ?? []
+      const tz = waits.length
+        ? clockOf(await call("GET", "/v1/me")).tz
+        : undefined
+      const waiting = waits
+        .map(
+          (w) =>
+            ` Waiting: ${w.id} to ${w.to} is not handed over yet ` +
+            `(${w.reason}); Autocode keeps trying until ` +
+            `${localTime(Date.parse(w.until), tz!)} and tells you if it ` +
+            "gives up.",
+        )
+        .join("")
+      const refused: any[] = res.refused ?? []
       return (
         `Sent to ${res.recipients.join(", ")} (${ids})` +
         (input.report === true ? ", as a report." : ".") +
         (skipped.length
           ? ` Skipped (not registered): ${skipped.join(", ")}.`
           : "") +
-        renamed
+        renamed +
+        waiting +
+        (refused.length
+          ? ` Not sent: ${refused
+              .map((r) => `${r.to} (${r.reason})`)
+              .join("; ")}.`
+          : "")
       )
     }
     case "list": {
