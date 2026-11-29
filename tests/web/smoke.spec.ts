@@ -2245,11 +2245,13 @@ test("Costs: hovering a day of Last 7 Days shows its value at once", async ({
 /*
  * 1.1.0-rc7 (the owner, 2026-11-27, from a review of real sessions: cache
  * writes were about half of the spend and nothing showed it): each agent's
- * spend by kind as one bar whose parts show at once on hover, and under
- * Details what started its turns and each day's kinds. The table had a
- * Subagents column until 1.1.4.
+ * spend by kind as one bar whose parts show at once on hover. The table had
+ * a Subagents column until 1.1.4. Two buttons in a row since 1.2.0 (the
+ * owner, 2026-11-28: "split detauls into 2 buttons - Days and Turns", then
+ * "YES" to their columns; the one button was Details): Turns is what
+ * started the agent's turns, Days the period's days.
  */
-test("Costs: the Split bar's parts show at once on hover; no Subagents column; Details shows what started the turns", async ({
+test("Costs: the Split bar's parts show at once on hover; no Subagents column; Turns shows what started the turns, Days the period's days", async ({
   page,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -2296,7 +2298,7 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; D
   await openTab(page, "Costs")
   await expect(page.locator("table.costs thead th.split")).toHaveText("Split")
   const row = page.locator('table.costs tr[data-agent="smoke:agent"]')
-  const bar = row.locator("td.split .split-bar")
+  const bar = row.locator("> td.split .split-bar")
   await expect(bar.locator(".seg.write")).toBeVisible()
   // the segments fill no more than the bar, and the bar its column
   const sizes = await bar.evaluate((el: HTMLElement) => ({
@@ -2379,74 +2381,137 @@ test("Costs: the Split bar's parts show at once on hover; no Subagents column; D
   await bar.focus()
   await expect(tip).toBeVisible({ timeout: 300 })
   // the Subagents' part has no column in this table (it shows under
-  // Details, per cause and per day)
+  // Days and Turns, per day and per cause)
   await expect(page.locator("table.costs .subagents")).toHaveCount(0)
   // the totals row has its own
   await expect(
     page.locator("table.costs tfoot tr.totals td.split .split-bar"),
   ).toBeVisible()
-  // Details: what started the turns, above the days with their kinds
-  await row.getByRole("button", { name: "Details", exact: true }).click()
-  const open = page.locator('table.costs tr.days[data-agent="smoke:agent"]')
-  await expect(open.locator(".causes-title")).toHaveText(
+  // two buttons where Details was
+  // (in the row's own cell: an open table's headings sort by a button of
+  // the same name)
+  const actions = row.locator("> td.actions")
+  await expect(actions.locator("button")).toHaveText(["Days", "Turns"])
+  const days = actions.getByRole("button", { name: "Days", exact: true })
+  const turns = actions.getByRole("button", { name: "Turns", exact: true })
+  // Turns: what started the turns, over the period
+  await turns.click()
+  const open = page.locator('table.costs tr.details[data-agent="smoke:agent"]')
+  await expect(open).toHaveAttribute("data-view", "turns")
+  await expect(turns).toHaveAttribute("aria-expanded", "true")
+  await expect(days).toHaveAttribute("aria-expanded", "false")
+  await expect(open.locator(".details-title")).toHaveText(
     /^\s*What Started the Turns\s+All Time\s*$/,
   )
   await expect(open.locator("table.cost-causes thead th")).toHaveText([
     "Started By",
     "Turns",
     "Spend",
+    "Share",
     "Per Turn",
     "Reload",
     "Subagents",
+    "Split",
   ])
-  const typed = open.locator('table.cost-causes tr[data-cause="owner"] td')
+  await expect(open.locator("table.cost-days")).toHaveCount(0)
+  const typed = open.locator('table.cost-causes tr[data-cause="owner"] > td')
+  await expect(typed).toHaveCount(8)
   await expect(typed.first()).toHaveText("Owner")
+  // its share of the table's dollars
+  await expect(typed.nth(3)).toHaveText(/^\s*\d+\.\d%\s*$/)
   // its Subagent's step counts under the turn that started it
-  await expect(typed.last()).toHaveText(/^\$0\.[1-9]\d$/)
+  await expect(typed.nth(6)).toHaveText(/^\$0\.[1-9]\d$/)
+  // and its own Split bar, with its tip on hover
+  const causeBar = typed.nth(7).locator(".split-bar")
+  await expect(causeBar).toBeVisible()
+  await causeBar.hover()
+  await expect(causeBar.locator(".tip")).toBeVisible({ timeout: 300 })
+  await whole(causeBar, "a cause's row")
+  await page.mouse.move(5, 5)
   // 1.1.2: cache warming is a row of its own, with no reload and no
   // Subagents' part; its requests show as its turns, with the dollars a
   // request (the owner, 2026-11-28)
-  await expect(
-    open.locator('table.cost-causes tr[data-cause="warming"] td'),
-  ).toHaveText([
-    "Cache Warming",
-    /^[1-9]\d*$/,
-    /^\$\d+\.\d\d$/,
-    /^\$\d+\.\d\d$/,
-    "$0.00",
-    "$0.00",
-  ])
+  const warming = open.locator(
+    'table.cost-causes tr[data-cause="warming"] > td',
+  )
+  await expect(warming.nth(0)).toHaveText("Cache Warming")
+  await expect(warming.nth(1)).toHaveText(/^[1-9]\d*$/)
+  await expect(warming.nth(2)).toHaveText(/^\$\d+\.\d\d$/)
+  await expect(warming.nth(4)).toHaveText(/^\$\d+\.\d\d$/)
+  await expect(warming.nth(5)).toHaveText("$0.00")
+  await expect(warming.nth(6)).toHaveText("$0.00")
+  // with the table open the page still fits
+  expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+  // Days: the other button switches to the period's days
+  await days.click()
+  await expect(open).toHaveAttribute("data-view", "days")
+  await expect(days).toHaveAttribute("aria-expanded", "true")
+  await expect(turns).toHaveAttribute("aria-expanded", "false")
+  await expect(open.locator(".details-title")).toHaveText(
+    /^\s*Spend by Day\s+All Time\s*$/,
+  )
+  await expect(open.locator("table.cost-causes")).toHaveCount(0)
+  // two heading rows: the last four under Of Which
   await expect(open.locator("table.cost-days thead th")).toHaveText([
     "Day",
     "Spend",
+    "Turns",
     "Steps",
-    "Cache Writes",
-    "Cache Reads",
-    "Input",
-    "Output",
-    "Subagents",
-    // the owner, 2026-11-28: each day's cache warming
+    "Split",
+    "Of Which",
+    "Reload",
     "Warming",
+    "Subagents",
+    "Job Runs",
   ])
-  // today's: the ping above, a cent or more (an absent number would
-  // show as $0.00)
   await expect(
-    open.locator("table.cost-days tbody tr").first().locator("td").last(),
-  ).toHaveText(/^\s*\$(?!0\.00)\d+\.\d\d\s*$/)
+    open.locator("table.cost-days thead th", { hasText: "Of Which" }),
+  ).toHaveAttribute("colspan", "4")
+  const today = open.locator("table.cost-days tbody tr").first().locator("> td")
+  await expect(today).toHaveCount(9)
+  // today's turns, and its own bar
+  await expect(today.nth(2)).toHaveText(/^\s*[1-9]\d*\s*$/)
+  await expect(today.nth(4).locator(".split-bar")).toBeVisible()
+  // today's warming: the ping above, a cent or more (an absent number
+  // would show as $0.00); and what its job runs cost, a number
+  await expect(today.nth(6)).toHaveText(/^\s*\$(?!0\.00)\d+\.\d\d\s*$/)
+  await expect(today.nth(8)).toHaveText(/^\s*\$\d+\.\d\d\s*$/)
+  // Of Which sits over its four columns
+  const over = await open.locator("table.cost-days").evaluate((table) => {
+    const box = (e: Element) => e.getBoundingClientRect()
+    const group = box(table.querySelector("thead th.group")!)
+    const subs = [...table.querySelectorAll("thead tr:nth-child(2) th")]
+    return {
+      left: Math.abs(group.left - box(subs[0]!).left),
+      right: Math.abs(group.right - box(subs.at(-1)!).right),
+      count: subs.length,
+    }
+  })
+  expect(over.count).toBe(4)
+  expect(over.left).toBeLessThanOrEqual(1)
+  expect(over.right).toBeLessThanOrEqual(1)
   // with the days open the page still fits
   expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
-  // the open Details follow the Days field (the owner, 2026-11-28: "make
+  // the open table follows the Days field (the owner, 2026-11-28: "make
   // details section react to change in X days selection")
   await page.locator("#cost-days").fill("1")
-  await expect(open.locator(".causes-title")).toHaveText(
+  await expect(open.locator(".details-title")).toHaveText(
+    /^\s*Spend by Day\s+Last Day\s*$/,
+  )
+  // only the period's days: one day
+  await expect(open.locator("table.cost-days tbody tr")).toHaveCount(1)
+  await turns.click()
+  await expect(open.locator(".details-title")).toHaveText(
     /^\s*What Started the Turns\s+Last Day\s*$/,
   )
   await page.locator("#cost-days").fill("")
-  await expect(open.locator(".causes-title")).toHaveText(
+  await expect(open.locator(".details-title")).toHaveText(
     /^\s*What Started the Turns\s+All Time\s*$/,
   )
+  // the open one's button closes it
+  await turns.click()
+  await expect(open).toHaveCount(0)
   // a table of one agent: its row's tip and the totals row's are whole too
-  await row.getByRole("button", { name: "Details", exact: true }).click()
   await page.locator("#cost-match").fill("smoke:agent")
   await expect(page.locator("table.costs tbody tr[data-agent]")).toHaveCount(1)
   await whole(bar, "the only row")
@@ -2612,7 +2677,7 @@ async function cutCorners(
  * "make cache writes #ff9fa6", and "make #ff95db color of cache writes", a
  * pink).
  */
-test("Costs: the Details button's arrow sits at the middle of its label; the Split bar's colors: cache writes pink, cache reads blue, input green, output pastel yellow, Uncategorized a grey of its own; the bar is round at both ends", async ({
+test("Costs: the arrow of the Days and Turns buttons sits at the middle of its label; the Split bar's colors: cache writes pink, cache reads blue, input green, output pastel yellow, Uncategorized a grey of its own; the bar is round at both ends", async ({
   browser,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -2659,7 +2724,11 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
   await signIn(page, admin)
   await openTab(page, "Costs")
   const row = page.locator('table.costs tr[data-agent="smoke:agent"]')
-  const button = row.getByRole("button", { name: "Details", exact: true })
+  // Turns, the second of the two (one button, Details, until 1.2.0); Days
+  // has the same marker (the expand/collapse test reads both)
+  const button = row
+    .locator("> td.actions")
+    .getByRole("button", { name: "Turns", exact: true })
   // where the label starts in the button, and what the marker should be
   // raised by: half the label's capital height less half the marker
   const place = () =>
@@ -2668,9 +2737,9 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
         (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim(),
       )!
       const range = document.createRange()
-      const from = node.textContent!.indexOf("Details")
+      const from = node.textContent!.indexOf("Turns")
       range.setStart(node, from)
-      range.setEnd(node, from + "Details".length)
+      range.setEnd(node, from + "Turns".length)
       const probe = document.createElement("span")
       probe.style.cssText = "display:inline-block;width:1px;height:1cap"
       b.append(probe)
@@ -2712,12 +2781,15 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
     JSON.stringify(open),
   ).toBeLessThanOrEqual(1.1)
   await button.click()
+  await expect(button).toHaveAttribute("aria-expanded", "false")
+  await expect(page.locator("table.costs tr.details")).toHaveCount(0)
   /*
    * Uncategorized (it was Not Split): one flat grey, light on the dark
    * theme and dark on the light one, well apart from the row behind it;
    * the tip's key for it has the same color.
    */
-  const bar = row.locator("td.split .split-bar")
+  // the row's own bar (a cause's row and a day's have one too)
+  const bar = row.locator("> td.split .split-bar")
   const rest = bar.locator(".seg.rest")
   await expect(rest).toBeVisible()
   const rgb = (css: string) => (css.match(/\d+/g) ?? []).slice(0, 3).map(Number)
@@ -2733,7 +2805,7 @@ test("Costs: the Details button's arrow sits at the middle of its label; the Spl
     )
     const theme = `${turn} (${dark ? "dark" : "light"})`
     const behind = (
-      await seenIn(blank, await row.locator("td.split").screenshot())
+      await seenIn(blank, await row.locator("> td.split").screenshot())
     ).background
     const seen = await seenIn(blank, await rest.screenshot())
     // one flat color: the commonest is nearly all of the part (its
@@ -2868,8 +2940,11 @@ test("Costs: spend and context live, an agent's days, and the Agents column", as
     await expect(
       page.locator("table.costs tbody tr[data-agent]").first(),
     ).toHaveAttribute("data-agent", /^smoke:/)
-    await row.getByRole("button", { name: "Details", exact: true }).click()
-    const days = page.locator('tr.days[data-agent="smoke:agent"]')
+    await row
+      .locator("> td.actions")
+      .getByRole("button", { name: "Days", exact: true })
+      .click()
+    const days = page.locator('tr.details[data-agent="smoke:agent"]')
     await expect(
       days.locator("table.cost-days tbody tr").first(),
     ).toContainText("$")
@@ -3495,8 +3570,8 @@ test("the sort arrow has room in its heading: never in the cell's right padding"
       if (tab === "Costs") {
         // an agent's days: a table of its own, with amounts at the right
         const days = page
-          .locator('table.costs tr[data-agent="smoke:agent"]')
-          .getByRole("button", { name: "Details", exact: true })
+          .locator('table.costs tr[data-agent="smoke:agent"] > td.actions')
+          .getByRole("button", { name: "Days", exact: true })
         if ((await days.getAttribute("aria-expanded")) !== "true")
           await days.click()
         await expect(days).toHaveAttribute("aria-expanded", "true")
@@ -5679,9 +5754,10 @@ test("Agents: a machine's group folds on a click and stays folded after a reload
 
 // The owner, 2026-11-09: "make expand/collapse markers and animation like
 // they are on group expansion": the forms' title lines and the Costs tab's
-// Details button show the group headings' chevron, turned the same way when
-// closed and open, with the same turn.
-test("expand/collapse markers: the forms and Details have the group headings' chevron and turn", async ({
+// Days and Turns buttons (one button, Details, until 1.2.0) show the group
+// headings' chevron, turned the same way when closed and open, with the
+// same turn.
+test("expand/collapse markers: the forms and the Costs tab's Days and Turns have the group headings' chevron and turn", async ({
   page,
 }) => {
   type Look = {
@@ -5743,8 +5819,8 @@ test("expand/collapse markers: the forms and Details have the group headings' ch
     expect(await look(summary, "::before"), tab).toEqual(closed)
     // a form's marker sits on its title's baseline (the owner, 2026-11-17:
     // "make details.panel>summary:before vertical align 0px"); a group's
-    // chevron keeps its place, 2 px below; the Details button's is at the
-    // middle of its label (the owner, 2026-11-27)
+    // chevron keeps its place, 2 px below; the Days and Turns buttons'
+    // is at the middle of its label (the owner, 2026-11-27)
     expect(
       await summary.evaluate(
         (e) => getComputedStyle(e, "::before").verticalAlign,
@@ -5757,18 +5833,33 @@ test("expand/collapse markers: the forms and Details have the group headings' ch
     await summary.click()
   }
   await openTab(page, "Costs")
-  const days = page
-    .locator('table.costs tr[data-agent="smoke:agent"]')
-    .getByRole("button", { name: "Details", exact: true })
-  await settled(days, closed.transform)
-  expect(await look(days, "::before")).toEqual(closed)
-  expect(
-    await days.evaluate((e) => getComputedStyle(e, "::before").verticalAlign),
-  ).not.toBe("-2px")
-  await days.click()
-  await expect(days).toHaveAttribute("aria-expanded", "true")
-  await settled(days, open.transform)
-  expect(await look(days, "::before")).toEqual(open)
+  const buttons = page.locator(
+    'table.costs tr[data-agent="smoke:agent"] > td.actions',
+  )
+  for (const name of ["Days", "Turns"]) {
+    const one = buttons.getByRole("button", { name, exact: true })
+    await settled(one, closed.transform)
+    expect(await look(one, "::before"), name).toEqual(closed)
+    expect(
+      await one.evaluate((e) => getComputedStyle(e, "::before").verticalAlign),
+      name,
+    ).not.toBe("-2px")
+    await one.click()
+    await expect(one).toHaveAttribute("aria-expanded", "true")
+    await settled(one, open.transform)
+    expect(await look(one, "::before"), name).toEqual(open)
+  }
+  // Turns is open: Days' marker turned back
+  await settled(
+    buttons.getByRole("button", { name: "Days", exact: true }),
+    closed.transform,
+  )
+  // the two buttons sit side by side, on one line
+  const boxes = await buttons
+    .locator("button")
+    .evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top))
+  expect(boxes.length).toBe(2)
+  expect(Math.abs(boxes[0]! - boxes[1]!)).toBeLessThanOrEqual(1)
 })
 
 // The owner, 2026-11-09: the "..." row is only its dots, bigger, centered in

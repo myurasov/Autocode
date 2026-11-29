@@ -123,6 +123,7 @@ describe("costs by kind", () => {
       output_tokens: 2000,
       subagents_usd: 0,
       warming_usd: 0,
+      runs_usd: 0,
       // the turn's first step: what it cost to load the context
       reload_usd: 0.216,
       turns: 1,
@@ -667,6 +668,61 @@ describe("where the split shows", () => {
       reload_usd: 0.108,
       turns: 1,
     })
+  })
+
+  /*
+   * 1.2.0 (the owner, 2026-11-28: "YES" to the columns of the Costs tab's
+   * Days table, which has Job Runs): a split says what the agent's job
+   * runs cost in it, as it says its warming.
+   */
+  test("a split says its runs' dollars: each day's, the period's, the list's and its totals', and the agent's own of today", async () => {
+    // a turn of the agent's own; the next day a run that it started
+    await report(t, HOST, [started("user"), step(0.138), ended()])
+    expect((await one()).split.runs_usd).toBe(0)
+    t.clock.advance(DAY)
+    await owner("PUT", "/v1/jobs/mail", {
+      host: HOST,
+      model: "fake/main",
+      prompt: "Summarize the mail.",
+      trigger: "fire-only",
+    })
+    expect((await as(a, "POST", "/v1/jobs/mail/run", {})).status).toBe(201)
+    for (let n = 0; n < 2; n++) {
+      t.server.tick()
+      for (const i of await instructions(t, HOST))
+        await ack(
+          t,
+          HOST,
+          i.id,
+          i.type === "spawn" ? { session: "ses_run" } : { ok: true },
+        )
+    }
+    await sessionToken(t, HOST, "ses_run")
+    await report(t, HOST, [
+      started("user", undefined, "ses_run"),
+      step(0.138, { session: "ses_run" }),
+      step(0.138, { session: "ses_run" }),
+    ])
+    const view = await one()
+    expect(view.split).toMatchObject({ usd: 0.414, runs_usd: 0.276 })
+    expect(view.days.map((d: any) => [d.usd, d.split.runs_usd])).toEqual([
+      [0.276, 0.276],
+      [0.138, 0],
+    ])
+    // a period of one day has that day's
+    expect((await one("?days=1")).split.runs_usd).toBe(0.276)
+    // the list: the agent's own, and the totals
+    const list = (await owner("GET", "/v1/costs")).body
+    expect(
+      list.agents.find((x: any) => x.agent === "team:a").split.runs_usd,
+    ).toBe(0.276)
+    expect(list.totals.split.runs_usd).toBe(0.276)
+    // the agent's own status: today's
+    expect(
+      (await as(a, "GET", "/v1/me")).body.cost.today_split.runs_usd,
+    ).toBe(0.276)
+    // and it is what the causes say of the runs
+    expect((await causes()).run).toEqual([1, 0.276])
   })
 })
 

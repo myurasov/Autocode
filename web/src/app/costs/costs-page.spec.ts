@@ -52,6 +52,8 @@ const SPLIT: CostSplit = {
   subagents_usd: 3.1,
   // of usd, OpenCode's cache warming between the turns
   warming_usd: 0.2,
+  // of usd, the agent's job runs (1.2.0)
+  runs_usd: 0.3,
   reload_usd: 4,
   turns: 20,
 };
@@ -216,17 +218,21 @@ describe('CostsPage', () => {
     expect(text(page.querySelector('footer'))).toBe('Updated 0s ago.');
   });
 
-  // The button is called Details (the owner, 2026-11-27: "rename Days
-  // button on cost to Details"): it opens what started the turns too.
-  it("a click on Details shows an agent's spend per day, newest first; again hides it", async () => {
+  /*
+   * Two buttons, Days and Turns (1.2.0; the owner, 2026-11-28: "split
+   * detauls into 2 buttons - Days and Turns", then "YES" to the columns).
+   * The row's one button was Days, then Details (2026-11-27), which opened
+   * both tables at once.
+   */
+  it("a click on Days shows an agent's spend by day, newest first; again hides it", async () => {
     const page = await open();
     expect(
       [...page.querySelectorAll('table.costs td.actions button')].map((b) =>
         text(b),
       ),
-    ).toEqual(['Details', 'Details', 'Details']);
+    ).toEqual(['Days', 'Turns', 'Days', 'Turns', 'Days', 'Turns']);
     const days = () =>
-      page.querySelector('tr.days[data-agent="kaggle:lead"]') as HTMLElement;
+      page.querySelector('tr.details[data-agent="kaggle:lead"]') as HTMLElement;
     expect(days()).toBeNull();
     (
       row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
@@ -245,15 +251,118 @@ describe('CostsPage', () => {
     await settle(fixture);
     expect(
       [...days().querySelectorAll('table.cost-days tbody tr')].map((tr) =>
-        [...tr.querySelectorAll('td')].map((td) => text(td)).join(' '),
+        [...tr.querySelectorAll('td')]
+          .slice(0, 4)
+          .map((td) => text(td))
+          .join(' '),
       ),
-      // days as 05-Nov-26 (the owner, 2026-11-09)
-    ).toEqual(['08-Nov-26 $1.50 30', '07-Nov-26 $10.85 210']);
+      // days as 05-Nov-26 (the owner, 2026-11-09); an older server's day
+      // has no split: a dash for its turns
+    ).toEqual(['08-Nov-26 $1.50 — 30', '07-Nov-26 $10.85 — 210']);
     (
       row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
     ).click();
     await settle(fixture);
     expect(days()).toBeNull();
+  });
+
+  it('Days and Turns: each button opens its table; the other switches without asking again; the open one closes; another agent takes over', async () => {
+    const page = await open();
+    const press = (agent: string, name: 'days' | 'turns') =>
+      (row(page, agent).querySelector(`button.${name}`) as HTMLElement).click();
+    const pressed = (agent: string) =>
+      [...row(page, agent).querySelectorAll('td.actions button')].map((b) =>
+        b.getAttribute('aria-expanded'),
+      );
+    const opened = () => [
+      ...page.querySelectorAll<HTMLElement>('table.costs tr.details'),
+    ];
+    const answer = (agent: string) => ({
+      agent,
+      registered: true,
+      day: '2026-11-08',
+      timezone: 'America/Los_Angeles',
+      cost: view().agents[0],
+      period_days: null,
+      split: SPLIT,
+      causes: [
+        {
+          cause: 'wake',
+          turns: 8,
+          steps: 40,
+          usd: 6,
+          subagents_usd: 0,
+          reload_usd: 3,
+          cache_write_usd: 0,
+          cache_read_usd: 0,
+          input_usd: 0,
+          output_usd: 0,
+        },
+      ],
+      days: [{ day: '2026-11-08', usd: 1.5, steps: 30, split: SPLIT }],
+    });
+    const asked = (agent: string) =>
+      http.expectOne(
+        (r) =>
+          r.url === `/v1/costs/${encodeURIComponent(agent)}` ||
+          r.url === `/v1/costs/${agent}`,
+      );
+    const none = () => http.expectNone((r) => r.url.startsWith('/v1/costs/'));
+    // both buttons have the marker of what folds, closed
+    expect(pressed('kaggle:lead')).toEqual(['false', 'false']);
+    for (const b of row(page, 'kaggle:lead').querySelectorAll(
+      'td.actions button',
+    ))
+      expect(b.classList).toContain('details');
+
+    press('kaggle:lead', 'days');
+    asked('kaggle:lead').flush(answer('kaggle:lead'));
+    await settle(fixture);
+    expect(pressed('kaggle:lead')).toEqual(['true', 'false']);
+    expect(opened().map((r) => r.getAttribute('data-view'))).toEqual(['days']);
+    expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
+      'Spend by Day All Time',
+    );
+    expect(opened()[0]!.querySelector('table.cost-days')).not.toBeNull();
+    expect(opened()[0]!.querySelector('table.cost-causes')).toBeNull();
+    // it spans the table's eight columns
+    expect(
+      opened()[0]!.querySelector(':scope > td')!.getAttribute('colspan'),
+    ).toBe('8');
+
+    // the other button switches: the same answer, nothing asked again
+    press('kaggle:lead', 'turns');
+    await settle(fixture);
+    none();
+    expect(pressed('kaggle:lead')).toEqual(['false', 'true']);
+    expect(opened().map((r) => r.getAttribute('data-view'))).toEqual(['turns']);
+    expect(text(opened()[0]!.querySelector('.details-title'))).toBe(
+      'What Started the Turns All Time',
+    );
+    expect(opened()[0]!.querySelector('table.cost-causes')).not.toBeNull();
+    expect(opened()[0]!.querySelector('table.cost-days')).toBeNull();
+
+    // the open one's button closes
+    press('kaggle:lead', 'turns');
+    await settle(fixture);
+    expect(opened()).toEqual([]);
+    expect(pressed('kaggle:lead')).toEqual(['false', 'false']);
+
+    // another agent's button takes over: one is open at a time
+    press('kaggle:lead', 'turns');
+    asked('kaggle:lead').flush(answer('kaggle:lead'));
+    await settle(fixture);
+    press('kaggle:worker', 'days');
+    asked('kaggle:worker').flush(answer('kaggle:worker'));
+    await settle(fixture);
+    expect(
+      opened().map((r) => [
+        r.getAttribute('data-agent'),
+        r.getAttribute('data-view'),
+      ]),
+    ).toEqual([['kaggle:worker', 'days']]);
+    expect(pressed('kaggle:lead')).toEqual(['false', 'false']);
+    expect(pressed('kaggle:worker')).toEqual(['true', 'false']);
   });
 
   // The owner, 2026-11-17: sorting by a heading. Agents have no date: by
@@ -262,7 +371,7 @@ describe('CostsPage', () => {
     const page = await open();
     const order = () =>
       [...page.querySelectorAll('table.costs > tbody > tr[data-agent]')]
-        .filter((r) => !r.classList.contains('days'))
+        .filter((r) => !r.classList.contains('details'))
         .map((r) => r.getAttribute('data-agent'));
     expect(order()).toEqual(['kaggle:lead', 'kaggle:worker', 'old:one']);
     const heads = [...page.querySelectorAll('table.costs > thead th')];
@@ -765,7 +874,12 @@ describe('CostsPage', () => {
     expect(count(totals)).toBe(7);
   });
 
-  it('Days: what started its turns over the period, above its days with their kinds', async () => {
+  /*
+   * 1.2.0 (the owner, 2026-11-28: "suggest more sensible cols in each
+   * table", then "YES" to these): Turns is what started the agent's turns
+   * over the period, with each cause's share and its own Split bar.
+   */
+  it('Turns: what started its turns over the period: Started By, Turns, Spend, Share, Per Turn, Reload, Subagents, Split', async () => {
     // the page's period: the last 7 days, typed into Days
     const page = await open();
     type(page.querySelector('#cost-days') as HTMLInputElement, '7');
@@ -774,7 +888,7 @@ describe('CostsPage', () => {
     load({ ...view(), days: 7 }, undefined, '7');
     await settle(fixture);
     (
-      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+      row(page, 'kaggle:lead').querySelector('button.turns') as HTMLElement
     ).click();
     // over the page's own period
     const req = http.expectOne(
@@ -804,7 +918,14 @@ describe('CostsPage', () => {
       period_days: 7,
       split: SPLIT,
       causes: [
-        cause('wake', 8, 6),
+        // its kinds: half cache writes, a quarter cache reads
+        {
+          ...cause('wake', 8, 6),
+          cache_write_usd: 3,
+          cache_read_usd: 1.5,
+          input_usd: 0.3,
+          output_usd: 1.2,
+        },
         cause('owner', 4, 3),
         cause('run', 0, 0.8),
         cause('ask', 1, 0.25),
@@ -819,19 +940,20 @@ describe('CostsPage', () => {
     });
     await settle(fixture);
     const opened = page.querySelector(
-      'tr.days[data-agent="kaggle:lead"]',
+      'tr.details[data-agent="kaggle:lead"]',
     ) as HTMLElement;
-    expect(text(opened.querySelector('.causes-title'))).toBe(
+    expect(text(opened.querySelector('.details-title'))).toBe(
       'What Started the Turns Last 7 Days',
     );
-    // it spans the table's eight columns (nine until 1.1.4, with the
-    // Subagents column)
-    expect(opened.querySelector(':scope > td')!.getAttribute('colspan')).toBe(
-      '8',
-    );
-    const rows = (table: string) =>
-      [...opened.querySelectorAll(`table.${table} tbody tr`)].map((tr) =>
-        [...tr.querySelectorAll('td')].map((td) => text(td)).join(' | '),
+    // the days are the other button's
+    expect(opened.querySelector('table.cost-days')).toBeNull();
+    // a row's cells but its bar, whose text is its tip
+    const rows = () =>
+      [...opened.querySelectorAll('table.cost-causes tbody tr')].map((tr) =>
+        [...tr.querySelectorAll(':scope > td')]
+          .slice(0, 7)
+          .map((td) => text(td))
+          .join(' | '),
       );
     expect(
       [...opened.querySelectorAll('table.cost-causes thead th')].map((th) =>
@@ -841,43 +963,46 @@ describe('CostsPage', () => {
       'Started By',
       'Turns',
       'Spend',
+      'Share',
       'Per Turn',
       'Reload',
       'Subagents',
+      'Split',
     ]);
-    // largest first; no dollars a turn for what has no turns
-    expect(rows('cost-causes')).toEqual([
-      'Wake | 8 | $6.00 | $0.75 | $3.00 | $0.60',
-      'Owner | 4 | $3.00 | $0.75 | $1.50 | $0.30',
-      'Job Runs | 0 | $0.80 | — | $0.40 | $0.08',
-      'Ask | 1 | $0.25 | $0.25 | $0.13 | $0.03',
-      'Cache Warming | 4 | $0.20 | $0.05 | $0.10 | $0.02',
+    // largest first; each one's share of the table's $10.25; no dollars a
+    // turn for what has no turns
+    expect(rows()).toEqual([
+      'Wake | 8 | $6.00 | 58.5% | $0.75 | $3.00 | $0.60',
+      'Owner | 4 | $3.00 | 29.3% | $0.75 | $1.50 | $0.30',
+      'Job Runs | 0 | $0.80 | 7.8% | — | $0.40 | $0.08',
+      'Ask | 1 | $0.25 | 2.4% | $0.25 | $0.13 | $0.03',
+      'Cache Warming | 4 | $0.20 | 2.0% | $0.05 | $0.10 | $0.02',
     ]);
-    // each day with its kinds; a day without a split: zeros
-    const days = [...opened.querySelectorAll('table.cost-days tbody tr')].map(
-      (tr) => [...tr.querySelectorAll('td')].map((td) => text(td)).join(' | '),
-    );
-    // each day's kinds, its Subagents' part, and its cache warming (the
-    // owner, 2026-11-28: "add warming col to spend by day table")
-    expect(days).toEqual([
-      '08-Nov-26 | $1.50 | 30 | $4.50 | $2.90 | $0.10 | $2.00 | $3.10 | $0.20',
-      '07-Nov-26 | $8.50 | 210 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00 | $0.00',
+    // each cause's own Split bar, as an agent's row has it
+    const bar = (name: string) =>
+      [
+        ...opened.querySelectorAll(
+          `table.cost-causes tr[data-cause="${name}"] td.split .seg`,
+        ),
+      ].map((x) => [
+        [...x.classList].filter((c) => c !== 'seg').join(' '),
+        (x as HTMLElement).style.width,
+      ]);
+    expect(bar('wake')).toEqual([
+      ['write', '50%'],
+      ['read', '25%'],
+      ['input', '5%'],
+      ['output', '20%'],
     ]);
+    // nothing of it divided into kinds: all of it Uncategorized
+    expect(bar('owner').at(-1)).toEqual(['rest', '100%']);
     expect(
-      [...opened.querySelectorAll('table.cost-days thead th')].map((th) =>
-        text(th),
+      text(
+        opened.querySelector(
+          'table.cost-causes tr[data-cause="wake"] td.split .tip .of',
+        ),
       ),
-    ).toEqual([
-      'Day',
-      'Spend',
-      'Steps',
-      'Cache Writes',
-      'Cache Reads',
-      'Input',
-      'Output',
-      'Subagents',
-      'Warming',
-    ]);
+    ).toBe('of $6.00');
     // by Turns: Cache Warming's requests are its turns there too
     (
       opened.querySelector(
@@ -885,13 +1010,205 @@ describe('CostsPage', () => {
       ) as HTMLElement
     ).click();
     await settle(fixture);
-    expect(rows('cost-causes').map((r) => r.split(' | ')[0])).toEqual([
+    expect(rows().map((r) => r.split(' | ')[0])).toEqual([
       'Wake',
       'Owner',
       'Cache Warming',
       'Ask',
       'Job Runs',
     ]);
+    // Share sorts as Spend does
+    const heads = [...opened.querySelectorAll('table.cost-causes thead th')];
+    expect(
+      heads.filter((h) => h.querySelector('button.sort')).map((h) => text(h)),
+    ).toEqual([
+      'Started By',
+      'Turns',
+      'Spend',
+      'Share',
+      'Per Turn',
+      'Reload',
+      'Subagents',
+    ]);
+  });
+
+  /*
+   * Days (1.2.0, the same word of the owner's): the period's days, each
+   * with its turns, its own Split bar, and of which how much was reload,
+   * warming, the Subagents' and the job runs'. A day from before the split
+   * was kept has only its spend and steps.
+   */
+  it("Days: Day, Spend, Turns, Steps, Split, and Of Which: Reload, Warming, Subagents, Job Runs; only the period's days; dashes before the split was kept", async () => {
+    const page = await open();
+    type(page.querySelector('#cost-days') as HTMLInputElement, '7');
+    (button(page, 'Refresh') as HTMLElement).click();
+    await settle(fixture);
+    load({ ...view(), days: 7 }, undefined, '7');
+    await settle(fixture);
+    (
+      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+    ).click();
+    const asked = () =>
+      http.expectOne(
+        (r) =>
+          r.url === '/v1/costs/kaggle%3Alead' ||
+          r.url === '/v1/costs/kaggle:lead',
+      );
+    const small: CostSplit = {
+      ...SPLIT,
+      usd: 2,
+      cache_write_usd: 1,
+      cache_read_usd: 0.5,
+      input_usd: 0.1,
+      output_usd: 0.4,
+      subagents_usd: 0,
+      warming_usd: 0.05,
+      runs_usd: 0,
+      reload_usd: 0.6,
+      turns: 3,
+    };
+    const answer = (period: number | null) => ({
+      agent: 'kaggle:lead',
+      registered: true,
+      // the server's day: the last 7 days are Nov 2 to Nov 8
+      day: '2026-11-08',
+      timezone: 'America/Los_Angeles',
+      cost: view().agents[0],
+      period_days: period,
+      split: SPLIT,
+      causes: [],
+      days: [
+        { day: '2026-11-08', usd: 10, steps: 30, split: SPLIT },
+        // from before the split was kept
+        {
+          day: '2026-11-07',
+          usd: 8.5,
+          steps: 210,
+          split: Object.fromEntries(
+            Object.keys(SPLIT).map((key) => [key, 0]),
+          ) as unknown as CostSplit,
+        },
+        { day: '2026-11-02', usd: 2, steps: 12, split: small },
+        // before the period
+        { day: '2026-11-01', usd: 4, steps: 50, split: small },
+      ],
+    });
+    asked().flush(answer(7));
+    await settle(fixture);
+    const opened = page.querySelector(
+      'tr.details[data-agent="kaggle:lead"]',
+    ) as HTMLElement;
+    expect(text(opened.querySelector('.details-title'))).toBe(
+      'Spend by Day Last 7 Days',
+    );
+    expect(opened.querySelector('table.cost-causes')).toBeNull();
+    // two heading rows: the last four columns under Of Which
+    const head = [...opened.querySelectorAll('table.cost-days thead tr')].map(
+      (tr) =>
+        [...tr.querySelectorAll('th')].map((th) => [
+          text(th),
+          th.getAttribute('rowspan'),
+          th.getAttribute('colspan'),
+        ]),
+    );
+    expect(head).toEqual([
+      [
+        ['Day', '2', null],
+        ['Spend', '2', null],
+        ['Turns', '2', null],
+        ['Steps', '2', null],
+        ['Split', '2', null],
+        ['Of Which', null, '4'],
+      ],
+      [
+        ['Reload', null, null],
+        ['Warming', null, null],
+        ['Subagents', null, null],
+        ['Job Runs', null, null],
+      ],
+    ]);
+    // a day's cells but its bar's (index 4), whose text is its tip
+    const rows = () =>
+      [...opened.querySelectorAll('table.cost-days tbody tr')].map((tr) =>
+        [...tr.querySelectorAll(':scope > td')]
+          .filter((_, i) => i !== 4)
+          .map((td) => text(td))
+          .join(' | '),
+      );
+    // newest first; Nov 1 is before the period
+    expect(rows()).toEqual([
+      '08-Nov-26 | $10.00 | 20 | 30 | $4.00 | $0.20 | $3.10 | $0.30',
+      '07-Nov-26 | $8.50 | — | 210 | — | — | — | —',
+      '02-Nov-26 | $2.00 | 3 | 12 | $0.60 | $0.05 | $0.00 | $0.00',
+    ]);
+    // each day's own bar; a dash where nothing is known
+    const bars = [
+      ...opened.querySelectorAll('table.cost-days tbody tr > td.split'),
+    ];
+    expect(
+      [...bars[0]!.querySelectorAll('.seg')].map(
+        (x) => (x as HTMLElement).style.width,
+      ),
+    ).toEqual(['45%', '29%', '1%', '20%', '5%']);
+    expect(text(bars[0]!.querySelector('.tip .of'))).toBe('of $10.00');
+    expect(text(bars[1])).toBe('—');
+    expect(bars[1]!.querySelector('.split-bar')).toBeNull();
+    expect(
+      [...bars[2]!.querySelectorAll('.seg')].map(
+        (x) => (x as HTMLElement).style.width,
+      ),
+    ).toEqual(['50%', '25%', '5%', '20%']);
+    // the four kinds' columns are gone: the bar says them
+    expect(text(opened.querySelector('table.cost-days thead'))).not.toContain(
+      'Cache Writes',
+    );
+    // every number's heading sorts; a day without a split sorts last
+    const heads = [...opened.querySelectorAll('table.cost-days thead th')];
+    expect(
+      heads.filter((h) => h.querySelector('button.sort')).map((h) => text(h)),
+    ).toEqual([
+      'Day',
+      'Spend',
+      'Turns',
+      'Steps',
+      'Reload',
+      'Warming',
+      'Subagents',
+      'Job Runs',
+    ]);
+    const sort = heads.find((h) => text(h) === 'Reload')!;
+    (sort.querySelector('button.sort') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(rows().map((r) => r.split(' | ')[0])).toEqual([
+      '08-Nov-26',
+      '02-Nov-26',
+      '07-Nov-26',
+    ]);
+    // all time: every day that is kept
+    type(page.querySelector('#cost-days') as HTMLInputElement, '');
+    (button(page, 'Refresh') as HTMLElement).click();
+    await settle(fixture);
+    load(view());
+    asked().flush(answer(null));
+    await settle(fixture);
+    expect(text(opened.querySelector('.details-title'))).toBe(
+      'Spend by Day All Time',
+    );
+    expect(rows().length).toBe(4);
+    // a period without a day of spend says so
+    type(page.querySelector('#cost-days') as HTMLInputElement, '1');
+    (button(page, 'Refresh') as HTMLElement).click();
+    await settle(fixture);
+    load({ ...view(), days: 1 }, undefined, '1');
+    asked().flush({
+      ...answer(1),
+      days: [{ day: '2026-11-01', usd: 4, steps: 50, split: small }],
+    });
+    await settle(fixture);
+    expect(opened.querySelector('table.cost-days')).toBeNull();
+    expect(text(opened.querySelector('.muted.none'))).toBe(
+      'No spend kept for kaggle:lead in the last day.',
+    );
   });
 
   /*
@@ -899,7 +1216,7 @@ describe('CostsPage', () => {
    * selection". An agent's Details were read once, when they were opened,
    * for the period of the Days field at that moment.
    */
-  it('open Details follow the Days field: read again for the new period, the old ones on show until the answer; an older answer does not replace a newer one', async () => {
+  it('an open table follows the Days field: read again for the new period, the old one on show until the answer; an older answer does not replace a newer one', async () => {
     const page = await open();
     const field = page.querySelector('#cost-days') as HTMLInputElement;
     const refresh = async (days: string) => {
@@ -949,22 +1266,24 @@ describe('CostsPage', () => {
     });
     const title = () =>
       text(
-        page.querySelector('tr.days[data-agent="kaggle:lead"] .causes-title'),
+        page.querySelector(
+          'tr.details[data-agent="kaggle:lead"] .details-title',
+        ),
       );
     const wakes = () =>
       text(
         page.querySelector(
-          'tr.days[data-agent="kaggle:lead"] table.cost-causes tbody td.num',
+          'tr.details[data-agent="kaggle:lead"] table.cost-causes tbody td.num',
         ),
       );
     (
-      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+      row(page, 'kaggle:lead').querySelector('button.turns') as HTMLElement
     ).click();
     asked(null).flush(details(null, 40));
     await settle(fixture);
     expect(title()).toBe('What Started the Turns All Time');
     expect(wakes()).toBe('40');
-    // the period changes: the open Details are asked again, for it
+    // the period changes: the open table is asked again, for it
     await refresh('7');
     const week = asked('7');
     // what was on show stays until the answer is in
@@ -990,9 +1309,9 @@ describe('CostsPage', () => {
     asked(null).flush(details(null, 40));
     await settle(fixture);
     expect(title()).toBe('What Started the Turns All Time');
-    // closed Details ask for nothing when the period changes
+    // a closed table asks for nothing when the period changes
     (
-      row(page, 'kaggle:lead').querySelector('button.days') as HTMLElement
+      row(page, 'kaggle:lead').querySelector('button.turns') as HTMLElement
     ).click();
     await settle(fixture);
     await refresh('7');

@@ -498,7 +498,7 @@
         in the agent's Last 7 Days.
       </li>
       <li>
-        Older days: click Details in the agent's row for its spend per day, or
+        Older days: click Days in the agent's row for its spend by day, or
         run <code>autocode costs kaggle:lead</code>.
       </li>
     </ul>
@@ -1932,11 +1932,22 @@ autocode job set daily-report --host HOST --model MODEL \
         <a routerLink="/help" fragment="spend">{{ sec.spend.label }}</a>.
       </li>
       <li>
-        The Details button in a row opens that agent's spend per day, newest
-        first: Day, Spend and Steps, and each day's dollars by kind, for
-        Subagents and for cache warming; above them, What Started the Turns:
-        for each cause the turns, the spend, the spend per turn, the reload
-        and the Subagents' part, over the period of the Days field.
+        Two buttons in a row open that agent's numbers over the period of
+        the Days field; one is open at a time. Click the open one's button
+        to close it.
+      </li>
+      <li>
+        Days opens Spend by Day, newest first: Day, Spend, Turns and Steps,
+        the day's own Split bar, and under Of Which: how much of the day's
+        spend was Reload, Warming, the Subagents' and its Job Runs'. These
+        four are parts of the spend, not a division of it: a job run's cost
+        may also be reload or its Subagents'. A day from before the split
+        was kept shows a dash in these columns.
+      </li>
+      <li>
+        Turns opens What Started the Turns: for each cause the turns, the
+        spend and its share, the spend per turn, the reload, the Subagents'
+        part and the cause's own Split bar.
       </li>
       <li>
         Enter a number in the Days field above the table: Total and the

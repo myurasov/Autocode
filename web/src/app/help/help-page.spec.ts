@@ -1082,11 +1082,18 @@ describe('HelpPage', () => {
       'unregistered',
       'Agent filters by agent ID',
       'the total of what is listed',
-      // the Days field, and the row's button (Details since 1.1.0)
+      // the Days field, and the row's two buttons (1.2.0; the owner,
+      // 2026-11-28: "split detauls into 2 buttons - Days and Turns"; one
+      // button, Details, before)
       'Enter a number in the Days field above the table: Total and the ' +
         'totals row then count only that many last days',
-      "The Details button in a row opens that agent's spend per day",
-      "each day's dollars by kind, for Subagents and for cache warming",
+      "Two buttons in a row open that agent's numbers over the period of " +
+        'the Days field; one is open at a time',
+      'Days opens Spend by Day, newest first: Day, Spend, Turns and Steps, ' +
+        "the day's own Split bar",
+      "Of Which: how much of the day's spend was Reload, Warming, the " +
+        "Subagents' and its Job Runs'",
+      'A day from before the split was kept shows a dash',
       'The Unregistered box, on by default, keeps the unregistered agents ' +
         'that spent something',
       "right of Refresh is when the data was read, in the server's time " +
@@ -1101,16 +1108,20 @@ describe('HelpPage', () => {
         'lighter grey on the dark theme and a darker one on the light',
       'Hover over the bar, or tab to it, for the dollars and the share of ' +
         'each',
-      'above them, What Started the Turns',
+      'Turns opens What Started the Turns: for each cause the turns, the ' +
+        'spend and its share, the spend per turn, the reload, the ' +
+        "Subagents' part and the cause's own Split bar",
     ])
       expect(costs, part).toContain(part);
     // 1.1.4: the table has no Subagents column (the owner, 2026-11-28);
-    // their part shows under Details
+    // their part shows under Days and Turns
     expect(costs).not.toContain(
       "Subagents is the part that ran in the agent's Subagents' sessions",
     );
-    expect(costs).toContain(
-      "the reload and the Subagents' part, over the period of the Days field",
+    // the one button is gone
+    expect(costs).not.toContain('Details button');
+    expect(section(page, 'spend')).toContain(
+      "Older days: click Days in the agent's row for its spend by day",
     );
     // 1.1.2: what a session spends between its turns
     const outside = section(page, 'spend');

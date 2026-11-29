@@ -98,6 +98,8 @@ export interface CostSplit {
   // of usd, OpenCode's cache warming between the turns (1.1.4 and later
   // servers say it)
   warming_usd?: number;
+  // of usd, the agent's job runs (1.2.0 and later servers say it)
+  runs_usd?: number;
   reload_usd: number;
   turns: number;
 }

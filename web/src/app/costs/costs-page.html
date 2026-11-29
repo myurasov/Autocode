@@ -4,12 +4,17 @@
   agent's status (its dot, as on Agents; unregistered ones with spend too,
   marked), spend
   today, its daily cap (a bar of the share spent), its last 7 days (a bar per
-  day, its value on hover), its total and Details for its spend per day (the
+  day, its value on hover), its total, and two buttons, Days and Turns (the
   agent a link led to, ?agent=, highlighted); a totals row; and when the list
   last loaded. By kind and by cause (1.1.0-rc7): each agent's Split bar over
-  the period; under Details, what started its turns and each day's kinds,
-  with the Subagents' part of each (the table had a Subagents column until
-  1.1.4: the owner, 2026-11-28, "rm subagents col on costs tab").
+  the period (the table had a Subagents column until 1.1.4: the owner,
+  2026-11-28, "rm subagents col on costs tab"). Days opens the period's days:
+  each one's spend, turns, steps, its own Split bar, and of which how much
+  was reload, warming, the Subagents' and the job runs'. Turns opens what
+  started the agent's turns: each cause's turns, spend, share, dollars a
+  turn, reload, the Subagents' part and its own Split bar (1.2.0: the owner,
+  2026-11-28, "split detauls into 2 buttons - Days and Turns"; the one
+  button was Details).
 -->
 
 <div class="toolbar">
@@ -156,148 +161,276 @@
           />
         </td>
         <td class="actions">
+          <!-- one table is open at a time: its button closes it, the other
+               one switches -->
           <button
             type="button"
-            class="days small"
-            [attr.aria-expanded]="open() === a.agent"
-            (click)="toggle(a.agent)"
+            class="details days small"
+            [attr.aria-expanded]="open() === a.agent && shown() === 'days'"
+            (click)="toggle(a.agent, 'days')"
           >
-            Details
+            Days
+          </button>
+          <button
+            type="button"
+            class="details turns small"
+            [attr.aria-expanded]="open() === a.agent && shown() === 'turns'"
+            (click)="toggle(a.agent, 'turns')"
+          >
+            Turns
           </button>
         </td>
       </tr>
       @if (open() === a.agent) {
-        <tr class="days" [attr.data-agent]="a.agent">
+        <tr
+          class="details"
+          [attr.data-agent]="a.agent"
+          [attr.data-view]="shown()"
+        >
           <td colspan="8">
             @if (daysError()) {
               <span class="errmsg" role="alert">{{ daysError() }}</span>
             } @else if (perDay(); as d) {
-              <!-- What started its turns, over the page's period
-                   (1.1.0-rc7). -->
-              @if (d.causes?.length) {
-                <h3 class="causes-title">
+              @if (shown() === 'turns') {
+                <!-- What started its turns, over the page's period
+                     (1.1.0-rc7). -->
+                <h3 class="details-title">
                   What Started the Turns
                   <small class="muted">{{ periodOf(d) }}</small>
                 </h3>
-                <table class="cost-causes">
-                  <thead>
-                    <tr>
-                      <th appSort="cause" [sorting]="causeSorting">
-                        Started By
-                      </th>
-                      <th class="num" appSort="turns" [sorting]="causeSorting">
-                        Turns
-                      </th>
-                      <th class="num" appSort="usd" [sorting]="causeSorting">
-                        Spend
-                      </th>
-                      <th class="num" appSort="turn" [sorting]="causeSorting">
-                        Per Turn
-                      </th>
-                      <th
-                        class="num"
-                        appSort="reload"
-                        [sorting]="causeSorting"
-                        title="What the first step of each turn cost to load the context"
-                      >
-                        Reload
-                      </th>
-                      <th
-                        class="num"
-                        appSort="subagents"
-                        [sorting]="causeSorting"
-                      >
-                        Subagents
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (c of causeRows(d.causes); track c.cause) {
-                      <tr [attr.data-cause]="c.cause">
-                        <td>{{ causeText(c.cause) }}</td>
-                        <!-- cache warming's requests show as its turns -->
-                        <td
-                          class="num"
-                          [attr.title]="
-                            c.cause === 'warming'
-                              ? 'Warming requests: no turns of the agent'
-                              : null
-                          "
-                          >{{ causeTurns(c) }}</td
-                        >
-                        <td class="num">{{ costText(c.usd) }}</td>
-                        <td class="num">{{ perTurn(c) }}</td>
-                        <td class="num">{{ costText(c.reload_usd) }}</td>
-                        <td class="num">{{ costText(c.subagents_usd) }}</td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
-              }
-              @if (d.days.length) {
-                <table class="cost-days">
-                  <thead>
-                    <tr>
-                      <th appSort="day" [sorting]="daySorting">Day</th>
-                      <th class="num" appSort="usd" [sorting]="daySorting">
-                        Spend
-                      </th>
-                      <th class="num" appSort="steps" [sorting]="daySorting">
-                        Steps
-                      </th>
-                      <!-- each day's kinds (1.1.0-rc7) -->
-                      @if (d.split) {
-                        <th class="num">Cache Writes</th>
-                        <th class="num">Cache Reads</th>
-                        <th class="num">Input</th>
-                        <th class="num">Output</th>
-                        <th class="num">Subagents</th>
-                        <!-- each day's cache warming (the owner,
-                             2026-11-28) -->
-                        <th class="num">Warming</th>
-                      }
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (x of dayRows(d.days).rows; track x.day) {
+                @if (d.causes?.length) {
+                  <table class="cost-causes">
+                    <thead>
                       <tr>
-                        <td>{{ dayText(x.day) }}</td>
-                        <td class="num">{{ costText(x.usd) }}</td>
-                        <td class="num">{{ x.steps }}</td>
-                        @if (d.split) {
-                          <td class="num">
-                            {{ costText(x.split?.cache_write_usd ?? 0) }}
-                          </td>
-                          <td class="num">
-                            {{ costText(x.split?.cache_read_usd ?? 0) }}
-                          </td>
-                          <td class="num">
-                            {{ costText(x.split?.input_usd ?? 0) }}
-                          </td>
-                          <td class="num">
-                            {{ costText(x.split?.output_usd ?? 0) }}
-                          </td>
-                          <td class="num">
-                            {{ costText(x.split?.subagents_usd ?? 0) }}
-                          </td>
-                          <td class="num">
-                            {{ costText(x.split?.warming_usd ?? 0) }}
-                          </td>
-                        }
+                        <th appSort="cause" [sorting]="causeSorting">
+                          Started By
+                        </th>
+                        <th
+                          class="num"
+                          appSort="turns"
+                          [sorting]="causeSorting"
+                        >
+                          Turns
+                        </th>
+                        <th class="num" appSort="usd" [sorting]="causeSorting">
+                          Spend
+                        </th>
+                        <th
+                          class="num"
+                          appSort="share"
+                          [sorting]="causeSorting"
+                          title="Its part of the spend of the rows here"
+                        >
+                          Share
+                        </th>
+                        <th class="num" appSort="turn" [sorting]="causeSorting">
+                          Per Turn
+                        </th>
+                        <th
+                          class="num"
+                          appSort="reload"
+                          [sorting]="causeSorting"
+                          title="What the first step of each turn cost to load the context"
+                        >
+                          Reload
+                        </th>
+                        <th
+                          class="num"
+                          appSort="subagents"
+                          [sorting]="causeSorting"
+                        >
+                          Subagents
+                        </th>
+                        <th
+                          class="split"
+                          title="Its spend by kind: cache writes, cache reads, input and output"
+                        >
+                          Split
+                        </th>
                       </tr>
-                    }
-                    @if (dayRows(d.days).left) {
-                      <tr
-                        app-more
-                        [columns]="d.split ? 9 : 3"
-                        [left]="dayRows(d.days).left"
-                        (more)="paging.more('days')"
-                      ></tr>
-                    }
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      @for (c of causeRows(d.causes); track c.cause) {
+                        <tr [attr.data-cause]="c.cause">
+                          <td>{{ causeText(c.cause) }}</td>
+                          <!-- cache warming's requests show as its turns -->
+                          <td
+                            class="num"
+                            [attr.title]="
+                              c.cause === 'warming'
+                                ? 'Warming requests: no turns of the agent'
+                                : null
+                            "
+                            >{{ causeTurns(c) }}</td
+                          >
+                          <td class="num">{{ costText(c.usd) }}</td>
+                          <td class="num">
+                            {{ causeShare(c, d.causes) }}
+                          </td>
+                          <td class="num">{{ perTurn(c) }}</td>
+                          <td class="num">{{ costText(c.reload_usd) }}</td>
+                          <td class="num">{{ costText(c.subagents_usd) }}</td>
+                          <td class="split">
+                            <ng-container
+                              *ngTemplateOutlet="
+                                bar;
+                                context: { $implicit: c, total: c.usd }
+                              "
+                            />
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                } @else {
+                  <span class="muted none"
+                    >No turns counted for {{ a.agent }} in this period.</span
+                  >
+                }
               } @else {
-                <span class="muted">No spend kept for {{ a.agent }}.</span>
+                <!-- The period's days (1.2.0). -->
+                <h3 class="details-title">
+                  Spend by Day
+                  <small class="muted">{{ periodOf(d) }}</small>
+                </h3>
+                @if (dayRows(d); as list) {
+                  @if (list.rows.length) {
+                    <table class="cost-days">
+                      <thead>
+                        <tr>
+                          <th rowspan="2" appSort="day" [sorting]="daySorting">
+                            Day
+                          </th>
+                          <th
+                            rowspan="2"
+                            class="num"
+                            appSort="usd"
+                            [sorting]="daySorting"
+                          >
+                            Spend
+                          </th>
+                          <th
+                            rowspan="2"
+                            class="num"
+                            appSort="turns"
+                            [sorting]="daySorting"
+                          >
+                            Turns
+                          </th>
+                          <th
+                            rowspan="2"
+                            class="num"
+                            appSort="steps"
+                            [sorting]="daySorting"
+                          >
+                            Steps
+                          </th>
+                          <th
+                            rowspan="2"
+                            class="split"
+                            title="The day's spend by kind: cache writes, cache reads, input and output"
+                          >
+                            Split
+                          </th>
+                          <!-- parts of the day's spend, not a division
+                               of it: a run's cost may be reload too -->
+                          <th
+                            colspan="4"
+                            class="group"
+                            title="Parts of the day's spend, not a division of it: a job run's cost may also be reload or its Subagents'"
+                          >
+                            Of Which
+                          </th>
+                        </tr>
+                        <tr>
+                          <th
+                            class="num"
+                            appSort="reload"
+                            [sorting]="daySorting"
+                            title="What the first step of each turn cost to load the context"
+                          >
+                            Reload
+                          </th>
+                          <th
+                            class="num"
+                            appSort="warming"
+                            [sorting]="daySorting"
+                            title="OpenCode's cache warming between the turns"
+                          >
+                            Warming
+                          </th>
+                          <th
+                            class="num"
+                            appSort="subagents"
+                            [sorting]="daySorting"
+                          >
+                            Subagents
+                          </th>
+                          <th
+                            class="num"
+                            appSort="runs"
+                            [sorting]="daySorting"
+                            title="What the agent's job runs cost"
+                          >
+                            Job Runs
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (x of list.rows; track x.day) {
+                          <tr [attr.data-day]="x.day">
+                            <td>{{ dayText(x.day) }}</td>
+                            <td class="num">{{ costText(x.usd) }}</td>
+                            <!-- a day from before the split was kept has
+                                 its spend and steps only -->
+                            @if (splitKnown(x)) {
+                              <td class="num">{{ x.split?.turns }}</td>
+                              <td class="num">{{ x.steps }}</td>
+                              <td class="split">
+                                <ng-container
+                                  *ngTemplateOutlet="
+                                    bar;
+                                    context: { $implicit: x.split, total: x.usd }
+                                  "
+                                />
+                              </td>
+                              <td class="num">
+                                {{ costText(x.split?.reload_usd ?? 0) }}
+                              </td>
+                              <td class="num">
+                                {{ costText(x.split?.warming_usd ?? 0) }}
+                              </td>
+                              <td class="num">
+                                {{ costText(x.split?.subagents_usd ?? 0) }}
+                              </td>
+                              <td class="num">
+                                {{ costText(x.split?.runs_usd ?? 0) }}
+                              </td>
+                            } @else {
+                              <td class="num muted">—</td>
+                              <td class="num">{{ x.steps }}</td>
+                              <td class="split muted">—</td>
+                              <td class="num muted">—</td>
+                              <td class="num muted">—</td>
+                              <td class="num muted">—</td>
+                              <td class="num muted">—</td>
+                            }
+                          </tr>
+                        }
+                        @if (list.left) {
+                          <tr
+                            app-more
+                            [columns]="9"
+                            [left]="list.left"
+                            (more)="paging.more('days')"
+                          ></tr>
+                        }
+                      </tbody>
+                    </table>
+                  } @else {
+                    <span class="muted none">{{ noDays(d, a.agent) }}</span>
+                  }
+                }
               }
             } @else {
               <span class="muted">Loading...</span>

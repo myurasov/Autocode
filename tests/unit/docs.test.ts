@@ -602,6 +602,28 @@ test("the reference says how a host's record goes: the setting, the command, its
   expect(ref).not.toContain("row stays for good")
 })
 
+// 1.2.0 (the owner, 2026-11-28: "split detauls into 2 buttons - Days and
+// Turns", then "YES" to their columns): the Costs tab's two tables.
+test("the reference names the Costs tab's Days and Turns, and no Details button", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "Two buttons in an agent's row open its numbers over that period, one " +
+      "at a time",
+    "**Days** opens **Spend by Day**: each day's spend, turns and steps, " +
+      "its own Split bar, and under **Of Which** how much of it was " +
+      "reload, warming, the Subagents' and its job runs'",
+    "**Turns** opens **What Started the Turns**: each cause's turns, " +
+      "spend, share, spend per turn, reload, Subagents' part and its own " +
+      "Split bar",
+    "- **Days** and **Turns**, in a row, open that agent's spend by day " +
+      "and what started its turns",
+    "On the Costs tab's Turns table and in `autocode costs AGENT`",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toMatch(/\*\*Details\*\*/)
+  expect(ref).not.toContain("Costs tab's Details")
+})
+
 // What the operator's test read could not find or found twice, differently.
 test("the reference has the operator's procedures and one answer each", () => {
   const ref = read("reference.md")

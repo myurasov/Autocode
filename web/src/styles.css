@@ -511,11 +511,11 @@ tr[app-fold] > th:focus-visible {
  * Every expand/collapse marker is this chevron, turned the same way (the
  * owner, 2026-11-09: "like they are on group expansion"): pointing down when
  * open, right when closed, with the same turn between: a group's heading, a
- * form's title line, the Costs tab's Days.
+ * form's title line, the Costs tab's Days and Turns.
  */
 tr[app-fold] .chevron,
 details.panel > summary::before,
-button.days::before {
+button.details::before {
   content: "";
   display: inline-block;
   width: 0.7rem;
@@ -530,21 +530,22 @@ details.panel > summary::before {
   vertical-align: 0px;
 }
 /*
- * The Details button's marker sits at the middle of its label (the owner,
- * 2026-11-27: "fix vertical alignment of arrow on details button, so its
- * visually vertically centered"; on the baseline less 2 px it was 2 px
- * under the label's middle). Raised so that its own middle is at half the
- * label's capital height, whatever the font; a browser without the `cap`
- * unit keeps the place it had.
+ * The marker of the Days and Turns buttons (one button, Details, until
+ * 1.2.0) sits at the middle of its label (the owner, 2026-11-27: "fix
+ * vertical alignment of arrow on details button, so its visually
+ * vertically centered"; on the baseline less 2 px it was 2 px under the
+ * label's middle). Raised so that its own middle is at half the label's
+ * capital height, whatever the font; a browser without the `cap` unit
+ * keeps the place it had.
  */
 @supports (height: 1cap) {
-  button.days::before {
+  button.details::before {
     vertical-align: calc(0.5cap - 0.35rem);
   }
 }
 tr[app-fold].folded .chevron,
 details.panel:not([open]) > summary::before,
-button.days[aria-expanded="false"]::before {
+button.details[aria-expanded="false"]::before {
   transform: rotate(-90deg);
 }
 tr[app-fold] .fold-count {
@@ -819,7 +820,7 @@ table.agents td.context .numbers {
 table.agents td.context {
   width: 9rem;
 }
-table.costs tr.days > td {
+table.costs tr.details > td {
   background: var(--softer);
 }
 /*
@@ -1022,18 +1023,27 @@ table.costs .split-bar .tip .of {
   white-space: normal;
   width: calc(10px + 13.5rem + 18px);
 }
-/* What Started the Turns, over an agent's days. */
-table.costs .causes-title {
+/* The heading of an agent's open table: Spend by Day, What Started the
+   Turns, each with its period. */
+table.costs .details-title {
   margin: 0.3rem 0 0.2rem;
   font-size: 1em;
   font-weight: var(--bold);
 }
-table.costs .causes-title small {
+table.costs .details-title small {
   font-weight: normal;
   margin-left: 0.4rem;
 }
-table.costs table.cost-causes {
-  margin-bottom: 0.7rem;
+/* Days and Turns, side by side in an agent's row. */
+table.costs td.actions {
+  white-space: nowrap;
+}
+table.costs td.actions button + button {
+  margin-left: 0.3rem;
+}
+/* The Days table's group heading, over its last four columns. */
+table.cost-days th.group {
+  text-align: center;
 }
 /* When the data was read, right of Refresh: its digits keep their width. */
 .toolbar .clock {

@@ -110,6 +110,9 @@ export interface CostSplit {
   // of usd, OpenCode's cache warming between the turns (the cause
   // `warming`; the owner, 2026-11-28: a column of each day's)
   warming_usd: number
+  // of usd, the agent's job runs (the cause `run`; 1.2.0: the Days
+  // table's Job Runs)
+  runs_usd: number
   // of usd, the context part of each turn's first step
   reload_usd: number
   turns: number
@@ -142,6 +145,8 @@ const SUMS = `
   COALESCE(SUM(CASE WHEN sub = 1 THEN usd ELSE 0 END), 0) AS subagents_usd,
   COALESCE(SUM(CASE WHEN cause = 'warming' THEN usd ELSE 0 END), 0)
     AS warming_usd,
+  COALESCE(SUM(CASE WHEN cause = 'run' THEN usd ELSE 0 END), 0)
+    AS runs_usd,
   COALESCE(SUM(reload_usd), 0) AS reload_usd,
   COALESCE(SUM(turns), 0) AS turns,
   COALESCE(SUM(steps), 0) AS steps`
@@ -159,6 +164,7 @@ function splitOf(r: any): CostSplit {
     output_tokens: r?.output_tokens ?? 0,
     subagents_usd: round(r?.subagents_usd ?? 0),
     warming_usd: round(r?.warming_usd ?? 0),
+    runs_usd: round(r?.runs_usd ?? 0),
     reload_usd: round(r?.reload_usd ?? 0),
     turns: r?.turns ?? 0,
   }

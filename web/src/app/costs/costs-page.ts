@@ -14,9 +14,13 @@
  * the Agents tab with its own box on; "X days" makes Total and the totals
  * the last X days (empty: all time). By kind and by cause (1.1.0-rc7): a
  * Split bar per agent (cache writes, cache reads, input, output, and what
- * could not be split, of the period's spend) with its dollars on hover, and
- * under Details what started the agent's turns and each day's kinds, with
- * the Subagents' part of each.
+ * could not be split, of the period's spend) with its dollars on hover.
+ * Two buttons per agent (1.2.0; the owner, 2026-11-28: "split detauls into
+ * 2 buttons - Days and Turns"; it was one, Details): Days opens the
+ * period's days, each with its turns, its own Split bar and of which how
+ * much was reload, warming, the Subagents' and the job runs'; Turns opens
+ * what started the agent's turns, each cause with its share and its bar.
+ * One is open at a time.
  */
 
 import { NgTemplateOutlet } from '@angular/common';
@@ -72,6 +76,12 @@ export function weekBars(week: CostDay[]): WeekBar[] {
   }));
 }
 
+// What a Split bar is drawn from: an agent's split, a day's, a cause's.
+export type Kinds = Pick<
+  CostSplit,
+  'usd' | 'cache_write_usd' | 'cache_read_usd' | 'input_usd' | 'output_usd'
+>;
+
 // A part of a split: its key (the bar's segment), what it is called, its
 // dollars and its share of the split's dollars (a percentage to a tenth).
 export interface SplitPart {
@@ -86,7 +96,7 @@ export interface SplitPart {
  * input and output, then what could not be split when that is a cent or
  * more; none for a split without dollars (and for an older server's row).
  */
-export function splitParts(s: CostSplit | null | undefined): SplitPart[] {
+export function splitParts(s: Kinds | null | undefined): SplitPart[] {
   if (!s || !(s.usd > 0)) return [];
   const share = (usd: number) => Math.round((usd / s.usd) * 1000) / 10;
   const kinds: [SplitPart['key'], string, number][] = [
@@ -138,6 +148,31 @@ export function causeText(cause: string): string {
  */
 export function causeTurns(c: CostCause): number {
   return c.cause === 'warming' ? c.steps : c.turns;
+}
+
+/*
+ * Whether a day's split says anything (1.2.0). A day from before the split
+ * was kept, and an older server's day, has spend and steps only: its other
+ * cells are dashes.
+ */
+export function splitKnown(d: CostDayRow): boolean {
+  return !!d.split && (d.split.usd > 0 || d.split.turns > 0 || d.usd === 0);
+}
+
+/*
+ * The days of a period: the last `period` days up to the server's day
+ * `today` (YYYY-MM-DD), today included; every day for all time.
+ */
+export function periodDays(
+  days: readonly CostDayRow[],
+  today: string,
+  period: number | null | undefined,
+): CostDayRow[] {
+  if (!period) return [...days];
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) - (period - 1) * 864e5)
+    .toISOString()
+    .slice(0, 10);
+  return days.filter((d) => d.day >= from);
 }
 
 // The days of several agents added up by day, oldest first.
@@ -231,14 +266,28 @@ export class CostsPage {
       },
       reload: { number: (c) => c.reload_usd },
       subagents: { number: (c) => c.subagents_usd },
+      // a share is its dollars of the same sum
+      share: { number: (c) => c.usd },
     },
     by: 'usd',
   });
+  // a day's own numbers; one without a split has none of the split's
   protected readonly daySorting = new Sorting<CostDayRow>('cost-days', {
     columns: {
       day: { text: (d) => d.day, first: 'desc' },
       usd: { number: (d) => d.usd },
       steps: { number: (d) => d.steps },
+      turns: { number: (d) => (splitKnown(d) ? d.split!.turns : null) },
+      reload: { number: (d) => (splitKnown(d) ? d.split!.reload_usd : null) },
+      warming: {
+        number: (d) => (splitKnown(d) ? (d.split!.warming_usd ?? 0) : null),
+      },
+      subagents: {
+        number: (d) => (splitKnown(d) ? d.split!.subagents_usd : null),
+      },
+      runs: {
+        number: (d) => (splitKnown(d) ? (d.split!.runs_usd ?? 0) : null),
+      },
     },
     by: 'day',
   });
@@ -249,11 +298,29 @@ export class CostsPage {
       (a) => a.agent === this.target(),
     ),
   );
-  protected dayRows(days: readonly CostDayRow[]) {
-    return paged(this.daySorting.sort(days), this.paging.count('days'));
+  // The period's days of the open agent, sorted, at most 25 and "...".
+  protected dayRows(d: CostDays) {
+    return paged(
+      this.daySorting.sort(periodDays(d.days, d.day, d.period_days)),
+      this.paging.count('days'),
+    );
   }
   protected causeRows(causes: readonly CostCause[]) {
     return this.causeSorting.sort(causes);
+  }
+  // A cause's share of the dollars of the table's rows ('' with none).
+  protected causeShare(c: CostCause, causes: readonly CostCause[]): string {
+    const sum = causes.reduce((n, x) => n + x.usd, 0);
+    return sum > 0 ? shareText(Math.round((c.usd / sum) * 1000) / 10) : '';
+  }
+  // Why the Days table is empty: nothing kept, or nothing in the period.
+  protected noDays(d: CostDays, agent: string): string {
+    const n = d.period_days;
+    return (
+      `No spend kept for ${agent}` +
+      (!n ? '' : n === 1 ? ' in the last day' : ` in the last ${n} days`) +
+      '.'
+    );
   }
   protected readonly totals = computed(() => {
     const rows = this.rows();
@@ -271,8 +338,10 @@ export class CostsPage {
   protected readonly view = signal<CostsView | null>(null);
   protected readonly error = signal('');
   protected readonly updatedAt = signal<number | null>(null);
-  // The agent whose days are open, and its days once loaded.
+  // The agent whose table is open, which of the two (Days, Turns), and
+  // its numbers once loaded.
   protected readonly open = signal<string | null>(null);
+  protected readonly shown = signal<'days' | 'turns'>('days');
   protected readonly perDay = signal<CostDays | null>(null);
   protected readonly daysError = signal('');
   protected readonly costText = costText;
@@ -286,6 +355,7 @@ export class CostsPage {
   protected readonly causeText = causeText;
 
   protected readonly causeTurns = causeTurns;
+  protected readonly splitKnown = splitKnown;
 
   // A cause's dollars per turn (cache warming's: per request): none without
   // a turn (a run's steps, the steps from before the session registered).
@@ -306,7 +376,7 @@ export class CostsPage {
    * period's spend is more than that, why (the numbers start with
    * v1.1.0-rc7).
    */
-  protected splitOf(split: CostSplit, total: number): string {
+  protected splitOf(split: Kinds, total: number): string {
     return total - split.usd >= 0.005
       ? `of ${costText(split.usd)}; ${costText(total - split.usd)} ` +
           'more was spent before the split was kept'
@@ -352,7 +422,7 @@ export class CostsPage {
       this.match.set(match);
       this.days.set(days);
       void this.refresh();
-      // open Details follow the period (the owner, 2026-11-28)
+      // the open table follows the period (the owner, 2026-11-28)
       const open = this.open();
       if (open && period) void this.loadDays(open);
     });
@@ -437,12 +507,19 @@ export class CostsPage {
     return `${Math.min(100, Math.max(0, share))}%`;
   }
 
-  // Days opens an agent's spend per day; again closes it.
-  protected async toggle(agent: string): Promise<void> {
+  /*
+   * Days opens an agent's spend by day, Turns what started its turns. The
+   * open table's own button closes it; the other one switches to its table
+   * (the numbers are the same answer: nothing is asked again); another
+   * agent's button takes over.
+   */
+  protected async toggle(agent: string, view: 'days' | 'turns'): Promise<void> {
     if (this.open() === agent) {
-      this.open.set(null);
+      if (this.shown() === view) this.open.set(null);
+      else this.shown.set(view);
       return;
     }
+    this.shown.set(view);
     this.open.set(agent);
     this.perDay.set(null);
     this.daysError.set('');
@@ -451,7 +528,7 @@ export class CostsPage {
 
   /*
    * The open agent's numbers over the page's own period (1.1.0-rc7). Read
-   * when its Details open, and again when the period changes (the owner,
+   * when one of its tables opens, and again when the period changes (the owner,
    * 2026-11-28: "make details section react to change in X days
    * selection"): what is on show stays until the answer is in, and an
    * answer for another agent or an earlier period is dropped.

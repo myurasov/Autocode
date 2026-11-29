@@ -1195,10 +1195,11 @@ spend three ways: by kind, by Subagents, and by what started the turn.
   session's totals: what they rise by while no turn runs. Any other request that a plugin makes with the
   session's context between turns counts here too.
   - **It is no activity:** Last Active, the status and the context stay as they are.
-  - **Its row shows its requests as turns.** On the Costs tab's Details and in `autocode costs AGENT`, the
+  - **Its row shows its requests as turns.** On the Costs tab's Turns table and in `autocode costs AGENT`, the
     Turns of `warming` are its requests, and its Per Turn the dollars a request. They are no turns of the agent:
     the data (`--json`) says `turns: 0` and the requests as `steps`, and the turns of a period stay the agent's.
-  - **Each day says it.** The spend per day has a Warming column beside the kinds and Subagents.
+  - **Each day says it.** The Costs tab's Days table has a Warming column, and so has the spend per day of
+    `autocode costs AGENT`.
   - **It counts toward `daily_usd`.** A paused agent's session is still warmed: the pause stops turns, not
     OpenCode's warming. Turn `warming` off in OpenCode's config for a model that must not spend while paused.
   - **Not counted:** warming requests made while the plugin did not run, or before the session registered; and
@@ -1212,9 +1213,14 @@ per wake, so you see which turns pay mostly to get started.
 
 **Where it shows:**
 
-- **The Costs tab:** a **Split** bar for each agent, over the period of **Days**. An agent's **Details** button
-  opens **What Started the Turns** and its spend per day by kind. Both say the Subagents' part: of each cause, and
-  of each day.
+- **The Costs tab:** a **Split** bar for each agent, over the period of the **Days** field. Two buttons in an
+  agent's row open its numbers over that period, one at a time:
+  - **Days** opens **Spend by Day**: each day's spend, turns and steps, its own Split bar, and under **Of Which**
+    how much of it was reload, warming, the Subagents' and its job runs'. These four are parts of the day's
+    spend, not a division of it: a run's cost may also be reload or its Subagents'. A day from before the split
+    was kept shows a dash there.
+  - **Turns** opens **What Started the Turns**: each cause's turns, spend, share, spend per turn, reload,
+    Subagents' part and its own Split bar.
 - **`autocode costs`:** the shares by kind and the Subagents' dollars; `autocode costs AGENT` adds the causes and
   each day.
 - **The Wakes tab, `autocode wakes` and `autocode_wake action=list`:** each wake's reload in its last 7 days.
@@ -1892,7 +1898,8 @@ tab are days in the server's zone.
 - An agent's total includes the runs it paid for; the tooltip says how much of it. Runs that no agent started
   have their job's row, `job:<name>`, with status `job`; its ID leads to the job (see
   [Whom a Run's Cost Counts For](#whom-a-runs-cost-counts-for)).
-- **Details**, in a row, shows what started that row's turns and its spend per day.
+- **Days** and **Turns**, in a row, open that agent's spend by day and what started its turns: one table at a
+  time, over the period of the Days field (see [Where the Money Goes](#where-the-money-goes)).
 - The **Agent** filter; the **Days** field, which makes the totals cover the last X days (empty: all time); and the
   **Unregistered** box, on by default. Job rows always show.
 - The totals row adds up what is shown. Each cost is in one row only, so nothing is counted twice.
