@@ -966,7 +966,23 @@ export async function startServer(
           )
         const directory =
           typeof input?.directory === "string" ? input.directory : ""
-        hosts.noteSessions(host, [{ id: session, directory }])
+        /*
+         * A session that another host holds, online and on another
+         * machine, gives its copy here no token: the copy cannot act for
+         * it (1.3.2; the owner, 2026-11-30).
+         */
+        const kept = hosts.noteSessions(
+          host,
+          [{ id: session, directory }],
+          "token",
+        )
+        if (kept.length)
+          throw new AutocodeError(
+            "session_elsewhere",
+            `session ${session} belongs to host ${hosts.holder(session)}, ` +
+              "which is online; this copy of it cannot act for it",
+            409,
+          )
         const token = issueSessionToken(db, session, now())
         history.record("session.token", {
           session,

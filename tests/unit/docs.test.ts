@@ -856,6 +856,35 @@ test("the reference has the settings in two groups, the agents' by topic, and wh
   expect(ref).not.toMatch(/\| `(daily_usd|timezone|min_interval)` \|/)
 })
 
+// 1.3.2 (the owner, 2026-11-30: "a second host can't take over a session
+// that is already on another online host, and that host's session.deleted
+// can't delete it").
+test("the reference says that a session stays on its host, and that a copy can be deleted", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**A session lives on one host.** The first host that reports a " +
+      "session holds it, and an agent's prompts go there.",
+    "### A Session Exists on Two Machines",
+    "While that host is online, a host on another machine cannot take the " +
+      "session: its hello, which lists its folder's sessions, changes " +
+      "nothing; its copy gets no token (`session_elsewhere`), so the copy " +
+      "cannot act for the agent; a turn in the copy does not count.",
+    "**Deleting the copy is safe.** A `session.deleted` counts from the " +
+      "holder only.",
+    "**A session still moves** when its holder is offline and the session " +
+      "is used on another machine, and at once between folders of one " +
+      "machine.",
+    "**Do not keep two copies.** While the holder is offline, the copy can " +
+      "take the session; when the first machine returns, it is the one " +
+      "that is refused.",
+    "**After a server start,** the hosts that were online before keep " +
+      "their sessions for 65 seconds",
+    "| `session.moved`, `session.claim_refused` | a session went to " +
+      "another host",
+  ])
+    expect(ref, part).toContain(part)
+})
+
 // 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when new
 // autocode version is available, so that i dont have to press page reload
 // in that case and dont forget to do so").

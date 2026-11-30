@@ -162,12 +162,122 @@ export class Hosts {
   // alert, once while it is open).
   onTooOld: (host: string, machine: string, version: string) => void = () => {}
 
+  /*
+   * A session stays on its host (1.3.2; the owner, 2026-11-30: "a second
+   * host can't take over a session that is already on another online
+   * host, and that host's session.deleted can't delete it"). A session
+   * that was exported on one machine and imported on another keeps its
+   * ID, and both OpenCodes list it; whoever reported it last was its
+   * host, so the hello of a machine with a stale copy took a working
+   * agent's session, and its prompts went to the copy.
+   *
+   * The hosts that were online when the server stopped keep their
+   * sessions for offlineAfter after its start: the plugins need that time
+   * to come back, else the first hello after a restart would take the
+   * sessions of a host that has not returned yet.
+   */
+  private readonly startedAt: number
+  private readonly onlineAtStart: Set<string>
+  // when a refused claim was last said in History, per session and host
+  private readonly refusedAt = new Map<string, number>()
+
   constructor(
     private readonly db: Database,
     private readonly history: History,
     private readonly now: () => number,
     private readonly options: ChannelOptions,
-  ) {}
+  ) {
+    this.startedAt = now()
+    this.onlineAtStart = new Set(
+      (
+        db.query("SELECT id FROM hosts WHERE online = 1").all() as {
+          id: string
+        }[]
+      ).map((row) => row.id),
+    )
+  }
+
+  // The host that holds a session, or undefined (none, or it is deleted).
+  holder(session: string): string | undefined {
+    const row = this.db
+      .query("SELECT host_id, deleted_at FROM sessions WHERE id = ?")
+      .get(session) as { host_id: string; deleted_at: number | null } | null
+    return row && !row.deleted_at ? row.host_id : undefined
+  }
+
+  // Online as the Hosts tab shows it, or not yet back after a start.
+  private holds(host: string): boolean {
+    const row = this.db
+      .query("SELECT online FROM hosts WHERE id = ?")
+      .get(host) as { online: number } | null
+    if (!row) return false
+    return (
+      !!row.online ||
+      (this.onlineAtStart.has(host) &&
+        this.now() - this.startedAt < this.options.offlineAfter * 1000)
+    )
+  }
+
+  private machineOf(host: string): string | undefined {
+    return (
+      this.db.query("SELECT machine FROM hosts WHERE id = ?").get(host) as {
+        machine: string
+      } | null
+    )?.machine
+  }
+
+  private agentOf(session: string): string | undefined {
+    return (
+      this.db
+        .query("SELECT id FROM agents WHERE session_id = ?")
+        .get(session) as { id: string } | null
+    )?.id
+  }
+
+  /*
+   * A host reports a session that another host holds: a claim. It is
+   * refused while the holder is online and on another machine (a copy of
+   * the session there); it moves the session, as before, when the holder
+   * is offline (the session is used on another machine now) or on the
+   * same machine (it was moved to another folder: one OpenCode has a
+   * session once). History says which, a refusal at most once an hour for
+   * a session and a host. `by`: what claimed (hello, session.created,
+   * token, turn.started). The caller moves the session.
+   */
+  private claims(
+    host: string,
+    session: string,
+    holder: string,
+    by: string,
+  ): boolean {
+    const agent = this.agentOf(session)
+    const same = this.machineOf(host) === this.machineOf(holder)
+    if (same || !this.holds(holder)) {
+      this.history.record("session.moved", {
+        host,
+        session,
+        ...(agent ? { agent } : {}),
+        data: { from: holder, by },
+      })
+      return true
+    }
+    this.refused(host, session, holder, by)
+    return false
+  }
+
+  private refused(host: string, session: string, holder: string, by: string) {
+    const key = `${session} ${host}`
+    const last = this.refusedAt.get(key)
+    if (last !== undefined && this.now() - last < 3_600_000) return
+    this.refusedAt.set(key, this.now())
+    const agent = this.agentOf(session)
+    this.history.record("session.claim_refused", {
+      host,
+      session,
+      ...(agent ? { agent } : {}),
+      data: { holder, by },
+    })
+  }
 
   private row(id: string): any {
     return this.db.query("SELECT * FROM hosts WHERE id = ?").get(id)
@@ -233,9 +343,16 @@ export class Hosts {
     return out
   }
 
-  // Records sessions of a host; a session the server knows was deleted stays
-  // deleted.
-  noteSessions(host: string, sessions: { id: string; directory: string }[]) {
+  /*
+   * Records sessions of a host; a session the server knows was deleted
+   * stays deleted, and one that another host holds stays there unless the
+   * claim counts (1.3.2: claims). Returns the sessions that were refused.
+   */
+  noteSessions(
+    host: string,
+    sessions: { id: string; directory: string }[],
+    by = "report",
+  ): string[] {
     const upsert = this.db.prepare(
       `INSERT INTO sessions (id, host_id, directory, created_at, last_seen)
        VALUES (?, ?, ?, ?, ?)
@@ -246,9 +363,39 @@ export class Hosts {
        WHERE sessions.deleted_at IS NULL`,
     )
     const now = this.now()
+    const kept: string[] = []
     this.db.transaction(() => {
-      for (const s of sessions) upsert.run(s.id, host, s.directory, now, now)
+      for (const s of sessions) {
+        const holder = this.holder(s.id)
+        if (holder && holder !== host && !this.claims(host, s.id, holder, by)) {
+          kept.push(s.id)
+          continue
+        }
+        upsert.run(s.id, host, s.directory, now, now)
+      }
     })()
+    return kept
+  }
+
+  /*
+   * Whether an event of a session counts from this host (1.3.2): from its
+   * holder. Another host's start of a turn is a claim (the session is
+   * used there); its session.deleted never is (nobody takes a session in
+   * order to delete it), so a copy can be deleted without harm; and
+   * nothing else of it counts.
+   */
+  private own(host: string, session: string, type: string): boolean {
+    const holder = this.holder(session)
+    if (!holder || holder === host) return true
+    if (type !== "turn.started") {
+      if (type === "session.deleted") this.refused(host, session, holder, type)
+      return false
+    }
+    if (!this.claims(host, session, holder, type)) return false
+    this.db
+      .query("UPDATE sessions SET host_id = ?, last_seen = ? WHERE id = ?")
+      .run(host, this.now(), session)
+    return true
   }
 
   hello(id: string, body: any) {
@@ -374,7 +521,7 @@ export class Hosts {
         now,
         now,
       )
-    this.noteSessions(id, sessions)
+    this.noteSessions(id, sessions, "hello")
     if (Array.isArray(body.active)) this.noteActive(id, body.active, true)
     if (!before?.online)
       this.history.record("host.online", {
@@ -765,6 +912,14 @@ export class Hosts {
     this.markOnline(id, !!host.online)
     for (const event of body.events) {
       if (!event || typeof event !== "object") continue
+      // an event of a session that another host holds (1.3.2)
+      if (
+        typeof event.session === "string" &&
+        event.type !== "session.created" &&
+        typeof event.type === "string" &&
+        !this.own(id, event.session, event.type)
+      )
+        continue
       if (event.type === "ack" && typeof event.id === "string") {
         const first =
           this.db
@@ -876,6 +1031,7 @@ export class Hosts {
             [{ id: event.session, directory: event.directory }],
             host.directory,
           ),
+          "session.created",
         )
       } else if (
         event.type === "session.deleted" &&

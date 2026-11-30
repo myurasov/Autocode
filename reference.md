@@ -31,7 +31,7 @@ installs and runs Autocode. For a short tour, see [`README.md`](README.md).
   ["too old"](#a-host-is-marked-too-old), ["no shell values"](#a-host-is-marked-no-shell-values),
   [the plugin's log](#lines-in-the-plugins-log), [a wake](#a-wake-does-not-come),
   [a message](#a-message-does-not-arrive), [an agent's status](#an-agent-is-not-idle-or-working),
-  [other symptoms](#other-symptoms)
+  [a session on two machines](#a-session-exists-on-two-machines), [other symptoms](#other-symptoms)
 - [Development](#development)
 
 ## Overview
@@ -107,6 +107,10 @@ What to do about each: [An Agent Is Not Idle or Working](#an-agent-is-not-idle-o
 A host is `online` while its plugin is connected. The server marks it `offline` when it has heard nothing from the
 plugin for 65 seconds. A host whose OpenCode is older than 2.3.0 is refused: it is always offline, and marked "too
 old".
+
+**A session lives on one host.** The first host that reports a session holds it, and an agent's prompts go there.
+A copy of the session on another machine (a session that was exported and imported keeps its ID) cannot take it
+while the holder is online: see [A Session Exists on Two Machines](#a-session-exists-on-two-machines).
 
 ### How Delivery Works
 
@@ -1757,6 +1761,7 @@ by one kind, or by a group such as `wake.*`.
 | `host.load`, `host.load_failed` | the server loaded an unloaded folder again; it could not |
 | `opencode.restarted` | the server started a background service that was gone |
 | `session.token`, `session.deleted` | a new session token was made; a session was deleted in OpenCode |
+| `session.moved`, `session.claim_refused` | a session went to another host (the data: the host before, and what reported it); a host reported a session that another, online host on another machine holds, and did not get it (the data: the holder). See [A Session Exists on Two Machines](#a-session-exists-on-two-machines) |
 | `token.rotated` | a token was replaced: an agent's, the admin token or the consumer token |
 | `agent.registered`, `agent.moved` | a session registered an ID; an ID moved to another session |
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
@@ -1820,6 +1825,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `bad_id` | the ID has characters that are not allowed, or is too long |
 | `unknown_session` | `agents register`: the server does not know that session, or it was deleted |
 | `session_gone` | the session was deleted in OpenCode. A deleted session never gets a token again |
+| `session_elsewhere` | another host, online and on another machine, holds the session; this copy of it gets no token and cannot act for it: see [A Session Exists on Two Machines](#a-session-exists-on-two-machines) |
 | `unknown_host` | no host has that ID. See `autocode hosts` |
 | `host_online` | `hosts rm`: the host is online. Its row goes after its folder is closed in OpenCode |
 | `host_in_use` | `hosts rm`: an agent is registered there, a job is set on it, or a run still runs there. The message says which |
@@ -2794,6 +2800,26 @@ Read the STATE column. [Message States](#message-states) says what each state me
 | `error` | Its last turn failed: `autocode agents AGENT --json` shows the error, and [A Failed Turn](#a-failed-turn) what Autocode does. If the error is not retried, fix the cause, then **Retry** or `autocode retry AGENT`. If it is retried without end, set `agent.retry_attempts`, or pause the agent |
 | `paused` by `cap` | It passed `agent.daily_usd` today. It stays paused until the next day, until you raise the cap with `autocode settings set agent.daily_usd 20 --agent AGENT`, or until you resume it |
 | `paused` by `owner` or `stop-all` | You paused it, or Stop All did. End the pause: `autocode resume AGENT`, or `autocode resume-all` |
+
+### A Session Exists on Two Machines
+
+The symptom: History shows `session.claim_refused`; or an agent's prompts went to an old copy of its session on
+another machine. A session that is exported on one machine and imported on another keeps its ID, so both OpenCodes
+have it, and both report it to the server.
+
+- **The holder keeps it.** The host that reported the session first holds it. While that host is online, a host on
+  another machine cannot take the session: its hello, which lists its folder's sessions, changes nothing; its
+  copy gets no token (`session_elsewhere`), so the copy cannot act for the agent; a turn in the copy does not
+  count. History says `session.claim_refused`, with the host that asked and the holder, at most once an hour.
+- **Deleting the copy is safe.** A `session.deleted` counts from the holder only. Delete the copy on the other
+  machine: `opencode session delete SESSION` there. The agent and its session stay.
+- **A session still moves** when its holder is offline and the session is used on another machine, and at once
+  between folders of one machine. History says `session.moved`.
+- **Do not keep two copies.** While the holder is offline, the copy can take the session; when the first machine
+  returns, it is the one that is refused. If that happened, delete the copy that should not be the agent's,
+  or stop the OpenCode that has it, and restart the OpenCode of the right machine.
+- **After a server start,** the hosts that were online before keep their sessions for 65 seconds, so that the
+  first plugin to return does not take the sessions of one that has not returned yet.
 
 ### Other Symptoms
 
