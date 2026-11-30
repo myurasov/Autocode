@@ -367,6 +367,18 @@ async function idleAfter(ctx: Ctx, since: number, what: string) {
   )
 }
 
+/*
+ * The owner changes an agent's own settings. The agent is told, in a turn
+ * of its own (1.2.3: "[autocode] your settings changed"); the scenario
+ * goes on when that turn has ended, so that its next prompt is the
+ * session's only one.
+ */
+async function setFor(ctx: Ctx, values: Record<string, unknown>) {
+  const before = await idleTime(ctx)
+  await ac("PATCH", "/v1/settings", { agents: { [ctx.id]: values } })
+  await idleAfter(ctx, before, "the notice of its changed settings")
+}
+
 async function turn(ctx: Ctx, text: string) {
   const before = await idleTime(ctx)
   await oc("POST", `/api/session/${ctx.session}/prompt`, { text })
@@ -754,9 +766,7 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     }
     ctx.others = [...(ctx.others ?? []), asker]
     await turn(asker, `${register(asker)} say ready; nothing else for now.`)
-    await ac("PATCH", "/v1/settings", {
-      agents: { [asker.id]: { question_mode: `agent:${ctx.id}` } },
-    })
+    await setFor(asker, { question_mode: `agent:${ctx.id}` })
     const before = await idleTime(asker)
     await oc("POST", `/api/session/${asker.session}/prompt`, {
       text:
@@ -993,14 +1003,10 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
       delete_session: false,
     })
     await turn(ctx, `${register(ctx)} say ready; nothing else for now.`)
-    await ac("PATCH", "/v1/settings", {
-      agents: {
-        [ctx.id]: {
-          question_mode: `job:${name}`,
-          permission_mode: `job:${name}`,
-          approval_mode: `job:${name}`,
-        },
-      },
+    await setFor(ctx, {
+      question_mode: `job:${name}`,
+      permission_mode: `job:${name}`,
+      approval_mode: `job:${name}`,
     })
     // the run of an ask: its answer, and the run's own end
     const answered = async (kind: string, since: number) => {
