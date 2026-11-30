@@ -209,7 +209,7 @@ test("the machine: the Autocode service, the plugin, and an agent in OpenCode's 
     "autocode plugin install --url http://127.0.0.1:4848 " +
       `--consumer-token-file ${HOME}/.autocode/consumer.token`,
   )
-  await api("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await api("PATCH", "/v1/settings", { server: { "agent.min_interval": "1s" } })
 
   // the owner's first session, as a TUI or `opencode run` starts it: in the
   // background service
@@ -265,7 +265,7 @@ test("a power cut while idle, off for longer than offline_after: the server is b
     session: before.session,
   })
   const settings = await api("GET", "/v1/settings")
-  expect(JSON.stringify(settings)).toContain('"min_interval":"1s"')
+  expect(JSON.stringify(settings)).toContain('"agent.min_interval":"1s"')
   // the server knows that nothing is connected
   expect((await host()).online).toBe(false)
   // nobody opens OpenCode: the server starts its service again for the wake

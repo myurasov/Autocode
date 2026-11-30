@@ -148,13 +148,15 @@ Settings and History
   settings --agent AGENT     the values one agent gets, and from where
   settings set KEY VALUE [--agent AGENT | --match PATTERN]
   settings unset KEY [--agent AGENT | --match PATTERN]
-                             set or clear a value: server-wide, for one
-                             agent, or for the agents a pattern matches
+                             set or clear a value: a server.NAME on
+                             the server; an agent.NAME for all agents,
+                             one agent, or the agents a pattern matches
   history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME]
       [--limit N]            what happened, newest first: 100 entries, or
                              N (up to 1000)
   hosts rm HOST              remove an offline host's record now; the others
-                             go by themselves after host_expire_after
+                             go by themselves after
+                             server.host_expire_after
 
 Links to Other Servers
   An agent writes to a linked server's agent as SERVER/AGENT.

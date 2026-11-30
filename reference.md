@@ -618,7 +618,7 @@ autocode settings set agent.wake_mode ask --match 'kaggle:worker-*'
 - **A proposal goes with its agent.** It does not keep the agent from expiring, and it closes when the agent
   unregisters or its session is deleted.
 - **Patterns and renames.** A rule for a pattern holds for the IDs that match it, and an agent can rename itself.
-  To gate every agent, set `agent.wake_mode` server-wide and exempt the ones you trust by ID:
+  To gate every agent, set `agent.wake_mode` for all agents and exempt the ones you trust by ID:
 
   ```sh
   autocode settings set agent.wake_mode ask
@@ -761,7 +761,7 @@ autocode_message  action=send  to=owner  report=true  subject="Nightly run"  tex
   box hides and shows them; it is on at first, and the browser remembers it. You can answer or close a report
   like any message.
 - **It closes by itself.** A report that is still open 7 days after it came is closed by the server:
-  `server.report_close_after`, server-wide; `0` keeps reports until you close them.
+  `server.report_close_after`; `0` keeps reports until you close them.
 - **Only to you.** The mark is refused unless `owner` is among the recipients. Agents that get the same message
   get it plain.
 - **What is not a report:** a question, a blocker, a choice. The agents' guide tells agents to send those plain.
@@ -1707,7 +1707,7 @@ are those of `autocode --help`.
 | **Settings and History** | |
 | `autocode settings` | every setting with its value and where it comes from, the pattern rules, and the agents' own values |
 | `autocode settings --agent AGENT` | the values one agent gets, and from where |
-| `autocode settings set KEY VALUE [--agent AGENT \| --match PATTERN]` | set a value: server-wide, for one agent, or for the agents a pattern matches |
+| `autocode settings set KEY VALUE [--agent AGENT \| --match PATTERN]` | set a value: a `server.` setting on the server; an `agent.` setting for all agents, for one agent, or for the agents a pattern matches |
 | `autocode settings unset KEY [--agent AGENT \| --match PATTERN]` | clear a value |
 | `autocode history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME] [--limit N]` | what happened, newest first (see [History Kinds](#history-kinds)) |
 | `autocode hosts rm HOST` | remove an offline host's row now. Refused while the host is online, or while an agent, a job or a run needs it. The others go by themselves: see [What the Database Keeps](#what-the-database-keeps) |
@@ -2177,7 +2177,7 @@ Durations look like `90s`, `5m`, `3h`, `7d` or `1h30m`.
 | `auto` | `auto_answer` | `agent.question_mode` |
 | `off` | `deny` | `agent.job_mode`, `agent.wake_mode` |
 
-- **What you had set** is renamed when the server is upgraded: the server-wide values, the rules and each agent's
+- **What you had set** is renamed when the server is upgraded: the values for all agents, the rules and each agent's
   own.
 - **An old name is refused**, and the message names the new one: `agent.wake_mode: "approve" is now "allow" (renamed in
   1.1.0-rc6)`. So a script that still writes an old name fails, and no value has two names.

@@ -393,7 +393,7 @@
           </td>
           <td>
             Read it and click Close, or leave it: it closes by itself after 7
-            days (<code>report_close_after</code>). You can answer it like a
+            days (<code>server.report_close_after</code>). You can answer it like a
             message.
           </td>
         </tr>
@@ -504,10 +504,10 @@
     </ul>
     <p>
       A day is the server's day, in its time zone (the
-      <code>timezone</code> setting).
+      <code>server.timezone</code> setting).
     </p>
     <p>
-      The daily cap is the setting <code>daily_usd</code>; it is off by
+      The daily cap is the setting <code>agent.daily_usd</code>; it is off by
       default. To cap one agent, for example <code>kaggle:lead</code> at $20 a
       day:
     </p>
@@ -515,7 +515,7 @@
       <li>Open the Settings tab and go to Agents' Own Values.</li>
       <li>
         Under its table, enter <code>kaggle:lead</code> in Agent ID, pick
-        <code>daily_usd</code> in Setting and enter <code>20</code> in Value.
+        <code>agent.daily_usd</code> in Setting and enter <code>20</code> in Value.
       </li>
       <li>
         Click Add. The value shows in the table, and the agent's Daily Cap on
@@ -523,7 +523,7 @@
       </li>
     </ol>
     <p>Or with the CLI:</p>
-    <pre>autocode settings set daily_usd 20 --agent kaggle:lead</pre>
+    <pre>autocode settings set agent.daily_usd 20 --agent kaggle:lead</pre>
     <p>
       A cap for a group of agents or for every agent is set like any other
       setting; see
@@ -533,7 +533,7 @@
     <p>What the cap does:</p>
     <ul>
       <li>
-        At <code>cap_warn</code> (90% of the cap) the agent gets one notice a
+        At <code>agent.cap_warn</code> (90% of the cap) the agent gets one notice a
         day, so that it finishes what matters.
       </li>
       <li>
@@ -600,7 +600,7 @@
         is the turn's reload. A turn that starts while the cache is warm
         reloads cheaply; one that starts cold pays for a cache write of the
         whole context. So a smaller context
-        (<code>compact_at</code>) and fewer, longer turns cost less.
+        (<code>agent.compact_at</code>) and fewer, longer turns cost less.
       </li>
     </ul>
     <p>
@@ -625,7 +625,7 @@
     <ol>
       <li>what the session holds now;</li>
       <li>
-        the size at which Autocode compacts it (<code>compact_at</code>);
+        the size at which Autocode compacts it (<code>agent.compact_at</code>);
       </li>
       <li>the most the model can hold, its window.</li>
     </ol>
@@ -650,7 +650,7 @@
     </p>
     <ol>
       <li>
-        Once the context passes <code>compact_at</code>, the agent gets
+        Once the context passes <code>agent.compact_at</code>, the agent gets
         <code>[autocode] compaction next</code>. It comes as soon as the
         limit is passed, even in the middle of a turn. If the session is idle,
         for example after a turn you ran yourself in OpenCode, it comes as a
@@ -681,12 +681,12 @@
       </li>
     </ul>
     <p>
-      The default <code>compact_at</code> is <code>50% max 500000</code>: half
+      The default <code>agent.compact_at</code> is <code>50% max 500000</code>: half
       of the model's window, but at most 500,000 tokens. The table under
       <a routerLink="/help" fragment="settings">{{ sec.settings.label }}</a>
       says what else it takes. For example, for one agent:
     </p>
-    <pre>autocode settings set compact_at 90% --agent kaggle:lead</pre>
+    <pre>autocode settings set agent.compact_at 90% --agent kaggle:lead</pre>
     <p>
       Thresholds for models may follow the default, each as
       <code>PATTERN=VALUE</code>. The pattern is a model's ID as the Agents
@@ -696,7 +696,7 @@
       one model:
     </p>
     <pre>
-autocode settings set compact_at \
+autocode settings set agent.compact_at \
   '50% max 500000, */gpt-6.2-*=250000' --agent kaggle:lead</pre
     >
 
@@ -711,7 +711,7 @@ autocode settings set compact_at \
     <ul>
       <li>
         Autocode retries by itself. It types a retry prompt every minute
-        (<code>retry_interval</code>). The prompt starts with
+        (<code>agent.retry_interval</code>). The prompt starts with
         <code>[autocode] retry</code> and the retry's number, like
         <code>[autocode] retry 3</code>. It says what failed and asks the
         agent to continue where it left off. The messages and the wakes that
@@ -719,7 +719,7 @@ autocode settings set compact_at \
         again.
       </li>
       <li>
-        <code>retry_attempts</code> sets how many retries come before
+        <code>agent.retry_attempts</code> sets how many retries come before
         Autocode stops and tells you. The default, 0, is no limit.
       </li>
       <li>
@@ -757,7 +757,7 @@ autocode settings set compact_at \
         (<code>provider.content-filter</code>) is retried once, asking the
         agent for other, shorter words. If it is blocked again, the session
         is compacted and retried once more. After that you get an alert.
-        <code>filter_recovery</code> sets how far this goes:
+        <code>agent.filter_recovery</code> sets how far this goes:
         <code>retry compact</code> (both steps, the default),
         <code>retry</code> (the first step only) or <code>off</code>.
       </li>
@@ -825,7 +825,7 @@ autocode settings set compact_at \
       </li>
       <li>
         An agent is unregistered 14 days after its session's last turn
-        (<code>expire_after</code>), unless you or Stop All paused it.
+        (<code>agent.expire_after</code>), unless you or Stop All paused it.
       </li>
       <li>
         To change an agent's ID, rename it: ask the agent ("Rename yourself
@@ -943,11 +943,11 @@ autocode settings set compact_at \
     <p>
       Durations: <code>90s</code>, <code>30m</code>, <code>2h</code>,
       <code>1d</code>. Times are in the server's time zone (the
-      <code>timezone</code> setting). An <code>in</code> or <code>at</code>
+      <code>server.timezone</code> setting). An <code>in</code> or <code>at</code>
       wake is gone once it has fallen due.
     </p>
     <p>
-      With <code>wake_mode</code>&ngsp;<code>ask</code>, a periodic wake
+      With <code>agent.wake_mode</code>&ngsp;<code>ask</code>, a periodic wake
       that an agent sets for itself (<code>every</code>, <code>cron</code>,
       <code>idle</code>) is not set at once: an approval comes to your Inbox
       with the wake's exact terms, and the wake is set once you approve it.
@@ -973,7 +973,7 @@ autocode settings set compact_at \
         Inbox;
       </li>
       <li>
-        a check is stopped after 60 s (<code>check_timeout</code>), which
+        a check is stopped after 60 s (<code>agent.check_timeout</code>), which
         counts as a failure.
       </li>
     </ul>
@@ -983,7 +983,7 @@ autocode settings set compact_at \
       check, a pass that finds nothing costs no model call. The script exits
       0, with what the agent must know in its output, only when something
       needs the agent. Such a check may need minutes: a wake can carry its
-      own time limit, at most 10 minutes (<code>check_timeout_max</code>).
+      own time limit, at most 10 minutes (<code>agent.check_timeout_max</code>).
       Ask the agent for it, fill in Check Timeout in the form, or use
       <code>--check-timeout 5m</code>.
     </p>
@@ -1015,7 +1015,7 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         waits for an answer, is paused or is offline.
       </li>
       <li>
-        At most one prompt per <code>min_interval</code> (1 minute by
+        At most one prompt per <code>agent.min_interval</code> (1 minute by
         default). What falls due together comes in one prompt.
       </li>
       <li>
@@ -1024,7 +1024,7 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
       </li>
       <li>
         Fire delivers a wake as soon as the session is idle and
-        <code>min_interval</code> has passed. It skips the check, and the
+        <code>agent.min_interval</code> has passed. It skips the check, and the
         prompt says who fired it.
       </li>
       <li>
@@ -1118,7 +1118,7 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         <code>autocode_message action=list</code> shows what waits,
         <code>action=read</code> takes it now, whole, and
         <code>action=wait</code> waits for one (at most
-        <code>max_tool_wait</code>), by sender or by the message it answers.
+        <code>agent.max_tool_wait</code>), by sender or by the message it answers.
         A message is processed once: what read or wait took never comes in
         a prompt.
       </li>
@@ -1256,14 +1256,14 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
       <a routerLink="/help" fragment="inbox">{{ sec.inbox.label }}</a>.
     </p>
     <p>
-      Three settings decide who answers: <code>question_mode</code>,
-      <code>permission_mode</code> and <code>approval_mode</code>. Each is
+      Three settings decide who answers: <code>agent.question_mode</code>,
+      <code>agent.permission_mode</code> and <code>agent.approval_mode</code>. Each is
       <code>ask</code> (you) by default, and can be:
     </p>
     <ul>
       <li>
         <code>auto_answer</code>, for questions only: Autocode answers at
-        once with the text in <code>auto_answer_text</code>;
+        once with the text in <code>agent.auto_answer_text</code>;
       </li>
       <li>
         <code>allow</code>, for permissions and approvals: Autocode allows
@@ -1464,7 +1464,7 @@ autocode job set daily-report --host HOST --model MODEL \
         <code>run_usd</code>.
       </li>
       <li>
-        With <code>job_mode</code>&ngsp;<code>ask</code> (the default) an
+        With <code>agent.job_mode</code>&ngsp;<code>ask</code> (the default) an
         approval in your Inbox shows the whole definition, and the job exists
         once you approve it. <code>allow</code> sets it at once;
         <code>deny</code> refuses.
@@ -1622,7 +1622,7 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         An offline host leaves the list a day after it was last heard from
-        (<code>host_expire_after</code>), unless an agent is registered
+        (<code>server.host_expire_after</code>), unless an agent is registered
         there, a job is set on it or a run still runs there. When its folder
         is opened in OpenCode again, it is back.
       </li>
@@ -2063,7 +2063,7 @@ autocode job set daily-report --host HOST --model MODEL \
         they run out, it loads the next 100 older ones.
       </li>
       <li>
-        History is kept for <code>history_days</code> days, 30 by default.
+        History is kept for <code>server.history_days</code> days, 30 by default.
       </li>
     </ul>
 
@@ -2071,13 +2071,18 @@ autocode job set daily-report --host HOST --model MODEL \
       <span class="n">{{ sec['web-settings'].n }}</span>
       {{ sec['web-settings'].label }}
     </h3>
-    <p>The tab has five parts:</p>
+    <p>The tab has six parts:</p>
     <ul>
       <li>
-        Server Settings: the server-wide values. Change one and click Save, or
-        click Reset to go back to its built-in default. From says which of the
-        two a value is. Scope says whether rules and agents can change it
-        (agent) or not (server).
+        Server Settings: the settings of the server itself
+        (<code>server.</code>). Change one and click Save, or click Reset to
+        go back to its built-in default. From says which of the two a value
+        is.
+      </li>
+      <li>
+        Agent Settings: the settings that hold per agent
+        (<code>agent.</code>), under their topics. A value here holds for all
+        agents; the rules and an agent's own values change it further.
       </li>
       <li>
         Rules: values for the agents whose ID matches a pattern. Click Add a
@@ -2103,7 +2108,7 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
     </ul>
     <p>
-      A mode setting (question_mode, permission_mode, approval_mode) is a list
+      A mode setting (agent.question_mode, agent.permission_mode, agent.approval_mode) is a list
       to pick from. Pick Agent… or Job… and a second list shows the registered
       agents or the jobs. An agent or job that no longer exists still shows,
       marked.
@@ -2117,8 +2122,9 @@ autocode job set daily-report --host HOST --model MODEL \
       <span class="n">{{ sec.settings.n }}</span> {{ sec.settings.label }}
     </h2>
     <p>
-      Every setting has a built-in default. For an agent, Autocode uses the
-      first of these that exists:
+      Every setting's name says whose it is. A <code>server.</code> setting
+      is the server's alone: it has one value. An <code>agent.</code> setting
+      holds per agent, and Autocode uses the first of these that exists:
     </p>
     <ol>
       <li>the agent's own value;</li>
@@ -2126,16 +2132,22 @@ autocode job set daily-report --host HOST --model MODEL \
         the first rule whose pattern matches its ID, like
         <code>kaggle:*</code>;
       </li>
-      <li>the server-wide value;</li>
+      <li>the value for all agents;</li>
       <li>the built-in default.</li>
     </ol>
     <p>
-      An agent is told when its settings change: each registered agent for
-      whom a value really changed gets one notice,
+      An active agent is told when its settings change: each registered
+      agent that is active and for whom a value of an
+      <code>agent.</code> setting really changed gets one notice,
       <code>[autocode] your settings changed</code>, with each setting, what
-      it is for, its value before and its value now. It starts a turn of an
-      idle agent, so a change of a server-wide value wakes every agent it
-      holds for. A job's run is not told.
+      it is for, its value before and its value now. Active means that it
+      works now, or that its last activity is less than
+      <code>server.active_threshold</code> ago (3 hours unless you set
+      another; 0: every agent). An agent that is not active is not woken: it
+      gets the notice inside its next turn. A change of a
+      <code>server.</code> setting tells nobody, and a job's run is not told.
+      The notice starts a turn of an idle agent that is active, so a change
+      of a value for all agents wakes every active agent it holds for.
     </p>
     <p>
       Set them on the
@@ -2144,21 +2156,30 @@ autocode job set daily-report --host HOST --model MODEL \
       >, or with the CLI:
     </p>
     <pre>
-autocode settings set min_interval 5m
-autocode settings set daily_usd 20 --match 'kaggle:*'
-autocode settings set daily_usd 50 --agent kaggle:lead
-autocode settings unset daily_usd --agent kaggle:lead
+autocode settings set server.active_threshold 6h
+autocode settings set agent.min_interval 5m
+autocode settings set agent.daily_usd 20 --match 'kaggle:*'
+autocode settings set agent.daily_usd 50 --agent kaggle:lead
+autocode settings unset agent.daily_usd --agent kaggle:lead
 autocode settings --agent kaggle:lead</pre
     >
     <ul>
       <li>
-        The first three set a value: server-wide, as a rule for a pattern,
-        and for one agent. Keep the quotes around a pattern: without them the
+        The first sets a setting of the server. The next three set a value
+        of an agent setting: for all agents, as a rule for a pattern, and
+        for one agent. Keep the quotes around a pattern: without them the
         shell may change the <code>*</code>.
       </li>
       <li>
-        The fourth takes the agent's value away again. The last shows the
+        The fifth takes the agent's value away again. The last shows the
         agent's values and where each comes from.
+      </li>
+      <li>
+        Renamed in 1.3.0: every setting's name got its group in front
+        (<code>daily_usd</code> is <code>agent.daily_usd</code>,
+        <code>timezone</code> is <code>server.timezone</code>). What you had
+        set is renamed with the upgrade; an old name is refused, and the
+        message names the new one.
       </li>
       <li>A change applies at once.</li>
     </ul>
@@ -2171,31 +2192,65 @@ autocode settings --agent kaggle:lead</pre
         </tr>
       </thead>
       <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Server</th>
+        </tr>
         <tr>
-          <td><code>min_interval</code></td>
+          <td><code>server.timezone</code></td>
+          <td>the server machine's</td>
+          <td>
+            The time zone of <code>at</code> and <code>cron</code> triggers,
+            and of the days that spend and caps are counted by. A cron trigger
+            that exists keeps the zone it was set with.
+          </td>
+        </tr>
+        <tr>
+          <td><code>server.history_days</code></td>
+          <td>30</td>
+          <td>
+            how many days Autocode keeps the history, messages, closed Inbox
+            items, answered asks and ended runs. Spend per day is kept that
+            long too, and 31 days at least; totals are kept for good.
+          </td>
+        </tr>
+        <tr>
+          <td><code>server.host_expire_after</code></td>
+          <td>1d</td>
+          <td>
+            forget a host this long after it was last heard from, once it is
+            offline and no agent, job or run needs it; <code>0</code> keeps
+            every host.
+          </td>
+        </tr>
+        <tr>
+          <td><code>server.report_close_after</code></td>
+          <td>7d</td>
+          <td>
+            close a report in the Inbox this long after it came;
+            <code>0</code> keeps reports until you close them.
+          </td>
+        </tr>
+        <tr>
+          <td><code>server.active_threshold</code></td>
+          <td>3h</td>
+          <td>
+            an agent counts as active this long after its last activity (0:
+            every agent does). Only active agents are told at once when their
+            settings change
+          </td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Delivery</th>
+        </tr>
+        <tr>
+          <td><code>agent.min_interval</code></td>
           <td>1m</td>
           <td>at most one prompt per session this often</td>
         </tr>
         <tr>
-          <td><code>check_timeout</code></td>
-          <td>60s</td>
-          <td>
-            a wake's check is stopped after this long, unless the wake has
-            its own limit
-          </td>
-        </tr>
-        <tr>
-          <td><code>check_timeout_max</code></td>
-          <td>10m</td>
-          <td>the longest time a wake may ask for its own check</td>
-        </tr>
-        <tr>
-          <td><code>check_output</code></td>
-          <td>2000</td>
-          <td>characters of a check's output put into the prompt</td>
-        </tr>
-        <tr>
-          <td><code>max_tool_wait</code></td>
+          <td><code>agent.max_tool_wait</code></td>
           <td>5m</td>
           <td>
             the longest one tool call waits inside a turn, when an agent
@@ -2203,60 +2258,13 @@ autocode settings --agent kaggle:lead</pre
             agent can wait again
           </td>
         </tr>
-        <tr>
-          <td><code>timezone</code></td>
-          <td>the server machine's</td>
-          <td>
-            The time zone of <code>at</code> and <code>cron</code> triggers,
-            and of the days that spend and caps are counted by. A cron trigger
-            that exists keeps the zone it was set with. Server-wide only.
-          </td>
+      </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Asks</th>
         </tr>
         <tr>
-          <td><code>host_expire_after</code></td>
-          <td>1d</td>
-          <td>
-            forget a host this long after it was last heard from, once it is
-            offline and no agent, job or run needs it; <code>0</code> keeps
-            every host. Server-wide only.
-          </td>
-        </tr>
-        <tr>
-          <td><code>report_close_after</code></td>
-          <td>7d</td>
-          <td>
-            close a report in the Inbox this long after it came;
-            <code>0</code> keeps reports until you close them. Server-wide
-            only.
-          </td>
-        </tr>
-        <tr>
-          <td><code>history_days</code></td>
-          <td>30</td>
-          <td>
-            how many days Autocode keeps the history, messages, closed Inbox
-            items, answered asks and ended runs. Spend per day is kept that
-            long too, and 31 days at least; totals are kept for good.
-            Server-wide only.
-          </td>
-        </tr>
-        <tr>
-          <td><code>retry_interval</code></td>
-          <td>1m</td>
-          <td>
-            how long after a failed turn a retry comes, and between retries
-          </td>
-        </tr>
-        <tr>
-          <td><code>retry_attempts</code></td>
-          <td>0</td>
-          <td>
-            how many retries come before Autocode stops and tells you (0: no
-            limit)
-          </td>
-        </tr>
-        <tr>
-          <td><code>question_mode</code></td>
+          <td><code>agent.question_mode</code></td>
           <td>ask</td>
           <td>
             where questions go: you (<code>ask</code>), answered at once
@@ -2265,7 +2273,7 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
         <tr>
-          <td><code>auto_answer_text</code></td>
+          <td><code>agent.auto_answer_text</code></td>
           <td>
             Act according to your best judgement and safe practices to achieve
             my goals.
@@ -2273,7 +2281,7 @@ autocode settings --agent kaggle:lead</pre
           <td>the answer that <code>auto_answer</code> gives</td>
         </tr>
         <tr>
-          <td><code>permission_mode</code></td>
+          <td><code>agent.permission_mode</code></td>
           <td>ask</td>
           <td>
             where permission prompts go: you (<code>ask</code>), allowed once
@@ -2282,7 +2290,7 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
         <tr>
-          <td><code>approval_mode</code></td>
+          <td><code>agent.approval_mode</code></td>
           <td>ask</td>
           <td>
             where approvals go: you (<code>ask</code>), approved at once
@@ -2290,16 +2298,13 @@ autocode settings --agent kaggle:lead</pre
             <code>job:&lt;name&gt;</code>
           </td>
         </tr>
-        <tr>
-          <td><code>job_mode</code></td>
-          <td>ask</td>
-          <td>
-            jobs an agent sets: you approve them first (<code>ask</code>), set
-            at once (<code>allow</code>), or refused (<code>deny</code>)
-          </td>
+      </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Wakes and Jobs</th>
         </tr>
         <tr>
-          <td><code>wake_mode</code></td>
+          <td><code>agent.wake_mode</code></td>
           <td>allow</td>
           <td>
             periodic wakes an agent sets (<code>every</code>,
@@ -2309,16 +2314,38 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
         <tr>
-          <td><code>filter_recovery</code></td>
-          <td>retry compact</td>
+          <td><code>agent.job_mode</code></td>
+          <td>ask</td>
           <td>
-            a reply the content filter blocked: a retry, then a compaction and
-            a retry (<code>retry compact</code>), one retry
-            (<code>retry</code>), or none (<code>off</code>)
+            jobs an agent sets: you approve them first (<code>ask</code>), set
+            at once (<code>allow</code>), or refused (<code>deny</code>)
           </td>
         </tr>
         <tr>
-          <td><code>compact_at</code></td>
+          <td><code>agent.check_timeout</code></td>
+          <td>60s</td>
+          <td>
+            a wake's check is stopped after this long, unless the wake has
+            its own limit
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.check_timeout_max</code></td>
+          <td>10m</td>
+          <td>the longest time a wake may ask for its own check</td>
+        </tr>
+        <tr>
+          <td><code>agent.check_output</code></td>
+          <td>2000</td>
+          <td>characters of a check's output put into the prompt</td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Session</th>
+        </tr>
+        <tr>
+          <td><code>agent.compact_at</code></td>
           <td>50% max 500000</td>
           <td>
             compact a session once its context passes this size: a number of
@@ -2333,20 +2360,7 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
         <tr>
-          <td><code>daily_usd</code></td>
-          <td>off</td>
-          <td>
-            an agent's cost cap per day, in dollars, or off. See
-            <a routerLink="/help" fragment="spend">{{ sec.spend.label }}</a>.
-          </td>
-        </tr>
-        <tr>
-          <td><code>cap_warn</code></td>
-          <td>90%</td>
-          <td>warn the agent at this share of its cap</td>
-        </tr>
-        <tr>
-          <td><code>expire_after</code></td>
+          <td><code>agent.expire_after</code></td>
           <td>14d</td>
           <td>
             unregister an agent this long after its session's last turn (0:
@@ -2354,10 +2368,57 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
       </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Costs</th>
+        </tr>
+        <tr>
+          <td><code>agent.daily_usd</code></td>
+          <td>off</td>
+          <td>
+            an agent's cost cap per day, in dollars, or off. See
+            <a routerLink="/help" fragment="spend">{{ sec.spend.label }}</a>.
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.cap_warn</code></td>
+          <td>90%</td>
+          <td>warn the agent at this share of its cap</td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Retries</th>
+        </tr>
+        <tr>
+          <td><code>agent.retry_interval</code></td>
+          <td>1m</td>
+          <td>
+            how long after a failed turn a retry comes, and between retries
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.retry_attempts</code></td>
+          <td>0</td>
+          <td>
+            how many retries come before Autocode stops and tells you (0: no
+            limit)
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.filter_recovery</code></td>
+          <td>retry compact</td>
+          <td>
+            a reply the content filter blocked: a retry, then a compaction and
+            a retry (<code>retry compact</code>), one retry
+            (<code>retry</code>), or none (<code>off</code>)
+          </td>
+        </tr>
+      </tbody>
     </table>
     <p>
-      One more setting, <code>listen</code>, holds the addresses and the port
-      that the server listens on. It is server-wide and is read when the
+      One more setting, <code>server.listen</code>, holds the addresses and the port
+      that the server listens on. It is the server's and is read when the
       server starts, but only if the service was installed without
       <code>--listen</code>: a <code>--listen</code> given to
       <code>autocode install</code> wins. To change the addresses of such a
@@ -2367,16 +2428,16 @@ autocode settings --agent kaggle:lead</pre
     </p>
     <p>
       Renamed in 1.1.0-rc6: <code>approve</code> is now
-      <code>allow</code> (<code>permission_mode</code>,
-      <code>approval_mode</code>, <code>job_mode</code>,
-      <code>wake_mode</code>), <code>auto</code> is now
-      <code>auto_answer</code> (<code>question_mode</code>), and
-      <code>off</code> is now <code>deny</code> (<code>job_mode</code>,
-      <code>wake_mode</code>). What you had set is renamed with the upgrade;
+      <code>allow</code> (<code>agent.permission_mode</code>,
+      <code>agent.approval_mode</code>, <code>agent.job_mode</code>,
+      <code>agent.wake_mode</code>), <code>auto</code> is now
+      <code>auto_answer</code> (<code>agent.question_mode</code>), and
+      <code>off</code> is now <code>deny</code> (<code>agent.job_mode</code>,
+      <code>agent.wake_mode</code>). What you had set is renamed with the upgrade;
       an old name is refused, and the message names the new one.
       <code>off</code> keeps its name where it means not in use
-      (<code>compact_at</code>, <code>daily_usd</code>,
-      <code>filter_recovery</code>).
+      (<code>agent.compact_at</code>, <code>agent.daily_usd</code>,
+      <code>agent.filter_recovery</code>).
     </p>
 
     <h2 id="trouble">
@@ -2457,7 +2518,7 @@ systemctl --user start autocode</pre
           <td>
             Hover over its status. "Paused by Stop All": click Resume All.
             "Paused by its daily cost cap": it goes on the next day; to let it
-            go on now, raise <code>daily_usd</code> or click Resume.
+            go on now, raise <code>agent.daily_usd</code> or click Resume.
           </td>
         </tr>
         <tr>
@@ -2530,7 +2591,7 @@ systemctl --user start autocode</pre
                 the agent's folder.
               </li>
               <li>
-                Was the last prompt less than <code>min_interval</code> ago?
+                Was the last prompt less than <code>agent.min_interval</code> ago?
               </li>
               <li>
                 The Wakes tab shows when it falls due next and when it last
@@ -2601,7 +2662,7 @@ systemctl --user start autocode</pre
             on in those sessions by hand; other machines' hosts are not
             touched. You get one Inbox alert for the host and its OpenCode
             version; once closed it does not come again for
-            <code>history_days</code> days. The Hosts tab keeps the mark.
+            <code>server.history_days</code> days. The Hosts tab keeps the mark.
           </td>
         </tr>
         <tr>
@@ -2949,8 +3010,8 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             >
           </td>
           <td>
-            set a value: server-wide, for one agent, or as a rule for a
-            pattern
+            set a value: a server's setting, or an agent's for all agents,
+            for one agent, or as a rule for a pattern
           </td>
         </tr>
         <tr>
@@ -2974,7 +3035,7 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           <td><code>autocode hosts rm HOST</code></td>
           <td>
             remove an offline host from the list now; the others go by
-            themselves after <code>host_expire_after</code>
+            themselves after <code>server.host_expire_after</code>
           </td>
         </tr>
         <tr>

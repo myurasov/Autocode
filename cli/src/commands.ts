@@ -341,11 +341,15 @@ export async function settings(args: Parsed): Promise<number> {
       body = { rules }
     } else body = { server: { [key]: v } }
     const res = await c.call("PATCH", "/v1/settings", body)
+    // 1.3.0: a server's setting has one value; an agent's is set here
+    // for all agents, unless an agent or a pattern is named
     const scope = agent
       ? `for ${agent}`
       : match
         ? `for ${match}`
-        : "server-wide"
+        : key.startsWith("server.")
+          ? "on the server"
+          : "for all agents"
     print(args, res, () =>
       sub === "set" ? `set ${key} ${scope}` : `cleared ${key} ${scope}`,
     )
@@ -379,13 +383,18 @@ export async function settings(args: Parsed): Promise<number> {
   print(args, res, () => {
     const lines = [
       table(
+        // the name says whose a setting is (1.3.0); FROM: set on the
+        // server, set for all agents, or the built-in default
         Object.keys(res.defaults).map((k) => [
           k,
           String(res.defaults[k]),
-          k in res.server ? "server" : "default",
-          res.schema[k]?.scope ?? "",
+          !(k in res.server)
+            ? "default"
+            : res.schema[k]?.scope === "agent"
+              ? "all agents"
+              : "server",
         ]),
-        ["KEY", "VALUE", "FROM", "SCOPE"],
+        ["KEY", "VALUE", "FROM"],
       ),
     ]
     lines.push(

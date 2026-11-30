@@ -42,13 +42,13 @@ async function prompts(node: string, session: string): Promise<string[]> {
 
 beforeAll(async () => {
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: "1s", retry_interval: "2s" },
+    server: { "agent.min_interval": "1s", "agent.retry_interval": "2s" },
   })
 })
 
 afterAll(async () => {
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: null, retry_interval: null },
+    server: { "agent.min_interval": null, "agent.retry_interval": null },
   })
 })
 

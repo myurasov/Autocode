@@ -4,8 +4,8 @@
  * exits 1 skips its wake without a model call, and one that exits 0 puts its
  * output in the prompt; waiting wakes merge; messages go between agents on
  * different machines and to and from the owner; turn status follows real turns;
- * a wake with an end ends by itself, and under wake_mode ask a periodic wake
- * is set once the owner approves it (1.1.0-rc5).
+ * a wake with an end ends by itself, and under agent.wake_mode ask a periodic
+ * wake is set once the owner approves it (1.1.0-rc5).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -59,7 +59,9 @@ const wake = (a: (typeof agents)[number], args: Record<string, unknown>) =>
   callTool(a.oc, a.session, "autocode_wake", args)
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   // two agents on every machine: on one machine they message each other, on
   // two the first of each machine messages the other machine's
   for (const node of nodes)
@@ -73,7 +75,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: null } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": null },
+  })
 })
 
 describe("wakes on real sessions", () => {
@@ -110,7 +114,7 @@ describe("wakes on real sessions", () => {
 
   /*
    * 1.1.0-rc5 (asked for by a project): a periodic wake may end, and the
-   * owner may approve each periodic wake first (wake_mode ask).
+   * owner may approve each periodic wake first (agent.wake_mode ask).
    */
   test("a wake with an end runs, then ends by itself and says so", async () => {
     const a = agents[1]!
@@ -133,10 +137,10 @@ describe("wakes on real sessions", () => {
     ).toBe(1)
   }, 240_000)
 
-  test("wake_mode ask: a periodic wake is set once the owner approves it; a one-time wake is free", async () => {
+  test("agent.wake_mode ask: a periodic wake is set once the owner approves it; a one-time wake is free", async () => {
     const a = agents[1]!
     await admin("PATCH", "/v1/settings", {
-      agents: { [a.id]: { wake_mode: "ask" } },
+      agents: { [a.id]: { "agent.wake_mode": "ask" } },
     })
     // it is told of the change, in a turn of its own (1.2.3)
     await settingsTold(a.id, a.oc, a.session)
@@ -154,7 +158,7 @@ describe("wakes on real sessions", () => {
       )
       expect(
         await callTool(a.oc, a.session, "autocode_me", { action: "status" }),
-      ).toContain("the owner approves each one first (wake_mode ask)")
+      ).toContain("the owner approves each one first (agent.wake_mode ask)")
       expect(
         await wake(a, {
           action: "set",

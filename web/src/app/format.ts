@@ -99,8 +99,8 @@ export function contextTitle(k: CostNumbers): string {
   const used = `${tokens(k.context)} tokens now`;
   const at =
     k.compact_at === null
-      ? 'no compaction threshold (compact_at off)'
-      : `compacted past ${tokens(k.compact_at)} (compact_at)`;
+      ? 'no compaction threshold (agent.compact_at off)'
+      : `compacted past ${tokens(k.compact_at)} (agent.compact_at)`;
   const window = k.context_limit
     ? `the model's window ${tokens(k.context_limit)}`
     : "the model's window is not known";

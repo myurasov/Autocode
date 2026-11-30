@@ -1,11 +1,11 @@
 /*
- * Tier 0e end to end, with real OpenCode sessions and the fake model's
- * usage: each step's cost reaches the agent's day; a daily cap pauses the
- * agent after the turn that passed it; a session whose context passed
- * compact_at is told first (tier 0g: "[autocode] compaction next" reaches the
- * model as a prompt of its own), then compacted (OpenCode's own compaction)
- * when that turn ends, before the next wake; the owner's view of its spend
- * and context (GET /v1/costs).
+ * Tier 0e end to end, with real OpenCode sessions and the fake model's usage:
+ * each step's cost reaches the agent's day; a daily cap pauses the agent after
+ * the turn that passed it; a session whose context passed agent.compact_at is
+ * told first (tier 0g: "[autocode] compaction next" reaches the model as a
+ * prompt of its own), then compacted (OpenCode's own compaction) when that turn
+ * ends, before the next wake; the owner's view of its spend and context (GET
+ * /v1/costs).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -30,7 +30,9 @@ const enc = encodeURIComponent
 const agent = async () => (await admin("GET", `/v1/agents/${enc(id)}`)).agent
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   oc = new OpenCode(node)
   session = (await readySession(oc)).id
   await callTool(oc, session, "autocode_me", { action: "register", id })
@@ -39,7 +41,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: null },
+    server: { "agent.min_interval": null },
     agents: { [id]: null },
   })
 })
@@ -481,10 +483,10 @@ describe("an agent's model effort", () => {
 
 describe("costs and compaction", () => {
   test("steps' costs add up; the cap pauses after the turn that passes it", async () => {
-    // no compaction notice into this turn (past compact_at, it would come at
-    // once since 2026-11-09, and its step is the context then)
+    // no compaction notice into this turn (past agent.compact_at, it would come
+    // at once since 2026-11-09, and its step is the context then)
     await admin("PATCH", "/v1/settings", {
-      agents: { [id]: { compact_at: "off" } },
+      agents: { [id]: { "agent.compact_at": "off" } },
     })
     // it is told of the change, in a turn of its own (1.2.3)
     await settingsTold(id, oc, session)
@@ -512,7 +514,7 @@ describe("costs and compaction", () => {
     expect(cost.context).toBeGreaterThan(300_000)
     expect(cost.context_limit).toBe(200_000)
     await admin("PATCH", "/v1/settings", {
-      agents: { [id]: { daily_usd: 0.5, compact_at: "off" } },
+      agents: { [id]: { "agent.daily_usd": 0.5, "agent.compact_at": "off" } },
     })
     // it is told of its cap, in a turn of its own (1.2.3): that turn
     // ends past the cap already, and the next one below finds it paused
@@ -528,7 +530,7 @@ describe("costs and compaction", () => {
     )
     expect(alert.title).toContain("reached its daily cap")
     await admin("PATCH", "/v1/settings", {
-      agents: { [id]: { daily_usd: null } },
+      agents: { [id]: { "agent.daily_usd": null } },
     })
     await until(async () => (await agent()).paused === "", {
       timeoutMs: 30_000,
@@ -539,9 +541,9 @@ describe("costs and compaction", () => {
     await admin("POST", `/v1/inbox/${alert.id}/close`)
   }, 240_000)
 
-  test("past compact_at, the session is told first, then compacted after that turn, before the next wake", async () => {
+  test("past agent.compact_at, the session is told first, then compacted after that turn, before the next wake", async () => {
     await admin("PATCH", "/v1/settings", {
-      agents: { [id]: { compact_at: "10%" } },
+      agents: { [id]: { "agent.compact_at": "10%" } },
     })
     const fake = new FakeModel(node)
     await fake.script(

@@ -30,7 +30,9 @@ let oc: OpenCode
 let session: string
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   oc = new OpenCode(node)
   session = (await readySession(oc)).id
 })
@@ -38,7 +40,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: null },
+    server: { "agent.min_interval": null },
     agents: { [id]: null },
   })
 })
@@ -144,7 +146,7 @@ test("what a session spent before it registered is counted when it registers, ev
 
 test("a compaction's cost is counted when its turn ends", async () => {
   await admin("PATCH", "/v1/settings", {
-    agents: { [id]: { compact_at: "off" } },
+    agents: { [id]: { "agent.compact_at": "off" } },
   })
   // it is told of the change, in a turn of its own (1.2.3)
   await settingsTold(id, oc, session)

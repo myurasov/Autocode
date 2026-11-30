@@ -31,7 +31,9 @@ let starter: { oc: OpenCode; session: string; id: string; node: string }
 let jobHost: string
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   const node = nodes[0]!
   const oc = new OpenCode(node)
   const s = await readySession(oc)
@@ -56,7 +58,7 @@ afterAll(async () => {
   ])
     await admin("DELETE", `/v1/jobs/${enc(name)}`).catch(() => {})
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: null },
+    server: { "agent.min_interval": null },
     agents: { [starter.id]: null },
   })
 })
@@ -310,9 +312,9 @@ describe("jobs across machines", () => {
     await admin("PATCH", "/v1/settings", {
       agents: {
         [starter.id]: {
-          question_mode: `job:${name}`,
-          permission_mode: `job:${name}`,
-          approval_mode: `job:${name}`,
+          "agent.question_mode": `job:${name}`,
+          "agent.permission_mode": `job:${name}`,
+          "agent.approval_mode": `job:${name}`,
         },
       },
     })

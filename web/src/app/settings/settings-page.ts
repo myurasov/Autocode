@@ -1,9 +1,11 @@
 /*
- * The Settings page: edits the server-wide values and holds the sections for
- * rules, agents' own values and resolved values. It provides the SettingsState
- * that its editing sections share.
+ * The Settings page: edits the server's settings and the agents' values for
+ * all agents (two groups, 1.3.0) and holds the sections for rules, agents'
+ * own values and resolved values. It provides the SettingsState that its
+ * editing sections share.
  */
 
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, inject, linkedSignal } from '@angular/core';
 import type { SettingsView } from '../api';
 import { IdParts } from '../breaks';
@@ -23,6 +25,7 @@ import { ValueInput } from './value-input';
 @Component({
   selector: 'app-settings-page',
   imports: [
+    NgTemplateOutlet,
     IdParts,
     ValueInput,
     SettingsMessage,
@@ -85,7 +88,7 @@ export class SettingsPage {
     await this.state.change(
       { server: { [key]: value } },
       `Saved ${key}.`,
-      'server',
+      this.group(key),
     );
   }
 
@@ -93,7 +96,12 @@ export class SettingsPage {
     await this.state.change(
       { server: { [key]: null } },
       `${key} is back to its built-in default.`,
-      'server',
+      this.group(key),
     );
+  }
+
+  // The group whose table a setting stands in: its outcome shows there.
+  private group(key: string): 'server' | 'all' {
+    return this.state.def(key).scope === 'agent' ? 'all' : 'server';
   }
 }

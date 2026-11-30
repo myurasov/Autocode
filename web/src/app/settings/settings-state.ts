@@ -16,7 +16,8 @@ import {
   type SettingValue,
 } from '../api';
 
-export type Section = 'server' | 'rules' | 'agents';
+// 'server': the server's settings; 'all': the agents' values for all agents.
+export type Section = 'server' | 'all' | 'rules' | 'agents';
 export type Draft = string | boolean;
 
 // What an input holds for a value: switches stay true/false, everything else is
@@ -75,11 +76,30 @@ export class SettingsState {
     },
   );
 
+  readonly serverKeys = computed(
+    () => this.keys().filter((key) => this.def(key).scope !== 'agent'),
+    {
+      equal: sameList,
+    },
+  );
+  // The agents' settings under their topics, in the settings' order (1.3.0).
+  readonly topics = computed(() => {
+    const out: { topic: string; keys: string[] }[] = [];
+    for (const key of this.agentKeys()) {
+      const topic = this.def(key).topic ?? '';
+      const last = out.at(-1);
+      if (last && last.topic === topic) last.keys.push(key);
+      else out.push({ topic, keys: [key] });
+    }
+    return out;
+  });
+
   def(key: string): SettingDef {
     return this.view()?.schema[key] ?? TEXT;
   }
 
-  // The server-wide value: the built-in default or the server's own.
+  // The value that holds on the server (a server's setting) or for all
+  // agents (an agent's): the one that was set, else the built-in default.
   serverValue(key: string): SettingValue | undefined {
     return this.view()?.defaults[key];
   }

@@ -42,8 +42,8 @@ const LONG = {
 /*
  * The fixture, without OpenCode: a host says hello, gets a token for one of its
  * sessions, and that session registers smoke:agent; a second host does the same
- * for the long agent. Each agent sets a wake and sends the owner a message
- * (for the Wakes, Messages and Inbox pages). min_interval goes back to its
+ * for the long agent. Each agent sets a wake and sends the owner a message (for
+ * the Wakes, Messages and Inbox pages). agent.min_interval goes back to its
  * default, so every run starts the same way.
  */
 test.beforeAll(async () => {
@@ -144,7 +144,7 @@ test.beforeAll(async () => {
     }
     const reset = await api.patch("/v1/settings", {
       headers: bearer(admin),
-      data: { server: { min_interval: null } },
+      data: { server: { "agent.min_interval": null } },
     })
     expect(reset.ok(), await reset.text()).toBe(true)
     await makeLocks(api)
@@ -316,25 +316,56 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   )
 })
 
-test("admin: Settings shows min_interval 1m and saves 2m", async ({ page }) => {
+test("admin: Settings shows agent.min_interval 1m and saves 2m", async ({
+  page,
+}) => {
   await signIn(page, admin)
   await page.getByRole("link", { name: "Settings" }).click()
-  await expect(page.locator("table.settings thead th")).toHaveText([
-    "Setting",
-    "Value",
-    "From",
-    "Scope",
-    "Description",
+  // 1.3.0 (the owner, 2026-11-29: "separate settings into groups - for the
+  // server and for agents"): two tables, the agents' under their topics
+  await expect(page.locator("h2").nth(0)).toHaveText("Server Settings")
+  await expect(page.locator("h2").nth(1)).toHaveText("Agent Settings")
+  for (const group of ["server", "agent"])
+    await expect(
+      page.locator(`table.settings[data-group="${group}"] thead th`),
+    ).toHaveText(["Setting", "Value", "From", "Description"])
+  await expect(
+    page.locator('table.settings[data-group="agent"] tr.topic th'),
+  ).toHaveText([
+    "Delivery",
+    "Asks",
+    "Wakes and Jobs",
+    "Session",
+    "Costs",
+    "Retries",
   ])
-  const row = page.locator('table.settings tr[data-key="min_interval"]')
-  const value = row.locator("td.value").getByLabel("Value of min_interval")
+  await expect(
+    page.locator('table.settings[data-group="server"] tr.topic'),
+  ).toHaveCount(0)
+  const groupOf = (key: string) =>
+    page
+      .locator(`table.settings tr[data-key="${key}"]`)
+      .locator("xpath=ancestor::table")
+      .getAttribute("data-group")
+  expect(await groupOf("server.active_threshold")).toBe("server")
+  expect(await groupOf("server.timezone")).toBe("server")
+  expect(await groupOf("agent.daily_usd")).toBe("agent")
+  await expect(
+    page
+      .locator('table.settings tr[data-key="server.active_threshold"]')
+      .getByLabel("Value of server.active_threshold"),
+  ).toHaveValue("3h")
+  const row = page.locator('table.settings tr[data-key="agent.min_interval"]')
+  const value = row
+    .locator("td.value")
+    .getByLabel("Value of agent.min_interval")
   await expect(value).toHaveValue("1m")
   await expect(row.locator("td.from")).toHaveText("built-in default")
   await value.fill("2m")
   await row.locator("td.value").getByRole("button", { name: "Save" }).click()
-  await expect(page.getByText("Saved min_interval.")).toBeVisible()
+  await expect(page.getByText("Saved agent.min_interval.")).toBeVisible()
   await expect(value).toHaveValue("2m")
-  await expect(row.locator("td.from")).toHaveText("set server-wide")
+  await expect(row.locator("td.from")).toHaveText("set for all agents")
   await page.reload()
   await expect(value).toHaveValue("2m")
 })
@@ -914,7 +945,7 @@ test("error state: an agent whose turn failed shows error, its retries and Retry
     const status = row.locator("td.status")
     const detail = status.locator(".error-detail")
     await expect(detail.locator(".error-type")).toHaveText("provider.internal")
-    // retry_interval is 1m: the first retry comes within a minute.
+    // agent.retry_interval is 1m: the first retry comes within a minute.
     await expect(detail.locator(".retry-state")).toHaveText(
       /^retry 1 in (1m|\d+s)$/,
     )
@@ -1134,7 +1165,7 @@ test("id cells: an agent's ID breaks only at punctuation, the other IDs anywhere
   expect(seen.Messages.some((id) => /^m_\w+$/.test(id))).toBe(true)
   expect(seen.Inbox).toContain(LONG.agent)
   expect(seen.Costs).toContain(LONG.agent)
-  expect(seen.Settings).toContain("min_interval")
+  expect(seen.Settings).toContain("agent.min_interval")
   expect(seen.History).toContain("smoke:agent")
   expect(seen.History).toContain("smoke:host:1")
   expect(seen.Locks).toContain("gpu-0")
@@ -2021,8 +2052,8 @@ test("Settings: a mode's Agent… lists the agents and saves agent:<id>", async 
   await page.setViewportSize({ width: 1280, height: 800 })
   await signIn(page, admin)
   await openTab(page, "Settings")
-  const row = page.locator('table.settings tr[data-key="approval_mode"]')
-  const kind = row.getByLabel("Value of approval_mode", { exact: true })
+  const row = page.locator('table.settings tr[data-key="agent.approval_mode"]')
+  const kind = row.getByLabel("Value of agent.approval_mode", { exact: true })
   // 1.1.0-rc6: the value that approves at once is called allow
   await expect(kind.locator("option")).toHaveText([
     "ask",
@@ -2031,15 +2062,15 @@ test("Settings: a mode's Agent… lists the agents and saves agent:<id>", async 
     "Job…",
   ])
   await kind.selectOption("agent:")
-  const agent = row.getByLabel("Agent for approval_mode", { exact: true })
+  const agent = row.getByLabel("Agent for agent.approval_mode", { exact: true })
   await expect(agent.locator("option")).toContainText(["smoke:agent"])
   await agent.selectOption("smoke:agent")
   try {
     await row.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page.getByRole("status").first()).toHaveText(
-      "Saved approval_mode.",
+      "Saved agent.approval_mode.",
     )
-    await expect(row.locator("td.from")).toHaveText("set server-wide")
+    await expect(row.locator("td.from")).toHaveText("set for all agents")
     const cell = await row.locator("td.value").boundingBox()
     for (const list of [kind, agent]) {
       const box = await list.boundingBox()
@@ -3319,9 +3350,9 @@ test("Inbox: an ask answered first elsewhere says so and goes", async ({
 })
 
 /*
- * An ask sent to another agent (question_mode=agent:<id> for smoke:agent):
- * Sent To links to that agent, and its note (it cannot answer) shows under
- * the title; the owner can still answer.
+ * An ask sent to another agent (agent.question_mode=agent:<id> for
+ * smoke:agent): Sent To links to that agent, and its note (it cannot answer)
+ * shows under the title; the owner can still answer.
  */
 test("Inbox: an ask sent to another agent shows Sent To and its note", async ({
   page,
@@ -3331,7 +3362,7 @@ test("Inbox: an ask sent to another agent shows Sent To and its note", async ({
   const mode = (value: string | null) =>
     api.patch("/v1/settings", {
       headers: bearer(admin),
-      data: { agents: { "smoke:agent": { question_mode: value } } },
+      data: { agents: { "smoke:agent": { "agent.question_mode": value } } },
     })
   try {
     expect((await mode(`agent:${LONG.agent}`)).ok()).toBe(true)
@@ -3379,7 +3410,7 @@ test("Inbox: the Agent filter by agent, the agent an ask went to, and the addres
   const mode = (value: string | null) =>
     api.patch("/v1/settings", {
       headers: bearer(admin),
-      data: { agents: { "smoke:agent": { question_mode: value } } },
+      data: { agents: { "smoke:agent": { "agent.question_mode": value } } },
     })
   try {
     // a question of smoke:agent's, sent to the long agent
@@ -5152,9 +5183,9 @@ test("layout: Settings' Save and Reset beside the field, in a wide Value column"
   expect(rowGap).toBeGreaterThan(0)
   await openTab(page, "Settings")
   const value = page.locator(
-    'table.settings tr[data-key="min_interval"] td.value',
+    'table.settings tr[data-key="agent.min_interval"] td.value',
   )
-  const field = await box(value.getByLabel("Value of min_interval"))
+  const field = await box(value.getByLabel("Value of agent.min_interval"))
   const save = await box(value.getByRole("button", { name: "Save" }))
   const reset = await box(value.getByRole("button", { name: "Reset" }))
   expect(reset.left - save.right, "Save to Reset").toBeCloseTo(rowGap, 0)
@@ -5722,8 +5753,9 @@ test("the Inbox's Kind is colored by kind, in both themes", async ({
   }
 })
 
-// The owner, 2026-11-09: the Messages tab's Processed box (2026-11-10: not Read), off by default, right
-// of Refresh like the other tabs' boxes; off, no read message shows.
+// The owner, 2026-11-09: the Messages tab's Processed box (2026-11-10: not
+// Read), off by default, right of Refresh like the other tabs' boxes; off, no
+// read message shows.
 /*
  * The owner, 2026-11-17: "add from/to filter fieldfs to messages tab", and
  * "treat filters as if * is added before and after what is typed": From and

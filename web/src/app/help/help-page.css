@@ -114,6 +114,13 @@ article table.provides td:first-child {
   white-space: nowrap;
 }
 
+/* A group's or topic's heading among the settings (1.3.0): a row across
+   the table. */
+article table.settings-help tr.topic th {
+  text-align: left;
+  color: var(--fg);
+}
+
 @media (max-width: 900px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

@@ -150,7 +150,10 @@ describe("agent.wake_mode", () => {
         server({
           "GET /v1/me": {
             ...ME,
-            settings: { ...ME.settings, ...(wake_mode ? { wake_mode } : {}) },
+            settings: {
+              ...ME.settings,
+              ...(wake_mode ? { "agent.wake_mode": wake_mode } : {}),
+            },
           },
         }).call,
       )

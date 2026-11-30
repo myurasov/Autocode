@@ -51,7 +51,9 @@ const state = async (name: string) =>
   (await admin("GET", `/v1/locks?match=${encodeURIComponent(name)}`)).locks[0]
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   // three agents: the first on the first machine, the others on the last
   for (const [n, node] of [nodes[0]!, nodes.at(-1)!, nodes.at(-1)!].entries()) {
     const oc = new OpenCode(node)
@@ -67,7 +69,9 @@ afterAll(async () => {
     await admin("DELETE", `/v1/agents/${encodeURIComponent(a.id)}`).catch(
       () => {},
     )
-  await admin("PATCH", "/v1/settings", { server: { min_interval: null } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": null },
+  })
 })
 
 describe("locks across machines", () => {

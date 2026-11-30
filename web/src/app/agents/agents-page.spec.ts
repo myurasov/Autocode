@@ -175,7 +175,7 @@ describe('AgentsPage', () => {
     const context = row.querySelector('td.context')!;
     expect(text(context)).toBe('80K/100K/200K');
     expect(context.getAttribute('title')).toBe(
-      '80,000 tokens now; compacted past 100,000 (compact_at); the ' +
+      '80,000 tokens now; compacted past 100,000 (agent.compact_at); the ' +
         "model's window 200,000",
     );
     // under the numbers a bar of the threshold's share (the owner,
@@ -336,7 +336,8 @@ describe('AgentsPage', () => {
       near: true,
       over: true,
     });
-    // no threshold (compact_at off): the window's share, never amber or red
+    // no threshold (agent.compact_at off): the window's share, never amber or
+    // red
     expect(
       contextBar(
         k({ context: 180_000, compact_at: null, context_share: null }),
@@ -422,7 +423,7 @@ describe('AgentsPage', () => {
       ...over,
     });
     expect(contextShort(k({}))).toBe('854K/777K/1M');
-    // no threshold (compact_at off): the context and the window
+    // no threshold (agent.compact_at off): the context and the window
     expect(contextShort(k({ compact_at: null, context_share: null }))).toBe(
       '854K/1M',
     );
@@ -1273,7 +1274,7 @@ describe('AgentsPage', () => {
           retryable: false,
         }),
       ).toBe('not retried');
-      // retry_attempts reached.
+      // agent.retry_attempts reached.
       expect(state('error', { next_retry: null })).toBe('retries ran out');
       expect(retryState(AGENTS[0]!, now)).toBe('');
       // Phase 2: a blocked reply's retry and compaction (the owner,

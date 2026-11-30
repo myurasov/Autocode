@@ -165,21 +165,21 @@ describe('Api', () => {
     expect((await resolved).agent).toBe('kaggle:lead');
 
     const changed = api.changeSettings({
-      server: { min_interval: '90s', history_days: null },
+      server: { 'agent.min_interval': '90s', 'server.history_days': null },
     });
     const patch = http.expectOne('/v1/settings');
     expect(patch.request.method).toBe('PATCH');
     expect(patch.request.body).toEqual({
-      server: { min_interval: '90s', history_days: null },
+      server: { 'agent.min_interval': '90s', 'server.history_days': null },
     });
     patch.flush({
-      defaults: { min_interval: '1m30s' },
+      defaults: { 'agent.min_interval': '1m30s' },
       server: {},
       rules: [],
       agents: {},
       schema: {},
     });
-    expect((await changed).defaults['min_interval']).toBe('1m30s');
+    expect((await changed).defaults['agent.min_interval']).toBe('1m30s');
   });
 
   it('pauses and resumes an agent, stops all and resumes all', async () => {
@@ -401,19 +401,19 @@ describe('Api', () => {
   it("turns failures into errors that carry the server's message", async () => {
     signedIn();
     const refused = api.changeSettings({
-      server: { question_mode: 'sometimes' },
+      server: { 'agent.question_mode': 'sometimes' },
     });
     apiError(
       http.expectOne('/v1/settings'),
       400,
       'bad_setting',
-      'question_mode: expected one of ask, auto',
+      'agent.question_mode: expected one of ask, auto',
     );
     const err = await refused.catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 400, code: 'bad_setting' });
     expect((err as ApiError).message).toBe(
-      'question_mode: expected one of ask, auto',
+      'agent.question_mode: expected one of ask, auto',
     );
 
     const down = api.hosts();

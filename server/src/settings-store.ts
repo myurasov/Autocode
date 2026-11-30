@@ -1,5 +1,6 @@
 /*
- * Settings on the server: keeps the server-wide values, pattern rules and
+ * Settings on the server: keeps the server's values (its own settings, and
+ * the agents' settings for all agents), pattern rules and
  * agents' own values in the database, shows them with their schema, resolves
  * one agent's values, and applies changes.
  */

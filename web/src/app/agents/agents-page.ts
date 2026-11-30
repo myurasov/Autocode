@@ -72,7 +72,7 @@ function waitText(ms: number): string {
 /*
  * How an agent's retries go, at a time (the page's last load): the next one
  * and when it comes, one under way, a failure that is not retried, or retries
- * that ran out (retry_attempts); '' when it is not in the error state.
+ * that ran out (agent.retry_attempts); '' when it is not in the error state.
  */
 export function retryState(agent: Agent, now: number): string {
   const error = agent.error;

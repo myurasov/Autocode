@@ -41,8 +41,8 @@ const HELP =
 
 /*
  * A trigger that runs again and again by itself: what may carry an end, and
- * what wake_mode is about. An idle wake without repeat is one too: it falls
- * due once in every idle stretch, and each of its own turns starts a new
+ * what agent.wake_mode is about. An idle wake without repeat is one too: it
+ * falls due once in every idle stretch, and each of its own turns starts a new
  * stretch (the review before 1.1.0-rc5).
  */
 export function periodic(t: Trigger): boolean {

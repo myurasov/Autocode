@@ -133,7 +133,7 @@ describe("autocode CLI", () => {
     expect(refused.stderr).toContain("session token")
   })
 
-  test("settings shows, sets and clears values server-wide, for a pattern and for an agent", async () => {
+  test("settings shows, sets and clears values: the server's, for all agents, for a pattern and for an agent", async () => {
     expect(
       (await cli(["settings", "set", "agent.min_interval", "90s"], asAdmin()))
         .code,
@@ -168,8 +168,37 @@ describe("autocode CLI", () => {
         )
       ).code,
     ).toBe(0)
+    // 1.3.0: the names carry their groups; a value is the server's, or an
+    // agent's for all agents
+    const zone = await cli(
+      ["settings", "set", "server.timezone", "Europe/Berlin"],
+      asAdmin(),
+    )
+    expect(zone.stdout.trim()).toBe("set server.timezone on the server")
+    const all = await cli(
+      ["settings", "set", "agent.max_tool_wait", "2m"],
+      asAdmin(),
+    )
+    expect(all.stdout.trim()).toBe("set agent.max_tool_wait for all agents")
+    const cleared = await cli(
+      ["settings", "unset", "agent.max_tool_wait"],
+      asAdmin(),
+    )
+    expect(cleared.stdout.trim()).toBe(
+      "cleared agent.max_tool_wait for all agents",
+    )
+    const old = await cli(["settings", "set", "daily_usd", "20"], asAdmin())
+    expect(old.code).toBe(1)
+    expect(old.stderr).toContain(
+      'daily_usd: is now "agent.daily_usd" (renamed in 1.3.0)',
+    )
     const shown = await cli(["settings"], asAdmin())
-    expect(shown.stdout).toMatch(/min_interval\s+1m30s\s+server/)
+    expect(shown.stdout.split("\n")[0]).toMatch(/^KEY\s+VALUE\s+FROM$/)
+    expect(shown.stdout).toMatch(/agent\.min_interval\s+1m30s\s+all agents\n/)
+    expect(shown.stdout).toMatch(/server\.timezone\s+Europe\/Berlin\s+server\n/)
+    expect(shown.stdout).toMatch(/server\.active_threshold\s+3h\s+default\n/)
+    const back = await cli(["settings", "unset", "server.timezone"], asAdmin())
+    expect(back.stdout.trim()).toBe("cleared server.timezone on the server")
     expect(shown.stdout).toContain("kaggle:*")
     const resolved = await cli(
       ["settings", "--agent", "kaggle:lead"],

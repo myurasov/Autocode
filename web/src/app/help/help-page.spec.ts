@@ -338,7 +338,8 @@ describe('HelpPage', () => {
   it('says how a mode setting picks an agent or a job on the Settings tab', async () => {
     const page = await open();
     expect(section(page, 'web-settings')).toContain(
-      'A mode setting (question_mode, permission_mode, approval_mode)',
+      'A mode setting (agent.question_mode, agent.permission_mode, ' +
+        'agent.approval_mode)',
     );
     expect(section(page, 'web-settings')).toContain(
       'Pick Agent… or Job… and a second list shows the registered agents or ' +
@@ -497,7 +498,7 @@ describe('HelpPage', () => {
     );
     expect(section(page, 'wakes')).toContain(
       'a wake can carry its own time limit, at most 10 minutes ' +
-        '(check_timeout_max)',
+        '(agent.check_timeout_max)',
     );
     expect(section(page, 'commands')).toContain('[--check-timeout DURATION]');
     // 1.1.0 (the owner, 2026-11-20): what ends every prompt
@@ -657,41 +658,82 @@ describe('HelpPage', () => {
     expect(section(page, 'web-messages')).toContain(
       'inbox: you answered or closed it in the Inbox',
     );
-    const settings = rows(page.querySelector('table.settings-help'));
+    /*
+     * 1.3.0 (the owner, 2026-11-29: "separate settings into groups - for
+     * the server and for agents ... and prefix each one with server.,
+     * agent., etc."): the server's settings, then the agents' under their
+     * topics; every name with its group.
+     */
+    const table = page.querySelector('table.settings-help')!;
+    expect(
+      [...table.querySelectorAll('tr.topic th')].map((th) => text(th)),
+    ).toEqual([
+      'Server',
+      'Agents: Delivery',
+      'Agents: Asks',
+      'Agents: Wakes and Jobs',
+      'Agents: Session',
+      'Agents: Costs',
+      'Agents: Retries',
+    ]);
+    const settings = rows(table).filter((r) => r.length > 1);
     expect(settings.map((r) => r.slice(0, 2))).toEqual([
-      ['min_interval', '1m'],
-      ['check_timeout', '60s'],
-      // 1.1.0 (the owner, 2026-11-20): a check may do the routine pass
-      ['check_timeout_max', '10m'],
-      ['check_output', '2000'],
-      ['max_tool_wait', '5m'],
-      ['timezone', "the server machine's"],
+      ['server.timezone', "the server machine's"],
+      ['server.history_days', '30'],
       // 1.0.1 (the owner, 2026-11-19: "fix for stale host records")
-      ['host_expire_after', '1d'],
+      ['server.host_expire_after', '1d'],
       // 1.1.0 (the owner, 2026-11-20): reports close by themselves
-      ['report_close_after', '7d'],
-      ['history_days', '30'],
-      ['retry_interval', '1m'],
-      ['retry_attempts', '0'],
-      ['question_mode', 'ask'],
+      ['server.report_close_after', '7d'],
+      // 1.3.0 (the owner, 2026-11-29: "lets make it 3h")
+      ['server.active_threshold', '3h'],
+      ['agent.min_interval', '1m'],
+      ['agent.max_tool_wait', '5m'],
+      ['agent.question_mode', 'ask'],
       [
-        'auto_answer_text',
+        'agent.auto_answer_text',
         'Act according to your best judgement and safe practices to ' +
           'achieve my goals.',
       ],
-      ['permission_mode', 'ask'],
-      ['approval_mode', 'ask'],
-      // rc2 and rc3 (the owner, 2026-11-09)
-      ['job_mode', 'ask'],
+      ['agent.permission_mode', 'ask'],
+      ['agent.approval_mode', 'ask'],
       // 1.1.0-rc5: periodic wakes that agents set
-      ['wake_mode', 'allow'],
-      ['filter_recovery', 'retry compact'],
-      ['compact_at', '50% max 500000'],
-      ['daily_usd', 'off'],
-      ['cap_warn', '90%'],
-      ['expire_after', '14d'],
+      ['agent.wake_mode', 'allow'],
+      // rc2 and rc3 (the owner, 2026-11-09)
+      ['agent.job_mode', 'ask'],
+      ['agent.check_timeout', '60s'],
+      // 1.1.0 (the owner, 2026-11-20): a check may do the routine pass
+      ['agent.check_timeout_max', '10m'],
+      ['agent.check_output', '2000'],
+      ['agent.compact_at', '50% max 500000'],
+      ['agent.expire_after', '14d'],
+      ['agent.daily_usd', 'off'],
+      ['agent.cap_warn', '90%'],
+      ['agent.retry_interval', '1m'],
+      ['agent.retry_attempts', '0'],
+      ['agent.filter_recovery', 'retry compact'],
     ]);
-    expect(settings.find((r) => r[0] === 'wake_mode')![2]).toBe(
+    expect(settings.find((r) => r[0] === 'server.active_threshold')![2]).toBe(
+      'an agent counts as active this long after its last activity (0: ' +
+        'every agent does). Only active agents are told at once when their ' +
+        'settings change',
+    );
+    expect(section(page, 'settings')).toContain(
+      "Every setting's name says whose it is. A server. setting is the " +
+        "server's alone: it has one value. An agent. setting holds per " +
+        'agent, and Autocode uses the first of these that exists:',
+    );
+    expect(section(page, 'settings')).toContain(
+      "Renamed in 1.3.0: every setting's name got its group in front " +
+        '(daily_usd is agent.daily_usd, timezone is server.timezone). What ' +
+        'you had set is renamed with the upgrade; an old name is refused, ' +
+        'and the message names the new one.',
+    );
+    expect(section(page, 'web-settings')).toContain(
+      'Agent Settings: the settings that hold per agent (agent.), under ' +
+        'their topics. A value here holds for all agents; the rules and an ' +
+        "agent's own values change it further.",
+    );
+    expect(settings.find((r) => r[0] === 'agent.wake_mode')![2]).toBe(
       'periodic wakes an agent sets (every, cron, idle): set at once, ' +
         'with nobody asked (allow), you approve them first (ask), or ' +
         'refused (deny)',
@@ -702,44 +744,57 @@ describe('HelpPage', () => {
      * new names, and what was renamed.
      */
     const does = (key: string) => settings.find((r) => r[0] === key)![2];
-    expect(does('question_mode')).toBe(
+    expect(does('agent.question_mode')).toBe(
       'where questions go: you (ask), answered at once (auto_answer), ' +
         'agent:<id> or job:<name>',
     );
-    expect(does('auto_answer_text')).toBe('the answer that auto_answer gives');
-    expect(does('permission_mode')).toBe(
+    expect(does('agent.auto_answer_text')).toBe(
+      'the answer that auto_answer gives',
+    );
+    expect(does('agent.permission_mode')).toBe(
       'where permission prompts go: you (ask), allowed once at once ' +
         '(allow), agent:<id> or job:<name>',
     );
-    expect(does('approval_mode')).toBe(
+    expect(does('agent.approval_mode')).toBe(
       'where approvals go: you (ask), approved at once (allow), ' +
         'agent:<id> or job:<name>',
     );
-    expect(does('job_mode')).toBe(
+    expect(does('agent.job_mode')).toBe(
       'jobs an agent sets: you approve them first (ask), set at once ' +
         '(allow), or refused (deny)',
     );
     // 1.2.3 (the owner, 2026-11-29: "i want agents tp be informed when
-    // their effective settings are altered")
+    // their effective settings are altered"), and 1.3.0 (only the agents'
+    // settings, only active agents at once, the others in their next turn)
+    for (const part of [
+      'An active agent is told when its settings change: each registered ' +
+        'agent that is active and for whom a value of an agent. setting ' +
+        'really changed gets one notice, [autocode] your settings changed, ' +
+        'with each setting, what it is for, its value before and its ' +
+        'value now.',
+      'Active means that it works now, or that its last activity is less ' +
+        'than server.active_threshold ago (3 hours unless you set another; ' +
+        '0: every agent).',
+      'An agent that is not active is not woken: it gets the notice ' +
+        'inside its next turn.',
+      "A change of a server. setting tells nobody, and a job's run is not " +
+        'told.',
+      'so a change of a value for all agents wakes every active agent it ' +
+        'holds for.',
+    ])
+      expect(section(page, 'settings')).toContain(part);
     expect(section(page, 'settings')).toContain(
-      'An agent is told when its settings change: each registered agent ' +
-        'for whom a value really changed gets one notice, [autocode] your ' +
-        'settings changed, with each setting, what it is for, its value ' +
-        'before and its value now. It starts a turn of an idle agent, so ' +
-        'a change of a server-wide value wakes every agent it holds for. ' +
-        "A job's run is not told.",
-    );
-    expect(section(page, 'settings')).toContain(
-      'Renamed in 1.1.0-rc6: approve is now allow (permission_mode, ' +
-        'approval_mode, job_mode, wake_mode), auto is now auto_answer ' +
-        '(question_mode), and off is now deny (job_mode, wake_mode). What ' +
-        'you had set is renamed with the upgrade; an old name is refused, ' +
-        'and the message names the new one. off keeps its name where it ' +
-        'means not in use (compact_at, daily_usd, filter_recovery).',
+      'Renamed in 1.1.0-rc6: approve is now allow (agent.permission_mode, ' +
+        'agent.approval_mode, agent.job_mode, agent.wake_mode), auto is now ' +
+        'auto_answer (agent.question_mode), and off is now deny ' +
+        '(agent.job_mode, agent.wake_mode). What you had set is renamed with ' +
+        'the upgrade; an old name is refused, and the message names the new ' +
+        'one. off keeps its name where it means not in use ' +
+        '(agent.compact_at, agent.daily_usd, agent.filter_recovery).',
     );
     expect(section(page, 'asks')).toContain(
       'auto_answer, for questions only: Autocode answers at once with the ' +
-        'text in auto_answer_text;',
+        'text in agent.auto_answer_text;',
     );
     expect(section(page, 'asks')).toContain(
       'allow, for permissions and approvals: Autocode allows once, or ' +
@@ -749,12 +804,13 @@ describe('HelpPage', () => {
       'allow sets it at once; deny refuses.',
     );
     // 1.1.0-rc5: 0 means never
-    expect(settings.find((r) => r[0] === 'expire_after')![2]).toBe(
+    expect(settings.find((r) => r[0] === 'agent.expire_after')![2]).toBe(
       "unregister an agent this long after its session's last turn (0: " +
         'never); an agent that you or Stop All paused is kept',
     );
     expect(section(page, 'wakes')).toContain(
-      'With wake_mode ask, a periodic wake that an agent sets for itself ' +
+      'With agent.wake_mode ask, a periodic wake that an agent sets for ' +
+        'itself ' +
         '(every, cron, idle) is not set at once: an approval comes to your ' +
         "Inbox with the wake's exact terms, and the wake is set once you " +
         'approve it. With deny such a wake is refused. One-time wakes, and ' +
@@ -772,18 +828,22 @@ describe('HelpPage', () => {
     // (two code words side by side keep the space between them: the page
     // said "job_modeask" before 1.1.0-rc5)
     expect(section(page, 'jobs')).toContain(
-      'With job_mode ask (the default) an approval',
+      'With agent.job_mode ask (the default) an approval',
     );
-    for (const mode of ['question_mode', 'permission_mode', 'approval_mode']) {
+    for (const mode of [
+      'agent.question_mode',
+      'agent.permission_mode',
+      'agent.approval_mode',
+    ]) {
       const does = settings.find((r) => r[0] === mode)![2];
       expect(does, mode).toContain('agent:<id>');
       expect(does, mode).toContain('job:<name>');
     }
-    const attempts = settings.find((r) => r[0] === 'retry_attempts')!;
+    const attempts = settings.find((r) => r[0] === 'agent.retry_attempts')!;
     expect(attempts[2]).toContain('0: no limit');
-    // what history_days keeps, and that a day's spend stays 31 days at least
-    // (the page said "at least 31 days" beside a default of 30)
-    const kept = settings.find((r) => r[0] === 'history_days')![2];
+    // what server.history_days keeps, and that a day's spend stays 31 days at
+    // least (the page said "at least 31 days" beside a default of 30)
+    const kept = settings.find((r) => r[0] === 'server.history_days')![2];
     for (const part of [
       'the history, messages, closed Inbox items, answered asks and ended ' +
         'runs',
@@ -811,14 +871,15 @@ describe('HelpPage', () => {
     ).toEqual([
       "the agent's own value;",
       'the first rule whose pattern matches its ID, like kaggle:*;',
-      'the server-wide value;',
+      'the value for all agents;',
       'the built-in default.',
     ]);
     for (const part of [
-      'autocode settings set min_interval 5m',
-      "autocode settings set daily_usd 20 --match 'kaggle:*'",
-      'autocode settings set daily_usd 50 --agent kaggle:lead',
-      'autocode settings unset daily_usd --agent kaggle:lead',
+      'autocode settings set server.active_threshold 6h',
+      'autocode settings set agent.min_interval 5m',
+      "autocode settings set agent.daily_usd 20 --match 'kaggle:*'",
+      'autocode settings set agent.daily_usd 50 --agent kaggle:lead',
+      'autocode settings unset agent.daily_usd --agent kaggle:lead',
       'autocode settings --agent kaggle:lead',
     ])
       expect(intro, part).toContain(part);
@@ -855,7 +916,7 @@ describe('HelpPage', () => {
       'one that answers an ask counts for the agent that asked',
       "the job's own row on Costs, job:",
       'autocode_me action=job_set',
-      'job_mode',
+      'agent.job_mode',
       'the job exists once you approve it',
       // the 1.0.0 pass: every morning at 9, the result to the owner
       'autocode job set daily-report --host HOST --model MODEL',
@@ -908,10 +969,10 @@ describe('HelpPage', () => {
     const asks = section(page, 'asks');
     for (const part of [
       'question tool',
-      'question_mode',
-      'auto_answer_text',
-      'permission_mode',
-      'approval_mode',
+      'agent.question_mode',
+      'agent.auto_answer_text',
+      'agent.permission_mode',
+      'agent.approval_mode',
       'autocode_approval action=ask',
       'action=wait',
       '[autocode] approval "deploy the new model" approved',
@@ -934,7 +995,8 @@ describe('HelpPage', () => {
     expect(tab).not.toContain('Show Closed');
     // the Agent filter (the owner, 2026-11-17)
     expect(tab).toContain(
-      'Agent filters by agent ID: the agent of an item, or the agent an ask was sent to',
+      'Agent filters by agent ID: the agent of an item, or the agent an ask ' +
+        'was sent to',
     );
     // Close All (the owner, 2026-11-17): the messages and alerts shown, of
     // the Agent filter's agents; asks stay open
@@ -1074,7 +1136,7 @@ describe('HelpPage', () => {
     expect(page.textContent).not.toContain('acl_');
     // the Settings tab lists them, to read only
     const settings = section(page, 'web-settings');
-    expect(settings).toContain('The tab has five parts');
+    expect(settings).toContain('The tab has six parts');
     expect(settings).toContain(
       'Linked Servers: the links to other servers, to read only: state, ' +
         'last contact, the messages that wait, the next try and the last ' +
@@ -1314,7 +1376,7 @@ describe('HelpPage', () => {
     // 1.0.1 (the owner, 2026-11-19: "fix for stale host records")
     expect(section(page, 'web-hosts')).toContain(
       'An offline host leaves the list a day after it was last heard ' +
-        'from (host_expire_after)',
+        'from (server.host_expire_after)',
     );
     expect(section(page, 'settings')).toContain(
       'forget a host this long after it was last heard from',
@@ -1342,7 +1404,7 @@ describe('HelpPage', () => {
       'OpenCode itself still works',
       "other machines' hosts are not touched",
       'You get one Inbox alert for the host and its OpenCode version; once ' +
-        'closed it does not come again for history_days days',
+        'closed it does not come again for server.history_days days',
       'The Hosts tab keeps the mark',
     ])
       expect(old, part).toContain(part);
@@ -1427,7 +1489,7 @@ describe('HelpPage', () => {
     for (const part of [
       '312K/500K/1M',
       'what the session holds now',
-      'the size at which Autocode compacts it (compact_at)',
+      'the size at which Autocode compacts it (agent.compact_at)',
       'the most the model can hold, its window',
       'The bar under them shows how close the session is to compaction: ' +
         'amber from 75%, red from 100%',
@@ -1436,7 +1498,7 @@ describe('HelpPage', () => {
       'everything the model reads again at each step',
       'OpenCode replaces the older part of the session with a summary',
       "half of the model's window, but at most 500,000 tokens",
-      'autocode settings set compact_at 90% --agent kaggle:lead',
+      'autocode settings set agent.compact_at 90% --agent kaggle:lead',
       // the notices, explained here once (they were under What an Agent
       // Sees): before it, a stable state
       '[autocode] compaction next',
@@ -1460,10 +1522,11 @@ describe('HelpPage', () => {
     for (const part of [
       'hover over the second bar from the right',
       "Open the Settings tab and go to Agents' Own Values",
-      'enter kaggle:lead in Agent ID, pick daily_usd in Setting and enter ' +
+      'enter kaggle:lead in Agent ID, pick agent.daily_usd in Setting and ' +
+        'enter ' +
         '20 in Value',
       'Click Add',
-      'autocode settings set daily_usd 20 --agent kaggle:lead',
+      'autocode settings set agent.daily_usd 20 --agent kaggle:lead',
       'There is no cap on their sum',
       'the agent is paused when its turn ends, and you get an alert',
     ])
@@ -1520,8 +1583,8 @@ describe('HelpPage', () => {
     for (const part of [
       'failed',
       'Autocode retries by itself',
-      'retry_interval',
-      'retry_attempts',
+      'agent.retry_interval',
+      'agent.retry_attempts',
       'The messages and the wakes that waited come with it; a wake with a ' +
         'check waits until the agent works again',
       'A blocked reply has "blocked:" before it',
@@ -1533,7 +1596,7 @@ describe('HelpPage', () => {
       'provider.unknown',
       'provider.unsupported-operation',
       'provider.content-filter',
-      'filter_recovery',
+      'agent.filter_recovery',
       'The alert closes by itself once the agent works again',
       '[autocode] resume',
     ])
@@ -1557,7 +1620,7 @@ describe('HelpPage', () => {
       'offline',
       'working',
       'check',
-      'min_interval',
+      'agent.min_interval',
     ])
       expect(wake, cause).toContain(cause);
     // the checks for an offline host, in order (the 1.0.0 pass)

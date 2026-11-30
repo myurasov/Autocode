@@ -101,7 +101,7 @@ beforeAll(async () => {
   for (const s of [A, B]) {
     expect((await adminAt(s.url, "GET", "/v1/info")).id).toBe(s.server)
     await adminAt(s.url, "PATCH", "/v1/settings", {
-      server: { min_interval: "1s" },
+      server: { "agent.min_interval": "1s" },
     })
     s.session = (await readySession(s.oc)).id
     await callTool(s.oc, s.session, "autocode_me", {
@@ -122,7 +122,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const s of [A, B])
     await adminAt(s.url, "PATCH", "/v1/settings", {
-      server: { min_interval: null },
+      server: { "agent.min_interval": null },
     }).catch(() => undefined)
 })
 

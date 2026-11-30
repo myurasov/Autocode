@@ -488,7 +488,7 @@ test("the reference names the mode values by their new names, and says what was 
     "| `auto` | `auto_answer` | `agent.question_mode` |",
     "| `off` | `deny` | `agent.job_mode`, `agent.wake_mode` |",
     "- **What you had set** is renamed when the server is upgraded: the " +
-      "server-wide values, the rules and each agent's own.",
+      "values for all agents, the rules and each agent's own.",
     "- **An old name is refused**, and the message names the new one: " +
       '`agent.wake_mode: "approve" is now "allow" (renamed in 1.1.0-rc6)`.',
     "- **Unchanged:** `ask`, `agent:<id>` and `job:<name>`; `off` where it " +

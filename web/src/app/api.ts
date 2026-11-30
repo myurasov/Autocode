@@ -505,6 +505,8 @@ export type AskAnswer =
 export interface SettingDef {
   kind: string;
   scope: 'agent' | 'server';
+  // of an agent's setting: the heading it stands under (1.3.0)
+  topic?: string;
   default: SettingValue;
   values?: string[];
   help: string;

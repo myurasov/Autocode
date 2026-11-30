@@ -40,7 +40,9 @@ const exists = async (file: string) =>
 const busy = (s: any) => !!s?.time?.busy && !(s.time.idle >= s.time.busy)
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   oc = new OpenCode(node)
   session = (await readySession(oc)).id
   await callTool(oc, session, "autocode_me", { action: "register", id })
@@ -49,7 +51,9 @@ beforeAll(async () => {
 afterAll(async () => {
   await admin("POST", "/v1/resume-all").catch(() => {})
   await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
-  await admin("PATCH", "/v1/settings", { server: { min_interval: null } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": null },
+  })
 })
 
 describe("Stop All", () => {

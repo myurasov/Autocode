@@ -744,11 +744,11 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
   },
 
   /*
-   * Tier 0d: a question of another agent is sent to this one (question_mode
-   * agent:<id>). The asker is a second session of the same model that asks
-   * with OpenCode's question tool (a real form, reported by the plugin);
-   * this agent answers from its notes with autocode_message action=answer,
-   * and the asker's turn goes on with that answer.
+   * Tier 0d: a question of another agent is sent to this one
+   * (agent.question_mode agent:<id>). The asker is a second session of the same
+   * model that asks with OpenCode's question tool (a real form, reported by the
+   * plugin); this agent answers from its notes with autocode_message
+   * action=answer, and the asker's turn goes on with that answer.
    */
   async answerer(ctx) {
     writeFileSync(
@@ -766,7 +766,7 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     }
     ctx.others = [...(ctx.others ?? []), asker]
     await turn(asker, `${register(asker)} say ready; nothing else for now.`)
-    await setFor(asker, { question_mode: `agent:${ctx.id}` })
+    await setFor(asker, { "agent.question_mode": `agent:${ctx.id}` })
     const before = await idleTime(asker)
     await oc("POST", `/api/session/${asker.session}/prompt`, {
       text:
@@ -1004,9 +1004,9 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     })
     await turn(ctx, `${register(ctx)} say ready; nothing else for now.`)
     await setFor(ctx, {
-      question_mode: `job:${name}`,
-      permission_mode: `job:${name}`,
-      approval_mode: `job:${name}`,
+      "agent.question_mode": `job:${name}`,
+      "agent.permission_mode": `job:${name}`,
+      "agent.approval_mode": `job:${name}`,
     })
     // the run of an ask: its answer, and the run's own end
     const answered = async (kind: string, since: number) => {

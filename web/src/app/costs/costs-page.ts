@@ -316,7 +316,8 @@ export class CostsPage {
    */
   protected unrecorded(d: CostDays): number {
     // over all time the agent's own total: only the last days are kept
-    // (history_days), and the causes of all time are not cut (the review)
+    // (server.history_days), and the causes of all time are not cut (the
+    // review)
     const spent = d.period_days
       ? periodDays(d.days, d.day, d.period_days).reduce((n, x) => n + x.usd, 0)
       : (d.cost?.total_usd ?? 0);

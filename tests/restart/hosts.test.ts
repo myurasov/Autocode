@@ -1,9 +1,9 @@
 /*
- * A host's record that is gone (1.0.1: forgotten after host_expire_after,
- * or removed by the owner) with a real OpenCode that comes back: its plugin
- * says hello and it is a host again, and a session's next shell has a
- * living token, with no tool call in between. The plugin keeps each
- * session's token in OpenCode's storage; the one it kept died with the
+ * A host's record that is gone (1.0.1: forgotten after
+ * server.host_expire_after, or removed by the owner) with a real OpenCode that
+ * comes back: its plugin says hello and it is a host again, and a session's
+ * next shell has a living token, with no tool call in between. The plugin keeps
+ * each session's token in OpenCode's storage; the one it kept died with the
  * host's record, and a shell does not renew a refused token as a tool call
  * does. First in this suite: no agent is registered on the host yet, so the
  * owner may remove it.

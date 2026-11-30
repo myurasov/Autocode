@@ -1,71 +1,111 @@
 <!--
-  The Settings page: the server-wide values, each in its edit control with Save
-  and Reset, then the rules, agents' own values and the values resolved for one
-  agent ID.
+  The Settings page: the settings in two groups (1.3.0), the server's own and
+  the agents' (their values for all agents, under their topics), each value in
+  its edit control with Save and Reset; then the rules, agents' own values
+  and the values resolved for one agent ID.
 -->
 
 @if (state.loadError()) {
   <p class="errmsg" role="alert">{{ state.loadError() }}</p>
 }
 
+<!-- One setting's row, in either group's table. -->
+<ng-template #row let-key let-from="from">
+  <tr [attr.data-key]="key">
+    <td class="key id-like"><code [appId]="key"></code></td>
+    <td class="value">
+      <div class="inline-edit">
+        <app-value-input
+          [def]="state.def(key)"
+          [value]="drafts()[key] ?? ''"
+          (valueChange)="setDraft(key, $event)"
+          (enter)="save(key)"
+          [label]="'Value of ' + key"
+          [setting]="key"
+        />
+        <button
+          type="button"
+          class="small"
+          [disabled]="state.busy() || !changed(key)"
+          (click)="save(key)"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          class="small"
+          title="Back to the built-in default"
+          [disabled]="state.busy() || !isSet(key)"
+          (click)="reset(key)"
+        >
+          Reset
+        </button>
+      </div>
+    </td>
+    <td class="from" [class.set]="isSet(key)">
+      {{ isSet(key) ? from : 'built-in default' }}
+    </td>
+    <td class="help">{{ state.def(key).help }}</td>
+  </tr>
+</ng-template>
+
+<ng-template #head>
+  <thead>
+    <tr>
+      <th>Setting</th>
+      <th>Value</th>
+      <th>From</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+</ng-template>
+
 <h2 class="first">Server Settings</h2>
-<p class="muted">
-  Each value applies to the whole server. Settings with scope "agent" can be
-  changed further by the rules and by an agent's own values below.
+<p class="muted group-server">
+  Settings of the server itself. Each has one value. A change tells no agent.
 </p>
 <app-settings-message where="server" />
 @if (state.view(); as view) {
-  <table class="settings">
-    <thead>
-      <tr>
-        <th>Setting</th>
-        <th>Value</th>
-        <th>From</th>
-        <th>Scope</th>
-        <th>Description</th>
-      </tr>
-    </thead>
+  <table class="settings" data-group="server">
+    <ng-container [ngTemplateOutlet]="head" />
     <tbody>
-      @for (key of state.keys(); track key) {
-        <tr [attr.data-key]="key">
-          <td class="key id-like"><code [appId]="key"></code></td>
-          <td class="value">
-            <div class="inline-edit">
-              <app-value-input
-                [def]="state.def(key)"
-                [value]="drafts()[key] ?? ''"
-                (valueChange)="setDraft(key, $event)"
-                (enter)="save(key)"
-                [label]="'Value of ' + key"
-                [setting]="key"
-              />
-              <button
-                type="button"
-                class="small"
-                [disabled]="state.busy() || !changed(key)"
-                (click)="save(key)"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                class="small"
-                title="Back to the built-in default"
-                [disabled]="state.busy() || !isSet(key)"
-                (click)="reset(key)"
-              >
-                Reset
-              </button>
-            </div>
-          </td>
-          <td class="from" [class.set]="isSet(key)">
-            {{ isSet(key) ? 'set server-wide' : 'built-in default' }}
-          </td>
-          <td class="scope">{{ state.def(key).scope }}</td>
-          <td class="help">{{ state.def(key).help }}</td>
-        </tr>
+      @for (key of state.serverKeys(); track key) {
+        <ng-container
+          [ngTemplateOutlet]="row"
+          [ngTemplateOutletContext]="{ $implicit: key, from: 'set' }"
+        />
       }
     </tbody>
+  </table>
+
+  <h2>Agent Settings</h2>
+  <p class="muted group-agent">
+    Settings that hold per agent. A value here holds for all agents; the rules
+    and an agent's own values below change it further. An active agent is told
+    when a value changes for it; one that is not active learns it inside its
+    next turn.
+  </p>
+  <app-settings-message where="all" />
+  <table class="settings" data-group="agent">
+    <ng-container [ngTemplateOutlet]="head" />
+    @for (part of state.topics(); track part.topic) {
+      <tbody>
+        @if (part.topic) {
+          <tr class="topic">
+            <th colspan="4" scope="rowgroup">{{ part.topic }}</th>
+          </tr>
+        }
+        @for (key of part.keys; track key) {
+          <ng-container
+            [ngTemplateOutlet]="row"
+            [ngTemplateOutletContext]="{
+              $implicit: key,
+              from: 'set for all agents',
+            }"
+          />
+        }
+      </tbody>
+    }
   </table>
 
   <app-rules />

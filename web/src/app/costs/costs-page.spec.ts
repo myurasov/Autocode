@@ -977,7 +977,7 @@ describe('CostsPage', () => {
     ];
 
     // all time: $40.25 in total, $10.00 of it with a cause. Only the last
-    // days are kept (history_days), so the total is the agent's own, not
+    // days are kept (server.history_days), so the total is the agent's own, not
     // the days' sum (the review before 1.2.2)
     await show(answer(40.25, null));
     expect(body()).toEqual([

@@ -28,44 +28,47 @@ import { SettingsPage } from './settings-page';
 function view(change: Partial<SettingsView> = {}): SettingsView {
   return {
     defaults: {
-      min_interval: '1m',
-      question_mode: 'ask',
-      approval_mode: 'ask',
-      history_days: 30,
+      'agent.min_interval': '1m',
+      'agent.question_mode': 'ask',
+      'agent.approval_mode': 'ask',
+      'server.history_days': 30,
       sample_switch: true,
     },
     server: {},
     rules: [
-      { match: 'kaggle:*', settings: { question_mode: 'auto_answer' } },
-      { match: 'a:*', settings: { min_interval: '5m' } },
+      { match: 'kaggle:*', settings: { 'agent.question_mode': 'auto_answer' } },
+      { match: 'a:*', settings: { 'agent.min_interval': '5m' } },
     ],
-    agents: { 'kaggle:lead': { min_interval: '2m' } },
+    agents: { 'kaggle:lead': { 'agent.min_interval': '2m' } },
     schema: {
-      min_interval: {
+      'agent.min_interval': {
         kind: 'duration',
         scope: 'agent',
+        topic: 'Delivery',
         default: '1m',
         help: 'at most one injection per session this often',
       },
-      question_mode: {
+      'agent.question_mode': {
         kind: 'enum',
         scope: 'agent',
+        topic: 'Asks',
         default: 'ask',
         values: ['ask', 'auto_answer'],
         help:
           'questions go to the owner (ask) or are answered at once ' +
           '(auto_answer)',
       },
-      history_days: {
+      'server.history_days': {
         kind: 'int',
         scope: 'server',
         default: 30,
         help: 'days of history kept',
       },
       // A mode: its own values, or agent:<id> or job:<name> (tier 0d).
-      approval_mode: {
+      'agent.approval_mode': {
         kind: 'mode',
         scope: 'agent',
+        topic: 'Asks',
         default: 'ask',
         values: ['ask', 'allow'],
         help: 'approvals go to the owner, are approved, or go to an agent',
@@ -248,69 +251,142 @@ describe('SettingsPage', () => {
     ).toContain('not open to this token');
   });
 
-  it('shows every setting: its server value in its edit control, where it comes from, its scope and help', async () => {
-    const page = await open(withServer({ history_days: 7 }));
+  // 1.3.0 (the owner, 2026-11-29: "separate settings into groups - for the
+  // server and for agents"; topics are headings, not names).
+  it("shows the settings in two groups: the server's, and the agents' under their topics", async () => {
+    const page = await open(withServer({ 'server.history_days': 7 }));
     expect(
-      [...page.querySelectorAll('table.settings thead th')].map((th) =>
-        text(th),
-      ),
-    ).toEqual(['Setting', 'Value', 'From', 'Scope', 'Description']);
-    expect(page.querySelectorAll('table.settings tbody tr').length).toBe(5);
-    const min = row(page, 'min_interval');
-    expect(shown(page, 'min_interval')).toBe('1m');
+      [...page.querySelectorAll('h2')].slice(0, 2).map((h) => text(h)),
+    ).toEqual(['Server Settings', 'Agent Settings']);
+    const tables = [...page.querySelectorAll('table.settings')];
+    expect(tables.map((table) => table.getAttribute('data-group'))).toEqual([
+      'server',
+      'agent',
+    ]);
+    for (const table of tables)
+      expect(
+        [...table.querySelectorAll('thead th')].map((th) => text(th)),
+      ).toEqual(['Setting', 'Value', 'From', 'Description']);
+    // each row: a topic's heading, or a setting by its name
+    const rows = (table: Element) =>
+      [...table.querySelectorAll('tbody tr')].map((tr) =>
+        tr.classList.contains('topic')
+          ? `# ${text(tr)}`
+          : tr.getAttribute('data-key'),
+      );
+    // the server's own settings: no topics
+    expect(rows(tables[0]!)).toEqual(['server.history_days', 'sample_switch']);
+    // the agents': under their topics, in the settings' order
+    expect(rows(tables[1]!)).toEqual([
+      '# Delivery',
+      'agent.min_interval',
+      '# Asks',
+      'agent.question_mode',
+      'agent.approval_mode',
+    ]);
+    // a topic's heading spans the table and is a heading of its rows
+    const topic = tables[1]!.querySelector('tr.topic th')!;
+    expect(topic.getAttribute('colspan')).toBe('4');
+    expect(topic.getAttribute('scope')).toBe('rowgroup');
+    // what the page says of each group
+    expect(text(page.querySelector('p.group-server'))).toBe(
+      'Settings of the server itself. Each has one value. A change tells ' +
+        'no agent.',
+    );
+    expect(text(page.querySelector('p.group-agent'))).toBe(
+      'Settings that hold per agent. A value here holds for all agents; ' +
+        "the rules and an agent's own values below change it further. An " +
+        'active agent is told when a value changes for it; one that is ' +
+        'not active learns it inside its next turn.',
+    );
+  });
+
+  it('shows every setting: its value in its edit control, where it comes from and its help', async () => {
+    const page = await open(withServer({ 'server.history_days': 7 }));
+    expect(page.querySelectorAll('table.settings tr[data-key]').length).toBe(5);
+    const min = row(page, 'agent.min_interval');
+    expect(shown(page, 'agent.min_interval')).toBe('1m');
     expect(button(min.querySelector('td.value')!, 'Save')).toBeTruthy();
     expect(button(min.querySelector('td.value')!, 'Reset')).toBeTruthy();
     expect(text(min.querySelector('td.from'))).toBe('built-in default');
     // A setting's key breaks only after "_" (the owner, 2026-11-03).
     expect(min.querySelector('td.key')!.classList).toContain('id-like');
-    expect(parts(min.querySelector('td.key'))).toEqual(['min_', 'interval']);
+    expect(parts(min.querySelector('td.key'))).toEqual([
+      'agent.min_',
+      'interval',
+    ]);
     expect(min.querySelector('td.help')!.classList).not.toContain('id-like');
-    expect(text(min.querySelector('td.scope'))).toBe('agent');
+    // the group says whose a setting is: no Scope column
+    expect(min.querySelector('td.scope')).toBeNull();
     expect(text(min.querySelector('td.help'))).toBe(
       'at most one injection per session this often',
     );
-    const days = row(page, 'history_days');
-    expect(shown(page, 'history_days')).toBe('7');
-    expect(text(days.querySelector('td.from'))).toBe('set server-wide');
-    expect(text(days.querySelector('td.scope'))).toBe('server');
+    const days = row(page, 'server.history_days');
+    expect(shown(page, 'server.history_days')).toBe('7');
+    expect(text(days.querySelector('td.from'))).toBe('set');
     expect(shown(page, 'sample_switch')).toBe(true);
   });
 
   it('admin sets a value as typed and sees the saved one', async () => {
     const page = await open();
-    const min = row(page, 'min_interval');
+    const min = row(page, 'agent.min_interval');
     const save = button(min, 'Save')!;
     expect(save.disabled).toBe(true);
-    type(min.querySelector('input[aria-label="Value of min_interval"]'), '2m');
+    type(
+      min.querySelector('input[aria-label="Value of agent.min_interval"]'),
+      '2m',
+    );
     await settle(fixture);
     expect(save.disabled).toBe(false);
     save.click();
     const req = patch();
-    expect(req.request.body).toEqual({ server: { min_interval: '2m' } });
-    req.flush(withServer({ min_interval: '2m' }));
+    expect(req.request.body).toEqual({
+      server: { 'agent.min_interval': '2m' },
+    });
+    req.flush(withServer({ 'agent.min_interval': '2m' }));
     await settle(fixture);
-    expect(shown(page, 'min_interval')).toBe('2m');
+    expect(shown(page, 'agent.min_interval')).toBe('2m');
     expect(save.disabled).toBe(true);
-    expect(text(row(page, 'min_interval').querySelector('td.from'))).toBe(
-      'set server-wide',
+    expect(text(row(page, 'agent.min_interval').querySelector('td.from'))).toBe(
+      'set for all agents',
     );
-    expect(text(page.querySelector('.notice'))).toBe('Saved min_interval.');
+    expect(text(page.querySelector('.notice'))).toBe(
+      'Saved agent.min_interval.',
+    );
+    // the outcome stands in the group of the setting: above the agents' table
+    expect(
+      page
+        .querySelector('.notice')!
+        .compareDocumentPosition(
+          page.querySelector('table.settings[data-group="agent"]')!,
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      page
+        .querySelector('.notice')!
+        .compareDocumentPosition(
+          page.querySelector('table.settings[data-group="server"]')!,
+        ) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
   });
 
   it('saving one server value keeps what the owner typed, but did not save yet, in another row', async () => {
     const page = await open();
-    type(row(page, 'history_days').querySelector('input'), '7');
-    type(row(page, 'min_interval').querySelector('input'), '2m');
+    type(row(page, 'server.history_days').querySelector('input'), '7');
+    type(row(page, 'agent.min_interval').querySelector('input'), '2m');
     await settle(fixture);
-    button(row(page, 'min_interval'), 'Save')!.click();
-    patch().flush(withServer({ min_interval: '2m' }));
+    button(row(page, 'agent.min_interval'), 'Save')!.click();
+    patch().flush(withServer({ 'agent.min_interval': '2m' }));
     await settle(fixture);
-    const days = row(page, 'history_days');
+    const days = row(page, 'server.history_days');
     expect((days.querySelector('input') as HTMLInputElement).value).toBe('7');
     expect(button(days, 'Save')!.disabled).toBe(false);
     expect(
-      (row(page, 'min_interval').querySelector('input') as HTMLInputElement)
-        .value,
+      (
+        row(page, 'agent.min_interval').querySelector(
+          'input',
+        ) as HTMLInputElement
+      ).value,
     ).toBe('2m');
   });
 
@@ -325,7 +401,7 @@ describe('SettingsPage', () => {
         'select[aria-label="Setting 1"]',
       ) as HTMLSelectElement
     ).value;
-    expect(first).toBe('min_interval');
+    expect(first).toBe('agent.min_interval');
     type(editor.querySelector('input[aria-label="Value 1"]'), '3m');
     button(editor, 'Add a Setting')!.click();
     await settle(fixture);
@@ -348,30 +424,34 @@ describe('SettingsPage', () => {
     button(editor, 'Save Rule')!.click();
     const req = patch();
     expect(Object.keys(req.request.body.rules[0].settings).sort()).toEqual([
-      'approval_mode',
-      'min_interval',
-      'question_mode',
+      'agent.approval_mode',
+      'agent.min_interval',
+      'agent.question_mode',
     ]);
     req.flush(view({ rules: req.request.body.rules }));
     await settle(fixture);
   });
 
   it('admin resets a value to its built-in default (sends null)', async () => {
-    const page = await open(withServer({ min_interval: '5m' }));
-    expect(button(row(page, 'question_mode'), 'Reset')!.disabled).toBe(true);
-    button(row(page, 'min_interval'), 'Reset')!.click();
+    const page = await open(withServer({ 'agent.min_interval': '5m' }));
+    expect(button(row(page, 'agent.question_mode'), 'Reset')!.disabled).toBe(
+      true,
+    );
+    button(row(page, 'agent.min_interval'), 'Reset')!.click();
     const req = patch();
-    expect(req.request.body).toEqual({ server: { min_interval: null } });
+    expect(req.request.body).toEqual({
+      server: { 'agent.min_interval': null },
+    });
     req.flush(view());
     await settle(fixture);
-    expect(text(row(page, 'min_interval').querySelector('td.from'))).toBe(
+    expect(text(row(page, 'agent.min_interval').querySelector('td.from'))).toBe(
       'built-in default',
     );
   });
 
   it('choices are a list and switches a checkbox', async () => {
     const page = await open();
-    const mode = row(page, 'question_mode').querySelector('select')!;
+    const mode = row(page, 'agent.question_mode').querySelector('select')!;
     expect([...mode.options].map((o) => o.value)).toEqual([
       'ask',
       'auto_answer',
@@ -379,12 +459,12 @@ describe('SettingsPage', () => {
     expect(mode.value).toBe('ask');
     choose(mode, 'auto_answer');
     await settle(fixture);
-    button(row(page, 'question_mode'), 'Save')!.click();
+    button(row(page, 'agent.question_mode'), 'Save')!.click();
     const first = patch();
     expect(first.request.body).toEqual({
-      server: { question_mode: 'auto_answer' },
+      server: { 'agent.question_mode': 'auto_answer' },
     });
-    first.flush(withServer({ question_mode: 'auto_answer' }));
+    first.flush(withServer({ 'agent.question_mode': 'auto_answer' }));
     await settle(fixture);
 
     const box = row(page, 'sample_switch').querySelector(
@@ -404,10 +484,11 @@ describe('SettingsPage', () => {
   // each with a second list of the registered agents or the defined jobs.
   it('a mode is its values, Agent… or Job…, with a list of agents or jobs', async () => {
     const page = await open();
-    const cell = () => row(page, 'approval_mode').querySelector('td.value')!;
+    const cell = () =>
+      row(page, 'agent.approval_mode').querySelector('td.value')!;
     const kind = () =>
       cell().querySelector(
-        'select[aria-label="Value of approval_mode"]',
+        'select[aria-label="Value of agent.approval_mode"]',
       ) as HTMLSelectElement;
     const pick = () =>
       cell().querySelector('select.mode-target') as HTMLSelectElement | null;
@@ -422,7 +503,9 @@ describe('SettingsPage', () => {
 
     choose(kind(), 'agent:');
     await settle(fixture);
-    expect(pick()!.getAttribute('aria-label')).toBe('Agent for approval_mode');
+    expect(pick()!.getAttribute('aria-label')).toBe(
+      'Agent for agent.approval_mode',
+    );
     expect([...pick()!.options].map((o) => o.value)).toEqual([
       '',
       'kaggle:lead',
@@ -435,16 +518,18 @@ describe('SettingsPage', () => {
     button(cell(), 'Save')!.click();
     const saved = patch();
     expect(saved.request.body).toEqual({
-      server: { approval_mode: 'agent:kaggle:worker' },
+      server: { 'agent.approval_mode': 'agent:kaggle:worker' },
     });
-    saved.flush(withServer({ approval_mode: 'agent:kaggle:worker' }));
+    saved.flush(withServer({ 'agent.approval_mode': 'agent:kaggle:worker' }));
     await settle(fixture);
     expect(kind().value).toBe('agent:');
     expect(pick()!.value).toBe('kaggle:worker');
 
     choose(kind(), 'job:');
     await settle(fixture);
-    expect(pick()!.getAttribute('aria-label')).toBe('Job for approval_mode');
+    expect(pick()!.getAttribute('aria-label')).toBe(
+      'Job for agent.approval_mode',
+    );
     expect([...pick()!.options].map((o) => o.value)).toEqual([
       '',
       'answerer',
@@ -454,13 +539,15 @@ describe('SettingsPage', () => {
     await settle(fixture);
     button(cell(), 'Save')!.click();
     expect(patch().request.body).toEqual({
-      server: { approval_mode: 'job:answerer' },
+      server: { 'agent.approval_mode': 'job:answerer' },
     });
   });
 
   it('a saved mode whose agent or job is gone still shows, marked', async () => {
-    const page = await open(withServer({ approval_mode: 'agent:team:gone' }));
-    const cell = row(page, 'approval_mode').querySelector('td.value')!;
+    const page = await open(
+      withServer({ 'agent.approval_mode': 'agent:team:gone' }),
+    );
+    const cell = row(page, 'agent.approval_mode').querySelector('td.value')!;
     const pick = cell.querySelector('select.mode-target') as HTMLSelectElement;
     expect(pick.value).toBe('team:gone');
     expect(
@@ -472,7 +559,7 @@ describe('SettingsPage', () => {
 
   it("shows the server's message, naming the key, when it refuses a change", async () => {
     const page = await open();
-    const min = row(page, 'min_interval');
+    const min = row(page, 'agent.min_interval');
     type(min.querySelector('input'), 'soon');
     await settle(fixture);
     button(min, 'Save')!.click();
@@ -480,16 +567,19 @@ describe('SettingsPage', () => {
       patch(),
       400,
       'bad_setting',
-      'min_interval: expected a duration like 90s, 5m or 1h30m (got "soon")',
+      'agent.min_interval: expected a duration like 90s, 5m or 1h30m (got ' +
+        '"soon")',
     );
     await settle(fixture);
     expect(text(page.querySelector('.errmsg'))).toContain(
-      'min_interval: expected a duration',
+      'agent.min_interval: expected a duration',
     );
     // What was typed stays, unsaved, for the owner to fix.
-    expect(shown(page, 'min_interval')).toBe('soon');
-    expect(button(row(page, 'min_interval'), 'Save')!.disabled).toBe(false);
-    expect(text(row(page, 'min_interval').querySelector('td.from'))).toBe(
+    expect(shown(page, 'agent.min_interval')).toBe('soon');
+    expect(button(row(page, 'agent.min_interval'), 'Save')!.disabled).toBe(
+      false,
+    );
+    expect(text(row(page, 'agent.min_interval').querySelector('td.from'))).toBe(
       'built-in default',
     );
   });
@@ -508,11 +598,11 @@ describe('SettingsPage', () => {
     const key = editor.querySelector(
       'select[aria-label="Setting 1"]',
     ) as HTMLSelectElement;
-    expect(key.value).toBe('min_interval');
+    expect(key.value).toBe('agent.min_interval');
     expect([...key.options].map((o) => o.value)).toEqual([
-      'min_interval',
-      'question_mode',
-      'approval_mode',
+      'agent.min_interval',
+      'agent.question_mode',
+      'agent.approval_mode',
     ]);
     type(editor.querySelector('input[aria-label="Value 1"]'), '3m');
     button(editor, 'Add a Setting')!.click();
@@ -523,11 +613,17 @@ describe('SettingsPage', () => {
     const req = patch();
     expect(req.request.body).toEqual({
       rules: [
-        { match: 'kaggle:*', settings: { question_mode: 'auto_answer' } },
-        { match: 'a:*', settings: { min_interval: '5m' } },
+        {
+          match: 'kaggle:*',
+          settings: { 'agent.question_mode': 'auto_answer' },
+        },
+        { match: 'a:*', settings: { 'agent.min_interval': '5m' } },
         {
           match: 'b:*',
-          settings: { min_interval: '3m', question_mode: 'auto_answer' },
+          settings: {
+            'agent.min_interval': '3m',
+            'agent.question_mode': 'auto_answer',
+          },
         },
       ],
     });
@@ -551,7 +647,7 @@ describe('SettingsPage', () => {
     const edited = patch();
     expect(edited.request.body.rules[0]).toEqual({
       match: 'kaggle:*,casmi:*',
-      settings: { question_mode: 'auto_answer' },
+      settings: { 'agent.question_mode': 'auto_answer' },
     });
     apiError(
       edited,
@@ -581,7 +677,7 @@ describe('SettingsPage', () => {
     button(page.querySelector('tr[data-rule="2"]')!, 'Remove')!.click();
     expect(confirm).toHaveBeenCalledWith('Remove rule 2 (kaggle:*)?');
     expect(patch().request.body).toEqual({
-      rules: [{ match: 'a:*', settings: { min_interval: '5m' } }],
+      rules: [{ match: 'a:*', settings: { 'agent.min_interval': '5m' } }],
     });
     confirm.mockRestore();
   });
@@ -590,7 +686,7 @@ describe('SettingsPage', () => {
     const page = await open();
     const own = page.querySelector(
       'table.agent-values ' +
-        'tr[data-agent="kaggle:lead"][data-key="min_interval"]',
+        'tr[data-agent="kaggle:lead"][data-key="agent.min_interval"]',
     )!;
     expect(text(own.querySelector('td.value'))).toBe('2m');
     expect(own.querySelector('td.id a.id-link')!.getAttribute('href')).toBe(
@@ -602,7 +698,10 @@ describe('SettingsPage', () => {
     const match = page.querySelector('table.rules tr[data-rule="1"] td.match')!;
     expect(match.classList).toContain('id-like');
     expect(parts(match)).toEqual(['kaggle:', '*']);
-    expect(parts(own.querySelector('td.key'))).toEqual(['min_', 'interval']);
+    expect(parts(own.querySelector('td.key'))).toEqual([
+      'agent.min_',
+      'interval',
+    ]);
     expect(text(own.querySelector('td.id code'))).toBe('kaggle:lead');
     expect(
       [...page.querySelectorAll('#known-agents option')].map((o) =>
@@ -611,7 +710,7 @@ describe('SettingsPage', () => {
     ).toEqual(['kaggle:lead', 'kaggle:worker']);
 
     type(page.querySelector('#agent-value-id'), 'kaggle:worker');
-    choose(page.querySelector('#agent-value-key'), 'question_mode');
+    choose(page.querySelector('#agent-value-key'), 'agent.question_mode');
     await settle(fixture);
     choose(
       page.querySelector('select[aria-label="Value for the agent"]'),
@@ -621,11 +720,11 @@ describe('SettingsPage', () => {
     button(page.querySelector('.add-row')!, 'Add')!.click();
     const added = patch();
     expect(added.request.body).toEqual({
-      agents: { 'kaggle:worker': { question_mode: 'auto_answer' } },
+      agents: { 'kaggle:worker': { 'agent.question_mode': 'auto_answer' } },
     });
     const both = {
-      'kaggle:lead': { min_interval: '2m' },
-      'kaggle:worker': { question_mode: 'auto_answer' },
+      'kaggle:lead': { 'agent.min_interval': '2m' },
+      'kaggle:worker': { 'agent.question_mode': 'auto_answer' },
     };
     added.flush(view({ agents: both }));
     await settle(fixture);
@@ -634,7 +733,7 @@ describe('SettingsPage', () => {
     ).toBe(2);
     expect(
       (page.querySelector('#agent-value-key') as HTMLSelectElement).value,
-    ).toBe('question_mode');
+    ).toBe('agent.question_mode');
     expect(
       (page.querySelector('#agent-value-id') as HTMLInputElement).value,
     ).toBe('');
@@ -648,15 +747,17 @@ describe('SettingsPage', () => {
     button(lead(), 'Save')!.click();
     const changed = patch();
     expect(changed.request.body).toEqual({
-      agents: { 'kaggle:lead': { min_interval: '4m' } },
+      agents: { 'kaggle:lead': { 'agent.min_interval': '4m' } },
     });
-    changed.flush(view({ agents: { 'kaggle:lead': { min_interval: '4m' } } }));
+    changed.flush(
+      view({ agents: { 'kaggle:lead': { 'agent.min_interval': '4m' } } }),
+    );
     await settle(fixture);
     expect(text(lead().querySelector('td.value'))).toBe('4m');
 
     button(lead(), 'Remove')!.click();
     expect(patch().request.body).toEqual({
-      agents: { 'kaggle:lead': { min_interval: null } },
+      agents: { 'kaggle:lead': { 'agent.min_interval': null } },
     });
   });
 
@@ -671,14 +772,16 @@ describe('SettingsPage', () => {
     req.flush({
       agent: 'kaggle:lead',
       values: {
-        min_interval: '2m',
-        question_mode: 'auto_answer',
-        history_days: 30,
+        'agent.min_interval': '2m',
+        'agent.question_mode': 'auto_answer',
+        'agent.approval_mode': 'allow',
+        'server.history_days': 30,
       },
       sources: {
-        min_interval: 'agent',
-        question_mode: 'rule 1 (kaggle:*)',
-        history_days: 'default',
+        'agent.min_interval': 'agent',
+        'agent.question_mode': 'rule 1 (kaggle:*)',
+        'agent.approval_mode': 'all agents',
+        'server.history_days': 'default',
       },
     });
     await settle(fixture);
@@ -686,23 +789,35 @@ describe('SettingsPage', () => {
     const heading = result.querySelector('thead a.id-link')!;
     // The agent in the heading and the keys stay on one line.
     expect(heading.closest('app-agent-link')!.classList).toContain('id-like');
-    const key = result.querySelector('tr[data-key="min_interval"] td.key')!;
+    const key = result.querySelector(
+      'tr[data-key="agent.min_interval"] td.key',
+    )!;
     expect(key.classList).toContain('id-like');
-    expect(parts(key)).toEqual(['min_', 'interval']);
+    expect(parts(key)).toEqual(['agent.min_', 'interval']);
     expect(parts(heading)).toEqual(['kaggle:', 'lead']);
     expect(heading.getAttribute('href')).toBe('/agents?agent=kaggle:lead');
     expect(text(heading.closest('th'))).toBe('Value for kaggle:lead');
     expect(
-      text(result.querySelector('tr[data-key="min_interval"] td.from')),
+      text(result.querySelector('tr[data-key="agent.min_interval"] td.from')),
     ).toBe("the agent's own value");
     expect(
-      text(result.querySelector('tr[data-key="question_mode"] td.from')),
+      text(result.querySelector('tr[data-key="agent.question_mode"] td.from')),
     ).toBe('rule 1 (kaggle:*)');
     expect(
-      text(result.querySelector('tr[data-key="history_days"] td.from')),
-    ).toBe('built-in default');
+      text(result.querySelector('tr[data-key="agent.approval_mode"] td.from')),
+    ).toBe('set for all agents');
+    // the agents' settings alone: a setting of the server is no agent's
     expect(
-      text(result.querySelector('tr[data-key="question_mode"] td.value')),
+      [...result.querySelectorAll('tr[data-key]')].map((tr) =>
+        tr.getAttribute('data-key'),
+      ),
+    ).toEqual([
+      'agent.min_interval',
+      'agent.question_mode',
+      'agent.approval_mode',
+    ]);
+    expect(
+      text(result.querySelector('tr[data-key="agent.question_mode"] td.value')),
     ).toBe('auto_answer');
   });
 });

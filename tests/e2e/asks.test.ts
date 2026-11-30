@@ -3,7 +3,7 @@
  * sessions: the question tool's form reaches the owner's inbox and the
  * owner's answer goes back into the turn; a permission prompt (shell set to
  * ask by the session's own rules) is answered once by the owner, and with
- * permission_mode allow at once; a question sent to another agent is
+ * agent.permission_mode allow at once; a question sent to another agent is
  * answered by it with autocode_message; an approval is asked and approved;
  * an agent closes its own approval and its own message to the owner.
  */
@@ -67,7 +67,9 @@ const idle = (a: Agent) =>
   )
 
 beforeAll(async () => {
-  await admin("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   for (const [n, node] of [nodes[0]!, nodes.at(-1)!].entries()) {
     const oc = new OpenCode(node)
     const s = await readySession(oc)
@@ -83,7 +85,7 @@ afterAll(async () => {
       () => {},
     )
   await admin("PATCH", "/v1/settings", {
-    server: { min_interval: null, permission_mode: null },
+    server: { "agent.min_interval": null, "agent.permission_mode": null },
     agents: Object.fromEntries(agents.map((a) => [a.id, null])),
   })
 })
@@ -163,7 +165,7 @@ describe("asks across machines", () => {
     await idle(b)
     // allow: no inbox item at all
     await admin("PATCH", "/v1/settings", {
-      agents: { [b.id]: { permission_mode: "allow" } },
+      agents: { [b.id]: { "agent.permission_mode": "allow" } },
     })
     // it is told of the change, in a turn of its own (1.2.3)
     await settingsTold(b.id, b.oc, b.session)
@@ -179,7 +181,7 @@ describe("asks across machines", () => {
   test("agent:<id>: the other agent gets the question and answers it with autocode_message", async () => {
     const [a, b] = agents as [Agent, Agent]
     await admin("PATCH", "/v1/settings", {
-      agents: { [a.id]: { question_mode: `agent:${b.id}` } },
+      agents: { [a.id]: { "agent.question_mode": `agent:${b.id}` } },
     })
     // it is told of the change, in a turn of its own (1.2.3)
     await settingsTold(a.id, a.oc, a.session)

@@ -12,7 +12,7 @@ import { AgentLink } from '../links';
 // Where a resolved value comes from, in plain words.
 export function sourceText(source: string | undefined): string {
   if (source === 'default') return 'built-in default';
-  if (source === 'server') return 'set server-wide';
+  if (source === 'all agents') return 'set for all agents';
   if (source === 'agent') return "the agent's own value";
   return source ?? '';
 }
@@ -32,8 +32,11 @@ export class ResolvedLookup {
   protected readonly result = signal<ResolvedSettings | null>(null);
   protected readonly error = signal('');
   protected readonly busy = signal(false);
+  // The agents' settings alone (1.3.0): a server's setting is no agent's.
   protected readonly keys = computed(() =>
-    Object.keys(this.result()?.values ?? {}),
+    Object.keys(this.result()?.values ?? {}).filter((key) =>
+      key.startsWith('agent.'),
+    ),
   );
 
   protected async lookup(): Promise<void> {
