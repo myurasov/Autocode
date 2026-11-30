@@ -2047,63 +2047,92 @@ test("Settings: one row per setting the server has", async ({ page }) => {
  * 1.3.1: with its group in front (1.3.0) a setting's name no longer fit a
  * column as narrow as its heading, and broke inside a word
  * ("agent.questi" / "on_mode"); and the two groups' tables had columns of
- * their own widths. Each name stands on one line, and the columns of both
- * tables begin at the same places, on a laptop and on a wider window.
+ * their own widths. On a laptop and on a wider window each name stands on
+ * one line, with no part of it broken, and the columns of both tables
+ * begin at the same places: also when a value is set, which makes the
+ * From column's longest text ("set for all agents"). The tables fit their
+ * frame. (On a narrow window a name may break, as every id-like name does:
+ * the test of the id cells at 1024 px holds that.)
  */
 test("layout: Settings keeps each setting's name on one line, and the two groups' columns line up", async ({
   page,
 }) => {
-  await signIn(page, admin)
-  for (const width of [1280, 1440]) {
-    await page.setViewportSize({ width, height: 900 })
-    await openTab(page, "Settings")
-    await page.reload()
-    await expect(
-      page.locator('table.settings[data-group="agent"] tr[data-key]').first(),
-    ).toBeVisible()
-    // how many lines each name takes
-    const lines = await page
-      .locator("table.settings td.key code")
-      .evaluateAll((codes) =>
-        codes.map((code) => {
-          const part = code.querySelector(".id-part")!
-          return [
-            code.textContent?.trim() ?? "",
-            Math.round(
-              code.getBoundingClientRect().height /
-                part.getBoundingClientRect().height,
-            ),
-          ] as const
-        }),
-      )
-    expect(lines.length, `${width}`).toBe(24)
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const set = (server: Record<string, unknown>) =>
+    api.patch("/v1/settings", { headers: bearer(admin), data: { server } })
+  try {
+    // a value set in each group, so that From says so in both tables
     expect(
-      lines.filter(([, n]) => n !== 1),
-      `${width}: names on more than one line`,
-    ).toEqual([])
-    // where each column begins, in the server's table and in the agents'
-    for (const column of ["value", "from", "help"]) {
-      const starts = await page
-        .locator("table.settings")
-        .evaluateAll(
-          (tables, cell) =>
-            tables.map((table) =>
-              Math.round(
-                table.querySelector(`td.${cell}`)!.getBoundingClientRect().left,
-              ),
-            ),
-          column,
+      (
+        await set({ "agent.max_tool_wait": "6m", "server.history_days": 31 })
+      ).ok(),
+    ).toBe(true)
+    const keys = Object.keys(
+      (await (await api.get("/v1/settings", { headers: bearer(admin) })).json())
+        .schema,
+    )
+    await signIn(page, admin)
+    for (const width of [1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      await openTab(page, "Settings")
+      await page.reload()
+      await expect(
+        page.locator(
+          'table.settings tr[data-key="agent.max_tool_wait"] td.from',
+        ),
+      ).toHaveText("set for all agents")
+      await expect(
+        page.locator(
+          'table.settings tr[data-key="server.history_days"] td.from',
+        ),
+      ).toHaveText("set")
+      // each name: the lines its parts stand on, and a part that is broken
+      const names = await page
+        .locator("table.settings td.key code")
+        .evaluateAll((codes) =>
+          codes.map((code) => {
+            const parts = [...code.querySelectorAll(".id-part")]
+            const tops = new Set<number>()
+            for (const part of parts)
+              for (const r of part.getClientRects()) tops.add(Math.round(r.top))
+            return {
+              name: code.textContent?.trim() ?? "",
+              lines: tops.size,
+              broken: parts.filter((p) => p.getClientRects().length !== 1)
+                .length,
+            }
+          }),
         )
-      expect(starts.length).toBe(2)
-      expect(starts[0], `${width}: ${column}`).toBe(starts[1])
+      expect(names.map((n) => n.name).sort(), `${width}`).toEqual(
+        [...keys].sort(),
+      )
+      expect(
+        names.filter((n) => n.lines !== 1 || n.broken > 0),
+        `${width}: names that do not stand on one line`,
+      ).toEqual([])
+      // where each column begins, in the server's table and in the agents'
+      for (const column of ["value", "from", "help"]) {
+        const starts = await page
+          .locator("table.settings")
+          .evaluateAll(
+            (tables, cell) =>
+              tables.map((table) =>
+                Math.round(
+                  table.querySelector(`td.${cell}`)!.getBoundingClientRect()
+                    .left,
+                ),
+              ),
+            column,
+          )
+        expect(starts.length).toBe(2)
+        expect(starts[0], `${width}: ${column}`).toBe(starts[1])
+      }
+      // and the tables fit their frame, which fits the window
+      expect(await overflow(page), `${width}`).toEqual({ frame: 0, page: 0 })
     }
-    // and the page does not scroll sideways for it
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-      ),
-      `${width}`,
-    ).toBeLessThanOrEqual(0)
+  } finally {
+    await set({ "agent.max_tool_wait": null, "server.history_days": null })
+    await api.dispose()
   }
 })
 
