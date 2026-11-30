@@ -788,6 +788,17 @@ test("the reference and the guide say who is told when settings change", () => {
     "An agent whose own value or whose rule covers a changed value for " +
       "all agents hears nothing",
     "**A `server.` setting tells nobody,** the time zone included",
+    // the review before 1.3.0: what the docs left out
+    "when you make `server.active_threshold` longer, or `0`, the agents " +
+      "that count as active by it are told at once what waited for their " +
+      "next turn",
+    "**A rename** tells the agent too, when its new ID falls under other " +
+      "rules, and the agents whose settings name the renamed one " +
+      "(`agent:<id>`)",
+    "The server's settings stand in that list too, from `server` or " +
+      "`default`.",
+    "**Server Settings** and **Agent Settings**: the two groups, the " +
+      "agents' under their topics",
     "**A job's run is not told.**",
     "a change of a value for all agents wakes every active agent it " +
       "holds for",

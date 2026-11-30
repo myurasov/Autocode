@@ -192,6 +192,23 @@ describe("autocode CLI", () => {
     expect(old.stderr).toContain(
       'daily_usd: is now "agent.daily_usd" (renamed in 1.3.0)',
     )
+    // also when it is cleared, in each of the three forms (the review
+    // before 1.3.0: with --match the CLI said "cleared" and did nothing)
+    for (const where of [
+      [],
+      ["--agent", "kaggle:lead"],
+      ["--match", "kaggle:*"],
+    ]) {
+      const gone = await cli(
+        ["settings", "unset", "daily_usd", ...where],
+        asAdmin(),
+      )
+      expect(gone.code, where.join(" ")).toBe(1)
+      expect(gone.stderr, where.join(" ")).toContain(
+        'daily_usd: is now "agent.daily_usd" (renamed in 1.3.0)',
+      )
+      expect(gone.stdout, where.join(" ")).not.toContain("cleared")
+    }
     const shown = await cli(["settings"], asAdmin())
     expect(shown.stdout.split("\n")[0]).toMatch(/^KEY\s+VALUE\s+FROM$/)
     expect(shown.stdout).toMatch(/agent\.min_interval\s+1m30s\s+all agents\n/)

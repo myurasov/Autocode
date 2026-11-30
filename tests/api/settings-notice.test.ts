@@ -20,6 +20,7 @@ import {
   instructions,
   registered,
   report,
+  sessionToken,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -357,6 +358,113 @@ describe("an agent that is not active is not woken", () => {
     })
     await tick()
     expect(await told("team:one")).toEqual([`${LATER}\n${CAP}off, now 40`])
+  })
+
+  test("a threshold that no change would take (a database edited by hand) counts as three hours, and fails nothing", async () => {
+    await patch({
+      rules: [{ match: "team:*", settings: { "agent.daily_usd": 40 } }],
+    })
+    await settle()
+    t.server.db
+      .query(
+        "INSERT INTO settings (scope, key, value) VALUES " +
+          "('server', 'server.active_threshold', '\"soon\"')",
+      )
+      .run()
+    // a rename compares the agent's settings: it goes through
+    const res = await owner("POST", "/v1/agents/solo:one/rename", {
+      id: "team:one",
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect((await told("team:one")).length).toBe(1)
+    // and one that was last active four hours ago is not active
+    t.clock.advance(4 * HOUR)
+    const again = await owner("POST", "/v1/agents/team:one/rename", {
+      id: "solo:one",
+    })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect((await told("solo:one")).length).toBe(1)
+  })
+
+  // The review before 1.3.0: the newer notice stood first in the prompt.
+  test("in one prompt the notices stand in the order of the changes: the one that waited, then what changed while it was away", async () => {
+    // the dev is paused while it is active: the first change's notice waits
+    await owner("POST", "/v1/agents/team:dev/pause")
+    await patch({ server: { "agent.daily_usd": 300 } })
+    expect((await told("team:dev")).length).toBe(1)
+    t.clock.advance(4 * HOUR)
+    await patch({ server: { "agent.daily_usd": 200 } })
+    expect((await told("team:dev")).length).toBe(1)
+    await owner("POST", "/v1/agents/team:dev/resume")
+    const prompts = await tick()
+    const text = prompts.find((p) => p.session === "ses_dev")!.text as string
+    expect(text).toStartWith(
+      "[autocode] your settings changed, your settings changed\n",
+    )
+    const first = text.indexOf(`${CAP}off, now 300`)
+    const second = text.indexOf(`${CAP}300, now 200`)
+    expect(first).toBeGreaterThan(0)
+    // the value it reads last is the one that holds
+    expect(second).toBeGreaterThan(first)
+  })
+
+  // The review before 1.3.0: a turn that was running when its machine went
+  // away left the session busy, and so active however long ago that was.
+  test("an agent whose machine went away in the middle of a turn is not active for that", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_solo" }])
+    t.clock.advance(4 * HOUR)
+    t.server.maintenance()
+    expect(
+      (await owner("GET", "/v1/hosts")).body.hosts.map((h: any) => h.online),
+    ).toEqual([false])
+    await patch({ server: { "agent.daily_usd": 300 } })
+    for (const agent of ["team:lead", "team:dev", "solo:one"])
+      expect(await told(agent), agent).toEqual([])
+  })
+
+  // The review before 1.3.0: the settings of other agents may name the
+  // renamed one (agent:<id>), and the rename rewrites them.
+  test("a rename tells the agents whose settings name the renamed one", async () => {
+    await patch({
+      agents: { "team:dev": { "agent.question_mode": "agent:team:lead" } },
+    })
+    await settle()
+    expect((await told("team:dev")).length).toBe(1)
+    const res = await owner("POST", "/v1/agents/team:lead/rename", {
+      id: "team:boss",
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect((await told("team:dev"))[1]).toBe(
+      `An agent that your settings name has a new ID. ${EACH}\n` +
+        "- agent.question_mode (questions go to the owner (ask), are " +
+        "answered at once (auto_answer), or go to agent:<id> or " +
+        "job:<name>): agent:team:lead, now agent:team:boss",
+    )
+    // nothing changed for the renamed one, nor for the third
+    expect(await told("team:boss")).toEqual([])
+    expect(await told("solo:one")).toEqual([])
+  })
+
+  test("an ID that the owner moves to another session starts with nothing told", async () => {
+    t.clock.advance(4 * HOUR)
+    await patch({ server: { "agent.daily_usd": 300 } })
+    await sessionToken(t, HOST, "ses_dev2")
+    const moved = await owner("POST", "/v1/agents", {
+      id: "team:dev",
+      session: "ses_dev2",
+      force: true,
+    })
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200)
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await owner("POST", "/v1/messages", {
+      to: "team:dev",
+      subject: "Hi",
+      text: "Hello.",
+    })
+    const prompts = await tick()
+    expect(prompts.map((p) => p.session)).toEqual(["ses_dev2"])
+    expect(prompts[0].text).toStartWith("[autocode] 1 message\n")
+    expect(await told("team:dev")).toEqual([])
   })
 
   test("a session that registers anew under the ID starts with nothing told", async () => {

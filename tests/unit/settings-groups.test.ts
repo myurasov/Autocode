@@ -146,6 +146,16 @@ describe("the settings' names and groups", () => {
   })
 })
 
+// The review before 1.3.0: the rename had made the verb in one help text a
+// setting's name ("to server.listen on").
+test("no help text names a setting where it means a word", () => {
+  expect(SETTINGS["server.listen"]!.help).toBe(
+    "addresses and port to listen on (used at start)",
+  )
+  for (const [key, def] of Object.entries(SETTINGS))
+    expect(def.help, key).not.toMatch(/\b(agent|server)\.[a-z_]+ (on|to)\b/)
+})
+
 describe("a name from before 1.3.0", () => {
   test("is refused with its new name, never taken as a second one", () => {
     expect(() => normalizeSetting("daily_usd", 20)).toThrow(

@@ -168,8 +168,18 @@ describe("renaming an agent in place", () => {
       { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
     ])
     t.clock.advance(MIN)
-    const [prompt] = await tick()
-    expect(prompt.payload).toMatchObject({ session: "ses_a" })
+    const prompts = await tick()
+    // team:b, whose questions go to the renamed agent, is told that its
+    // setting names the new ID (1.3.0)
+    const other = prompts.find((p) => p.payload.session === "ses_b")!
+    expect(other.payload.text).toContain(
+      "An agent that your settings name has a new ID. ",
+    )
+    expect(other.payload.text).toContain(
+      "): agent:team:a, now agent:team:lead\n",
+    )
+    const prompt = prompts.find((p) => p.payload.session === "ses_a")!
+    expect(prompts.length).toBe(2)
     // the notice of its changed settings, which went with it to its new
     // ID (1.2.3), and the wake that the owner fired
     expect(prompt.payload.text).toStartWith(

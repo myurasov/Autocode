@@ -3,7 +3,12 @@
  * history.
  */
 
-import { apiCall, MIN_OPENCODE, shownVersion } from "@autocode/shared"
+import {
+  apiCall,
+  MIN_OPENCODE,
+  refuseRenamed,
+  shownVersion,
+} from "@autocode/shared"
 import { CliError, type Parsed } from "./args.ts"
 import {
   clientConfigPath,
@@ -322,6 +327,16 @@ export async function settings(args: Parsed): Promise<number> {
           "[--agent <id> | --match <pattern>]",
         2,
       )
+    /*
+     * A name from before 1.3.0 is refused here too, with its new one: for
+     * a pattern the rules go to the server whole, and clearing a name that
+     * no rule holds would leave it nothing to refuse (the review).
+     */
+    try {
+      refuseRenamed(key)
+    } catch (err) {
+      throw new CliError((err as Error).message)
+    }
     const v = sub === "set" ? (raw as string) : null
     let body: Record<string, unknown>
     if (agent) body = { agents: { [agent]: { [key]: v } } }

@@ -104,6 +104,64 @@ describe("the settings' names over the API", () => {
   })
 })
 
+describe("a stored name from before 1.3.0 that the migration missed", () => {
+  // a database edited by hand: spaces around the colon, which the
+  // migration's replace does not find
+  test("reads as its new one, blocks no change and is written anew", async () => {
+    const put = (scope: string, key: string, value: string) =>
+      t.server.db
+        .query("INSERT INTO settings (scope, key, value) VALUES (?, ?, ?)")
+        .run(scope, key, value)
+    put("server", "daily_usd", "5")
+    put("server", "history_days", "60")
+    put(
+      "rules",
+      "",
+      '[{"match" : "team:*", "settings" : {"job_mode" : "allow"}}]',
+    )
+    put("agent", "team:a", '{"compact_at" : "off", "agent.cap_warn" : "80%"}')
+    const view = (await owner("GET", "/v1/settings")).body
+    expect(view.server).toEqual({
+      "agent.daily_usd": 5,
+      "server.history_days": 60,
+    })
+    expect(view.rules).toEqual([
+      { match: "team:*", settings: { "agent.job_mode": "allow" } },
+    ])
+    expect(view.agents).toEqual({
+      "team:a": { "agent.compact_at": "off", "agent.cap_warn": "80%" },
+    })
+    const resolved = (await owner("GET", "/v1/settings?agent=team:a")).body
+    expect(resolved.values["agent.daily_usd"]).toBe(5)
+    expect(resolved.sources["agent.daily_usd"]).toBe("all agents")
+    expect(resolved.values["agent.job_mode"]).toBe("allow")
+    expect(resolved.values["agent.compact_at"]).toBe("off")
+    // the next change goes through and writes the new names
+    const ok = await owner("PATCH", "/v1/settings", {
+      server: { "agent.max_tool_wait": "2m" },
+    })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    const rows = t.server.db
+      .query("SELECT scope, key, value FROM settings ORDER BY scope, key")
+      .all() as { scope: string; key: string; value: string }[]
+    expect(rows.map((r) => [r.scope, r.key, JSON.parse(r.value)])).toEqual([
+      [
+        "agent",
+        "team:a",
+        { "agent.compact_at": "off", "agent.cap_warn": "80%" },
+      ],
+      [
+        "rules",
+        "",
+        [{ match: "team:*", settings: { "agent.job_mode": "allow" } }],
+      ],
+      ["server", "agent.daily_usd", 5],
+      ["server", "agent.max_tool_wait", "2m"],
+      ["server", "server.history_days", 60],
+    ])
+  })
+})
+
 describe("what an agent reads of its settings", () => {
   const FIVE = [
     "min_interval",

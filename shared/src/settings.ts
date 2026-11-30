@@ -237,7 +237,7 @@ export const SETTINGS: Record<string, SettingDef> = {
     kind: "listen",
     scope: "server",
     default: "localhost,tailscale:4848",
-    help: "addresses and port to server.listen on (used at start)",
+    help: "addresses and port to listen on (used at start)",
   },
   "server.history_days": {
     kind: "int",

@@ -175,7 +175,6 @@ export type Call = (
   body?: unknown,
 ) => Promise<any>
 
-// "in 45m", "in 2h 5m", "in 3d 2h", or "now".
 /*
  * One of the agent's settings as /v1/me says it: under its name with the
  * group in front (1.3.0), or without it, from a server older than that.
@@ -183,6 +182,7 @@ export type Call = (
 export const ownSetting = (me: any, name: string): unknown =>
   me?.settings?.[`agent.${name}`] ?? me?.settings?.[name]
 
+// "in 45m", "in 2h 5m", "in 3d 2h", or "now".
 export function fromNow(at: number, now: number): string {
   const minutes = Math.round((at - now) / 60_000)
   if (minutes <= 0) return "now"

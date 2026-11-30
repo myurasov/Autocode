@@ -879,8 +879,11 @@ export class Delivery {
   private inject(row: any, queued: any[], retry?: RetryNote, steer = false) {
     /*
      * Settings that changed while the agent was not active go into this
-     * prompt, first (1.3.0): not into the notice before a compaction, whose
-     * turn ends with the conversation replaced.
+     * prompt (1.3.0): not into the notice before a compaction, whose turn
+     * ends with the conversation replaced. The notice stands after
+     * Autocode's notices that wait already (an earlier change's comes
+     * first, so the value read last is the one that holds) and before what
+     * others sent, so that it always fits.
      */
     let items = queued
     if (retry?.header !== COMPACT_NEXT) {
@@ -893,7 +896,13 @@ export class Delivery {
               "AND message_id = ?",
           )
           .get(row.id, notice)
-      if (item) items = [item, ...queued]
+      if (item) {
+        const ours = (i: any) =>
+          i.kind === "message" &&
+          this.messages().row(i.message_id)?.from_id === "autocode"
+        const at = queued.findLastIndex(ours) + 1
+        items = [...queued.slice(0, at), item, ...queued.slice(at)]
+      }
     }
     // Runs of one wake left waiting: only the newest goes in.
     const seen = new Set<string>()

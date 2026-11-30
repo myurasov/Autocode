@@ -2024,7 +2024,8 @@ tab are days in the server's zone.
 
 **Settings**
 
-- Server-wide values, with **Save**, and **Reset** to the default.
+- **Server Settings** and **Agent Settings**: the two groups, the agents' under their topics, each value with
+  **Save**, and **Reset** to the default. A value of an agent setting here holds for all agents.
 - Pattern rules: edit, move, remove.
 - The agents' own values, and **Resolved for an Agent**: the values that one agent gets, and where each comes from.
 - A mode setting lists its values. **Agent...** or **Job...** picks one.
@@ -2052,7 +2053,7 @@ Every setting's name says whose it is:
   4. the built-in default.
 
 `autocode settings --agent ID` shows an agent's values and where each comes from: `agent`, `rule 1 (PATTERN)`,
-`all agents` or `default`.
+`all agents` or `default`. The server's settings stand in that list too, from `server` or `default`.
 
 ```sh
 autocode settings set server.active_threshold 6h
@@ -2087,8 +2088,10 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 - **Only the agents it concerns.** An agent whose own value or whose rule covers a changed value for all agents
   hears nothing. Neither does anyone when you set a value to what it already was.
 - **A `server.` setting tells nobody,** the time zone included: every prompt's status line carries the server's
-  time and zone.
-- **A rename** tells the agent too, when its new ID falls under other rules.
+  time and zone. One of them decides who is active, though: when you make `server.active_threshold` longer, or
+  `0`, the agents that count as active by it are told at once what waited for their next turn.
+- **A rename** tells the agent too, when its new ID falls under other rules, and the agents whose settings name
+  the renamed one (`agent:<id>`).
 - **A job's run is not told.** Its limits are its job's.
 - **It starts a turn of an idle agent that is active,** as every notice does, and waits for one that is offline
   or paused. So a change of a value for all agents wakes every active agent it holds for: each of those turns

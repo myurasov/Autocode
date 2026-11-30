@@ -2097,7 +2097,7 @@ test("layout: the Costs tab's Daily Cap has its share at the right, 100 to 150 p
   const cap = (daily_usd: number | null) =>
     api.patch("/v1/settings", {
       headers: bearer(admin),
-      data: { agents: { "smoke:agent": { daily_usd } } },
+      data: { agents: { "smoke:agent": { "agent.daily_usd": daily_usd } } },
     })
   try {
     expect((await cap(100)).ok()).toBe(true)

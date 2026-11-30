@@ -2097,7 +2097,7 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         Resolved for an Agent: enter an Agent ID and click Show. You see the
-        value of every setting for that agent and where it comes from.
+        value of every agent setting for that agent and where it comes from.
       </li>
       <li>
         Linked Servers: the links to other servers, to read only: state,
@@ -2145,7 +2145,9 @@ autocode job set daily-report --host HOST --model MODEL \
       <code>server.active_threshold</code> ago (3 hours unless you set
       another; 0: every agent). An agent that is not active is not woken: it
       gets the notice inside its next turn. A change of a
-      <code>server.</code> setting tells nobody, and a job's run is not told.
+      <code>server.</code> setting tells nobody, and a job's run is not told;
+      but a longer <code>server.active_threshold</code> makes more agents
+      active, and those are told at once what waited for them.
       The notice starts a turn of an idle agent that is active, so a change
       of a value for all agents wakes every active agent it holds for.
     </p>

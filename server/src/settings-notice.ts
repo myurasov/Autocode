@@ -17,6 +17,7 @@
 
 import type { Database } from "bun:sqlite"
 import {
+  builtinDefaults,
   parseDuration,
   resolveSettings,
   SETTINGS,
@@ -85,6 +86,7 @@ export const BY_OWNER = "The owner changed settings that hold for you."
 export const BY_RENAME =
   "Under your new ID other settings hold for you (the owner's rules go by " +
   "the ID)."
+export const BY_OTHER_RENAME = "An agent that your settings name has a new ID."
 export const WHILE_AWAY =
   "Settings that hold for you changed while you were not active."
 
@@ -110,10 +112,14 @@ export class SettingsNotices {
    * subject; its limits are its job's anyway.
    */
   private rows(id?: string): Row[] {
+    // busy: a turn runs now, on a machine that is there. One that was
+    // running when its machine went away is no work (the review).
     return this.db
       .query(
-        `SELECT a.id, a.last_active, a.settings_told, s.busy
+        `SELECT a.id, a.last_active, a.settings_told,
+                CASE WHEN h.online = 1 THEN s.busy ELSE 0 END AS busy
          FROM agents a LEFT JOIN sessions s ON s.id = a.session_id
+         LEFT JOIN hosts h ON h.id = s.host_id
          WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.id)
            AND (? IS NULL OR a.id = ?)
          ORDER BY a.id`,
@@ -128,10 +134,19 @@ export class SettingsNotices {
    */
   private active(row: Row): boolean {
     if (row.busy) return true
-    const within = parseDuration(
-      String(this.settings.value("server.active_threshold")),
-    )
+    const within = this.threshold()
     return within === 0 || this.now() - row.last_active < within
+  }
+
+  // server.active_threshold in ms; a stored value that is no duration (a
+  // database edited by hand) counts as the built-in default.
+  private threshold(): number {
+    const key = "server.active_threshold"
+    try {
+      return parseDuration(String(this.settings.value(key)))
+    } catch {
+      return parseDuration(String(builtinDefaults()[key]))
+    }
   }
 
   // What the agent was last told, when that is kept; else `held`.
@@ -166,16 +181,30 @@ export class SettingsNotices {
     } else if (!row.settings_told) this.keep(row.id, knew)
   }
 
-  // The settings were changed; `before`: the layers before the change.
+  /*
+   * The settings were changed; `before`: the layers before the change. The
+   * change is done by then: a notice that cannot be made for one agent
+   * fails neither the change nor the others' notices.
+   */
   changed(before: SettingsLayers) {
     for (const row of this.rows())
-      this.compare(row, () => effective(before, row.id), BY_OWNER)
+      try {
+        this.compare(row, () => effective(before, row.id), BY_OWNER)
+      } catch {}
   }
 
-  // An agent was renamed: the owner's rules go by the ID.
+  /*
+   * An agent was renamed: the owner's rules go by the ID, so other
+   * settings may hold for it; and the settings of others that name it
+   * (agent:<id>) name its new ID now (the review before 1.3.0).
+   */
   renamed(from: string, to: string, before: SettingsLayers) {
-    for (const row of this.rows(to))
-      this.compare(row, () => effective(before, from), BY_RENAME)
+    for (const row of this.rows())
+      try {
+        if (row.id === to)
+          this.compare(row, () => effective(before, from), BY_RENAME)
+        else this.compare(row, () => effective(before, row.id), BY_OTHER_RENAME)
+      } catch {}
   }
 
   /*
@@ -184,15 +213,20 @@ export class SettingsNotices {
    * notice's ID, or undefined when there is nothing to tell.
    */
   due(agent: string): string | undefined {
-    const [row] = this.rows(agent)
-    if (!row?.settings_told) return undefined
-    const changes = settingChanges(
-      this.knew(row, () => ({})),
-      effective(this.settings.layers(), agent),
-    )
-    this.keep(agent, null)
-    return changes.length
-      ? this.send(agent, settingsText(changes, WHILE_AWAY))
-      : undefined
+    try {
+      const [row] = this.rows(agent)
+      if (!row?.settings_told) return undefined
+      const changes = settingChanges(
+        this.knew(row, () => ({})),
+        effective(this.settings.layers(), agent),
+      )
+      this.keep(agent, null)
+      return changes.length
+        ? this.send(agent, settingsText(changes, WHILE_AWAY))
+        : undefined
+    } catch {
+      // never in the way of the prompt or the turn it would have joined
+      return undefined
+    }
   }
 }

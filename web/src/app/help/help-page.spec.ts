@@ -778,7 +778,8 @@ describe('HelpPage', () => {
       'An agent that is not active is not woken: it gets the notice ' +
         'inside its next turn.',
       "A change of a server. setting tells nobody, and a job's run is not " +
-        'told.',
+        'told; but a longer server.active_threshold makes more agents ' +
+        'active, and those are told at once what waited for them.',
       'so a change of a value for all agents wakes every active agent it ' +
         'holds for.',
     ])
