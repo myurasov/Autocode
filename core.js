@@ -898,9 +898,17 @@
     const from = period
       ? new Date(Date.parse(`${all[0].day}T12:00:00Z`) - (period - 1) * 864e5).toISOString().slice(0, 10)
       : '';
-    const days = all.filter((d) => d.day >= from && d.usd > 0);
-    const usd = days.reduce((n, d) => n + d.usd, 0);
-    const split = splitFor(row, usd);
+    const listed = all.filter((d) => d.day >= from && d.usd > 0);
+    const usd = listed.reduce((n, d) => n + d.usd, 0);
+    /*
+     * The oldest agents are older than the record of what a dollar went to
+     * and what started a turn: their first two days have a total only. Such
+     * a day shows dashes, and the Turns table ends with "Not Recorded".
+     */
+    const before = new Set(!row.job && row.since >= 16 ? all.slice(-2).map((d) => d.day) : []);
+    const days = listed.filter((d) => !before.has(d.day));
+    const known = days.reduce((n, d) => n + d.usd, 0);
+    const split = splitFor(row, known);
     const ran = new Map();
     for (const r of runsOf(row)) ran.set(dayOfIso(r.started), (ran.get(dayOfIso(r.started)) ?? 0) + r.cost);
     // each number's share of a day: the day's dollars, moved by up to a fifth
@@ -911,8 +919,9 @@
     });
     return {
       usd: cents(usd),
+      unrecorded: usd - known >= 0.005 ? cents(usd - known) : 0,
       days: days.map((d, i) => {
-        const day = { usd: d.usd, turns: usd > 0 ? Math.max(row.job ? 0 : 1, Math.round((split.turns * d.usd) / usd)) : 0 };
+        const day = { usd: d.usd, turns: known > 0 ? Math.max(row.job ? 0 : 1, Math.round((split.turns * d.usd) / known)) : 0 };
         for (const key of KEYS) day[key] = parts[key][i];
         // the kinds are parts of the day's dollars: never more than they are
         const kinds = day.cache_write_usd + day.cache_read_usd + day.input_usd + day.output_usd;
@@ -920,9 +929,11 @@
         for (const key of KEYS.slice(4)) day[key] = Math.min(day[key], d.usd);
         day.runs_usd = row.job ? d.usd : Math.min(d.usd, ran.get(d.day) ?? 0);
         return { day: d.day, usd: d.usd, steps: Math.max(day.turns, 1, Math.round(d.usd * 9.4)), split: day };
-      }),
+      }).concat(
+        listed.filter((d) => before.has(d.day)).map((d) => ({ day: d.day, usd: d.usd, steps: Math.max(1, Math.round(d.usd * 9.4)), split: null })),
+      ),
       split,
-      causes: causesOf(row, usd),
+      causes: causesOf(row, known),
     };
   }
 

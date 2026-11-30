@@ -75,7 +75,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.2.1-build1',
+    plugin_version: '1.2.3-build1',
     last_seen: seen ?? iso(base),
   }));
 
@@ -665,7 +665,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     [at('08:57'), 'message.sent', 'home:chief', { id: 'm_e03b7d5a9c1f2648a5c0', to: 'home:trip', subject: 'Re: Winter trip: a fare to hold' }],
     [at('08:54'), 'lock.acquired', 'home:trip', { lock: 'browser', ttl: '4h' }],
     [at('08:53'), 'message.sent', 'home:trip', { id: 'm_2f51b9c7d0e64a83f17e', to: 'home:chief', subject: 'Winter trip: a fare to hold' }],
-    [at('08:52'), 'message.received', 'trailmap:release', { id: 'm_4a1c7e92d05b3f68c7e1', from: 'studio/trailmap:docs', server: 'studio' }],
+    [at('08:52'), 'message.received', 'trailmap:release', { id: 'm_4a1c7e92d05b3f68c7e1', from: 'studio/trailmap:docs', to: 'trailmap:release', size: messages.find((m) => m.id === 'm_4a1c7e92d05b3f68c7e1').size }],
     [at('08:50'), 'wake.due', 'home:trip', { wake: 'fare-watch', check: 'exit 0', output: 'direct fare: $1,284 for 3 (down 11%)' }],
     [at('08:50'), 'message.sent', 'home:chief', { id: 'm_77c0e1b5a8d34f92e61c', to: 'home:mail', subject: 'Re: answer to the dentist' }],
     [at('08:49'), 'ask.escalated', 'home:mail', { id: 'ask_b2a4097d6e1f4c58a3d0', by: 'home:chief', text: "mail in the owner's name is not mine to allow" }],
@@ -787,7 +787,7 @@ window.DEMO_WORLD = function buildWorld(base) {
   };
 
   return {
-    server: { id: 'home', version: '1.2.1-build1' },
+    server: { id: 'home', version: '1.2.3-build1' },
     hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, links,
     history, settings,
   };

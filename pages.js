@@ -115,9 +115,9 @@
       by: 'day',
       columns: {
         day: text((d) => d.day, 'desc'), usd: number((d) => d.usd),
-        steps: number((d) => d.steps), turns: number((d) => d.split.turns),
-        reload: number((d) => d.split.reload_usd), warming: number((d) => d.split.warming_usd),
-        subagents: number((d) => d.split.subagents_usd), runs: number((d) => d.split.runs_usd),
+        steps: number((d) => d.steps), turns: number((d) => d.split?.turns ?? null),
+        reload: number((d) => d.split?.reload_usd ?? null), warming: number((d) => d.split?.warming_usd ?? null),
+        subagents: number((d) => d.split?.subagents_usd ?? null), runs: number((d) => d.split?.runs_usd ?? null),
       },
     },
     causes: {
@@ -1107,7 +1107,7 @@
       r.split = r.details.split;
       // of which its job runs' (the tooltips of Today and Total)
       r.runs_total_usd = r.split.runs_usd;
-      r.runs_today_usd = r.details.days.find((d) => d.day === today)?.split.runs_usd ?? 0;
+      r.runs_today_usd = r.details.days.find((d) => d.day === today)?.split?.runs_usd ?? 0;
     }
     return rows.filter((r) => matches(ui.filter.costs ?? '', r.agent) || r.agent === ui.route.query.agent);
   }
@@ -1116,8 +1116,11 @@
   // What started an agent's turns over the page's period.
   function causesTable(a, name) {
     const causes = a.details.causes;
-    if (!causes.length) return `<span class="muted none">No turns counted for ${esc(a.agent)} in this period.</span>`;
-    const sum = causes.reduce((n, c) => n + c.usd, 0);
+    // what the period spent before causes were kept: the table's last row
+    const rest = a.details.unrecorded;
+    if (!causes.length && !rest) return `<span class="muted none">No turns counted for ${esc(a.agent)} in this period.</span>`;
+    const sum = causes.reduce((n, c) => n + c.usd, 0) + rest;
+    const share = (usd) => (sum > 0 ? `${(Math.round((usd / sum) * 1000) / 10).toFixed(1)}%` : '');
     const kinds = 'cache writes, cache reads, input and output';
     return (
       `<table class="cost-causes" aria-label="What Started the Turns, ${name}"><thead><tr>` +
@@ -1133,13 +1136,20 @@
             `<tr data-cause="${c.cause}"><td>${CAUSES[c.cause] ?? esc(c.cause)}</td>` +
             `<td class="num"${attr({ title: c.cause === 'warming' ? 'Warming requests: no turns of the agent' : null })}>${causeTurns(c)}</td>` +
             `<td class="num">${costText(c.usd)}</td>` +
-            `<td class="num">${sum > 0 ? `${(Math.round((c.usd / sum) * 1000) / 10).toFixed(1)}%` : ''}</td>` +
+            `<td class="num">${share(c.usd)}</td>` +
             `<td class="num">${causeTurns(c) > 0 ? costText(c.usd / causeTurns(c)) : '—'}</td>` +
             `<td class="num">${costText(c.reload_usd)}</td><td class="num">${costText(c.subagents_usd)}</td>` +
             `<td class="split">${splitBar(c, c.usd)}</td></tr>`,
         )
         .join('') +
-      '</tbody></table>'
+      '</tbody>' +
+      // in the foot, so it stays last under any sorting
+      (rest
+        ? '<tfoot><tr class="unrecorded" title="Spent before Autocode began to record what started a turn"><td>Not Recorded</td>' +
+          `<td class="num">${dash}</td><td class="num">${costText(rest)}</td><td class="num">${share(rest)}</td>` +
+          `<td class="num">${dash}</td><td class="num">${dash}</td><td class="num">${dash}</td><td class="split">${dash}</td></tr></tfoot>`
+        : '') +
+      '</table>'
     );
   }
   // The period's days of an agent: each one's spend, turns, steps, its own
@@ -1164,10 +1174,15 @@
         .map(
           (x) =>
             `<tr data-day="${x.day}"><td>${dayText(x.day)}</td><td class="num">${costText(x.usd)}</td>` +
-            `<td class="num">${x.split.turns}</td><td class="num">${x.steps}</td>` +
-            `<td class="split">${splitBar(x.split, x.usd)}</td>` +
-            `<td class="num">${costText(x.split.reload_usd)}</td><td class="num">${costText(x.split.warming_usd)}</td>` +
-            `<td class="num">${costText(x.split.subagents_usd)}</td><td class="num">${costText(x.split.runs_usd)}</td></tr>`,
+            // a day from before the split was kept has its spend and steps only
+            (x.split
+              ? `<td class="num">${x.split.turns}</td><td class="num">${x.steps}</td>` +
+                `<td class="split">${splitBar(x.split, x.usd)}</td>` +
+                `<td class="num">${costText(x.split.reload_usd)}</td><td class="num">${costText(x.split.warming_usd)}</td>` +
+                `<td class="num">${costText(x.split.subagents_usd)}</td><td class="num">${costText(x.split.runs_usd)}</td>`
+              : `<td class="num muted">—</td><td class="num">${x.steps}</td><td class="split muted">—</td>` +
+                '<td class="num muted">—</td>'.repeat(4)) +
+            '</tr>',
         )
         .join('') +
       moreRow('days', 9, list.left) +
