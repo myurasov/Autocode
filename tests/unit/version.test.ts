@@ -33,12 +33,12 @@ afterAll(async () => {
 
 describe("the version", () => {
   test("is the release plus the build number, or -dev", () => {
-    // 1.2.3 (the owner, 2026-11-29: "i want agents tp be informed when
-    // their effective settings are altered, fold that in 1.2.3"): an
-    // agent is told when its settings change; the build counter keeps
-    // counting
-    expect(RELEASE).toBe("1.2.3")
-    expect(versionOf(RELEASE, "109")).toBe("1.2.3-build109")
+    // 1.3.0 (the owner, 2026-11-29: "separate settings into groups ...
+    // and prefix each one with server., agent., etc."; "5 1.3.0 with full
+    // ci"): every setting's name changes, so the minor number goes up;
+    // the build counter keeps counting
+    expect(RELEASE).toBe("1.3.0")
+    expect(versionOf(RELEASE, "110")).toBe("1.3.0-build110")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
     expect(versionOf("0.1.0", "")).toBe("0.1.0-dev")
     expect(versionOf("0.1.0")).toBe("0.1.0-dev")
