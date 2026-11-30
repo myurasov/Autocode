@@ -15,6 +15,7 @@ import {
   registered,
   report,
   sessionToken,
+  settingsRead,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -78,6 +79,9 @@ describe("renaming an agent in place", () => {
         "team:b": { question_mode: "agent:team:a" },
       },
     })
+    // each is told of its changed settings (1.2.3). team:b reads its
+    // notice; team:a's waits, and goes with it to its new ID
+    settingsRead(t, "team:b")
     expect((await as(a, "POST", "/v1/me/jobs", JOB)).status).toBe(201)
     await as(a, "POST", "/v1/messages", {
       to: "owner",
@@ -166,8 +170,14 @@ describe("renaming an agent in place", () => {
     t.clock.advance(MIN)
     const [prompt] = await tick()
     expect(prompt.payload).toMatchObject({ session: "ses_a" })
+    // the notice of its changed settings, which went with it to its new
+    // ID (1.2.3), and the wake that the owner fired
     expect(prompt.payload.text).toStartWith(
-      '[autocode] wake "hourly" fired by the owner\n',
+      '[autocode] your settings changed, wake "hourly" fired by the owner\n',
+    )
+    expect(prompt.payload.text).toContain(
+      "- daily_usd (the agent's cap per day, in dollars, or off): off, " +
+        "now 50",
     )
     // its spend goes on under the new ID, and its wake's numbers
     await report(t, HOST, [
@@ -196,6 +206,10 @@ describe("renaming an agent in place", () => {
       "history.agent",
       "agent_aliases.old_id",
       "messages.from_id",
+      // how a message was addressed when it was sent: the notice of the
+      // changed settings went to team:a (1.2.3); whom it is for, to_id,
+      // went with the agent
+      "messages.to_spec",
     ])
     const left: string[] = []
     for (const { name } of t.server.db

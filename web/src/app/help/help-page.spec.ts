@@ -719,6 +719,16 @@ describe('HelpPage', () => {
       'jobs an agent sets: you approve them first (ask), set at once ' +
         '(allow), or refused (deny)',
     );
+    // 1.2.3 (the owner, 2026-11-29: "i want agents tp be informed when
+    // their effective settings are altered")
+    expect(section(page, 'settings')).toContain(
+      'An agent is told when its settings change: each registered agent ' +
+        'for whom a value really changed gets one notice, [autocode] your ' +
+        'settings changed, with each setting, what it is for, its value ' +
+        'before and its value now. It starts a turn of an idle agent, so ' +
+        'a change of a server-wide value wakes every agent it holds for. ' +
+        "A job's run is not told.",
+    );
     expect(section(page, 'settings')).toContain(
       'Renamed in 1.1.0-rc6: approve is now allow (permission_mode, ' +
         'approval_mode, job_mode, wake_mode), auto is now auto_answer ' +

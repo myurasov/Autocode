@@ -18,6 +18,7 @@ import {
   registered,
   report,
   sessionToken,
+  settingsRead,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -26,8 +27,14 @@ let t: TestServer
 let lead: string
 const HOST = "m:1"
 
-const owner = (method: string, path: string, body?: unknown) =>
-  call(t.url, t.admin, method, path, body)
+const owner = async (method: string, path: string, body?: unknown) => {
+  const res = await call(t.url, t.admin, method, path, body)
+  // An agent is told when its settings change (1.2.3; its own tests are in
+  // settings-notice.test.ts). That is not this file's subject: its agents
+  // take that notice as read, so what waits for them is what is tested.
+  if (method === "PATCH" && path === "/v1/settings") settingsRead(t)
+  return res
+}
 const as = (token: string, method: string, path: string, body?: unknown) =>
   call(t.url, token, method, path, body)
 

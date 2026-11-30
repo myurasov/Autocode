@@ -752,3 +752,32 @@ test("the reference says how an agent reads its runs' costs, and names the Turns
   ])
     expect(ref, part).toContain(part)
 })
+
+// 1.2.3 (the owner, 2026-11-29: "i want agents tp be informed when their
+// effective settings are altered").
+test("the reference and the guide say that an agent is told when its settings change", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**An agent is told when its settings change.**",
+    "each registered agent for whom a value really changed gets one " +
+      "notice, `[autocode] your settings changed`",
+    "- daily_usd (the agent's cap per day, in dollars, or off): off, now 300",
+    "An agent whose own value or whose rule covers a changed server-wide " +
+      "value hears nothing",
+    "**A job's run is not told.**",
+    "a change of a server-wide value wakes every agent it holds for",
+    "| `[autocode] your settings changed` | a setting that holds for the " +
+      "agent changed",
+    "- the settings that hold for the agent changed;",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "`[autocode] your settings changed` comes when the owner changes a " +
+      "setting that holds for you, or when a rename brings you under " +
+      "other rules",
+    "Go by the new values from then on",
+    "It needs no answer.",
+  ])
+    expect(guide, part).toContain(part)
+})

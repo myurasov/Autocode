@@ -805,6 +805,7 @@ not quoted. The first line says what the notice is:
 - an ask was sent to this agent to answer;
 - the agent's own approval was answered;
 - a wake of the agent's reached its end and was removed;
+- the settings that hold for the agent changed;
 - a cost warning;
 - the result or the failure of a run;
 - a message for an agent of a linked server was not delivered;
@@ -1573,6 +1574,7 @@ Headers you will see:
 | `[autocode] resume` | the last turn was cut by an OpenCode restart |
 | `[autocode] lock "gpu:0" granted` | a queued lock is now the agent's |
 | `[autocode] cost warning` | the agent reached `cap_warn` of its daily cap |
+| `[autocode] your settings changed` | a setting that holds for the agent changed: you changed it, or a rename brought the agent under other rules |
 | `[autocode] compaction next` | the session will be compacted when this turn ends |
 | `[autocode] compaction done` | the session was compacted |
 | `[autocode] compaction failed` | a compaction that the agent asked for could not be done |
@@ -2049,6 +2051,25 @@ Autocode uses the first of these that exists for an agent:
 
 Settings of scope `server` exist only server-wide. `autocode settings --agent ID` shows an agent's values and where
 each comes from.
+
+**An agent is told when its settings change.** When you change settings, each registered agent for whom a value
+really changed gets one notice, `[autocode] your settings changed`. It names each setting, what it is for, its
+value before and its value now:
+
+```
+The owner changed settings that hold for you. Each line: a setting, what it is for, its value before, its value now.
+- daily_usd (the agent's cap per day, in dollars, or off): off, now 300
+```
+
+- **Only the agents it concerns.** An agent whose own value or whose rule covers a changed server-wide value
+  hears nothing. Neither does anyone when you set a value to what it already was.
+- **The time zone counts:** a wake at a clock time and the day of an agent's spend go by it. The other settings
+  of scope `server` are no agent's.
+- **A rename** tells the agent too, when its new ID falls under other rules.
+- **A job's run is not told.** Its limits are its job's.
+- **It starts a turn of an idle agent,** as every notice does, and waits for one that is offline or paused. So a
+  change of a server-wide value wakes every agent it holds for: each of those turns costs what the agent's
+  context costs to read.
 
 ```sh
 autocode settings set min_interval 5m

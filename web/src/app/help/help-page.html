@@ -2130,6 +2130,14 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>the built-in default.</li>
     </ol>
     <p>
+      An agent is told when its settings change: each registered agent for
+      whom a value really changed gets one notice,
+      <code>[autocode] your settings changed</code>, with each setting, what
+      it is for, its value before and its value now. It starts a turn of an
+      idle agent, so a change of a server-wide value wakes every agent it
+      holds for. A job's run is not told.
+    </p>
+    <p>
       Set them on the
       <a routerLink="/help" fragment="web-settings"
         >{{ sec['web-settings'].label }}</a

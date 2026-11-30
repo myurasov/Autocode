@@ -554,6 +554,12 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100
 - A notice from Autocode itself (a lock granted, expired, released by
   the owner: `[autocode] lock "gpu-0" granted`) is Autocode's own
   text, not quoted; act on it (start what needed the lock).
+- `[autocode] your settings changed` comes when the owner changes a
+  setting that holds for you, or when a rename brings you under other
+  rules. It names each setting, what it is for, its value before and
+  its value now. Go by the new values from then on (a daily cap, the
+  context size at which you are compacted, who answers your asks,
+  whether your wakes and jobs need an approval). It needs no answer.
 
 <!-- topic: scripts -->
 

@@ -199,6 +199,37 @@ export function ack(
   return report(t, host, [{ type: "ack", id, ok, result }])
 }
 
+/*
+ * The agents take the notices of a settings change as read (1.2.3: an
+ * agent is told when the settings that hold for it change), as
+ * `autocode_message action=read` does: the message is processed and
+ * leaves the injection queue. For a test about something else that sets a
+ * value for an agent that is registered already: what waits for its
+ * agents afterwards is its own subject's (all of them, or the one named).
+ * The notice itself is tested in tests/api/settings-notice.test.ts.
+ */
+export function settingsRead(t: TestServer, agent?: string): void {
+  const db = t.server.db
+  const waiting = (
+    db
+      .query(
+        "SELECT id, to_id FROM messages WHERE from_id = 'autocode' " +
+          "AND subject = 'your settings changed' AND state = 'queued'",
+      )
+      .all() as { id: string; to_id: string }[]
+  ).filter((m) => !agent || m.to_id === agent)
+  for (const m of waiting) {
+    db.query(
+      "UPDATE messages SET state = 'processed', processed_at = ?, " +
+        "processed_via = 'read' WHERE id = ?",
+    ).run(t.clock.now(), m.id)
+    db.query(
+      "DELETE FROM queue WHERE agent_id = ? AND kind = 'message' " +
+        "AND message_id = ?",
+    ).run(m.to_id, m.id)
+  }
+}
+
 // A session on a host registered as an agent; returns the session's token.
 export async function registered(
   t: TestServer,

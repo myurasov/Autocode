@@ -22,6 +22,7 @@ import {
   parsePattern,
   periodic,
   resolveSettings,
+  type SettingValue,
   shownVersion,
   VERSION,
 } from "@autocode/shared"
@@ -48,6 +49,14 @@ import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
 import { trimAliases } from "./rename.ts"
 import { Retries } from "./retries.ts"
+import {
+  BY_OWNER,
+  BY_RENAME,
+  effective,
+  SETTINGS_SUBJECT,
+  settingChanges,
+  settingsText,
+} from "./settings-notice.ts"
 import { SettingsStore } from "./settings-store.ts"
 import { openStore } from "./store.ts"
 import {
@@ -795,6 +804,46 @@ export async function startServer(
     if (!agent) throw notRegistered()
     return agent
   }
+  /*
+   * An agent is told when the settings that hold for it change (1.2.3; the
+   * owner, 2026-11-29): the registered agents but the runs of jobs. A run
+   * ends with its last reply as its result, and a notice in between would
+   * become that reply's subject; its limits are its job's anyway.
+   */
+  const settingsAgents = (): string[] =>
+    (
+      db
+        .query(
+          `SELECT a.id FROM agents a
+           WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.id)
+           ORDER BY a.id`,
+        )
+        .all() as { id: string }[]
+    ).map((r) => r.id)
+  const tellSettings = (
+    agent: string,
+    before: Record<string, SettingValue>,
+    after: Record<string, SettingValue>,
+    why: string,
+  ) => {
+    const changes = settingChanges(before, after)
+    if (changes.length)
+      messages.notice(agent, SETTINGS_SUBJECT, settingsText(changes, why))
+  }
+  // A rename: the owner's rules go by the ID, so other settings may hold
+  // for the agent under its new one.
+  const renamed = (id: string, to: unknown, by: "owner" | "self") => {
+    const before = settings.layers()
+    const agent = agents.rename(id, to, by)
+    if (settingsAgents().includes(agent.id))
+      tellSettings(
+        agent.id,
+        effective(before, id),
+        effective(settings.layers(), agent.id),
+        BY_RENAME,
+      )
+    return agent
+  }
   // Whose lock: the calling agent's, or for the owner the registered agent
   // it names.
   const lockAgent = (caller: any, b: any): string => {
@@ -1012,7 +1061,7 @@ export async function startServer(
         "rename an agent in place ({id}): its wakes, messages, locks, " +
         "spend, settings and jobs come along; the old ID forwards",
       handler: async ({ params, body }) => ({
-        agent: agents.rename(params.id!, ((await body()) as any)?.id, "owner"),
+        agent: renamed(params.id!, ((await body()) as any)?.id, "owner"),
       }),
     },
     {
@@ -1021,7 +1070,7 @@ export async function startServer(
       access: ["session"],
       summary: "rename the calling agent in place ({id})",
       handler: async ({ caller, body }) => ({
-        agent: agents.rename(me(caller), ((await body()) as any)?.id, "self"),
+        agent: renamed(me(caller), ((await body()) as any)?.id, "self"),
       }),
     },
     {
@@ -1329,8 +1378,18 @@ export async function startServer(
       access: ["admin"],
       summary: "change settings",
       handler: async ({ body }) => {
+        const before = settings.layers()
         const change = settings.patch(await body())
         history.record("settings.changed", { data: change })
+        // the agents for whom something changed are told (1.2.3)
+        const after = settings.layers()
+        for (const id of settingsAgents())
+          tellSettings(
+            id,
+            effective(before, id),
+            effective(after, id),
+            BY_OWNER,
+          )
         return settings.view()
       },
     },
