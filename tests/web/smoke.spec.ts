@@ -256,7 +256,7 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header h1")).toHaveText("Autocode v1.3.0-dev")
+  await expect(page.locator("header h1")).toHaveText("Autocode v1.3.1-dev")
   await expect(page.locator("header .who")).toHaveText("admin")
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
@@ -2041,6 +2041,70 @@ test("Settings: one row per setting the server has", async ({ page }) => {
     .locator("table.settings tr[data-key]")
     .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-key") ?? ""))
   expect([...shown].sort()).toEqual(keys)
+})
+
+/*
+ * 1.3.1: with its group in front (1.3.0) a setting's name no longer fit a
+ * column as narrow as its heading, and broke inside a word
+ * ("agent.questi" / "on_mode"); and the two groups' tables had columns of
+ * their own widths. Each name stands on one line, and the columns of both
+ * tables begin at the same places, on a laptop and on a wider window.
+ */
+test("layout: Settings keeps each setting's name on one line, and the two groups' columns line up", async ({
+  page,
+}) => {
+  await signIn(page, admin)
+  for (const width of [1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openTab(page, "Settings")
+    await page.reload()
+    await expect(
+      page.locator('table.settings[data-group="agent"] tr[data-key]').first(),
+    ).toBeVisible()
+    // how many lines each name takes
+    const lines = await page
+      .locator("table.settings td.key code")
+      .evaluateAll((codes) =>
+        codes.map((code) => {
+          const part = code.querySelector(".id-part")!
+          return [
+            code.textContent?.trim() ?? "",
+            Math.round(
+              code.getBoundingClientRect().height /
+                part.getBoundingClientRect().height,
+            ),
+          ] as const
+        }),
+      )
+    expect(lines.length, `${width}`).toBe(24)
+    expect(
+      lines.filter(([, n]) => n !== 1),
+      `${width}: names on more than one line`,
+    ).toEqual([])
+    // where each column begins, in the server's table and in the agents'
+    for (const column of ["value", "from", "help"]) {
+      const starts = await page
+        .locator("table.settings")
+        .evaluateAll(
+          (tables, cell) =>
+            tables.map((table) =>
+              Math.round(
+                table.querySelector(`td.${cell}`)!.getBoundingClientRect().left,
+              ),
+            ),
+          column,
+        )
+      expect(starts.length).toBe(2)
+      expect(starts[0], `${width}: ${column}`).toBe(starts[1])
+    }
+    // and the page does not scroll sideways for it
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+      `${width}`,
+    ).toBeLessThanOrEqual(0)
+  }
 })
 
 // A mode setting (the owner, 2026-11-08): Agent… shows a list of the
@@ -4471,9 +4535,9 @@ test("layout: the header shows the favicon before the title", async ({
   const icon = title.locator("svg.logo")
   await expect(icon).toBeVisible()
   await expect(icon).toHaveAttribute("aria-hidden", "true")
-  await expect(title).toHaveText("Autocode v1.3.0-dev")
+  await expect(title).toHaveText("Autocode v1.3.1-dev")
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
-    "Autocode v1.3.0-dev",
+    "Autocode v1.3.1-dev",
   )
   // The same triangle as the favicon.
   const href = await page.locator('link[rel="icon"]').getAttribute("href")
@@ -4933,7 +4997,7 @@ test("the header shows v before the version; the title stays Autocode", async ({
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header .server")).toHaveText("v1.3.0-dev")
+  await expect(page.locator("header .server")).toHaveText("v1.3.1-dev")
   for (const tab of TABS) {
     await openTab(page, tab)
     await expect(page).toHaveTitle("Autocode")
