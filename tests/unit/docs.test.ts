@@ -867,8 +867,12 @@ test("the reference says that a session stays on its host, and when a copy can b
     "cannot take it while the holder is online, and never by merely " +
       "having it",
     "### A Session Exists on Two Machines",
-    'The symptom: an alert "Host H has a copy of AGENT\'s session" in ' +
-      "the Inbox; `session.claim_refused` in History",
+    'The symptom: an alert "Host H has a copy of AGENT\'s session" (or ' +
+      '"also has", while the agent\'s own host is offline) in the Inbox; ' +
+      "`session.claim_refused` in History",
+    // the second look: a copy's token from before this version
+    "A copy that got a token before 1.3.2 keeps it until the agent's " +
+      "token is replaced: `autocode token rotate AGENT`.",
     "While that host is online, a host on another machine cannot take the " +
       "session: its hello, which lists its folder's sessions, changes " +
       "nothing; its copy gets no token (`session_elsewhere`), so the copy " +

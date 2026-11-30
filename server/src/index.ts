@@ -234,11 +234,16 @@ export async function startServer(
   /*
    * A host on another machine reported an agent's session and did not get
    * it (1.3.2; the owner, 2026-11-30: a stale copy of a session took a
-   * working agent's prompts): the owner is told once where the copy is,
-   * and that it can be deleted. Not again after the alert was closed.
+   * working agent's prompts): the owner is told once, not again after the
+   * alert was closed. While the holder is online the other one is a copy:
+   * where it is, and that it can be deleted. With the holder offline the
+   * alert takes no side (the agent may have been taken to that machine):
+   * how the agent goes there, or that an old copy can be deleted.
    */
-  hosts.onCopy = (host, session, agent, holder) => {
-    const title = `Host ${host} has a copy of ${agent}'s session`
+  hosts.onCopy = (host, session, agent, holder, online) => {
+    const title = online
+      ? `Host ${host} has a copy of ${agent}'s session`
+      : `Host ${host} also has ${agent}'s session`
     if (
       db
         .query("SELECT 1 FROM inbox WHERE kind = 'alert' AND title = ?")
@@ -251,18 +256,29 @@ export async function startServer(
           machine: string
         } | null
       )?.machine ?? id
+    const there = machine(host)
+    const both =
+      "A session that was exported and imported has the same ID on both " +
+      "machines."
+    const reported =
+      `Host ${host} (machine ${there}) reported session ${session}, ` +
+      `which is ${agent}'s and lives on host ${holder} (machine ` +
+      `${machine(holder)})`
     inbox.open("alert", {
       agent,
       title,
-      body:
-        `Host ${host} (machine ${machine(host)}) reported session ` +
-        `${session}, which is ${agent}'s and lives on host ${holder} ` +
-        `(machine ${machine(holder)}). Autocode keeps the agent where it ` +
-        "is: the copy gets no prompts and no token. A session that was " +
-        "exported and imported has the same ID on both machines. Delete " +
-        `the copy on ${machine(host)} (opencode session delete ` +
-        `${session}): that is safe while the Agents tab shows ${agent} ` +
-        `on ${holder}.`,
+      body: online
+        ? `${reported}. Autocode keeps the agent where it is: the copy ` +
+          `gets no prompts and no token. ${both} Delete the copy on ` +
+          `${there} (opencode session delete ${session}): that is safe ` +
+          `while the Agents tab shows ${agent} on ${holder}.`
+        : `${reported}, which is offline. Autocode keeps the agent where ` +
+          "it is: a session does not move because another machine has " +
+          `it. ${both} If ${agent} should work on ${there} now, write a ` +
+          "prompt in its session there: that turn takes it. If the " +
+          `session on ${there} is an old copy, delete it there (opencode ` +
+          `session delete ${session}): a deletion on another machine ` +
+          "never deletes the agent's session.",
     })
   }
   // What a host says of sessions counts for those that it holds (1.3.2).

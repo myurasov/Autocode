@@ -298,6 +298,37 @@ describe("what else a copy cannot do, and what the owner is told", () => {
     await hello(t, COPY, { sessions: [SESSION] })
     expect((await inbox("alert")).length).toBe(0)
   })
+
+  /*
+   * The second look of the review: with the holder offline the other
+   * session may be the one that should be the agent's now (the agent was
+   * taken to a new machine; a machine got another name). The alert then
+   * names no "copy" to delete: it says how to take the agent there, or
+   * that an old copy can go.
+   */
+  test("with the holder offline the alert takes no side: how the agent goes there, or that an old copy can be deleted", async () => {
+    await start()
+    await hello(t, COPY)
+    t.clock.advance(4000)
+    await instructions(t, COPY)
+    t.server.maintenance()
+    await hello(t, COPY, { sessions: [SESSION] })
+    const alerts = await inbox("alert")
+    expect(alerts.map((a) => [a.title, a.agent])).toEqual([
+      [`Host ${COPY} also has ${AGENT}'s session`, AGENT],
+    ])
+    expect(alerts[0].body ?? alerts[0].text).toBe(
+      `Host ${COPY} (machine mac) reported session ${SESSION}, which is ` +
+        `${AGENT}'s and lives on host ${HOME} (machine spark), which is ` +
+        "offline. Autocode keeps the agent where it is: a session does " +
+        "not move because another machine has it. A session that was " +
+        "exported and imported has the same ID on both machines. If " +
+        `${AGENT} should work on mac now, write a prompt in its session ` +
+        "there: that turn takes it. If the session on mac is an old " +
+        `copy, delete it there (opencode session delete ${SESSION}): a ` +
+        "deletion on another machine never deletes the agent's session.",
+    )
+  })
 })
 
 describe("a session still moves where that is meant", () => {
@@ -353,6 +384,13 @@ describe("a session still moves where that is meant", () => {
         h.data,
       ]),
     ).toEqual([[COPY, SESSION, AGENT, { from: HOME, by: "token" }]])
+    // the new holder's plugin is told that the session is the agent's (a
+    // token request gets its token as its answer: no instruction for one)
+    expect(
+      (await instructions(t, COPY))
+        .filter((i) => i.type === "token" || i.type === "registration")
+        .map((i) => [i.type, i.payload]),
+    ).toEqual([["registration", { session: SESSION, agent: AGENT }]])
     // what the first machine's plugin holds no longer acts for the agent
     expect((await call(t.url, before, "GET", "/v1/me")).status).toBe(401)
     expect(
@@ -456,11 +494,17 @@ describe("a session still moves where that is meant", () => {
     // the tokens of before end, and the new host's plugin is told to get
     // one of its own
     expect((await call(t.url, before, "GET", "/v1/me")).status).toBe(401)
+    // (the second look of the review: without the registration its plugin
+    // took the session for nobody's, reported no costs and forwarded no
+    // questions until its next hello)
     expect(
       (await instructions(t, COPY))
-        .filter((i) => i.type === "token")
-        .map((i) => i.payload),
-    ).toEqual([{ session: SESSION }])
+        .filter((i) => i.type === "token" || i.type === "registration")
+        .map((i) => [i.type, i.payload]),
+    ).toEqual([
+      ["token", { session: SESSION }],
+      ["registration", { session: SESSION, agent: AGENT }],
+    ])
   })
 
   test("a session nobody holds yet, and a host's own sessions, are taken as before", async () => {

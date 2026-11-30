@@ -162,12 +162,13 @@ export class Hosts {
   // alert, once while it is open).
   onTooOld: (host: string, machine: string, version: string) => void = () => {}
   // A host reported an agent's session that another host holds, and did
-  // not get it (1.3.2: the owner's alert, once).
+  // not get it (1.3.2: the owner's alert, once). `online`: the holder is.
   onCopy: (
     host: string,
     session: string,
     agent: string,
     holder: string,
+    online: boolean,
   ) => void = () => {}
 
   /*
@@ -288,6 +289,13 @@ export class Hosts {
       // a token request gets its token as its answer
       if (agent && by !== "token") this.enqueue(host, "token", { session })
     }
+    /*
+     * The new holder's plugin learns that the session is an agent's:
+     * else it takes it for nobody's until its next hello, reports no
+     * costs of its steps and forwards no questions (the review's second
+     * look before 1.3.2).
+     */
+    if (agent) this.enqueue(host, "registration", { session, agent })
     return true
   }
 
@@ -306,7 +314,7 @@ export class Hosts {
     // the owner's alert: a copy of an agent's session is elsewhere
     if (agent && by !== "session.deleted")
       try {
-        this.onCopy(host, session, agent, holder)
+        this.onCopy(host, session, agent, holder, this.holds(holder))
       } catch {}
   }
 

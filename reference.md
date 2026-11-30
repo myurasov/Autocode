@@ -2804,15 +2804,17 @@ Read the STATE column. [Message States](#message-states) says what each state me
 
 ### A Session Exists on Two Machines
 
-The symptom: an alert "Host H has a copy of AGENT's session" in the Inbox; `session.claim_refused` in History; or an
-agent's prompts went to an old copy of its session on another machine. A session that is exported on one machine
+The symptom: an alert "Host H has a copy of AGENT's session" (or "also has", while the agent's own host is offline)
+in the Inbox; `session.claim_refused` in History; or an agent's prompts went to an old copy of its session on
+another machine. A session that is exported on one machine
 and imported on another keeps its ID, so both OpenCodes have it, and both report it to the server.
 
 - **The holder keeps it.** The host that reported the session first holds it. While that host is online, a host on
   another machine cannot take the session: its hello, which lists its folder's sessions, changes nothing; its
   copy gets no token (`session_elsewhere`), so the copy cannot act for the agent; a turn, a question or a cost
   of the copy does not count. History says `session.claim_refused`, with the host that asked and the holder, at
-  most once an hour; for an agent's session the Inbox gets one alert.
+  most once an hour; for an agent's session the Inbox gets one alert. A copy that got a token before 1.3.2 keeps
+  it until the agent's token is replaced: `autocode token rotate AGENT`.
 - **An agent's session never moves because another machine has it.** It moves to another machine only when it is
   used there (a turn of it, or a tool of it) while its holder is offline. Then History says `session.moved`, and
   the session's tokens of before end: what the first machine holds no longer acts for the agent. Between
