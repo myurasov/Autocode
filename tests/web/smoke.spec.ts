@@ -316,6 +316,141 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   )
 })
 
+/*
+ * 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when new
+ * autocode version is available, so that i dont have to press page reload
+ * in that case and dont forget to do so"). The server writes its version
+ * into the page; the page asks the server's version every 10 seconds, and
+ * at once when its tab comes to the front or goes to the back; when the
+ * server runs another version the page reloads itself. Here the server's
+ * answer is put in the browser's way, and the tab "moves" so that no test
+ * waits 10 seconds.
+ */
+const NEXT_VERSION = "9.9.9-build999"
+
+async function serverSays(page: Page, version: string) {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const info = await (await api.get("/v1/info")).json()
+  await api.dispose()
+  await page.route("**/v1/info", (route) =>
+    route.fulfill({ json: { ...info, version } }),
+  )
+  return info.version as string
+}
+// The tab comes to the front: the page asks the server's version at once.
+const tabMoves = (page: Page) =>
+  page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+// A mark that a reload wipes.
+const mark = (page: Page) =>
+  page.evaluate(() => {
+    ;(window as any).__sameLoad = true
+  })
+const marked = (page: Page) =>
+  page.evaluate(() => (window as any).__sameLoad === true)
+
+test("upgrade: the page says its version, and reloads itself when the server runs another, once", async ({
+  page,
+}) => {
+  await signIn(page, admin)
+  await openTab(page, "Locks")
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const own = (await (await api.get("/v1/info")).json()).version as string
+  await api.dispose()
+  // the page's own version: in its head, and in the header
+  await expect(page.locator('meta[name="autocode-version"]')).toHaveAttribute(
+    "content",
+    own,
+  )
+  await expect(page.locator("header.top h1 small.server")).toHaveText(`v${own}`)
+  await expect(page.locator("p.upgrade")).toHaveCount(0)
+  // the server and the page agree: the tab moves, nothing happens
+  await mark(page)
+  await tabMoves(page)
+  await page.waitForTimeout(500)
+  expect(await marked(page)).toBe(true)
+  // the server runs another version: the page reloads itself
+  await serverSays(page, NEXT_VERSION)
+  await Promise.all([page.waitForEvent("load"), tabMoves(page)])
+  expect(await marked(page)).toBe(false)
+  // the same page, still signed in
+  await expect(page).toHaveURL(/\/locks$/)
+  await expect(page.getByRole("link", { name: "Agents" })).toBeVisible()
+  await expect(page.locator("table.locks")).toBeVisible()
+  // The reload changed nothing here (the server's answer is still in the
+  // way): the page does not reload again by itself, and says both versions.
+  const line = page.locator("p.upgrade")
+  await expect(line).toHaveText(
+    `The server runs v${NEXT_VERSION}; this page is v${own}. Reload Now`,
+  )
+  await mark(page)
+  await tabMoves(page)
+  await page.waitForTimeout(1000)
+  expect(await marked(page)).toBe(true)
+  // the line fits its window
+  expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+  // page and server agree again: the line goes, and the tab's note
+  await page.unroute("**/v1/info")
+  await tabMoves(page)
+  await expect(line).toHaveCount(0)
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("autocode.reloaded")),
+  ).toBeNull()
+  expect(await marked(page)).toBe(true)
+})
+
+test("upgrade: the page waits while a text is being written, says so, and reloads once it is cleared; Reload Now", async ({
+  page,
+}) => {
+  await signIn(page, admin)
+  await openTab(page, "Messages")
+  await page.locator("details.panel summary").first().click()
+  const text = page.locator("#send-text")
+  await text.fill("Use the v3 split, and")
+  const own = await serverSays(page, NEXT_VERSION)
+  await mark(page)
+  await tabMoves(page)
+  const line = page.locator("p.upgrade")
+  await expect(line).toHaveText(
+    `v${NEXT_VERSION} is installed. The page reloads once your text is ` +
+      "sent or cleared. Reload Now",
+  )
+  // under the header, above the tabs; the text is still there
+  expect(
+    await line.evaluate(
+      (p) =>
+        p.previousElementSibling?.matches("header.top") &&
+        p.nextElementSibling?.matches("nav"),
+    ),
+  ).toBe(true)
+  await tabMoves(page)
+  await page.waitForTimeout(500)
+  expect(await marked(page)).toBe(true)
+  await expect(text).toHaveValue("Use the v3 split, and")
+  await expect(page.locator("header.top h1 small.server")).toHaveText(`v${own}`)
+  for (const width of [600, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(await overflow(page), `${width}`).toEqual({ frame: 0, page: 0 })
+  }
+  // the text is cleared: the page reloads at its next look
+  await text.fill("")
+  await Promise.all([page.waitForEvent("load"), tabMoves(page)])
+  expect(await marked(page)).toBe(false)
+  await expect(page).toHaveURL(/\/messages$/)
+  // by hand it reloads whenever asked
+  await mark(page)
+  await Promise.all([
+    page.waitForEvent("load"),
+    page
+      .locator("p.upgrade")
+      .getByRole("button", { name: "Reload Now" })
+      .click(),
+  ])
+  expect(await marked(page)).toBe(false)
+  await expect(page.getByRole("link", { name: "Agents" })).toBeVisible()
+})
+
 test("admin: Settings shows agent.min_interval 1m and saves 2m", async ({
   page,
 }) => {

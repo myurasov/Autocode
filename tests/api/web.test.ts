@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { startServer } from "@autocode/server"
+import { VERSION } from "@autocode/shared"
 import { FakeClock, PRESET_ADMIN, PRESET_CONSUMER } from "../helpers/server.ts"
 
 const dirs: string[] = []
@@ -101,6 +102,69 @@ describe("web UI files", () => {
       expect(res.headers.get("x-frame-options")).toBe("DENY")
       expect(res.headers.get("x-content-type-options")).toBe("nosniff")
     }
+  })
+
+  /*
+   * 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when
+   * new autocode version is available, so that i dont have to press page
+   * reload in that case and dont forget to do so"): the page knows which
+   * version's files it runs, because the server that serves it says so in
+   * the page; it compares that with /v1/info and reloads itself.
+   */
+  test("the app's page says which version served it, in a tag before the end of its head", async () => {
+    const dir = site()
+    const PAGE =
+      "<!doctype html>\n<html>\n<head>\n  <title>Autocode</title>\n" +
+      "</head>\n<body><app-root></app-root></body>\n</html>\n"
+    writeFileSync(join(dir, "index.html"), PAGE)
+    // a file that is not the page keeps every byte, whatever it holds
+    writeFileSync(join(dir, "assets", "main.js"), 'const end = "</head>"')
+    const TAG = `<meta name="autocode-version" content="${VERSION}">`
+    const WITH = PAGE.replace("</head>", `${TAG}\n</head>`)
+    expect(WITH).not.toBe(PAGE)
+    const url = await withWeb({ dir })
+    for (const path of ["/", "/index.html", "/agents", "/settings"]) {
+      const page = await fetch(`${url}${path}`)
+      expect(page.status, path).toBe(200)
+      expect(await page.text(), path).toBe(WITH)
+      expect(page.headers.get("content-type"), path).toContain("text/html")
+      expect(page.headers.get("cache-control"), path).toBe("no-cache")
+      expect(page.headers.get("x-frame-options"), path).toBe("DENY")
+      expect(page.headers.get("content-security-policy"), path).toContain(
+        "frame-ancestors 'none'",
+      )
+    }
+    const js = await fetch(`${url}/assets/main.js`)
+    expect(await js.text()).toBe('const end = "</head>"')
+    expect(js.headers.get("content-type")).toContain("javascript")
+    // the version in the page is the one the API says
+    const info = (await (await fetch(`${url}/v1/info`)).json()) as any
+    expect(info.version).toBe(VERSION)
+    expect(VERSION).toMatch(/^\d+\.\d+\.\d+-(dev|build\d+)$/)
+    // asked for its headers only, the page answers the same way
+    const head = await fetch(`${url}/`, { method: "HEAD" })
+    expect(head.status).toBe(200)
+    expect(head.headers.get("content-type")).toContain("text/html")
+    expect(await head.text()).toBe("")
+  })
+
+  test("the embedded page (the compiled binary) says its version too; a page without a head is served as it is", async () => {
+    const dir = site()
+    writeFileSync(
+      join(dir, "index-hesr7jyr.html"),
+      "<html><head><title>a</title></head><body>app</body></html>",
+    )
+    const url = await withWeb({
+      files: { "/index.html": join(dir, "index-hesr7jyr.html") },
+    })
+    for (const path of ["/", "/inbox"])
+      expect(await (await fetch(`${url}${path}`)).text(), path).toBe(
+        "<html><head><title>a</title>" +
+          `<meta name="autocode-version" content="${VERSION}">\n` +
+          "</head><body>app</body></html>",
+      )
+    const plain = await withWeb({ dir: site() })
+    expect(await (await fetch(`${plain}/`)).text()).toBe("<html>app</html>")
   })
 
   test("without web files, / answers 404 in the API's error shape", async () => {

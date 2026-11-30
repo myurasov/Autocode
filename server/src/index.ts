@@ -2195,7 +2195,7 @@ export async function startServer(
     },
     log,
   )
-  const web = webHandler(options.web)
+  const web = webHandler(options.web, VERSION)
   const handle = async (req: Request) => web?.(req) ?? api(req)
 
   /*

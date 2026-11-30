@@ -1424,6 +1424,16 @@ describe('HelpPage', () => {
     expect(agents).not.toContain('Edit a description');
     // sorting, newest first by default; the Closed box keeps open items
     const web = section(page, 'web');
+    // 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when
+    // new autocode version is available")
+    expect(web).toContain(
+      "After an upgrade the page reloads itself: it asks the server's " +
+        'version every 10 seconds, and reloads when that is another than ' +
+        'its own. You stay signed in, on the same tab. While you write (a ' +
+        'text box holds text that is not sent, or the cursor stands in a ' +
+        'field that holds text) it waits, and a line under the header says ' +
+        'so, with Reload Now. A filter does not hold it back.',
+    );
     expect(web).toContain('A click on a column heading sorts the table by it');
     expect(web).toContain('newest first');
     expect(web).toContain('History sorts what is loaded');

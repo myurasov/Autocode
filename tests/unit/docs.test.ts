@@ -855,3 +855,30 @@ test("the reference has the settings in two groups, the agents' by topic, and wh
   // and no setting is named without its group in a table
   expect(ref).not.toMatch(/\| `(daily_usd|timezone|min_interval)` \|/)
 })
+
+// 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when new
+// autocode version is available, so that i dont have to press page reload
+// in that case and dont forget to do so").
+test("the reference says that the web UI reloads itself after an upgrade, and when it waits", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**After an upgrade**",
+    "**The page reloads itself.** It asks the server's version every 10 " +
+      "seconds, and at once when its tab comes to the front.",
+    "When the server runs another version than the page's own, newer or " +
+      "older, the page reloads. You stay signed in, on the same tab, with " +
+      "its filter.",
+    "**It waits while you write.** While a text box holds text that is not " +
+      "sent (an answer, a message, a wake's text, a job's prompt), or the " +
+      "cursor stands in a field that holds text, the page does not reload.",
+    "A line under the header says so, with **Reload Now**. A filter does " +
+      "not hold it back.",
+    "**Once for a version.** A page that still is another version after " +
+      "its reload does not reload again by itself",
+    "**The first time.** A page that was opened with 1.3.1 or older does " +
+      "not do this yet: reload it once by hand.",
+    "A web UI page that is open reloads itself within seconds and shows it " +
+      "in its header: see [Sign In and Behavior](#sign-in-and-behavior).",
+  ])
+    expect(ref, part).toContain(part)
+})

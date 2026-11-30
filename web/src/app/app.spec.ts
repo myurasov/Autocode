@@ -24,13 +24,17 @@ import { TOKEN_KEY } from './auth';
 import { litHref } from './favicon';
 import { InboxCount } from './inbox-count';
 import { THEME_KEY } from './theme';
+import { RELOAD, RELOADED_KEY } from './upgrade';
 
 describe('App (shell)', () => {
   let http: HttpTestingController;
   let fixture: ComponentFixture<App>;
+  // the page's reload (1.3.2): never the test runner's own page
+  let reload: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    http = setup();
+    reload = vi.fn();
+    http = setup([{ provide: RELOAD, useValue: reload }]);
   });
 
   afterEach(() => http.verify());
@@ -243,6 +247,11 @@ describe('App (shell)', () => {
       vi.useFakeTimers();
       const tick = async (ms = 0) => {
         await vi.advanceTimersByTimeAsync(ms);
+        // the shell's other question, the server's version (1.3.2), gets
+        // the same answer each time
+        for (const asked of http.match('/v1/info'))
+          if (!asked.cancelled)
+            asked.flush({ id: 'web-smoke', version: '0.1.0-build12' });
         for (let i = 0; i < 3; i++) {
           fixture.detectChanges();
           await vi.advanceTimersByTimeAsync(0);
@@ -341,6 +350,196 @@ describe('App (shell)', () => {
       button(page, 'Sign Out')!.click();
       await settle(fixture);
       expect(icon.getAttribute('href')).toBe(PLAIN);
+    });
+  });
+
+  /*
+   * 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh when
+   * new autocode version is available, so that i dont have to press page
+   * reload in that case and dont forget to do so").
+   */
+  describe('the reload after an upgrade', () => {
+    const INFO = { id: 'web-smoke', version: '0.1.0-build12' };
+    const NEXT = { id: 'web-smoke', version: '0.1.1-build13' };
+    const added: Element[] = [];
+    const line = (page: HTMLElement) => page.querySelector('p.upgrade');
+    const info = () => http.expectOne('/v1/info');
+    const tick = async (ms = 0) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      for (let i = 0; i < 3; i++) {
+        fixture.detectChanges();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    // The shell under the test's clock, with the server's first answer.
+    async function begin(first: object | null = INFO): Promise<HTMLElement> {
+      vi.useFakeTimers();
+      fixture = TestBed.createComponent(App);
+      if (first) info().flush(first);
+      await tick();
+      return el(fixture);
+    }
+    function draft(text: string): HTMLTextAreaElement {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.append(area);
+      added.push(area);
+      return area;
+    }
+
+    afterEach(() => {
+      for (const node of added.splice(0)) node.remove();
+      fixture?.destroy();
+      vi.useRealTimers();
+    });
+
+    it('asks the server its version every 10 seconds, signed in or not, and reloads the page when it is another', async () => {
+      const page = await begin();
+      expect(text(page.querySelector('h1'))).toBe('Autocode v0.1.0-build12');
+      // not before its time
+      await tick(REFRESH_MS - 1);
+      http.expectNone('/v1/info');
+      await tick(1);
+      info().flush(INFO);
+      await tick();
+      expect(reload).not.toHaveBeenCalled();
+      expect(line(page)).toBeNull();
+      // signed out all along: the sign-in form is up
+      expect(page.querySelector('#token')).not.toBeNull();
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(RELOADED_KEY)).toBe('0.1.1-build13');
+    });
+
+    it('one request at a time; a check that fails says nothing, and the next one counts', async () => {
+      const page = await begin();
+      await tick(REFRESH_MS);
+      const slow = info();
+      await tick(REFRESH_MS);
+      http.expectNone('/v1/info');
+      slow.flush('down', { status: 502, statusText: 'Bad Gateway' });
+      await tick();
+      expect(reload).not.toHaveBeenCalled();
+      // the header keeps the version it showed, and no error
+      expect(text(page.querySelector('h1'))).toBe('Autocode v0.1.0-build12');
+      expect(page.querySelector('h1 .errmsg')).toBeNull();
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('a server that did not answer at the start is asked again, and the header shows its version then', async () => {
+      const page = await begin(null);
+      info().flush('down', { status: 502, statusText: 'Bad Gateway' });
+      await tick();
+      expect(text(page.querySelector('h1 .errmsg'))).toContain(
+        'server not reachable',
+      );
+      await tick(REFRESH_MS);
+      info().flush(INFO);
+      await tick();
+      expect(page.querySelector('h1 .errmsg')).toBeNull();
+      expect(text(page.querySelector('h1'))).toBe('Autocode v0.1.0-build12');
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it("the header shows the page's own version, the one the server wrote into the page", async () => {
+      const meta = document.createElement('meta');
+      meta.name = 'autocode-version';
+      meta.content = '0.1.0-build12';
+      document.head.append(meta);
+      added.push(meta);
+      // the first answer is a newer server's already: the page is the older
+      const page = await begin(NEXT);
+      expect(text(page.querySelector('h1'))).toBe('Autocode v0.1.0-build12');
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks at once when the tab comes to the front or goes to the back', async () => {
+      await begin();
+      await tick(1000);
+      http.expectNone('/v1/info');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await tick();
+      info().flush(NEXT);
+      await tick();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('while text is being written it waits: a line under the header says so, with Reload Now', async () => {
+      const page = await begin();
+      const area = draft('Use the v3 split, and');
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(reload).not.toHaveBeenCalled();
+      expect(text(line(page))).toBe(
+        'v0.1.1-build13 is installed. The page reloads once your text is ' +
+          'sent or cleared. Reload Now',
+      );
+      expect(line(page)!.getAttribute('role')).toBe('status');
+      // under the header, above the rest
+      expect(page.querySelector('header.top + p.upgrade')).toBe(line(page));
+      // the header still shows the page's own version
+      expect(text(page.querySelector('h1'))).toBe('Autocode v0.1.0-build12');
+      // the text is sent or cleared: the next check reloads
+      area.value = '';
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('Reload Now reloads at once; the line goes when the server is back at the page’s version', async () => {
+      const page = await begin();
+      draft('a draft');
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(line(page)).not.toBeNull();
+      await tick(REFRESH_MS);
+      info().flush(INFO);
+      await tick();
+      expect(line(page)).toBeNull();
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      button(line(page)!, 'Reload Now')!.click();
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(RELOADED_KEY)).toBe('0.1.1-build13');
+    });
+
+    it('after a reload that changed nothing it does not reload again: the line says both versions', async () => {
+      sessionStorage.setItem(RELOADED_KEY, '0.1.1-build13');
+      const meta = document.createElement('meta');
+      meta.name = 'autocode-version';
+      meta.content = '0.1.0-build12';
+      document.head.append(meta);
+      added.push(meta);
+      const page = await begin(NEXT);
+      await tick(REFRESH_MS);
+      info().flush(NEXT);
+      await tick();
+      expect(reload).not.toHaveBeenCalled();
+      expect(text(line(page))).toBe(
+        'The server runs v0.1.1-build13; this page is v0.1.0-build12. ' +
+          'Reload Now',
+      );
+      button(line(page)!, 'Reload Now')!.click();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends with the page', async () => {
+      await begin();
+      fixture.destroy();
+      await vi.advanceTimersByTimeAsync(3 * REFRESH_MS);
+      http.expectNone('/v1/info');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      http.expectNone('/v1/info');
     });
   });
 
