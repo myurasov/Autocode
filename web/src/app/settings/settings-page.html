@@ -14,7 +14,12 @@
   <tr [attr.data-key]="key">
     <td class="key id-like"><code [appId]="key"></code></td>
     <td class="value">
-      <div class="inline-edit">
+      <!-- a value that differs from the saved one is a text that is not
+           sent: the page does not reload itself meanwhile (upgrade.ts) -->
+      <div
+        class="inline-edit"
+        [attr.data-draft]="edited(key) ? '' : null"
+      >
         <app-value-input
           [def]="state.def(key)"
           [value]="drafts()[key] ?? ''"

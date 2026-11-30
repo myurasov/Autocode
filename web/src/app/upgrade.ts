@@ -8,8 +8,9 @@
  * The page's own version is the one the server wrote into it (a tag in its
  * head); the shell asks the server's version every few seconds and hands it
  * to seen(). Another version, newer or older, reloads the page, but not
- * while text is being written (a line under the header says so, with
- * Reload Now), and never twice for the same version.
+ * while a text that is not sent would be lost (a line under the header
+ * says so, with Reload Now), never twice for the same version, and by
+ * itself at most once a minute.
  */
 
 import { DOCUMENT } from '@angular/common';
@@ -23,6 +24,10 @@ export const RELOAD = new InjectionToken<() => void>('reload', {
 
 // Kept for the tab: the server's version the page last reloaded for.
 export const RELOADED_KEY = 'autocode.reloaded';
+// When it last reloaded by itself (ms): at most once a minute.
+export const RELOADED_AT_KEY = 'autocode.reloaded-at';
+// Written and read back to see whether the browser keeps notes at all.
+const PROBE_KEY = 'autocode.reloaded-probe';
 
 // The version of the page's own files: what the server that served the
 // page wrote into it, or null (the development server writes nothing).
@@ -43,27 +48,40 @@ const TEXT = new Set([
 ]);
 
 /*
- * Whether text is being written that a reload would lose: a multi-line
- * text box holds text (an answer, a message, a wake's text, a job's
- * prompt: each is emptied or gone once it is sent), in front or not; or
- * the tab is in front and the cursor stands in a text field that holds
- * text. A filter in a toolbar does not count: it is no text to send.
+ * Whether the page holds a text that is not sent, which a reload would
+ * lose: a multi-line text box with text (an answer, a message, a wake's
+ * text, a job's prompt), or a single-line field with text that the
+ * templates mark as a draft (data-draft, on the field or on a part of the
+ * page around it: an answer in one's own words, a reason, a note, a
+ * form's fields that are emptied once it is sent, a rule in its editor, a
+ * setting's value while it differs from the saved one). Each is emptied or
+ * gone once it is sent. Wherever the cursor is, and in front or not (the
+ * review before 1.3.2: by the cursor, a text was lost once the cursor
+ * moved on). A filter, and a field that keeps its value after a send, are
+ * not marked.
  */
 export function writing(doc: Document): boolean {
   for (const area of Array.from(doc.querySelectorAll('textarea')))
     if (area.value.trim()) return true;
-  if (doc.visibilityState !== 'visible') return false;
-  const at = doc.activeElement;
-  return (
-    at instanceof HTMLInputElement &&
-    TEXT.has(at.type) &&
-    !!at.value.trim() &&
-    !at.closest('.toolbar')
-  );
+  for (const field of Array.from(doc.querySelectorAll('input')))
+    if (
+      TEXT.has(field.type) &&
+      field.value.trim() &&
+      field.closest('[data-draft]')
+    )
+      return true;
+  return false;
 }
 
-// Why a page that should reload has not: text is being written, or it
-// reloaded for this version already and still is another.
+// By itself the page reloads at most this often (ms).
+export const RELOAD_EVERY_MS = 60_000;
+
+/*
+ * Why a page that should reload has not: a text is not sent yet; or it
+ * will not by itself (it reloaded for this version already and still is
+ * another, it reloaded less than a minute ago, or the browser keeps no
+ * note for the tab).
+ */
 export type Waits = 'writing' | 'again';
 
 @Injectable({ providedIn: 'root' })
@@ -86,11 +104,11 @@ export class Upgrade {
       // page and server agree: nothing is due, and nothing was in vain
       this.server.set(null);
       this.waits.set(null);
-      this.note(null);
+      this.drop(RELOADED_KEY);
       return;
     }
     this.server.set(version);
-    if (this.noted() === version) this.waits.set('again');
+    if (!this.may(version)) this.waits.set('again');
     else if (writing(this.document)) this.waits.set('writing');
     else this.now();
   }
@@ -98,24 +116,49 @@ export class Upgrade {
   // Reloads the page for the server's version, at once.
   now(): void {
     const version = this.server();
-    if (version) this.note(version);
+    if (version) {
+      this.keep(RELOADED_KEY, version);
+      this.keep(RELOADED_AT_KEY, String(Date.now()));
+    }
     this.reload();
   }
 
-  // The tab's note; a browser that keeps none makes no difference but
-  // for the guard against a second reload.
-  private noted(): string | null {
+  /*
+   * Whether the page may reload by itself for this version: not a second
+   * time for the same one (the first changed nothing); not within a minute
+   * of its last own reload (two servers with two versions behind one
+   * address would reload it at every other check); and not when the
+   * browser keeps no note for the tab, since nothing would stop a second
+   * reload then, and the sign-in is kept there too.
+   */
+  private may(version: string): boolean {
+    if (this.kept(RELOADED_KEY) === version) return false;
+    const at = Number(this.kept(RELOADED_AT_KEY));
+    if (at && Date.now() - at < RELOAD_EVERY_MS) return false;
+    return this.keep(PROBE_KEY, '1') && this.kept(PROBE_KEY) === '1';
+  }
+
+  private kept(key: string): string | null {
     try {
-      return sessionStorage.getItem(RELOADED_KEY);
+      return sessionStorage.getItem(key);
     } catch {
       return null;
     }
   }
 
-  private note(version: string | null): void {
+  // Keeps a note for the tab; false when the browser does not.
+  private keep(key: string, value: string): boolean {
     try {
-      if (version === null) sessionStorage.removeItem(RELOADED_KEY);
-      else sessionStorage.setItem(RELOADED_KEY, version);
+      sessionStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private drop(key: string): void {
+    try {
+      sessionStorage.removeItem(key);
     } catch {}
   }
 }

@@ -327,6 +327,33 @@ describe('SettingsPage', () => {
     expect(shown(page, 'sample_switch')).toBe(true);
   });
 
+  // 1.3.2: the page does not reload itself for another version of the
+  // server while a text is not sent (upgrade.ts); a setting's value is one
+  // while it differs from the saved value
+  it('marks a value as a draft while it differs from the saved one', async () => {
+    const page = await open();
+    const edit = () =>
+      row(page, 'agent.min_interval').querySelector('.inline-edit')!;
+    const field = 'input[aria-label="Value of agent.min_interval"]';
+    expect(edit().hasAttribute('data-draft')).toBe(false);
+    type(edit().querySelector(field), '2m');
+    await settle(fixture);
+    expect(edit().hasAttribute('data-draft')).toBe(true);
+    // typed back to the saved value: no draft
+    type(edit().querySelector(field), '1m');
+    await settle(fixture);
+    expect(edit().hasAttribute('data-draft')).toBe(false);
+    // saved: the value is the server's now
+    type(edit().querySelector(field), '2m');
+    await settle(fixture);
+    button(edit(), 'Save')!.click();
+    patch().flush(withServer({ 'agent.min_interval': '2m' }));
+    await settle(fixture);
+    expect(edit().hasAttribute('data-draft')).toBe(false);
+    // no other row is marked
+    expect(page.querySelectorAll('table.settings [data-draft]').length).toBe(0);
+  });
+
   it('admin sets a value as typed and sees the saved one', async () => {
     const page = await open();
     const min = row(page, 'agent.min_interval');

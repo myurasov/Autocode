@@ -1868,12 +1868,15 @@ theme.
 
 - **The page reloads itself.** It asks the server's version every 10 seconds, and at once when its tab comes to
   the front. When the server runs another version than the page's own, newer or older, the page reloads. You stay
-  signed in, on the same tab, with its filter.
-- **It waits while you write.** While a text box holds text that is not sent (an answer, a message, a wake's text,
-  a job's prompt), or the cursor stands in a field that holds text, the page does not reload. A line under the
-  header says so, with **Reload Now**. A filter does not hold it back.
-- **Once for a version.** A page that still is another version after its reload does not reload again by itself:
-  the line says both versions, with **Reload Now**.
+  signed in, on the same tab. What a reload by hand loses is lost here too, like an opened row.
+- **It waits while a text of yours is not sent.** That is an answer, a reason or a note in the Inbox, a message, a
+  wake's or a job's form, a description, a rule that you edit, or a setting's new value. A line under the header
+  says so, with **Reload Now**. The page reloads once the text is sent or cleared, or when you leave its tab of the
+  UI. A filter does not hold it back, and neither does a field that keeps its value after a send, like a form's
+  Agent ID.
+- **Once for a version, and at most once a minute.** A page that still is another version after its reload does
+  not reload again by itself: the line says both versions, with **Reload Now**. The same holds in a browser that
+  keeps nothing for the tab, where a reload would also sign you out.
 - **The first time.** A page that was opened with 1.3.1 or older does not do this yet: reload it once by hand.
 
 **Tables**
@@ -2355,8 +2358,8 @@ The server and the plugin come from one binary and are tested together: bring ev
 
    It replaces `~/.autocode/bin/autocode` and restarts the service. The data and the tokens stay. The new server
    brings the database to its own schema when it starts.
-5. **Check:** `autocode info` shows the new version. A web UI page that is open reloads itself within seconds and
-   shows it in its header: see [Sign In and Behavior](#sign-in-and-behavior).
+5. **Check:** `autocode info` shows the new version. A web UI page that is open reloads itself and shows it in its
+   header, a page in front within seconds: see [Sign In and Behavior](#sign-in-and-behavior).
 6. **On the server machine,** run `autocode plugin install` as in [Connect Each Machine](#connect-each-machine),
    then restart OpenCode. Do not repeat step 2 there: the binary is already the new one.
 7. **On each other connected machine:** keep the old binary as in step 2, copy the new binary there as

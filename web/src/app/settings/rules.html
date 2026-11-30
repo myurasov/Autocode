@@ -80,7 +80,8 @@
 </table>
 
 @if (draft(); as d) {
-  <div class="editor">
+  <!-- a rule in its editor is a text that is not sent (upgrade.ts) -->
+  <div class="editor" data-draft>
     <h3>{{ d.index === null ? 'New Rule' : 'Rule ' + (d.index + 1) }}</h3>
     <label for="rule-match">Match</label>
     <input

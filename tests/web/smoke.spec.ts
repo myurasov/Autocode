@@ -338,10 +338,14 @@ async function serverSays(page: Page, version: string) {
   return info.version as string
 }
 // The tab comes to the front: the page asks the server's version at once.
+// (Its own check every 10 seconds may have reloaded the page a moment
+// before: then there is nothing left to move.)
 const tabMoves = (page: Page) =>
-  page.evaluate(() => {
-    document.dispatchEvent(new Event("visibilitychange"))
-  })
+  page
+    .evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    .catch(() => {})
 // A mark that a reload wipes.
 const mark = (page: Page) =>
   page.evaluate(() => {
@@ -391,23 +395,31 @@ test("upgrade: the page says its version, and reloads itself when the server run
   // the line fits its window
   expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
   // page and server agree again: the line goes, and the tab's note
+  // (a check that was under way lets this one pass: the next comes within
+  // 10 seconds)
   await page.unroute("**/v1/info")
   await tabMoves(page)
-  await expect(line).toHaveCount(0)
+  await expect(line).toHaveCount(0, { timeout: 20_000 })
   expect(
     await page.evaluate(() => sessionStorage.getItem("autocode.reloaded")),
   ).toBeNull()
   expect(await marked(page)).toBe(true)
 })
 
-test("upgrade: the page waits while a text is being written, says so, and reloads once it is cleared; Reload Now", async ({
+test("upgrade: the page waits while a text is not sent, says so, and reloads once it is cleared; Reload Now", async ({
   page,
 }) => {
   await signIn(page, admin)
   await openTab(page, "Messages")
   await page.locator("details.panel summary").first().click()
+  // a single-line field of the form, and its text box (the review before
+  // 1.3.2: a single-line text was lost once the cursor moved on)
+  const subject = page.locator("#send-subject")
   const text = page.locator("#send-text")
+  await subject.fill("Fold split")
   await text.fill("Use the v3 split, and")
+  // the cursor is elsewhere: in the form's recipient, which no send empties
+  await page.locator("#send-to").fill("smoke:agent")
   const own = await serverSays(page, NEXT_VERSION)
   await mark(page)
   await tabMoves(page)
@@ -416,7 +428,7 @@ test("upgrade: the page waits while a text is being written, says so, and reload
     `v${NEXT_VERSION} is installed. The page reloads once your text is ` +
       "sent or cleared. Reload Now",
   )
-  // under the header, above the tabs; the text is still there
+  // under the header, above the tabs
   expect(
     await line.evaluate(
       (p) =>
@@ -424,18 +436,24 @@ test("upgrade: the page waits while a text is being written, says so, and reload
         p.nextElementSibling?.matches("nav"),
     ),
   ).toBe(true)
-  await tabMoves(page)
-  await page.waitForTimeout(500)
-  expect(await marked(page)).toBe(true)
-  await expect(text).toHaveValue("Use the v3 split, and")
   await expect(page.locator("header.top h1 small.server")).toHaveText(`v${own}`)
   for (const width of [600, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     expect(await overflow(page), `${width}`).toEqual({ frame: 0, page: 0 })
   }
-  // the text is cleared: the page reloads at its next look
+  // the text box emptied: the subject alone still holds the reload back
   await text.fill("")
-  await Promise.all([page.waitForEvent("load"), tabMoves(page)])
+  await tabMoves(page)
+  await page.waitForTimeout(700)
+  expect(await marked(page)).toBe(true)
+  await expect(subject).toHaveValue("Fold split")
+  await expect(line).toBeVisible()
+  // the subject cleared too: the page reloads at its next look, though
+  // the recipient still holds text
+  await Promise.all([
+    page.waitForEvent("load"),
+    subject.fill("").then(() => tabMoves(page)),
+  ])
   expect(await marked(page)).toBe(false)
   await expect(page).toHaveURL(/\/messages$/)
   // by hand it reloads whenever asked

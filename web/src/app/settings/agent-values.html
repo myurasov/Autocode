@@ -26,7 +26,8 @@
         <td class="value">
           @let e = editing();
           @if (e && isEditing(row)) {
-            <div class="inline-edit">
+            <!-- a value that is being changed is not sent yet -->
+            <div class="inline-edit" data-draft>
               <app-value-input
                 [def]="state.def(row.key)"
                 [value]="e.value"
@@ -76,6 +77,7 @@
   <div>
     <label for="agent-value-id">Agent ID</label>
     <input
+      data-draft
       id="agent-value-id"
       type="text"
       spellcheck="false"

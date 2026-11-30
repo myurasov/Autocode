@@ -78,6 +78,14 @@ export class SettingsPage {
     return draft !== draftOf(this.state.serverValue(key)) && !incomplete(draft);
   }
 
+  // What the field holds is not the saved value: a text that is not sent.
+  protected edited(key: string): boolean {
+    const draft = this.drafts()[key];
+    return (
+      draft !== undefined && draft !== draftOf(this.state.serverValue(key))
+    );
+  }
+
   protected setDraft(key: string, value: Draft): void {
     this.drafts.update((drafts) => ({ ...drafts, [key]: value }));
   }
