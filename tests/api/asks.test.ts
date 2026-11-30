@@ -1,15 +1,15 @@
 /*
- * Questions, permission prompts and approvals (spec, Questions and
- * Permissions; Approvals; tier 0d), with the plugin played over its channel:
- * an open question or permission reported by the plugin becomes an ask,
- * routed by question_mode, permission_mode or approval_mode (resolved per
- * agent and pattern): answered at once (auto_answer, allow), left to the owner
- * (ask), or sent to another agent (agent:<id>) as a notice while the owner's
- * inbox has it too. The first answer wins and goes back as an instruction to
- * the plugin; an agent answers once or reject only and may escalate; the
- * asking agent is `waiting` and its wakes wait; asks settled in the TUI or
- * whose session went away close. Approvals: ask, wait, the answer as a
- * notice, expiry.
+ * Questions, permission prompts and approvals (spec, Questions and Permissions;
+ * Approvals; tier 0d), with the plugin played over its channel: an open
+ * question or permission reported by the plugin becomes an ask, routed by
+ * agent.question_mode, agent.permission_mode or agent.approval_mode (resolved
+ * per agent and pattern): answered at once (auto_answer, allow), left to the
+ * owner (ask), or sent to another agent (agent:<id>) as a notice while the
+ * owner's inbox has it too. The first answer wins and goes back as an
+ * instruction to the plugin; an agent answers once or reject only and may
+ * escalate; the asking agent is `waiting` and its wakes wait; asks settled in
+ * the TUI or whose session went away close. Approvals: ask, wait, the answer as
+ * a notice, expiry.
  */
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
@@ -96,7 +96,10 @@ const askOf = async () =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles", min_interval: "1s" },
+    server: {
+      "server.timezone": "America/Los_Angeles",
+      "agent.min_interval": "1s",
+    },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:worker")
@@ -179,9 +182,9 @@ describe("questions", () => {
     })
   })
 
-  test("auto_answer: dismissed at once with auto_answer_text, nothing in the inbox", async () => {
+  test("auto_answer: dismissed at once with agent.auto_answer_text, nothing in the inbox", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { question_mode: "auto_answer" },
+      server: { "agent.question_mode": "auto_answer" },
     })
     await report(t, HOST, [QUESTION])
     expect(await answers()).toEqual([
@@ -260,7 +263,9 @@ describe("permissions", () => {
 
   test("allow: once, at once", async () => {
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "team:*", settings: { permission_mode: "allow" } }],
+      rules: [
+        { match: "team:*", settings: { "agent.permission_mode": "allow" } },
+      ],
     })
     await report(t, HOST, [PERMISSION])
     expect(await answers()).toEqual([
@@ -276,7 +281,7 @@ describe("permissions", () => {
 describe("answers by another agent", () => {
   test("agent:<id>: a notice to that agent, the item in the owner's inbox too; the agent's answer goes in", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:worker": { question_mode: "agent:team:lead" } },
+      agents: { "team:worker": { "agent.question_mode": "agent:team:lead" } },
     })
     await report(t, HOST, [QUESTION])
     const item = await askOf()
@@ -302,7 +307,7 @@ describe("answers by another agent", () => {
 
   test("the owner answers first: the agent's later answer is refused", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { question_mode: "agent:team:lead" },
+      server: { "agent.question_mode": "agent:team:lead" },
     })
     await report(t, HOST, [QUESTION])
     const item = await askOf()
@@ -325,7 +330,7 @@ describe("answers by another agent", () => {
 
   test("a delegated permission: once or reject; always is the owner's", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { permission_mode: "agent:team:lead" },
+      server: { "agent.permission_mode": "agent:team:lead" },
     })
     await report(t, HOST, [PERMISSION])
     const item = await askOf()
@@ -345,7 +350,7 @@ describe("answers by another agent", () => {
 
   test("escalate: the reason on the owner's item; the owner answers; the agent is not locked out", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { question_mode: "agent:team:lead" },
+      server: { "agent.question_mode": "agent:team:lead" },
     })
     await report(t, HOST, [QUESTION])
     const item = await askOf()
@@ -367,8 +372,8 @@ describe("answers by another agent", () => {
   test("its own ask, or an agent that is not registered: the owner alone", async () => {
     await owner("PATCH", "/v1/settings", {
       agents: {
-        "team:worker": { question_mode: "agent:team:worker" },
-        "team:lead": { question_mode: "agent:team:nobody" },
+        "team:worker": { "agent.question_mode": "agent:team:worker" },
+        "team:lead": { "agent.question_mode": "agent:team:nobody" },
       },
     })
     await report(t, HOST, [
@@ -388,9 +393,9 @@ describe("answers by another agent", () => {
   test("a stored value that is none of the setting's sends the ask to the owner", async () => {
     const db = new Database(join(t.dataDir, "autocode.db"))
     const odd: [string, string][] = [
-      ["question_mode", "maybe"],
-      ["permission_mode", "auto_answer"],
-      ["approval_mode", "deny"],
+      ["agent.question_mode", "maybe"],
+      ["agent.permission_mode", "auto_answer"],
+      ["agent.approval_mode", "deny"],
     ]
     for (const [key, value] of odd)
       db.run(
@@ -417,7 +422,8 @@ describe("answers by another agent", () => {
     // a value of another kind's setting is no better
     const again = new Database(join(t.dataDir, "autocode.db"))
     again.run(
-      "UPDATE settings SET value = '\"allow\"' WHERE key = 'question_mode'",
+      "UPDATE settings SET value = '\"allow\"' WHERE key = " +
+        "'agent.question_mode'",
     )
     again.close()
     await report(t, HOST, [{ ...QUESTION, ref: "frm_9" }])
@@ -435,9 +441,9 @@ describe("answers by another agent", () => {
   test("a stored old name of a mode value answers at once, as its new name does", async () => {
     const db = new Database(join(t.dataDir, "autocode.db"))
     const old: [string, string][] = [
-      ["question_mode", '"auto"'],
-      ["permission_mode", '"approve"'],
-      ["approval_mode", '"approve"'],
+      ["agent.question_mode", '"auto"'],
+      ["agent.permission_mode", '"approve"'],
+      ["agent.approval_mode", '"approve"'],
     ]
     for (const row of old)
       db.run(
@@ -470,7 +476,7 @@ describe("answers by another agent", () => {
 
   test("job:<name> of no such job is the owner's", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { question_mode: "job:answerer" },
+      server: { "agent.question_mode": "job:answerer" },
     })
     await report(t, HOST, [QUESTION])
     expect((await askOf()).routed).toBe("owner")
@@ -484,20 +490,20 @@ describe("answers by another agent", () => {
       "auto_answer",
     ]) {
       const res = await owner("PATCH", "/v1/settings", {
-        server: { question_mode: value },
+        server: { "agent.question_mode": value },
       })
       expect(res.status, value).toBe(200)
     }
     for (const value of ["agent:", "agent:owner", "job:", "maybe", "allow"]) {
       const res = await owner("PATCH", "/v1/settings", {
-        server: { question_mode: value },
+        server: { "agent.question_mode": value },
       })
       expect(res.status, value).toBe(400)
     }
     expect(
       (
         await owner("PATCH", "/v1/settings", {
-          server: { permission_mode: "auto_answer" },
+          server: { "agent.permission_mode": "auto_answer" },
         })
       ).status,
     ).toBe(400)
@@ -510,13 +516,13 @@ describe("answers by another agent", () => {
    */
   test("an old name of a mode value is refused, with the new one", async () => {
     const old: [string, string, string][] = [
-      ["question_mode", "auto", "auto_answer"],
-      ["permission_mode", "approve", "allow"],
-      ["approval_mode", "approve", "allow"],
-      ["job_mode", "approve", "allow"],
-      ["job_mode", "off", "deny"],
-      ["wake_mode", "approve", "allow"],
-      ["wake_mode", "off", "deny"],
+      ["agent.question_mode", "auto", "auto_answer"],
+      ["agent.permission_mode", "approve", "allow"],
+      ["agent.approval_mode", "approve", "allow"],
+      ["agent.job_mode", "approve", "allow"],
+      ["agent.job_mode", "off", "deny"],
+      ["agent.wake_mode", "approve", "allow"],
+      ["agent.wake_mode", "off", "deny"],
     ]
     for (const [key, was, now] of old)
       for (const body of [
@@ -536,12 +542,26 @@ describe("answers by another agent", () => {
     expect(view.rules).toEqual([])
     expect(view.agents).toEqual({})
     // what the schema offers, and the defaults
-    expect(view.schema.question_mode.values).toEqual(["ask", "auto_answer"])
-    expect(view.schema.permission_mode.values).toEqual(["ask", "allow"])
-    expect(view.schema.approval_mode.values).toEqual(["ask", "allow"])
-    expect(view.schema.job_mode.values).toEqual(["ask", "allow", "deny"])
-    expect(view.schema.wake_mode.values).toEqual(["ask", "allow", "deny"])
-    expect(view.schema.wake_mode.default).toBe("allow")
+    expect(view.schema["agent.question_mode"].values).toEqual([
+      "ask",
+      "auto_answer",
+    ])
+    expect(view.schema["agent.permission_mode"].values).toEqual([
+      "ask",
+      "allow",
+    ])
+    expect(view.schema["agent.approval_mode"].values).toEqual(["ask", "allow"])
+    expect(view.schema["agent.job_mode"].values).toEqual([
+      "ask",
+      "allow",
+      "deny",
+    ])
+    expect(view.schema["agent.wake_mode"].values).toEqual([
+      "ask",
+      "allow",
+      "deny",
+    ])
+    expect(view.schema["agent.wake_mode"].default).toBe("allow")
   })
 })
 
@@ -652,8 +672,8 @@ describe("approvals", () => {
   test("allow mode approves at once; agent:<id> sends it to that agent", async () => {
     await owner("PATCH", "/v1/settings", {
       agents: {
-        "team:worker": { approval_mode: "allow" },
-        "team:lead": { approval_mode: "agent:team:worker" },
+        "team:worker": { "agent.approval_mode": "allow" },
+        "team:lead": { "agent.approval_mode": "agent:team:worker" },
       },
     })
     const quick = await as(a, "POST", "/v1/me/approvals", { text: "Go?" })
@@ -708,7 +728,7 @@ describe("the owner's inbox lists every kind", () => {
     })
     await as(b, "POST", "/v1/messages", { to: "owner", text: "from the lead" })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:worker": { approval_mode: "agent:team:lead" } },
+      agents: { "team:worker": { "agent.approval_mode": "agent:team:lead" } },
     })
     await as(a, "POST", "/v1/me/approvals", { text: "Go?" })
     const items = async (q: string) =>
@@ -945,7 +965,7 @@ describe("review of 0d", () => {
       await report(t, HOST, [{ type: "ack", id: i.id, ok: false, error: "x" }])
     t.server.tick()
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:worker": { approval_mode: "job:quick" } },
+      agents: { "team:worker": { "agent.approval_mode": "job:quick" } },
     })
     const res = await as(a, "POST", "/v1/me/approvals", { text: "Go?" })
     expect(res.status).toBe(201)

@@ -1,12 +1,12 @@
 /*
  * The error state and retries (spec, Retries and Resume; tier 0b3): a
- * registered agent whose turn failed is in the error state until a turn of
- * its session succeeds. Autocode retries with a prompt every retry_interval,
- * at most retry_attempts times (0: no limit), and tells the owner when it
- * stops; failures that would fail the same way again are not retried. The
- * owner can ask for a retry at once. Phase 2 (the owner, 2026-11-09): a reply
- * the content filter blocked is retried once, then the session is compacted
- * and retried (filter_recovery), then the owner is told.
+ * registered agent whose turn failed is in the error state until a turn of its
+ * session succeeds. Autocode retries with a prompt every agent.retry_interval,
+ * at most agent.retry_attempts times (0: no limit), and tells the owner when it
+ * stops; failures that would fail the same way again are not retried. The owner
+ * can ask for a retry at once. Phase 2 (the owner, 2026-11-09): a reply the
+ * content filter blocked is retried once, then the session is compacted and
+ * retried (agent.filter_recovery), then the owner is told.
  */
 import type { Database } from "bun:sqlite"
 import {
@@ -109,11 +109,11 @@ export class Retries {
   }
 
   private interval(agent: string): number {
-    return parseDuration(String(this.values(agent).retry_interval))
+    return parseDuration(String(this.values(agent)["agent.retry_interval"]))
   }
 
   private attempts(agent: string): number {
-    return Number(this.values(agent).retry_attempts) || 0
+    return Number(this.values(agent)["agent.retry_attempts"]) || 0
   }
 
   private set(agent: string, fields: Record<string, unknown>) {
@@ -134,15 +134,17 @@ export class Retries {
     return true
   }
 
-  // filter_recovery for an agent: retry compact, retry or off.
+  // agent.filter_recovery for an agent: retry compact, retry or off.
   private recovery(agent: string): string {
-    return String(this.values(agent).filter_recovery ?? "retry compact")
+    return String(
+      this.values(agent)["agent.filter_recovery"] ?? "retry compact",
+    )
   }
 
   /*
    * Phase 2: a blocked reply's next step, planned an interval from now: the
    * first block a retry (step 1), the second a compaction then a retry (step
-   * 2, with retry compact); else none (the owner is told). retry_attempts
+   * 2, with retry compact); else none (the owner is told). agent.retry_attempts
    * still caps it.
    */
   private planRecovery(agent: string, row: any): boolean {
@@ -332,8 +334,8 @@ export class Retries {
         `retries (${type})`,
       body:
         "Autocode stopped retrying. Retry from the Agents page or with " +
-        `\`autocode retry ${agent}\`; retry_attempts sets how many retries ` +
-        "come (0: no limit).",
+        `\`autocode retry ${agent}\`; agent.retry_attempts sets how many ` +
+        "retries come (0: no limit).",
     })
   }
 

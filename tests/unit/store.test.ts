@@ -89,6 +89,113 @@ describe("store", () => {
     }
   })
 
+  // 1.3.0 (the owner, 2026-11-29: "separate settings into groups ... and
+  // prefix each one with server., agent., etc.")
+  test("migration 34 renames the settings a database holds, and adds what an agent was last told", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 33))
+    const put = (scope: string, key: string, value: unknown) =>
+      old.run("INSERT INTO settings (scope, key, value) VALUES (?, ?, ?)", [
+        scope,
+        key,
+        JSON.stringify(value),
+      ])
+    put("server", "history_days", 60)
+    put("server", "timezone", "Europe/Berlin")
+    put("server", "daily_usd", 300)
+    put("server", "check_timeout", "2m")
+    put("server", "check_timeout_max", "20m")
+    put("server", "host_expire_after", "2d")
+    put("server", "expire_after", "30d")
+    // a text that names a setting stays as it is
+    put("server", "auto_answer_text", 'say "daily_usd": 5 and expire_after')
+    put("rules", "", [
+      {
+        match: "team:*",
+        settings: { job_mode: "allow", question_mode: "agent:team:lead" },
+      },
+      { match: "kaggle:*", settings: { compact_at: "40% max 300000" } },
+    ])
+    put("agent", "team:lead", {
+      daily_usd: 20,
+      cap_warn: "80%",
+      auto_answer_text: 'the key "wake_mode": is no key here',
+      check_timeout: "90s",
+      check_timeout_max: "15m",
+    })
+    old.run(
+      "INSERT INTO hosts (id, machine, directory, instance, first_seen, " +
+        "last_seen) VALUES ('m:1', 'm', '/w', 'i', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO sessions (id, host_id, created_at, last_seen) " +
+        "VALUES ('ses_1', 'm:1', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO agents (id, session_id, registered_at, last_active) " +
+        "VALUES ('team:lead', 'ses_1', 1, 1)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(34)
+    const rows = db
+      .query("SELECT scope, key, value FROM settings ORDER BY scope, key")
+      .all() as { scope: string; key: string; value: string }[]
+    const of = (scope: string) =>
+      Object.fromEntries(
+        rows
+          .filter((r) => r.scope === scope)
+          .map((r) => [r.key, JSON.parse(r.value)]),
+      )
+    expect(of("server")).toEqual({
+      "server.history_days": 60,
+      "server.timezone": "Europe/Berlin",
+      "agent.daily_usd": 300,
+      "agent.check_timeout": "2m",
+      "agent.check_timeout_max": "20m",
+      "server.host_expire_after": "2d",
+      "agent.expire_after": "30d",
+      "agent.auto_answer_text": 'say "daily_usd": 5 and expire_after',
+    })
+    expect(of("rules")).toEqual({
+      "": [
+        {
+          match: "team:*",
+          settings: {
+            "agent.job_mode": "allow",
+            "agent.question_mode": "agent:team:lead",
+          },
+        },
+        {
+          match: "kaggle:*",
+          settings: { "agent.compact_at": "40% max 300000" },
+        },
+      ],
+    })
+    expect(of("agent")).toEqual({
+      "team:lead": {
+        "agent.daily_usd": 20,
+        "agent.cap_warn": "80%",
+        "agent.auto_answer_text": 'the key "wake_mode": is no key here',
+        "agent.check_timeout": "90s",
+        "agent.check_timeout_max": "15m",
+      },
+    })
+    // what the agent was last told of its settings: nothing yet
+    expect(db.query("SELECT id, settings_told FROM agents").all()).toEqual([
+      { id: "team:lead", settings_told: null },
+    ])
+    db.close()
+    // once more changes nothing (the names have their group already)
+    const again = openStore(path)
+    expect(
+      again
+        .query("SELECT scope, key, value FROM settings ORDER BY scope, key")
+        .all(),
+    ).toEqual(rows)
+    again.close()
+  })
+
   test("migration 4 (tier 0b) keeps a schema-3 agent; its wakes and queue go with it", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 3))
@@ -533,7 +640,8 @@ describe("store", () => {
     ask("ask_g", "question", "agent:team:auto", { cancel: "x" })
     old.close()
 
-    const db = openStore(path)
+    // to schema 30, its own step: 34 gives the settings' names their groups
+    const db = openStore(path, MIGRATIONS.slice(0, 30))
     expect(schemaVersion(db)).toBeGreaterThanOrEqual(30)
     const stored = (scope: string, key: string) =>
       JSON.parse(
@@ -627,8 +735,11 @@ describe("store", () => {
   // The review before 1.1.0-rc6: three of the server-wide statements were
   // not tested. Every renamed value, in each scope, from the code's table.
   test("migration 30 renames every old name of RENAMED_VALUES in each scope", () => {
-    const pairs = Object.entries(RENAMED_VALUES).flatMap(([key, names]) =>
-      Object.entries(names).map(([was, now]) => [key, was, now] as const),
+    // the settings by the names they had at schema 30, without a group
+    const pairs = Object.entries(RENAMED_VALUES).flatMap(([name, names]) =>
+      Object.entries(names).map(
+        ([was, now]) => [name.replace(/^agent\./, ""), was, now] as const,
+      ),
     )
     expect(pairs.length).toBe(7)
     for (const [key, was, now] of pairs) {
@@ -644,7 +755,8 @@ describe("store", () => {
       put("rules", "", [{ match: "team:*", settings: { [key]: was } }])
       put("agent", "team:lead", { min_interval: "2m", [key]: was })
       old.close()
-      const db = openStore(path)
+      // to schema 30, its own step: 34 gives the settings' names their groups
+      const db = openStore(path, MIGRATIONS.slice(0, 30))
       const rows = Object.fromEntries(
         (
           db.query("SELECT scope, value FROM settings").all() as {

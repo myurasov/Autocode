@@ -1,16 +1,15 @@
 /*
- * Tier 0e over the API, with the plugin played over its channel: costs per
- * step (cost events) add up per agent and day, in the server's zone;
- * daily_usd with a notice at cap_warn and a pause once the turn that passed
- * it ends (an inbox alert; the next day, a raised cap or a resume lifts it);
- * a session whose context passed compact_at is told first (tier 0g: a
- * "compaction next" prompt), then compacted when that turn ends, before the
- * next injection, or idle with nothing waiting (the owner, 2026-11-09);
- * after it, "compaction done" (the owner, 2026-11-17), with what waits;
- * autocode_me compact asks for one (no notice); a turn cut
- * by a lost OpenCode is resumed when the host is back; agents expire after
- * expire_after since their last turn; the background service is restarted
- * when its hosts stay offline.
+ * Tier 0e over the API, with the plugin played over its channel: costs per step
+ * (cost events) add up per agent and day, in the server's zone; agent.daily_usd
+ * with a notice at agent.cap_warn and a pause once the turn that passed it ends
+ * (an inbox alert; the next day, a raised cap or a resume lifts it); a session
+ * whose context passed agent.compact_at is told first (tier 0g: a "compaction
+ * next" prompt), then compacted when that turn ends, before the next injection,
+ * or idle with nothing waiting (the owner, 2026-11-09); after it, "compaction
+ * done" (the owner, 2026-11-17), with what waits; autocode_me compact asks for
+ * one (no notice); a turn cut by a lost OpenCode is resumed when the host is
+ * back; agents expire after agent.expire_after since their last turn; the
+ * background service is restarted when its hosts stay offline.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
@@ -72,7 +71,10 @@ const turnEnds = (session = "ses_a") =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles", min_interval: "1s" },
+    server: {
+      "server.timezone": "America/Los_Angeles",
+      "agent.min_interval": "1s",
+    },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -115,9 +117,9 @@ describe("costs", () => {
 })
 
 describe("the daily cap", () => {
-  test("a notice at cap_warn, once a day; the pause after the turn that passes the cap; an alert", async () => {
+  test("a notice at agent.cap_warn, once a day; the pause after the turn that passes the cap; an alert", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.95)])
@@ -127,7 +129,8 @@ describe("the daily cap", () => {
     const warn = (await prompts()).ses_a
     expect(warn).toStartWith("[autocode] cost warning\n\n")
     expect(warn).toContain(
-      "You have spent $0.95 today of your daily cap of $1.00 (cap_warn 90%)",
+      "You have spent $0.95 today of your daily cap of $1.00 (agent.cap_warn " +
+        "90%)",
     )
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.1)])
@@ -149,18 +152,18 @@ describe("the daily cap", () => {
 
   test("raising the cap lifts the pause; the next day does too; an owner's pause stays", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [step(2)])
     await turnEnds()
     expect((await agent()).paused).toBe("cap")
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 5 } },
+      agents: { "team:a": { "agent.daily_usd": 5 } },
     })
     t.server.tick()
     expect((await agent()).paused).toBe("")
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await turnEnds()
     expect((await agent()).paused).toBe("cap")
@@ -174,21 +177,23 @@ describe("the daily cap", () => {
     expect((await agent()).paused).toBe("owner")
   })
 
-  test("cap_warn is configurable", async () => {
+  test("agent.cap_warn is configurable", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 10, cap_warn: "50%" } },
+      agents: { "team:a": { "agent.daily_usd": 10, "agent.cap_warn": "50%" } },
     })
     await report(t, HOST, [step(5)])
     await turnEnds()
-    expect((await prompts()).ses_a).toContain("(cap_warn 50%)")
+    expect((await prompts()).ses_a).toContain("(agent.cap_warn 50%)")
   })
 })
 
 describe("compaction", () => {
   // Tier 0g (the owner, 2026-11-08): the agent is told first, so its work is
   // in a stable state and nothing is lost; the compaction follows that turn.
-  test("a session past compact_at is told first, then compacted when that turn ends, before the next injection", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("a session past agent.compact_at is told first, then compacted when that turn ends, before the next injection", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
@@ -198,7 +203,7 @@ describe("compaction", () => {
     const text = notice[0].payload.text as string
     expect(text).toStartWith("[autocode] compaction next\n\n")
     expect(text).toContain("120,000 tokens")
-    expect(text).toContain("threshold of 100,000 (compact_at)")
+    expect(text).toContain("threshold of 100,000 (agent.compact_at)")
     expect(text).toContain(
       "When this turn ends, Autocode compacts this session",
     )
@@ -251,8 +256,10 @@ describe("compaction", () => {
    * the running turn at its next step; the compaction comes when the turn
    * ends, as with any notice.
    */
-  test("past compact_at during a turn: the notice goes into that turn (steer); the compaction when it ends", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("past agent.compact_at during a turn: the notice goes into that turn (steer); the compaction when it ends", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.01, 90_000)])
     // below the threshold: nothing
@@ -279,8 +286,10 @@ describe("compaction", () => {
     expect(h[0].data).toMatchObject({ steer: true })
   })
 
-  test("past compact_at during a turn: no notice while paused or in the error state", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("past agent.compact_at during a turn: no notice while paused or in the error state", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await owner("POST", "/v1/agents/team:a/pause")
     await report(t, HOST, [step(0.01, 120_000)])
@@ -290,7 +299,9 @@ describe("compaction", () => {
   })
 
   test("a notice no turn took (the session never started one) does not hold the compaction back", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
@@ -304,7 +315,9 @@ describe("compaction", () => {
   // A context only gets smaller when OpenCode compacted the session itself:
   // then a second compaction would only cost (the e2e run, 2026-11-08).
   test("a session that got smaller in the notice's turn (OpenCode compacted it) is not compacted again", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
@@ -317,15 +330,19 @@ describe("compaction", () => {
     expect((await prompts()).ses_a).toStartWith('[autocode] wake "w"')
   })
 
-  test("below the threshold again (a raised compact_at), the notice is forgotten; past it later, a new one comes", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("below the threshold again (a raised agent.compact_at), the notice is forgotten; past it later, a new one comes", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
     t.clock.advance(MIN)
     expect((await prompts()).ses_a).toStartWith("[autocode] compaction next")
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "80%" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "80%" },
+    })
     await turnEnds()
     t.clock.advance(2000)
     expect((await prompts()).ses_a).toStartWith('[autocode] wake "w"')
@@ -337,7 +354,9 @@ describe("compaction", () => {
   })
 
   test("a number of tokens, off, and the cap of 500,000", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "off" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "off" },
+    })
     await report(t, HOST, [step(0.01, 190_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
@@ -347,8 +366,10 @@ describe("compaction", () => {
 
   // The owner, 2026-11-09: a session driven only from the TUI (no wake or
   // message for it) still compacts on time.
-  test("an idle agent past compact_at with nothing waiting is told, compacted after that turn, then left alone", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("an idle agent past agent.compact_at with nothing waiting is told, compacted after that turn, then left alone", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     // the owner's own turn in the TUI passes the threshold
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.01, 120_000)])
@@ -385,8 +406,10 @@ describe("compaction", () => {
     expect(await count("session.compacted")).toBe(1)
   })
 
-  test("an idle agent past compact_at: not while paused, in error or with compact_at off; below it, nothing", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+  test("an idle agent past agent.compact_at: not while paused, in error or with agent.compact_at off; below it, nothing", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     // below the threshold
     await report(t, HOST, [step(0.01, 90_000)])
     await turnEnds()
@@ -398,24 +421,24 @@ describe("compaction", () => {
     await turnEnds()
     t.clock.advance(MIN)
     expect((await sent()).map((i) => i.type)).toEqual([])
-    // compact_at off for it: nothing
+    // agent.compact_at off for it: nothing
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: "off" } },
+      agents: { "team:a": { "agent.compact_at": "off" } },
     })
     await owner("POST", "/v1/agents/team:a/resume")
     t.clock.advance(MIN)
     expect((await sent()).map((i) => i.type)).toEqual([])
     // back on: the notice
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: null } },
+      agents: { "team:a": { "agent.compact_at": null } },
     })
     t.clock.advance(2000)
     expect((await prompts()).ses_a).toStartWith("[autocode] compaction next")
   })
 
-  test("an idle agent in error past compact_at gets only its retries", async () => {
+  test("an idle agent in error past agent.compact_at gets only its retries", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { compact_at: "50%", retry_interval: "10m" },
+      server: { "agent.compact_at": "50%", "agent.retry_interval": "10m" },
     })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.01, 120_000)])
@@ -431,10 +454,10 @@ describe("compaction", () => {
     expect((await sent()).map((i) => i.type)).toEqual([])
   })
 
-  test("an idle agent's notice that did not arrive is sent again after min_interval, not at once", async () => {
+  test("an idle agent's notice that did not arrive is sent again after agent.min_interval, not at once", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { compact_at: "50%" },
-      agents: { "team:a": { min_interval: "1m" } },
+      server: { "agent.compact_at": "50%" },
+      agents: { "team:a": { "agent.min_interval": "1m" } },
     })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
@@ -470,7 +493,9 @@ describe("compaction", () => {
     await turnEnds()
     expect((await sent()).map((i) => i.type)).toEqual(["compact"])
     // the compaction's turn failed: no "compaction done" (retries take over)
-    await owner("PATCH", "/v1/settings", { server: { retry_interval: "10m" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_interval": "10m" },
+    })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [
       {
@@ -522,9 +547,9 @@ describe("resume", () => {
 })
 
 describe("expiry", () => {
-  test("an agent expire_after its last turn is unregistered", async () => {
+  test("an agent agent.expire_after its last turn is unregistered", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { expire_after: "2d" } },
+      agents: { "team:a": { "agent.expire_after": "2d" } },
     })
     await turnEnds()
     t.clock.advance(DAY)
@@ -545,7 +570,7 @@ describe("expiry", () => {
    */
   test("an agent whose session was deleted while its turn ran expires too", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { expire_after: "2d" } },
+      agents: { "team:a": { "agent.expire_after": "2d" } },
     })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [{ type: "session.deleted", session: "ses_a" }])
@@ -565,15 +590,15 @@ describe("expiry", () => {
    * months and wake only on a message): 0 means never. A rule for a
    * pattern holds for an agent that registers after the rule was set.
    */
-  test("expire_after 0: the agent never expires, also by a rule set before it registered", async () => {
+  test("agent.expire_after 0: the agent never expires, also by a rule set before it registered", async () => {
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "late:*", settings: { expire_after: "0" } }],
-      agents: { "team:a": { expire_after: "0" } },
+      rules: [{ match: "late:*", settings: { "agent.expire_after": "0" } }],
+      agents: { "team:a": { "agent.expire_after": "0" } },
     })
     await registered(t, HOST, "ses_late", "late:one")
     const resolved = (await owner("GET", "/v1/settings?agent=late:one")).body
-    expect(resolved.values.expire_after).toBe("0s")
-    expect(resolved.sources.expire_after).toBe("rule 1 (late:*)")
+    expect(resolved.values["agent.expire_after"]).toBe("0s")
+    expect(resolved.sources["agent.expire_after"]).toBe("rule 1 (late:*)")
     // an agent beside them, with the default of 14 days
     await registered(t, HOST, "ses_b", "team:b")
     await turnEnds()
@@ -596,7 +621,7 @@ describe("expiry", () => {
   // The third review before 1.1.0-rc4: the same for an ID that is new.
   test("an ID registered to a session whose last turn is long past does not expire at once", async () => {
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "team:*", settings: { expire_after: "2d" } }],
+      rules: [{ match: "team:*", settings: { "agent.expire_after": "2d" } }],
     })
     await sessionToken(t, HOST, "ses_idle")
     await report(t, HOST, [
@@ -627,7 +652,7 @@ describe("expiry", () => {
    */
   test("an agent the owner moved to another session does not expire at once: its time counts from the move", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { expire_after: "2d" } },
+      agents: { "team:a": { "agent.expire_after": "2d" } },
     })
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1h" })
     // registered three days ago, its last turn just now
@@ -662,7 +687,7 @@ describe("expiry", () => {
     await hello(t, HOST)
     t.server.maintenance()
     expect((await owner("GET", "/v1/agents/team:a")).status).toBe(200)
-    // with no turn it expires expire_after after the move
+    // with no turn it expires agent.expire_after after the move
     t.clock.advance(DAY)
     await hello(t, HOST)
     t.server.maintenance()
@@ -673,7 +698,9 @@ describe("expiry", () => {
 // The adversarial review of 0e (2026-11-07).
 describe("review of 0e", () => {
   test("no second compaction from the compaction's own step: a wake comes between", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "50%" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "50%" },
+    })
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
@@ -691,9 +718,9 @@ describe("review of 0e", () => {
     expect((await sent()).map((i) => i.type)).toEqual(["inject"])
   })
 
-  test("compact_at is at least 10,000 tokens", async () => {
+  test("agent.compact_at is at least 10,000 tokens", async () => {
     const res = await owner("PATCH", "/v1/settings", {
-      server: { compact_at: 5000 },
+      server: { "agent.compact_at": 5000 },
     })
     expect(res.status).toBe(400)
     expect(res.body.error.message).toContain("at least 10000 tokens")
@@ -712,7 +739,7 @@ describe("review of 0e", () => {
 
   test("the owner's pause and stop-all replace a cap's pause; the next day leaves them", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [step(2)])
     await turnEnds()
@@ -726,7 +753,7 @@ describe("review of 0e", () => {
 
   test("the owner's resume of a capped agent holds for the day: no new pause, no new alert", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [step(2)])
     await turnEnds()
@@ -760,10 +787,10 @@ describe("review of 0e", () => {
       .run(
         "agent",
         "team:a",
-        JSON.stringify({ keep_failed: true, cap_warn: "80%" }),
+        JSON.stringify({ keep_failed: true, "agent.cap_warn": "80%" }),
       )
     const res = await owner("PATCH", "/v1/settings", {
-      server: { min_interval: "2s" },
+      server: { "agent.min_interval": "2s" },
     })
     expect(res.status).toBe(200)
     const v = (await owner("GET", "/v1/settings")).body
@@ -781,7 +808,7 @@ describe("review of 0e", () => {
 
   test("expiry skips an agent with an open approval or the owner's pause", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { expire_after: "1d" } },
+      agents: { "team:a": { "agent.expire_after": "1d" } },
     })
     await turnEnds()
     await as(a, "POST", "/v1/me/approvals", { text: "Go?" })

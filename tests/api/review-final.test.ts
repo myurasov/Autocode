@@ -75,7 +75,7 @@ const turnEnds = (session = "ses_a") =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { min_interval: "1s", compact_at: "50%" },
+    server: { "agent.min_interval": "1s", "agent.compact_at": "50%" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -183,9 +183,10 @@ describe("final review", () => {
       return (await as(b, m, p, body)).body
     })
     expect(status).toContain(
-      "compacted past 500,000 (compact_at; the model's window is not known)",
+      "compacted past 500,000 (agent.compact_at; the model's window is not " +
+        "known)",
     )
-    expect(status).not.toContain("compact_at off")
+    expect(status).not.toContain("agent.compact_at off")
   })
 
   // 6
@@ -212,7 +213,7 @@ describe("final review", () => {
   // 7
   test("in the error state no notice or compaction jumps ahead of the retries", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { retry_interval: "10m" },
+      server: { "agent.retry_interval": "10m" },
     })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await report(t, HOST, [step(0.01, 120_000)])
@@ -227,7 +228,7 @@ describe("final review", () => {
     await owner("POST", "/v1/messages", { to: "team:a", text: "hi" })
     t.clock.advance(2000)
     expect(first(await sent())).toEqual([])
-    // the retry comes at retry_interval, and only the retry
+    // the retry comes at agent.retry_interval, and only the retry
     t.clock.advance(10 * MIN)
     const out = first(await sent())
     expect(out.length).toBe(1)

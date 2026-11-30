@@ -309,7 +309,7 @@ describe("the owner", () => {
    * messages to the owner in a week, most of them status that needs no
    * answer): a message to the owner may be marked as a report.
    */
-  test("a report: marked in the Inbox, refused without the owner, closed by the server after report_close_after", async () => {
+  test("a report: marked in the Inbox, refused without the owner, closed by the server after server.report_close_after", async () => {
     const DAY = 86_400_000
     const sent = await as(a, "POST", "/v1/messages", {
       to: "owner",
@@ -356,8 +356,8 @@ describe("the owner", () => {
     ).toBe(400)
     // the setting: server-wide, a week by default
     const view = (await owner("GET", "/v1/settings")).body
-    expect(view.defaults.report_close_after).toBe("7d")
-    expect(view.schema.report_close_after).toMatchObject({
+    expect(view.defaults["server.report_close_after"]).toBe("7d")
+    expect(view.schema["server.report_close_after"]).toMatchObject({
       kind: "duration",
       scope: "server",
     })
@@ -380,7 +380,7 @@ describe("the owner", () => {
     ).toMatchObject({ state: "processed", report: true })
     // 0: reports stay until the owner closes them
     await owner("PATCH", "/v1/settings", {
-      server: { report_close_after: "0" },
+      server: { "server.report_close_after": "0" },
     })
     await as(a, "POST", "/v1/messages", {
       to: "owner",

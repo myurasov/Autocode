@@ -53,8 +53,8 @@ const JOB = {
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "UTC", min_interval: "1s" },
-    rules: [{ match: "team:*", settings: { job_mode: "allow" } }],
+    server: { "server.timezone": "UTC", "agent.min_interval": "1s" },
+    rules: [{ match: "team:*", settings: { "agent.job_mode": "allow" } }],
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -74,9 +74,9 @@ describe("renaming an agent in place", () => {
     await as(a, "POST", "/v1/locks/gpu-0/acquire", { ttl: "10m" })
     await owner("PATCH", "/v1/settings", {
       agents: {
-        "team:a": { daily_usd: 50 },
+        "team:a": { "agent.daily_usd": 50 },
         // team:b's questions go to team:a
-        "team:b": { question_mode: "agent:team:a" },
+        "team:b": { "agent.question_mode": "agent:team:a" },
       },
     })
     // each is told of its changed settings (1.2.3). team:b reads its
@@ -141,8 +141,8 @@ describe("renaming an agent in place", () => {
     ])
     const settings = (await owner("GET", "/v1/settings")).body.agents
     expect(settings).toEqual({
-      "team:lead": { daily_usd: 50 },
-      "team:b": { question_mode: "agent:team:lead" },
+      "team:lead": { "agent.daily_usd": 50 },
+      "team:b": { "agent.question_mode": "agent:team:lead" },
     })
     expect(
       (await owner("GET", "/v1/jobs")).body.jobs.map((j: any) => [
@@ -176,7 +176,7 @@ describe("renaming an agent in place", () => {
       '[autocode] your settings changed, wake "hourly" fired by the owner\n',
     )
     expect(prompt.payload.text).toContain(
-      "- daily_usd (the agent's cap per day, in dollars, or off): off, " +
+      "- agent.daily_usd (the agent's cap per day, in dollars, or off): off, " +
         "now 50",
     )
     // its spend goes on under the new ID, and its wake's numbers
@@ -320,14 +320,14 @@ describe("renaming an agent in place", () => {
   test("an agent renames itself; its own settings come along, and a value the new ID already has stays", async () => {
     await owner("PATCH", "/v1/settings", {
       agents: {
-        "team:a": { daily_usd: 50, min_interval: "5m" },
-        "team:lead": { daily_usd: 100 },
+        "team:a": { "agent.daily_usd": 50, "agent.min_interval": "5m" },
+        "team:lead": { "agent.daily_usd": 100 },
       },
     })
     const res = await as(a, "POST", "/v1/me/rename", { id: "team:lead" })
     expect([res.status, res.body.agent.id]).toEqual([200, "team:lead"])
     expect((await owner("GET", "/v1/settings")).body.agents).toEqual({
-      "team:lead": { daily_usd: 100, min_interval: "5m" },
+      "team:lead": { "agent.daily_usd": 100, "agent.min_interval": "5m" },
     })
     const renamed = (await owner("GET", "/v1/history?kind=agent.renamed")).body
       .history

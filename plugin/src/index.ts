@@ -62,6 +62,7 @@ import {
   MESSAGE_TOOL,
   type MeInput,
   type MessageInput,
+  ownSetting,
   runApproval,
   runLock,
   runMe,
@@ -244,12 +245,12 @@ export default {
             void renewShellValues(root).catch(() => {})
         }
         /*
-         * The server did not know this host: a new folder, or one whose
-         * record went (host_expire_after, or the owner removed it: 1.0.1).
-         * Its sessions' tokens went with the record, so the ones kept here,
-         * in OpenCode's storage too, are dead: a shell would be refused
-         * with one (seen on real OpenCode: `autocode me` said "refused
-         * (unauthorized)" until a tool call renewed the token).
+         * The server did not know this host: a new folder, or one whose record
+         * went (server.host_expire_after, or the owner removed it: 1.0.1). Its
+         * sessions' tokens went with the record, so the ones kept here, in
+         * OpenCode's storage too, are dead: a shell would be refused with one
+         * (seen on real OpenCode: `autocode me` said "refused (unauthorized)"
+         * until a tool call renewed the token).
          */
         if (reply?.created === true) {
           renewAll = false
@@ -366,11 +367,11 @@ export default {
       }
     }
 
-    // The agent's max_tool_wait in seconds (its status has it): the longest
+    // agent.max_tool_wait in seconds (its status has it): the longest
     // a tool of the session waits inside a turn.
     const maxToolWait = async (sessionID: string) => {
       const me = await callAs(sessionID, "GET", "/v1/me", undefined, 5000)
-      return parseDuration(String(me?.settings?.max_tool_wait)) / 1000
+      return parseDuration(String(ownSetting(me, "max_tool_wait"))) / 1000
     }
 
     // The values a session's shells (and its checks) carry.
@@ -494,7 +495,7 @@ export default {
           await ctx.session.remove({ sessionID: session })
           return { removed: session }
         case "compact":
-          // a context past compact_at, or asked for (tier 0e)
+          // a context past agent.compact_at, or asked for (tier 0e)
           log(`compact ${session}`)
           return await ctx.session.compact({
             sessionID: session,
@@ -660,7 +661,7 @@ export default {
       tools.add(
         asTool(MESSAGE_TOOL, (input: MessageInput, call, sessionID, signal) =>
           runMessage(input, call, (body) =>
-            // at most the agent's max_tool_wait (see waits.ts)
+            // at most agent.max_tool_wait (see waits.ts)
             waitInCalls({
               seconds: Number(body.wait),
               most: () => maxToolWait(sessionID),
@@ -684,7 +685,7 @@ export default {
       tools.add(
         asTool(APPROVAL_TOOL, (input: ApprovalInput, call, sessionID, signal) =>
           runApproval(input, call, (id, seconds) =>
-            // at most the agent's max_tool_wait (see waits.ts)
+            // at most agent.max_tool_wait (see waits.ts)
             waitInCalls({
               seconds,
               most: () => maxToolWait(sessionID),

@@ -104,7 +104,7 @@ beforeEach(async () => {
   steps = 0
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "UTC", min_interval: "1s" },
+    server: { "server.timezone": "UTC", "agent.min_interval": "1s" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -456,7 +456,9 @@ describe("costs by what started the turn", () => {
   })
 
   test("the compaction notice's turn, the turn after it, and the compaction's own cost", async () => {
-    await owner("PATCH", "/v1/settings", { server: { compact_at: 100_000 } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": 100_000 },
+    })
     await report(t, HOST, [started("user"), step(0.5), ended()])
     t.clock.advance(2000)
     const notice = await tick()
@@ -603,7 +605,7 @@ describe("where the split shows", () => {
     expect((await as(b, "GET", "/v1/me")).body.cost.today_split.usd).toBe(0)
   })
 
-  test("the days go with history_days, the whole stays; a rename moves it, an unregistering keeps it", async () => {
+  test("the days go with server.history_days, the whole stays; a rename moves it, an unregistering keeps it", async () => {
     // an agent that had the ID team:lead before, with spend of its own
     await registered(t, HOST, "ses_b", "team:lead")
     await report(t, HOST, [
@@ -614,7 +616,7 @@ describe("where the split shows", () => {
     expect((await owner("DELETE", "/v1/agents/team:lead")).status).toBe(200)
     await report(t, HOST, [started("user"), step(0.276)])
     await owner("PATCH", "/v1/settings", {
-      server: { history_days: 1, expire_after: "90d" },
+      server: { "server.history_days": 1, "agent.expire_after": "90d" },
     })
     t.clock.advance(60 * DAY)
     t.server.maintenance()
@@ -913,7 +915,7 @@ describe("costs outside the steps: cache warming", () => {
 
   test("a ping that takes an idle agent past its daily cap pauses it at once; one reported in a turn, when the turn ends", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [started("user"), step(0.9), ended()])
     expect((await agentA()).status).toBe("idle")

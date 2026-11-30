@@ -4,7 +4,7 @@
  * question tool) or permission request of an agent's session; an agent opens
  * an approval itself. Each is routed by its mode setting, resolved for the
  * asking agent: answered at once (auto_answer: a question dismissed with
- * auto_answer_text; allow: a permission once, an approval approved), left
+ * agent.auto_answer_text; allow: a permission once, an approval approved), left
  * to the owner (ask), or sent to another agent (agent:<id>) or a job's run
  * (job:<name>) as a notice, while the owner's inbox has it too. The first
  * answer wins; an agent answers a permission once or reject only, and may
@@ -126,11 +126,12 @@ export class Asks {
   startJob: (job: string, ask: string) => string | null = () => null
   // an approved job of an agent's (the owner, 2026-11-09): it is set
   setJob: (def: unknown, agent: string) => void = () => {}
-  // an approved periodic wake of an agent's (wake_mode, 1.1.0-rc5)
+  // an approved periodic wake of an agent's (agent.wake_mode, 1.1.0-rc5)
   setWake: (def: unknown, agent: string) => void = () => {}
 
   /*
-   * A periodic wake an agent set, for the owner to approve (wake_mode ask,
+   * A periodic wake an agent set, for the owner to approve (agent.wake_mode
+   * ask,
    * 1.1.0-rc5): an approval in the owner's Inbox with the wake's exact
    * terms, kept with it; the wake is set once the owner approves. Like a
    * job's proposal it goes to the owner alone, never expires and does not
@@ -254,7 +255,7 @@ export class Asks {
 
   /*
    * A job an agent set, for the owner to approve (the owner, 2026-11-09:
-   * job_mode ask): an approval in the owner's inbox with the whole
+   * agent.job_mode ask): an approval in the owner's inbox with the whole
    * definition, kept with it; the job is set once the owner approves. It
    * goes to the owner alone, never expires, and does not make the agent
    * wait. A new proposal of the same job replaces an open one.
@@ -316,10 +317,10 @@ export class Asks {
     const values = resolveSettings(this.settings.layers(), agent).values
     const key =
       kind === "question"
-        ? "question_mode"
+        ? "agent.question_mode"
         : kind === "permission"
-          ? "permission_mode"
-          : "approval_mode"
+          ? "agent.permission_mode"
+          : "agent.approval_mode"
     return String(values[key] ?? "ask")
   }
 
@@ -468,7 +469,9 @@ export class Asks {
     // answered at once
     if (kind === "question" && routed === "auto_answer") {
       const text = String(
-        resolveSettings(this.settings.layers(), agent).values.auto_answer_text,
+        resolveSettings(this.settings.layers(), agent).values[
+          "agent.auto_answer_text"
+        ],
       )
       this.finish(this.row(id), "answered", { cancel: text }, "auto")
       this.carry(this.row(id), { cancel: text })

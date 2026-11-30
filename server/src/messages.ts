@@ -1151,7 +1151,7 @@ export class Messages {
     }))
   }
 
-  // Message bodies go with the history (history_days).
+  // Message bodies go with the history (server.history_days).
   trim(days: number) {
     this.db
       .query("DELETE FROM messages WHERE created_at < ?")
@@ -1368,7 +1368,7 @@ export class Inbox {
 
   /*
    * Reports that came `afterMs` ago or longer and are still open are closed
-   * (1.1.0: report_close_after; 0: never), read as at any close.
+   * (1.1.0: server.report_close_after; 0: never), read as at any close.
    */
   closeReports(afterMs: number) {
     if (!(afterMs > 0)) return

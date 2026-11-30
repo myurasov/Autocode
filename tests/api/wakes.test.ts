@@ -1,9 +1,9 @@
 /*
  * Wakes (spec, Wakes): an agent's own wakes and the owner's, triggers that fall
  * due on the fake clock, firing, checks run by the plugin, idle wakes, and the
- * injection that delivers them: one at a time per min_interval, only while the
- * session is idle and the agent not paused, merged by name or text, with the
- * [autocode] header.
+ * injection that delivers them: one at a time per agent.min_interval, only
+ * while the session is idle and the agent not paused, merged by name or text,
+ * with the [autocode] header.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
@@ -58,7 +58,7 @@ async function turn(session = "ses_a") {
 
 beforeEach(async () => {
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { timezone: "UTC" } })
+  await owner("PATCH", "/v1/settings", { server: { "server.timezone": "UTC" } })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
   b = await registered(t, HOST, "ses_b", "team:b")
@@ -219,8 +219,10 @@ describe("delivery", () => {
     expect((await tick()).length).toBe(1)
   })
 
-  test("at most one injection per min_interval; what waits goes into one prompt", async () => {
-    await owner("PATCH", "/v1/settings", { server: { min_interval: "5m" } })
+  test("at most one injection per agent.min_interval; what waits goes into one prompt", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.min_interval": "5m" },
+    })
     await as(a, "PUT", "/v1/me/wakes/one", {
       text: "One.",
       trigger: "every 1m",
@@ -453,11 +455,11 @@ describe("checks", () => {
     expect(prompt.payload.text).toContain("3 new files")
   })
 
-  test("exit 1 skips this run without a prompt and without using min_interval", async () => {
+  test("exit 1 skips this run without a prompt and without using agent.min_interval", async () => {
     expect(await checkThen({ exit: 1, output: "" })).toEqual([])
     const skipped = await owner("GET", "/v1/history?kind=wake.skipped")
     expect(skipped.body.history.length).toBe(1)
-    // the next run is checked again at once; min_interval was not used
+    // the next run is checked again at once; agent.min_interval was not used
     const [prompt] = await checkThen({ exit: 0, output: "now" })
     expect(prompt.payload.text).toContain("now")
   })
@@ -484,7 +486,7 @@ describe("checks", () => {
  * 1.1.0 (the owner, 2026-11-20, from the review of real sessions: hourly
  * wakes whose turns ran a script and found nothing; the script could not be
  * the check, which stops after 60 s): a wake may ask for more time for its
- * own check, up to the owner's check_timeout_max.
+ * own check, up to the owner's agent.check_timeout_max.
  */
 describe("a wake's own check timeout", () => {
   const set = (name: string, body: Record<string, unknown>) =>
@@ -513,11 +515,12 @@ describe("a wake's own check timeout", () => {
     expect((await set("long", {})).body.wake.check_timeout).toBeNull()
   })
 
-  test("refused: more than check_timeout_max (10m unless the owner set another), less than 1s, no duration, or no check", async () => {
+  test("refused: more than agent.check_timeout_max (10m unless the owner set another), less than 1s, no duration, or no check", async () => {
     const over = await set("w", { check_timeout: "11m" })
     expect([over.status, over.body.error.code]).toEqual([400, "bad_request"])
     expect(over.body.error.message).toBe(
-      "a check may run 10m at most here (the owner's check_timeout_max); " +
+      "a check may run 10m at most here (the owner's " +
+        "agent.check_timeout_max); " +
         "got 11m",
     )
     for (const bad of ["soon", "0s", "500ms", 5, ""])
@@ -534,20 +537,20 @@ describe("a wake's own check timeout", () => {
     expect((await as(a, "GET", "/v1/me/wakes")).body.wakes).toEqual([])
     // the owner gives this agent more
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { check_timeout_max: "30m" } },
+      agents: { "team:a": { "agent.check_timeout_max": "30m" } },
     })
     expect((await set("w", { check_timeout: "25m" })).status).toBe(201)
     // and takes it back: the wake stays, its check gets the maximum
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { check_timeout_max: "2m" } },
+      agents: { "team:a": { "agent.check_timeout_max": "2m" } },
     })
     t.clock.advance(MIN)
     t.server.tick()
     const [check] = await waiting("check")
     expect(check.payload.timeout_ms).toBe(120_000)
     const view = (await owner("GET", "/v1/settings")).body
-    expect(view.defaults.check_timeout_max).toBe("10m")
-    expect(view.schema.check_timeout_max).toMatchObject({
+    expect(view.defaults["agent.check_timeout_max"]).toBe("10m")
+    expect(view.schema["agent.check_timeout_max"]).toMatchObject({
       kind: "duration",
       scope: "agent",
     })

@@ -615,7 +615,10 @@ describe("costs", () => {
   test("costs: every agent's spend today and in total, its cap and what is left, its context and threshold", async () => {
     await call(t.url, t.admin, "PATCH", "/v1/settings", {
       agents: {
-        "kaggle:lead": { daily_usd: 2, compact_at: "50% max 500000" },
+        "kaggle:lead": {
+          "agent.daily_usd": 2,
+          "agent.compact_at": "50% max 500000",
+        },
       },
     })
     await report(t, "m:1", [

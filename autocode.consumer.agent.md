@@ -71,7 +71,7 @@ hold, and waits until they do:
   after the turn ends;
 - you are not paused (by the owner, or by Stop All);
 - your machine's OpenCode is connected to the server;
-- at least `min_interval` (1 minute unless the owner set another;
+- at least `agent.min_interval` (1 minute unless the owner set another;
   `status` shows it) has passed since the last prompt Autocode gave
   you.
 
@@ -94,7 +94,7 @@ lost power, OpenCode may tell you itself that the server restarted
 while you were working: continue the same way.
 
 `[autocode] compaction next`: your session is compacted when this turn
-ends (its context passed `compact_at`). It comes as soon as it does,
+ends (its context passed `agent.compact_at`). It comes as soon as it does,
 into a running turn too (`compaction next, during your turn`). Bring
 your work to a stable state and write down what you need; what waits
 comes after it.
@@ -105,8 +105,8 @@ without waiting to be asked. If nothing is left, end your turn.
 
 If a turn of yours fails (say the model's provider is down), you are
 in the error state: your wakes and messages wait, and Autocode sends a
-retry prompt every `retry_interval` (1 minute unless the owner set
-another), up to `retry_attempts` times (no limit unless set):
+retry prompt every `agent.retry_interval` (1 minute unless the owner set
+another), up to `agent.retry_attempts` times (no limit unless set):
 `[autocode] retry 2`, then "Your last turn failed: provider.internal
 (...). Continue where you left off.", then whatever waited. Pick up
 the work where it stopped. A turn that succeeds ends the error state.
@@ -190,7 +190,7 @@ More:
 - You set your wakes yourself, at once. Autocode asks nobody for
   them: do not ask the owner for an approval of a wake, and do not
   wait for one, unless your own instructions say so. That is the
-  default, `wake_mode` `allow`. Before 1.1.0-rc6 that value was
+  default, `agent.wake_mode` `allow`. Before 1.1.0-rc6 that value was
   called `approve`, and `deny` was called `off`: the names changed,
   not what they do. Only where the owner changed the setting is that
   different, and only for periodic wakes (`every`, `cron`, and `idle`
@@ -208,7 +208,7 @@ More:
   periodic wake from one-time ones to get around the setting: ask the
   owner.
 - `fire` delivers a wake now (any agent's, by name; still only while
-  that session is idle and after its `min_interval`). A fired wake
+  that session is idle and after its `agent.min_interval`). A fired wake
   skips its check; the prompt says who fired it, and your text is
   quoted as yours.
 - Unregistering removes all your wakes.
@@ -221,17 +221,17 @@ A check is a shell command that decides whether a run of a wake is
 worth waking you for. It costs no model calls.
 
 - It runs when the wake is due and Autocode is about to deliver to
-  you (idle, not paused, `min_interval` passed), before the prompt is
+  you (idle, not paused, `agent.min_interval` passed), before the prompt is
   built: by the plugin, on your machine, in your session's folder
   (`bash -c`).
 - Its environment: OpenCode's own, plus AUTOCODE_URL, AUTOCODE_TOKEN,
   AUTOCODE_SERVER_ID and AUTOCODE_SESSION, so `autocode ...` in a
   check acts as you.<!-- if no shell values --> (Your shells do not get these.)<!-- end -->
 - Exit 0: you are woken, with the start of its output (stdout, then
-  stderr; 2000 characters unless the owner set `check_output`) in the
+  stderr; 2000 characters unless the owner set `agent.check_output`) in the
   prompt. Exit 1: this run is skipped quietly (no prompt, no model
-  call, and it does not count toward `min_interval`). Any other exit,
-  or running past its time limit (the owner's `check_timeout`, 60 s by
+  call, and it does not count toward `agent.min_interval`). Any other exit,
+  or running past its time limit (`agent.check_timeout`, 60 s by
   default, or the wake's own; then the whole process group is
   stopped), is a failed check: the run is skipped, and three failures
   in a row open an alert in the owner's inbox.
@@ -243,11 +243,11 @@ worth waking you for. It costs no model calls.
   something needs you; else it exits 1, and that pass costs no model
   call. Give such a check the time it needs with `check_timeout` on
   the wake (`check_timeout=5m`; at most the owner's
-  `check_timeout_max`, 10m by default).
+  `agent.check_timeout_max`, 10m by default).
 - A check must be safe to run again, and while a turn of yours runs:
   a turn can start during it (the owner writes, a message comes).
   While a long check runs, your messages and other wakes are not
-  held back for more than the owner's `check_timeout`.
+  held back for more than `agent.check_timeout`.
 - A fired wake skips its check.
 
 <!-- topic: recipes -->
@@ -296,7 +296,7 @@ working state in files, not only in the conversation.
 - `autocode_message list` shows what waits for you (no text; it marks
   nothing). `autocode_message read` takes what waits now, whole, oldest
   first (up to 32,000 characters a call; it says how many more wait).
-  `wait` holds the call until a message comes (at most `max_tool_wait`,
+  `wait` holds the call until a message comes (at most `agent.max_tool_wait`,
   5 minutes unless the owner set another; it costs no tokens), then
   reads it. All three take `from=` and `reply_to=`, read and wait `id=`
   too, and they cover Autocode's own notices too (`from=autocode`). A
@@ -391,8 +391,8 @@ submission, a refresh of shared data.
 ## Questions, Permissions and Approvals
 
 - A question you ask with the question tool, and a permission prompt
-  ("allow this command?"), go where the owner set `question_mode` and
-  `permission_mode`: to the owner's inbox (the default), answered at
+  ("allow this command?"), go where the owner set `agent.question_mode` and
+  `agent.permission_mode`: to the owner's inbox (the default), answered at
   once (questions: "act on your best judgement"; permissions: once), or
   to another agent. Your turn waits for the answer, which comes into
   the tool call as usual. A question written as plain text at the end
@@ -402,9 +402,9 @@ submission, a refresh of shared data.
 - For a decision that must not be left to you (a payment, a trade, a
   deployment, deleting data): `autocode_approval action=ask text=...`
   (`options=now, tonight`; `expires=1h`, after which it counts as
-  rejected). `approval_mode` decides who answers. The answer comes as
+  rejected). `agent.approval_mode` decides who answers. The answer comes as
   a notice (`[autocode] approval "…" approved` or rejected);
-  `action=wait id=...` holds the call for it (at most `max_tool_wait`).
+  `action=wait id=...` holds the call for it (at most `agent.max_tool_wait`).
 - An approval that no longer matters, because the owner answered in
   the session or the plan changed: `autocode_approval action=close
   id=... text=<why>`. You stop waiting at once, and your wakes and
@@ -430,7 +430,7 @@ submission, a refresh of shared data.
   today, in the server's zone. What your session spent before it
   registered counts too, on the days it was spent: what it spent
   earlier today is part of today. `autocode_me status` shows it and your
-  spend in total, your daily cap (`daily_usd`, unless the owner set
+  spend in total, your daily cap (`agent.daily_usd`, unless the owner set
   none) and what is left of it today, and your context with the
   compaction threshold and its share. The owner sees the same, live.
   Every prompt from Autocode says today's spend and your context in
@@ -451,13 +451,13 @@ submission, a refresh of shared data.
   many short ones far apart, and a small context makes every step and
   every start cheaper. A Subagent runs on your model unless you name
   another: name a cheaper one for reading and mechanical work.
-- At `cap_warn` of the cap (90% unless the owner set another) you get
+- At `agent.cap_warn` of the cap (90% unless the owner set another) you get
   `[autocode] cost warning`, once a day. Past the cap you are paused
   after the turn that passed it: nothing is injected until the next day
   or until the owner raises the cap. Finish what matters first.
 - Each wake re-reads your whole context, so a long one costs more per
   wake. A run that its check skips costs nothing: a wake that mostly
-  finds nothing to do belongs in a check (see Checks). Past `compact_at` (half the model's window, at most 500,000
+  finds nothing to do belongs in a check (see Checks). Past `agent.compact_at` (half the model's window, at most 500,000
   tokens, unless the owner set another: `autocode_me status` says
   yours) your session is compacted between turns: a summary replaces
   the conversation. You are told first, even when nothing else waits
@@ -470,7 +470,7 @@ submission, a refresh of shared data.
   asked for, you get `[autocode] compaction failed`: nothing changed; ask
   again if you still want it. So keep your working state in files, not
   only in the conversation.
-- You are unregistered `expire_after` (14 days unless the owner set
+- You are unregistered `agent.expire_after` (14 days unless the owner set
   another) after your session's last turn. If your session is deleted,
   your ID stays listed, offline, until then. No other session can
   register it; only the owner can move it to another session.
@@ -502,7 +502,7 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   `opencode_agent`, `keep_session`, `description`). Its name becomes
   `<your ID>:NAME` (`action=run job=NAME` finds it by either name).
   `run_usd`, the most a run may spend, is required.
-  Unless the owner lets you set jobs at once (`job_mode`), the owner
+  Unless the owner lets you set jobs at once (`agent.job_mode`), the owner
   approves it first: the answer comes as a notice (`[autocode] approval
   "Job ..." approved` or rejected), and meanwhile you go on with your
   work. Changing a job asks again. Every run of your jobs counts for you,
@@ -533,7 +533,7 @@ Its check said:
 Message m_123 from agent team:b, subject "results":
 > Done: 0.91.
 
-Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100,000). Cost today: $3.10 (no daily cap). "autocode_me action=help" for more info.
+Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_at (100,000). Cost today: $3.10 (no daily cap). "autocode_me action=help" for more info.
 ```
 
 - A prompt that starts with `[autocode]` is Autocode's, not the
@@ -542,7 +542,7 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100
   of messages. Each wake's part says what kind of wake it is and when
   it runs next.
 - The last line says the server's time, your context against
-  `compact_at` and what you spent today (and your daily cap), as of
+  `agent.compact_at` and what you spent today (and your daily cap), as of
   when the prompt was built: do not call `autocode_me status` just to
   learn them. It ends with how to read this guide.
 - Lines that start with `> ` are quoted: what others wrote, and check
@@ -555,11 +555,14 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100
   the owner: `[autocode] lock "gpu-0" granted`) is Autocode's own
   text, not quoted; act on it (start what needed the lock).
 - `[autocode] your settings changed` comes when the owner changes a
-  setting that holds for you, or when a rename brings you under other
-  rules. It names each setting, what it is for, its value before and
-  its value now. Go by the new values from then on (a daily cap, the
-  context size at which you are compacted, who answers your asks,
-  whether your wakes and jobs need an approval). It needs no answer.
+  setting that holds for you (the `agent.` settings), or when a rename
+  brings you under other rules. It names each setting, what it is for,
+  its value before and its value now. It comes at once while you are
+  active. After a time without activity it comes inside your next turn
+  instead, and says "changed while you were not active". Go by the new
+  values from then on (a daily cap, the context size at which you are
+  compacted, who answers your asks, whether your wakes and jobs need
+  an approval). It needs no answer.
 
 <!-- topic: scripts -->
 
@@ -594,7 +597,7 @@ tools and tell the owner.
 
 - A wake did not come: `autocode_wake list` (when is it due?),
   `autocode_me status` (paused? the server's time?). It waits while a
-  turn runs and for `min_interval`; its check may have skipped it
+  turn runs and for `agent.min_interval`; its check may have skipped it
   (exit 1) or failed; or you are in the error state (`autocode_me
   status`), and it comes with the next retry.
 - A tool's error says what was wrong and what it wants (a bad trigger

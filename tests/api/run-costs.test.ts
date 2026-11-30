@@ -79,7 +79,9 @@ const row = async (id: string) =>
 beforeEach(async () => {
   spawned = 0
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await owner("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   await hello(t, HOST)
   lead = await registered(t, HOST, "ses_lead", "team:lead")
   for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
@@ -170,7 +172,7 @@ describe("an agent reads what each of its runs cost", () => {
   test("a run of a job the agent set counts for it, whoever started it, and is listed", async () => {
     // (the owner lets it set jobs at once)
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "team:*", settings: { job_mode: "allow" } }],
+      rules: [{ match: "team:*", settings: { "agent.job_mode": "allow" } }],
     })
     const set = await as(lead, "POST", "/v1/me/jobs", {
       name: "scan",
@@ -297,7 +299,7 @@ describe("whom a run's cost counts for", () => {
   test("a run an ask started (job:<name>) counts for the agent that asked", async () => {
     await owner("PUT", "/v1/jobs/answerer", JOB)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { approval_mode: "job:answerer" } },
+      agents: { "team:lead": { "agent.approval_mode": "job:answerer" } },
     })
     await as(lead, "POST", "/v1/me/approvals", { text: "Go?" })
     const run = await runs_()
@@ -347,12 +349,12 @@ describe("whom a run's cost counts for", () => {
   test("the agent's cap counts its runs: the notice, and the pause", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { daily_usd: 1 } },
+      agents: { "team:lead": { "agent.daily_usd": 1 } },
     })
     await as(lead, "POST", "/v1/jobs/mail/run", {})
     const run = await runs_()
     await step(run.session, 0.95, "c1")
-    // the notice at cap_warn goes to the agent, not to the run
+    // the notice at agent.cap_warn goes to the agent, not to the run
     const notices = (await owner("GET", "/v1/history?kind=cap.warned")).body
       .history
     expect(notices.map((h: any) => h.agent)).toEqual(["team:lead"])
@@ -373,7 +375,7 @@ describe("whom a run's cost counts for", () => {
   test("past the cap during its own turn, the agent is paused when that turn ends", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { daily_usd: 1 } },
+      agents: { "team:lead": { "agent.daily_usd": 1 } },
     })
     await as(lead, "POST", "/v1/jobs/mail/run", {})
     const run = await runs_()

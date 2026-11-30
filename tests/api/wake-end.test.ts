@@ -56,7 +56,7 @@ const history = async (kind: string) =>
 // The clock starts at 2026-10-28 12:00 UTC, a Wednesday.
 beforeEach(async () => {
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { timezone: "UTC" } })
+  await owner("PATCH", "/v1/settings", { server: { "server.timezone": "UTC" } })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
   for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
@@ -117,7 +117,7 @@ describe("a periodic wake with an end", () => {
 
   test("a date alone means through that day, in the server's zone", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { timezone: "America/Los_Angeles" },
+      server: { "server.timezone": "America/Los_Angeles" },
     })
     // 05:00 PDT on 28 October; through the 29th: until 30 October 00:00 PDT
     const res = await set("daily", "every 1d until 2026-10-29")

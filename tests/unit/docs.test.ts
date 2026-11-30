@@ -12,6 +12,7 @@
 import { expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { SETTINGS } from "@autocode/shared"
 import { TOPICS } from "../../plugin/src/guide.ts"
 
 const root = resolve(import.meta.dir, "../..")
@@ -207,8 +208,8 @@ test("README and the reference name the Costs tab and autocode costs", () => {
   }
 })
 
-// The owner, 2026-11-09: an idle agent past compact_at is told and compacted
-// even with nothing waiting.
+// The owner, 2026-11-09: an idle agent past agent.compact_at is told and
+// compacted even with nothing waiting.
 test("the reference says a compaction comes even with nothing waiting", () => {
   expect(flat("reference.md")).toContain("even when nothing waits for it")
 })
@@ -281,7 +282,8 @@ test("the reference lists every kind of History", () => {
 test("the reference has the one-shot fire-only wake: the trigger, the example and the goal", () => {
   const ref = read("reference.md")
   for (const part of [
-    "| `fire-only once` | the same, for one fire: the wake is removed when it is fired",
+    "| `fire-only once` | the same, for one fire: the wake is removed when " +
+      "it is fired",
     "name=training-done  trigger='fire-only once'",
     "| Wake me when a long command ends | a `fire-only once` wake;",
   ])
@@ -296,12 +298,12 @@ test("the reference and the README show a prompt's status line, its last line", 
   // the line as the server writes it
   const line =
     "Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of " +
-    "compact_at (100,000). Cost today: $3.10 (no daily cap). " +
+    "agent.compact_at (100,000). Cost today: $3.10 (no daily cap). " +
     '"autocode_me action=help" for more info.\n```\n'
   expect(ref).toContain(line)
   expect(ref).toContain(
     "| Status line | the server's time in its zone; the agent's context " +
-      "and its share of `compact_at`, once a step has reported one; " +
+      "and its share of `agent.compact_at`, once a step has reported one; " +
       "today's spend, and the daily cap where the agent has one.",
   )
   expect(ref).toContain(
@@ -310,7 +312,7 @@ test("the reference and the README show a prompt's status line, its last line", 
   )
   expect(read("README.md")).toContain(
     "Server time 2026-11-17 14:02 PST. Context: 14,210 tokens, 14.2% of " +
-      "compact_at (100,000). Cost today: $0.04 (no daily cap). " +
+      "agent.compact_at (100,000). Cost today: $0.04 (no daily cap). " +
       '"autocode_me action=help" for more info.\n   ```\n',
   )
   // no footer line anywhere in the texts
@@ -382,13 +384,15 @@ test("the reference has the end of a periodic wake: the triggers, the rules and 
   expect(ref).not.toContain("A wake has no end date")
 })
 
-// 1.1.0-rc5: wake_mode, and expire_after 0 (asked for by a project).
-test("the reference has wake_mode, and expire_after 0 for never", () => {
+// 1.1.0-rc5: agent.wake_mode, and agent.expire_after 0 (asked for by a
+// project).
+test("the reference has agent.wake_mode, and agent.expire_after 0 for never", () => {
   // on one line: the texts' line breaks are not what is checked here
   const ref = read("reference.md").replace(/\s+/g, " ")
   for (const part of [
     "### Your Approval of Periodic Wakes",
-    "`wake_mode` setting decides, per agent or pattern, what happens to " +
+    "`agent.wake_mode` setting decides, per agent or pattern, what happens " +
+      "to " +
       "the periodic wakes that an agent sets for itself: `every`, `cron` " +
       "and `idle`.",
     "An `idle` wake counts also without `repeat`: it falls due once in " +
@@ -402,7 +406,7 @@ test("the reference has wake_mode, and expire_after 0 for never", () => {
     "an alert in your Inbox tells you too",
     "- **A proposal goes with its agent.**",
     "- **Patterns and renames.**",
-    "autocode settings set wake_mode allow --agent kaggle:lead",
+    "autocode settings set agent.wake_mode allow --agent kaggle:lead",
     "- **The plugin.** An agent's `set` under `ask` needs the plugin of " +
       "1.1.0-rc5 or later on its machine",
     "A job or a wake that it proposed and that waits for your approval " +
@@ -413,20 +417,20 @@ test("the reference has wake_mode, and expire_after 0 for never", () => {
     "- `ask`: an approval lands in your Inbox, `Wake NAME, set by AGENT`, " +
       "with the wake's exact terms",
     "- `deny`: the wake is refused.",
-    "autocode settings set wake_mode ask --match 'kaggle:worker-*'",
+    "autocode settings set agent.wake_mode ask --match 'kaggle:worker-*'",
     '`[autocode] approval "Wake digest" approved`',
     "- **Changing a wake** asks again.",
     "Setting a wake again with the terms that it has now asks nothing",
     "- **What stays free:** one-time wakes (`in`, `at`, `fire-only`, " +
       "`fire-only once`), cancelling and firing.",
     "- **Your own wakes** for an agent are never asked for",
-    "| `wake_mode` | agent | `allow` | periodic wakes that an agent sets " +
+    "| `agent.wake_mode` | `allow` | periodic wakes that an agent sets " +
       "(`every`, `cron`, `idle`): set at once, with nobody asked " +
       "(`allow`), you " +
       "approve first (`ask`), or refused (`deny`)",
-    "| `expire_after` | agent | `14d` | unregister an agent this long " +
+    "| `agent.expire_after` | `14d` | unregister an agent this long " +
       "after its session's last turn. `0`: never |",
-    "With `expire_after` `0` an agent never expires",
+    "With `agent.expire_after` `0` an agent never expires",
     "A rule applies to every agent whose ID matches it, also to one that " +
       "registers after the rule was set;",
   ])
@@ -437,7 +441,7 @@ test("the reference has wake_mode, and expire_after 0 for never", () => {
 test("the reference has a wake's own check timeout: the tool, the command, the setting", () => {
   const ref = read("reference.md")
   for (const part of [
-    "| `check_timeout_max` | agent | `10m` |",
+    "| `agent.check_timeout_max` | `10m` |",
     "[--check COMMAND] [--check-timeout DURATION]`",
     "check_timeout=5m",
     "A check may do the routine pass",
@@ -455,47 +459,47 @@ test("the reference has a wake's own check timeout: the tool, the command, the s
 test("the reference names the mode values by their new names, and says what was renamed", () => {
   const ref = flat("reference.md")
   for (const part of [
-    "| `question_mode` | `ask`: your Inbox. `auto_answer`: answered at " +
-      "once with `auto_answer_text`. `agent:<id>`. `job:<name>` |",
-    "| `permission_mode` | `ask`: your Inbox, with Allow Once, Allow " +
+    "| `agent.question_mode` | `ask`: your Inbox. `auto_answer`: answered at " +
+      "once with `agent.auto_answer_text`. `agent:<id>`. `job:<name>` |",
+    "| `agent.permission_mode` | `ask`: your Inbox, with Allow Once, Allow " +
       "Always and Reject. `allow`: allowed once, at once. `agent:<id>`. " +
       "`job:<name>` |",
-    "| `approval_mode` | `ask`: your Inbox. `allow`: approved at once. " +
+    "| `agent.approval_mode` | `ask`: your Inbox. `allow`: approved at once. " +
       "`agent:<id>`. `job:<name>` |",
-    "- **`auto_answer`** answers a question with `auto_answer_text`.",
+    "- **`auto_answer`** answers a question with `agent.auto_answer_text`.",
     "An approval is settled automatically only if you set " +
-      "`approval_mode=allow` on purpose.",
+      "`agent.approval_mode=allow` on purpose.",
     "- `allow`: the job is set at once.",
     "- `deny`: the job is refused.",
-    "| `question_mode` | agent | `ask` | where questions go: `ask`, " +
+    "| `agent.question_mode` | `ask` | where questions go: `ask`, " +
       "`auto_answer`, `agent:<id>` or `job:<name>`",
-    "| the answer under `question_mode` `auto_answer` |",
-    "| `permission_mode` | agent | `ask` | where permission prompts go: " +
+    "| the answer under `agent.question_mode` `auto_answer` |",
+    "| `agent.permission_mode` | `ask` | where permission prompts go: " +
       "`ask`, `allow`, `agent:<id>` or `job:<name>` |",
-    "| `approval_mode` | agent | `ask` | where approvals go: `ask`, " +
+    "| `agent.approval_mode` | `ask` | where approvals go: `ask`, " +
       "`allow`, `agent:<id>` or `job:<name>` |",
-    "| `job_mode` | agent | `ask` | jobs that an agent sets: you approve " +
+    "| `agent.job_mode` | `ask` | jobs that an agent sets: you approve " +
       "first (`ask`), set at once (`allow`), or refused (`deny`) |",
     // what was renamed, once, under All Settings
     "**Renamed in 1.1.0-rc6.** Three values of the mode settings have new " +
       "names. What they do is unchanged.",
-    "| `approve` | `allow` | `permission_mode`, `approval_mode`, " +
-      "`job_mode`, `wake_mode` |",
-    "| `auto` | `auto_answer` | `question_mode` |",
-    "| `off` | `deny` | `job_mode`, `wake_mode` |",
+    "| `approve` | `allow` | `agent.permission_mode`, `agent.approval_mode`, " +
+      "`agent.job_mode`, `agent.wake_mode` |",
+    "| `auto` | `auto_answer` | `agent.question_mode` |",
+    "| `off` | `deny` | `agent.job_mode`, `agent.wake_mode` |",
     "- **What you had set** is renamed when the server is upgraded: the " +
       "server-wide values, the rules and each agent's own.",
     "- **An old name is refused**, and the message names the new one: " +
-      '`wake_mode: "approve" is now "allow" (renamed in 1.1.0-rc6)`.',
+      '`agent.wake_mode: "approve" is now "allow" (renamed in 1.1.0-rc6)`.',
     "- **Unchanged:** `ask`, `agent:<id>` and `job:<name>`; `off` where it " +
-      "means not in use (`compact_at`, `daily_usd`, a job's `run_usd`, " +
-      "`filter_recovery`); and the words of an answer, as in `autocode " +
-      "answer ID approve`.",
+      "means not in use (`agent.compact_at`, `agent.daily_usd`, a job's " +
+      "`run_usd`, `agent.filter_recovery`); and the words of an answer, as " +
+      "in `autocode answer ID approve`.",
     "- **The plugin.** Update it on every machine when you update the " +
       "server (`autocode plugin install`): an older plugin does not know " +
-      "the new names, and its status says nothing of `wake_mode` under " +
+      "the new names, and its status says nothing of `agent.wake_mode` under " +
       "`allow` or `deny`.",
-    "autocode settings set wake_mode allow --agent kaggle:lead",
+    "autocode settings set agent.wake_mode allow --agent kaggle:lead",
   ])
     expect(ref, part).toContain(part)
   // no old name stands beside its setting any more
@@ -503,8 +507,8 @@ test("the reference names the mode values by their new names, and says what was 
     "`auto`:",
     "`approve`: allowed once",
     "`approve`: approved at once",
-    "approval_mode=approve",
-    "wake_mode approve",
+    "agent.approval_mode=approve",
+    "agent.wake_mode approve",
     "- `approve`",
     "- `off`: the",
     "(`approve`)",
@@ -519,15 +523,20 @@ test("the reference says what each wake costs, where it shows and what is not co
   for (const part of [
     "### What a Wake Costs",
     "**Last 7 Days**",
-    "| `autocode wakes [AGENT]` | every wake, or one agent's: agent, name, trigger, next, check, turns, cost and reload in the last 7 days, last set, text |",
+    "| `autocode wakes [AGENT]` | every wake, or one agent's: agent, name, " +
+      "trigger, next, check, turns, cost and reload in the last 7 days, last " +
+      "set, text |",
     // 1.1.0-rc2 (the owner, 2026-11-20: "can we fix that?"): such a turn
     // counts for the wake before it
-    "| turns | the turns that its prompts started, and the turns that OpenCode started by itself for work they began |",
+    "| turns | the turns that its prompts started, and the turns that " +
+      "OpenCode started by itself for work they began |",
     // exact attribution (the owner, 2026-11-21: "ok, lets build it!")
-    "| dollars | the model steps of those turns, and of the Subagents they started, however long those work |",
+    "| dollars | the model steps of those turns, and of the Subagents they " +
+      "started, however long those work |",
     "- **Work that outlives its turn stays with its wake.**",
     "also when other wakes' turns ran meanwhile",
-    "- **Not counted:** a turn that you start in the session, and the work it starts.",
+    "- **Not counted:** a turn that you start in the session, and the work " +
+      "it starts.",
     "divides each step's cost among them equally",
   ])
     expect(ref, part).toContain(part)
@@ -543,7 +552,8 @@ test("the reference has renaming in place, and what unregistering keeps", () => 
     "`rename` (`id`)",
     "`agent.renamed`",
     "| `job_exists` |",
-    "Its messages to you that you have not answered or closed stay in the Inbox",
+    "Its messages to you that you have not answered or closed stay in the " +
+      "Inbox",
   ])
     expect(ref, part).toContain(part)
   expect(ref).not.toContain("closes its open asks and its\nopen Inbox items")
@@ -556,7 +566,7 @@ test("the reference has reports: the mark, the Inbox's box, the setting, the com
     "### Reports",
     "`report=true`",
     "[--report]`",
-    "| `report_close_after` | server | `7d` |",
+    "| `server.report_close_after` | `7d` |",
     "**Reports**",
   ])
     expect(ref, part).toContain(part)
@@ -589,12 +599,13 @@ test("the reference says the page's icon is lit while something waits, not for r
 test("the reference says how a host's record goes: the setting, the command, its errors", () => {
   const ref = read("reference.md")
   for (const part of [
-    "| `host_expire_after` | server | `1d` |",
+    "| `server.host_expire_after` | `1d` |",
     "| `autocode hosts rm HOST` |",
     "`host.removed`",
     "| `host_online` |",
     "| `host_in_use` |",
-    "| hosts | `host_expire_after` (1 day) after they were last heard from",
+    "| hosts | `server.host_expire_after` (1 day) after they were last heard " +
+      "from",
   ])
     expect(ref, part).toContain(part)
   // what it said before 1.0.1, in two places
@@ -754,18 +765,32 @@ test("the reference says how an agent reads its runs' costs, and names the Turns
 })
 
 // 1.2.3 (the owner, 2026-11-29: "i want agents tp be informed when their
-// effective settings are altered").
-test("the reference and the guide say that an agent is told when its settings change", () => {
+// effective settings are altered"), and 1.3.0 (the same day: only the
+// agents' settings, only active agents at once, the others inside their
+// next turn).
+test("the reference and the guide say who is told when settings change", () => {
   const ref = flat("reference.md")
   for (const part of [
-    "**An agent is told when its settings change.**",
-    "each registered agent for whom a value really changed gets one " +
-      "notice, `[autocode] your settings changed`",
-    "- daily_usd (the agent's cap per day, in dollars, or off): off, now 300",
-    "An agent whose own value or whose rule covers a changed server-wide " +
-      "value hears nothing",
+    "### Who Is Told of a Change",
+    "**An active agent is told when its settings change.**",
+    "each registered agent that is active and for whom a value of an " +
+      "`agent.` setting really changed gets one notice, `[autocode] your " +
+      "settings changed`",
+    "- agent.daily_usd (the agent's cap per day, in dollars, or off): " +
+      "off, now 300",
+    "**Active** means: the agent works now, or its last activity is less " +
+      "than `server.active_threshold` ago (3 hours unless you set another)",
+    "With `0` every agent counts as active.",
+    "**An agent that is not active is not woken.** It gets the notice " +
+      "inside its next turn",
+    '"Settings that hold for you changed while you were not active."',
+    "Several changes while it was away come as one notice",
+    "An agent whose own value or whose rule covers a changed value for " +
+      "all agents hears nothing",
+    "**A `server.` setting tells nobody,** the time zone included",
     "**A job's run is not told.**",
-    "a change of a server-wide value wakes every agent it holds for",
+    "a change of a value for all agents wakes every active agent it " +
+      "holds for",
     "| `[autocode] your settings changed` | a setting that holds for the " +
       "agent changed",
     "- the settings that hold for the agent changed;",
@@ -774,10 +799,48 @@ test("the reference and the guide say that an agent is told when its settings ch
   const guide = flat("autocode.consumer.agent.md")
   for (const part of [
     "`[autocode] your settings changed` comes when the owner changes a " +
-      "setting that holds for you, or when a rename brings you under " +
-      "other rules",
+      "setting that holds for you (the `agent.` settings), or when a " +
+      "rename brings you under other rules",
+    "It comes at once while you are active. After a time without " +
+      "activity it comes inside your next turn instead",
     "Go by the new values from then on",
     "It needs no answer.",
   ])
     expect(guide, part).toContain(part)
+})
+
+// 1.3.0 (the owner, 2026-11-29: "separate settings into groups - for the
+// server and for agents ... and prefix each one with server., agent.,
+// etc."; "add a server setting "server.active_threshold"").
+test("the reference has the settings in two groups, the agents' by topic, and what was renamed", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "### Two Groups",
+    "**`server.NAME`** is a setting of the server alone.",
+    "**`agent.NAME`** holds per agent.",
+    "3. the value for all agents, set without `--agent` or `--match`;",
+    "where each comes from: `agent`, `rule 1 (PATTERN)`, `all agents` or " +
+      "`default`",
+    "autocode settings set server.active_threshold 6h",
+    "**The server's** | Setting | Default | What it does |",
+    "**The agents'**, by topic **Delivery** | Setting | Default |",
+    "**Asks** |",
+    "**Wakes and Jobs** |",
+    "**Session** |",
+    "**Costs** |",
+    "**Retries** |",
+    "| `server.active_threshold` | `3h` | an agent counts as active this " +
+      "long after its last activity. `0`: every agent does",
+    "**Renamed in 1.3.0.** Every setting's name got its group in front: " +
+      "`daily_usd` is `agent.daily_usd`, `timezone` is `server.timezone`.",
+    '`daily_usd: is now "agent.daily_usd" (renamed in 1.3.0)`',
+    "Until then an older plugin still finds the values it reads under " +
+      "their old names.",
+  ])
+    expect(ref, part).toContain(part)
+  // every setting stands in a table, under its name with its group
+  for (const key of Object.keys(SETTINGS))
+    expect(ref, key).toContain(`| \`${key}\` | `)
+  // and no setting is named without its group in a table
+  expect(ref).not.toMatch(/\| `(daily_usd|timezone|min_interval)` \|/)
 })

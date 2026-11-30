@@ -1,14 +1,14 @@
 /*
  * Costs by kind and by cause (spec, Costs and Caps; 1.1.0-rc7; the owner,
- * 2026-11-27, from a review of real sessions: cache writes were about half
- * of two servers' spend, Subagents a third of one's, and nothing showed
- * either). Each counted model step is filed per agent (the one it counts
- * for), day, cause (what started its turn) and own-or-Subagent: its
- * dollars, divided among cache writes, cache reads, new input and output
- * in the proportion of its tokens times the model's rates; its tokens; and
- * for the first step of a turn its reload, what the turn cost to load the
- * context before anything was done. One more set of rows, without a day,
- * holds the same over all days and outlives history_days, like the total.
+ * 2026-11-27, from a review of real sessions: cache writes were about half of
+ * two servers' spend, Subagents a third of one's, and nothing showed either).
+ * Each counted model step is filed per agent (the one it counts for), day,
+ * cause (what started its turn) and own-or-Subagent: its dollars, divided among
+ * cache writes, cache reads, new input and output in the proportion of its
+ * tokens times the model's rates; its tokens; and for the first step of a turn
+ * its reload, what the turn cost to load the context before anything was done.
+ * One more set of rows, without a day, holds the same over all days and
+ * outlives server.history_days, like the total.
  */
 import type { Database } from "bun:sqlite"
 import { dayBefore } from "./costs.ts"
@@ -375,7 +375,7 @@ export class CostParts {
     return (day) => by.get(day) ?? splitOf(null)
   }
 
-  // The days go with the spend per day: history_days, at least 31 days.
+  // The days go with the spend per day: server.history_days, at least 31 days.
   // The set over all days stays.
   trim(days: number) {
     this.db

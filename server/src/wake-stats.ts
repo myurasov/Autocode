@@ -149,7 +149,7 @@ export class WakeStats {
     this.db.query("DELETE FROM wake_stats WHERE agent_id = ?").run(agent)
   }
 
-  // Kept as long as the spend per day: history_days, at least 31 days.
+  // Kept as long as the spend per day: server.history_days, at least 31 days.
   trim(days: number) {
     this.db
       .query("DELETE FROM wake_stats WHERE day < ?")

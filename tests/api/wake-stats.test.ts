@@ -99,7 +99,7 @@ async function week(name: string) {
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "UTC", min_interval: "1s" },
+    server: { "server.timezone": "UTC", "agent.min_interval": "1s" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -249,7 +249,9 @@ describe("what each wake costs", () => {
   })
 
   test("a notice's turn after a prompt with two wakes divides its cost between them as that prompt's turn did", async () => {
-    await owner("PATCH", "/v1/settings", { server: { min_interval: "1h" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.min_interval": "1h" },
+    })
     for (const name of ["one", "two"])
       await as(a, "PUT", `/v1/me/wakes/${name}`, {
         text: name,
@@ -416,7 +418,8 @@ describe("what each wake costs", () => {
       const rows = () =>
         t.server.db
           .query(
-            "SELECT ref, cause IS NOT NULL AS caused FROM turn_work ORDER BY ref",
+            "SELECT ref, cause IS NOT NULL AS caused FROM turn_work ORDER BY " +
+              "ref",
           )
           .all() as { ref: string; caused: number }[]
       await wakeTurn("one", [step(1), work("sh_1")])
@@ -439,7 +442,7 @@ describe("what each wake costs", () => {
         { type: "work.started", session: "ses_none", ref: "sh_2" },
       ])
       expect(rows().length).toBe(2)
-      // one from long ago goes with the wakes' numbers (history_days, 31
+      // one from long ago goes with the wakes' numbers (server.history_days, 31
       // days at least); the others stay
       t.server.db
         .query(
@@ -484,13 +487,16 @@ describe("what each wake costs", () => {
   })
 
   test("one prompt with two wakes divides its cost; a message in it takes no share; a fired wake counts", async () => {
-    await owner("PATCH", "/v1/settings", { server: { min_interval: "1h" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.min_interval": "1h" },
+    })
     for (const name of ["one", "two"])
       await as(a, "PUT", `/v1/me/wakes/${name}`, {
         text: name,
         trigger: "fire-only",
       })
-    // a first prompt, so that the two fires wait for min_interval together
+    // a first prompt, so that the two fires wait for agent.min_interval
+    // together
     await owner("POST", "/v1/agents/team:a/wakes/one/fire")
     await tick()
     await report(t, HOST, [started(), step(0.2), ended()])

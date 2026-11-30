@@ -77,7 +77,7 @@ test("messages, alerts and the owner's asks count; reports and asks sent to an a
   // team:b's question goes to team:a, not to the owner: not counted; the
   // Inbox lists it all the same
   await owner("PATCH", "/v1/settings", {
-    agents: { "team:b": { question_mode: "agent:team:a" } },
+    agents: { "team:b": { "agent.question_mode": "agent:team:a" } },
   })
   await report(t, HOST, [question("ses_b", "frm_b")])
   const listed = (await owner("GET", "/v1/inbox")).body

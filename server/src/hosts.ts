@@ -394,7 +394,7 @@ export class Hosts {
       server: { id: this.options.serverId, version: VERSION },
       host: id,
       // this hello made the host's record (a new folder, or one whose
-      // record went: host_expire_after, 1.0.1): the tokens its sessions
+      // record went: server.host_expire_after, 1.0.1): the tokens its sessions
       // held are gone with the old record, and the plugin drops them
       created: !before,
       poll: { wait: this.options.pollWait },

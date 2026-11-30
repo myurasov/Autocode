@@ -1,22 +1,21 @@
 /*
  * The injection queue and the scheduler (spec, Wakes: Delivery and Debounce;
- * Messages: Delivery): what waits for each agent, merged by wake name;
- * checks run by the plugin before a wake is injected; at most one injection
- * per min_interval, only while the session is idle, its host online and the
+ * Messages: Delivery): what waits for each agent, merged by wake name; checks
+ * run by the plugin before a wake is injected; at most one injection per
+ * agent.min_interval, only while the session is idle, its host online and the
  * agent not paused; each injection one prompt with the [autocode] header, in
- * which what agents wrote is quoted, each wake says what kind it is and when
- * it runs next, and the last line says the server's time, the agent's
- * context and today's spend (1.1.0), and how to get help (1.1.0-rc5: no
- * footer line after it). Notices (lock
- * grants and expiries: messages from autocode) say what they are in the header
- * and are Autocode's own text, not quoted (tier 0c). Messages come whole, in
- * their order, up to 32,000 characters a prompt (Phase 1). Past compact_at an
- * agent is told first, then compacted after that turn (tier 0g), also when
- * idle with nothing waiting (the owner, 2026-11-09). Messages and notices for
- * an agent whose own turn runs go into it at once, with OpenCode's steer
- * delivery (the owner, 2026-11-09); wakes, retries, resumes and compaction
- * notices wait for the turn's end. A carried copy is read; a lost
- * injection's wait again.
+ * which what agents wrote is quoted, each wake says what kind it is and when it
+ * runs next, and the last line says the server's time, the agent's context and
+ * today's spend (1.1.0), and how to get help (1.1.0-rc5: no footer line after
+ * it). Notices (lock grants and expiries: messages from autocode) say what they
+ * are in the header and are Autocode's own text, not quoted (tier 0c). Messages
+ * come whole, in their order, up to 32,000 characters a prompt (Phase 1). Past
+ * agent.compact_at an agent is told first, then compacted after that turn (tier
+ * 0g), also when idle with nothing waiting (the owner, 2026-11-09). Messages
+ * and notices for an agent whose own turn runs go into it at once, with
+ * OpenCode's steer delivery (the owner, 2026-11-09); wakes, retries, resumes
+ * and compaction notices wait for the turn's end. A carried copy is read; a
+ * lost injection's wait again.
  */
 
 import type { Database } from "bun:sqlite"
@@ -40,6 +39,8 @@ import type { SettingsStore } from "./settings-store.ts"
 import type { WakeStats } from "./wake-stats.ts"
 import type { WakeItem, Wakes } from "./wakes.ts"
 
+// The header of the notice before a compaction (Costs.compactNotice).
+const COMPACT_NEXT = "compaction next"
 // How long a sent check may go unanswered beyond its own limit.
 const CHECK_GRACE_MS = 120_000
 // How long an injected prompt may go without starting a turn.
@@ -70,7 +71,7 @@ export const HELP_POINTER = '"autocode_me action=help" for more info.'
  * The last line of a prompt (1.1.0; the owner, 2026-11-20: agents called
  * autocode_me status in most hourly turns to learn these, each call a step
  * that re-reads the whole context): the server's time in its zone, the
- * agent's context against compact_at once a step has reported one, and
+ * agent's context against agent.compact_at once a step has reported one, and
  * today's spend against the daily cap, in status's own words; then how to
  * get help.
  */
@@ -82,10 +83,11 @@ export function statusLine(now: number, tz: string, cost?: CostView): string {
   if (cost.context !== null) {
     const share =
       cost.compact_at === null
-        ? " (compact_at off)"
+        ? " (agent.compact_at off)"
         : cost.context_share === null
           ? ""
-          : `, ${cost.context_share}% of compact_at (${n(cost.compact_at)})`
+          : `, ${cost.context_share}% of agent.compact_at ` +
+            `(${n(cost.compact_at)})`
     parts.push(`Context: ${n(cost.context)} tokens${share}.`)
   }
   parts.push(
@@ -122,6 +124,13 @@ export class Delivery {
     private readonly retries: Retries,
     private readonly loader?: Loader,
   ) {}
+
+  /*
+   * What changed of an agent's settings while it was not active, sent as a
+   * notice for the prompt that is being written; the notice's ID (1.3.0;
+   * set by the server).
+   */
+  settingsDue?: (agent: string) => string | undefined
 
   /*
    * Tier 0e: compaction before an injection, and the resume prompt of a
@@ -323,7 +332,7 @@ export class Delivery {
   }
 
   /*
-   * Idle agents past compact_at with nothing waiting for them (the owner,
+   * Idle agents past agent.compact_at with nothing waiting for them (the owner,
    * 2026-11-09: a session driven only from the TUI still compacts on time):
    * online, not paused or in error, no compaction running or told of.
    */
@@ -348,8 +357,8 @@ export class Delivery {
   }
 
   /*
-   * Agents whose own turn runs with a context past compact_at, not yet told
-   * (the owner, 2026-11-09: the notice comes into that turn).
+   * Agents whose own turn runs with a context past agent.compact_at, not yet
+   * told (the owner, 2026-11-09: the notice comes into that turn).
    */
   private busyPastCompactAt(): string[] {
     if (!this.costs) return []
@@ -575,16 +584,16 @@ export class Delivery {
     if (this.costs?.cutFresh(agent)) return
     const values = this.values(agent)
     const now = this.now()
-    const minInterval = parseDuration(String(values.min_interval))
-    // A context past compact_at (or a compaction asked for) is compacted
+    const minInterval = parseDuration(String(values["agent.min_interval"]))
+    // A context past agent.compact_at (or a compaction asked for) is compacted
     // first: a turn of its own; what waits goes after it (tier 0e). Past
-    // compact_at the agent is told first, in a prompt of its own (tier 0g):
-    // the compaction goes when that turn ends.
-    // not in the error state: there only retries go (the final review)
+    // agent.compact_at the agent is told first, in a prompt of its own (tier
+    // 0g): the compaction goes when that turn ends. not in the error state:
+    // there only retries go (the final review)
     const due = row.error ? null : this.costs?.compactDue(agent)
     if (due && !due.notified) {
       // with nothing waiting (the owner's own turns passed it), the notice
-      // is like a wake: at most one per min_interval
+      // is like a wake: at most one per agent.min_interval
       const waits =
         !!this.db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) ||
         !!this.db
@@ -617,7 +626,7 @@ export class Delivery {
       return
     }
     // A turn cut by a lost OpenCode: a resume prompt, with what waits and is
-    // ready (min_interval does not apply), like a retry.
+    // ready (agent.min_interval does not apply), like a retry.
     const resume = !row.error && this.costs?.resumeNote(agent)
     if (resume) {
       const ready = (
@@ -629,9 +638,9 @@ export class Delivery {
       this.costs!.resumed(agent)
       return
     }
-    // In the error state only retries go, every retry_interval, with what
+    // In the error state only retries go, every agent.retry_interval, with what
     // waits and is ready (wakes whose checks have not run wait until the
-    // error clears); min_interval does not apply to them.
+    // error clears); agent.min_interval does not apply to them.
     if (row.error) {
       // Phase 2: a blocked reply's compaction, in place of a retry prompt (no
       // notice: that turn could be blocked too); the retry follows its turn
@@ -647,7 +656,7 @@ export class Delivery {
           .run(now, row.session_id)
         return
       }
-      const tz = String(this.settings.value("timezone")) || "UTC"
+      const tz = String(this.settings.value("server.timezone")) || "UTC"
       const note = this.retries.note(row, tz)
       if (!note) return
       const ready = (
@@ -660,7 +669,7 @@ export class Delivery {
     }
     if (row.last_injection_at && now < row.last_injection_at + minInterval)
       return
-    const timeout = parseDuration(String(values.check_timeout))
+    const timeout = parseDuration(String(values["agent.check_timeout"]))
     const running = this.checks(row, values, timeout)
     const items = this.db
       .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
@@ -671,7 +680,7 @@ export class Delivery {
     }
     // checks still run: what does not wait for them (a message, a fired
     // wake, a wake without a check or whose check passed) goes once one of
-    // them has waited as long as the owner's check_timeout. Not a wake's
+    // them has waited as long as agent.check_timeout. Not a wake's
     // own, longer one (1.1.0): a check that does the routine pass for
     // minutes never holds the rest back; its result comes after that turn
     const ready = items.filter((i) => !i.check_cmd)
@@ -681,14 +690,14 @@ export class Delivery {
 
   /*
    * The owner, 2026-11-09: what agents and Autocode sent goes into a turn of
-   * the agent's own session that runs now, at its next step (OpenCode's
-   * steer delivery), not after it: not while a prompt of ours is on its way
-   * (it has not started a turn yet), in the error state, during a compaction,
-   * while the agent waits for its messages itself (its wait takes them), or
-   * after a steer of this turn failed (what waits comes after the turn).
-   * Its busy state and min_interval stay as they are. A context past
-   * compact_at goes first, the same way: its notice into the turn (the owner,
-   * 2026-11-09), and the compaction when the turn ends.
+   * the agent's own session that runs now, at its next step (OpenCode's steer
+   * delivery), not after it: not while a prompt of ours is on its way (it has
+   * not started a turn yet), in the error state, during a compaction, while the
+   * agent waits for its messages itself (its wait takes them), or after a steer
+   * of this turn failed (what waits comes after the turn). Its busy state and
+   * agent.min_interval stay as they are. A context past agent.compact_at goes
+   * first, the same way: its notice into the turn (the owner, 2026-11-09), and
+   * the compaction when the turn ends.
    */
   private steer(row: any) {
     if (row.inject_pending_at || row.error || row.compacting) return
@@ -735,10 +744,10 @@ export class Delivery {
           "AND check_cmd IS NOT NULL ORDER BY id",
       )
       .all(row.id) as any[]
-    const limit = Number(values.check_output) || 0
-    // a wake's own limit (1.1.0), at most the owner's check_timeout_max as
-    // it is now; without one, the owner's check_timeout
-    const max = parseDuration(String(values.check_timeout_max))
+    const limit = Number(values["agent.check_output"]) || 0
+    // a wake's own limit (1.1.0), at most agent.check_timeout_max as
+    // it is now; without one, agent.check_timeout
+    const max = parseDuration(String(values["agent.check_timeout_max"]))
     let running = false
     for (const item of items) {
       const own = item.check_timeout_ms
@@ -867,7 +876,25 @@ export class Delivery {
     }
   }
 
-  private inject(row: any, items: any[], retry?: RetryNote, steer = false) {
+  private inject(row: any, queued: any[], retry?: RetryNote, steer = false) {
+    /*
+     * Settings that changed while the agent was not active go into this
+     * prompt, first (1.3.0): not into the notice before a compaction, whose
+     * turn ends with the conversation replaced.
+     */
+    let items = queued
+    if (retry?.header !== COMPACT_NEXT) {
+      const notice = this.settingsDue?.(row.id)
+      const item =
+        notice &&
+        this.db
+          .query(
+            "SELECT * FROM queue WHERE agent_id = ? AND kind = 'message' " +
+              "AND message_id = ?",
+          )
+          .get(row.id, notice)
+      if (item) items = [item, ...queued]
+    }
     // Runs of one wake left waiting: only the newest goes in.
     const seen = new Set<string>()
     const wakes = items
@@ -937,7 +964,7 @@ export class Delivery {
     }
     const sections: string[] = retry ? [retry.text] : []
     for (const m of notices) sections.push(String(m.body))
-    const tz = String(this.settings.value("timezone")) || "UTC"
+    const tz = String(this.settings.value("server.timezone")) || "UTC"
     for (const w of wakes) {
       const about = this.about(row.id, w, tz)
       const lines = [`Wake "${w.wake}"${about ? ` ${about}` : ""}:`, w.text]
@@ -976,7 +1003,7 @@ export class Delivery {
       ...(notices.length ? { notices: notices.map((m) => m.id) } : {}),
       ...(retry ? { retry: retry.n } : {}),
       // the compaction notice (tier 0g): sent again if it does not arrive
-      ...(retry?.header === "compaction next" ? { compact_notice: true } : {}),
+      ...(retry?.header === COMPACT_NEXT ? { compact_notice: true } : {}),
       // into a running turn (the owner, 2026-11-09)
       ...(steer ? { steer: true } : {}),
     }

@@ -73,7 +73,10 @@ async function prompts(): Promise<Record<string, string>> {
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles", min_interval: "1s" },
+    server: {
+      "server.timezone": "America/Los_Angeles",
+      "agent.min_interval": "1s",
+    },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:worker")
@@ -215,7 +218,7 @@ describe("what an agent has open in the Inbox", () => {
   test("an alert about the agent is not among them, and not the agent's to close", async () => {
     // a turn that fails and is not retried leaves an alert
     await owner("PATCH", "/v1/settings", {
-      server: { retry_attempts: 1, retry_interval: "1s" },
+      server: { "agent.retry_attempts": 1, "agent.retry_interval": "1s" },
     })
     await report(t, HOST, [
       { type: "turn.started", session: "ses_a" },
@@ -401,7 +404,7 @@ describe("an approval", () => {
 
   test("one that was sent to another agent: that agent is told that it needs no answer, and finds it closed", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:worker": { approval_mode: "agent:team:lead" } },
+      agents: { "team:worker": { "agent.approval_mode": "agent:team:lead" } },
     })
     const res = await as(a, "POST", "/v1/me/approvals", { text: "Go on?" })
     const id = res.body.approval.id

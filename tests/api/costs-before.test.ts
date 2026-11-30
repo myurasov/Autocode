@@ -65,7 +65,7 @@ beforeEach(async () => {
   // 2026-10-28 12:00 UTC
   now = t.clock.now()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "UTC", min_interval: "1s" },
+    server: { "server.timezone": "UTC", "agent.min_interval": "1s" },
   })
   await hello(t, HOST)
 })
@@ -299,7 +299,7 @@ describe("the steps", () => {
 
   test("the day is the server's: a step late in the evening there", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { timezone: "America/Los_Angeles" },
+      server: { "server.timezone": "America/Los_Angeles" },
     })
     await registered(t, HOST, "ses_a", "team:a")
     await asked()
@@ -361,7 +361,7 @@ describe("the steps", () => {
 describe("earlier today counts for today", () => {
   beforeEach(async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
   })
 

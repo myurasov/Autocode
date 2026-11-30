@@ -592,11 +592,12 @@ describe("the plugin in-process", () => {
 
   /*
    * 1.0.1 (the owner, 2026-11-19: "fix for stale host records"): a host's
-   * record goes with its sessions' tokens (host_expire_after, or `autocode
-   * hosts rm`). Red on real OpenCode first (tests/restart/hosts.test.ts): a
-   * session's next shell said "refused (unauthorized)". The token the
-   * plugin holds, or kept in OpenCode's storage, is dead then, and a shell
-   * does not renew a refused token as a tool call does.
+   * record goes with its sessions' tokens (server.host_expire_after, or
+   * `autocode hosts rm`). Red on real OpenCode first
+   * (tests/restart/hosts.test.ts): a session's next shell said "refused
+   * (unauthorized)". The token the plugin holds, or kept in OpenCode's storage,
+   * is dead then, and a shell does not renew a refused token as a tool call
+   * does.
    */
   test("after its host's record went, a session's next shell has a living token: one a running plugin holds, and one a reloaded plugin kept", async () => {
     const dir = join(root, "work-gone")
@@ -612,7 +613,7 @@ describe("the plugin in-process", () => {
     expect(await alive(one)).toBe(true)
 
     // 1. the plugin stays up while the server forgets its host (a laptop
-    // asleep for days): what the server does at host_expire_after
+    // asleep for days): what the server does at server.host_expire_after
     const host = (
       t.server.db
         .query("SELECT host_id FROM sessions WHERE id = 'ses_gone'")

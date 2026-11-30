@@ -22,7 +22,6 @@ import {
   parsePattern,
   periodic,
   resolveSettings,
-  type SettingValue,
   shownVersion,
   VERSION,
 } from "@autocode/shared"
@@ -49,14 +48,7 @@ import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
 import { trimAliases } from "./rename.ts"
 import { Retries } from "./retries.ts"
-import {
-  BY_OWNER,
-  BY_RENAME,
-  effective,
-  SETTINGS_SUBJECT,
-  settingChanges,
-  settingsText,
-} from "./settings-notice.ts"
+import { SETTINGS_SUBJECT, SettingsNotices } from "./settings-notice.ts"
 import { SettingsStore } from "./settings-store.ts"
 import { openStore } from "./store.ts"
 import {
@@ -80,7 +72,7 @@ export interface ServerOptions {
   dataDir: string
   id?: string
   /*
-   * In the listen setting's format, joined with commas:
+   * In the server.listen setting's format, joined with commas:
    * "localhost,tailscale:4848", "127.0.0.1:0" (0: a free port). Without it, the
    * listen setting.
    */
@@ -170,7 +162,7 @@ export async function startServer(
     redeliverAfter: 30,
     takeoverGraceMs: options.takeoverGraceMs,
   })
-  const tz = () => String(settings.value("timezone")) || "UTC"
+  const tz = () => String(settings.value("server.timezone")) || "UTC"
   // ?days=X of the cost routes: the last X days, today included; none: all
   // time.
   const daysParam = (url: URL): number | null => {
@@ -187,7 +179,9 @@ export async function startServer(
   const wakes = new Wakes(db, history, now, tz, (agent) =>
     parseDuration(
       String(
-        resolveSettings(settings.layers(), agent).values.check_timeout_max,
+        resolveSettings(settings.layers(), agent).values[
+          "agent.check_timeout_max"
+        ],
       ),
     ),
   )
@@ -408,6 +402,14 @@ export async function startServer(
     // a turn that starts before the resume prompt went: the cut turn goes
     // on already (OpenCode resumed it itself)
     if (agent && !run) costs.uncut(agent)
+    /*
+     * Settings that changed while the agent was not active (1.3.0): a
+     * prompt of Autocode's carries them itself; a turn that somebody else
+     * started gets them now, as a message into the turn. Not the turn of
+     * the notice before a compaction: what it is told there would go with
+     * the conversation.
+     */
+    if (agent && !run && kind !== "compaction") settingsNotices.due(agent)
   }
   // the work that outlives its turn (1.1.0-rc2, exact attribution): a
   // notice's turn and a Subagent's steps go by the turn that started it
@@ -804,44 +806,39 @@ export async function startServer(
     if (!agent) throw notRegistered()
     return agent
   }
-  /*
-   * An agent is told when the settings that hold for it change (1.2.3; the
-   * owner, 2026-11-29): the registered agents but the runs of jobs. A run
-   * ends with its last reply as its result, and a notice in between would
-   * become that reply's subject; its limits are its job's anyway.
-   */
-  const settingsAgents = (): string[] =>
-    (
-      db
-        .query(
-          `SELECT a.id FROM agents a
-           WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.id)
-           ORDER BY a.id`,
-        )
-        .all() as { id: string }[]
-    ).map((r) => r.id)
-  const tellSettings = (
-    agent: string,
-    before: Record<string, SettingValue>,
-    after: Record<string, SettingValue>,
-    why: string,
-  ) => {
-    const changes = settingChanges(before, after)
-    if (changes.length)
-      messages.notice(agent, SETTINGS_SUBJECT, settingsText(changes, why))
+  // Whether the plugin of a session's host is older than 1.3.0, when the
+  // settings' names got their groups; one that says no version is.
+  const pluginBefore13 = (session: string): boolean => {
+    const row = db
+      .query(
+        "SELECT h.plugin_version AS v FROM sessions s " +
+          "JOIN hosts h ON h.id = s.host_id WHERE s.id = ?",
+      )
+      .get(session) as { v: string | null } | null
+    const m = /^(\d+)\.(\d+)/.exec(row?.v ?? "")
+    if (!m) return true
+    const [major, minor] = [Number(m[1]), Number(m[2])]
+    return major < 1 || (major === 1 && minor < 3)
   }
+  /*
+   * An agent is told when the settings that hold for it change (1.2.3),
+   * at once when it is active, else inside its next turn (1.3.0): the
+   * rules are in settings-notice.ts.
+   */
+  const settingsNotices = new SettingsNotices(
+    db,
+    settings,
+    now,
+    (agent, text) => messages.notice(agent, SETTINGS_SUBJECT, text),
+  )
+  // into the prompt that is being written for an agent
+  delivery.settingsDue = (agent) => settingsNotices.due(agent)
   // A rename: the owner's rules go by the ID, so other settings may hold
   // for the agent under its new one.
   const renamed = (id: string, to: unknown, by: "owner" | "self") => {
     const before = settings.layers()
     const agent = agents.rename(id, to, by)
-    if (settingsAgents().includes(agent.id))
-      tellSettings(
-        agent.id,
-        effective(before, id),
-        effective(settings.layers(), agent.id),
-        BY_RENAME,
-      )
+    settingsNotices.renamed(id, agent.id, before)
     return agent
   }
   // Whose lock: the calling agent's, or for the owner the registered agent
@@ -868,7 +865,7 @@ export async function startServer(
    * A deleted session: its asks close and its agent's locks go (no turn of
    * it can release them); the agent stays, offline, so the owner can move
    * its ID to a new session with its wakes (spec, Registration), until
-   * expire_after.
+   * agent.expire_after.
    */
   const sessionDeleted = (session: string) => {
     asks.gone(session)
@@ -992,7 +989,7 @@ export async function startServer(
       access: ["admin"],
       summary:
         "remove an offline host's record (one that no agent, job or run " +
-        "needs); the others go by themselves after host_expire_after",
+        "needs); the others go by themselves after server.host_expire_after",
       handler: ({ params }) => hosts.remove(params.host!),
     },
     {
@@ -1129,6 +1126,24 @@ export async function startServer(
           : {}
         const value = (key: string) =>
           agent ? values[key] : settings.value(key)
+        // what the plugin and the agent's status read of its settings
+        const read = [
+          "agent.min_interval",
+          "agent.max_tool_wait",
+          "agent.retry_interval",
+          "agent.retry_attempts",
+          // how the agent's periodic wakes are gated (1.1.0-rc5)
+          "agent.wake_mode",
+        ]
+        const told: Record<string, unknown> = {}
+        for (const key of read) told[key] = value(key)
+        /*
+         * A plugin from before 1.3.0 reads them under the names they had
+         * then: it finds them there too, so that its tools keep working
+         * until it is updated (a tool's wait goes by agent.max_tool_wait).
+         */
+        if (pluginBefore13(caller!.session!))
+          for (const key of read) told[key.slice("agent.".length)] = told[key]
         return {
           ...res,
           server: {
@@ -1136,14 +1151,7 @@ export async function startServer(
             time: new Date(now()).toISOString(),
             timezone: tz(),
           },
-          settings: {
-            min_interval: value("min_interval"),
-            max_tool_wait: value("max_tool_wait"),
-            retry_interval: value("retry_interval"),
-            retry_attempts: value("retry_attempts"),
-            // how the agent's periodic wakes are gated (1.1.0-rc5)
-            wake_mode: value("wake_mode"),
-          },
+          settings: told,
           // the linked servers: their agents are SERVER/AGENT (1.2.0)
           links: links.names(),
           ...(agent
@@ -1253,8 +1261,8 @@ export async function startServer(
     },
     /*
      * The owner, 2026-11-09 (rc2): an agent sets a job of its own, named
-     * <agent>:<name>, its run_usd required; job_mode: ask (an approval of the
-     * owner with the whole definition), allow (set at once), deny.
+     * <agent>:<name>, its run_usd required; agent.job_mode: ask (an approval of
+     * the owner with the whole definition), allow (set at once), deny.
      */
     {
       method: "POST",
@@ -1263,7 +1271,7 @@ export async function startServer(
       summary:
         "set or change a job of the calling agent's own (name, and the " +
         "owner's job fields; run_usd required; host: its own by default): " +
-        "201 set, or 202 asked (job_mode ask: the owner approves first)",
+        "201 set, or 202 asked (agent.job_mode ask: the owner approves first)",
       handler: async ({ caller, body }) => {
         const agent = me(caller)
         const b = (await body()) as any
@@ -1272,12 +1280,12 @@ export async function startServer(
         // the default (ask) is the setting's own; a stored value that is
         // none of its values asks the owner too
         const mode = String(
-          resolveSettings(settings.layers(), agent).values.job_mode,
+          resolveSettings(settings.layers(), agent).values["agent.job_mode"],
         )
         if (mode === "deny")
           throw new AutocodeError(
             "forbidden",
-            "you cannot set jobs: job_mode is deny (the owner's setting)",
+            "you cannot set jobs: agent.job_mode is deny (the owner's setting)",
             403,
           )
         const { name: given, ...fields } = b
@@ -1381,15 +1389,9 @@ export async function startServer(
         const before = settings.layers()
         const change = settings.patch(await body())
         history.record("settings.changed", { data: change })
-        // the agents for whom something changed are told (1.2.3)
-        const after = settings.layers()
-        for (const id of settingsAgents())
-          tellSettings(
-            id,
-            effective(before, id),
-            effective(after, id),
-            BY_OWNER,
-          )
+        // the active agents for whom something changed are told (1.2.3,
+        // 1.3.0); the others inside their next turn
+        settingsNotices.changed(before)
         return settings.view()
       },
     },
@@ -1544,7 +1546,7 @@ export async function startServer(
       access: ["session"],
       summary:
         "the calling agent's wakes, and those that wait for the owner's " +
-        "approval (proposed: wake_mode ask)",
+        "approval (proposed: agent.wake_mode ask)",
       handler: ({ caller }) => {
         const agent = me(caller)
         return {
@@ -1558,11 +1560,11 @@ export async function startServer(
       path: "/v1/me/wakes/:name",
       access: ["session"],
       summary:
-        "set (or replace) one of the calling agent's wakes: 200 or 201 " +
-        "set, or 202 asked (a periodic wake under wake_mode ask: the owner " +
+        "set (or replace) one of the calling agent's wakes: 200 or 201 set, " +
+        "or 202 asked (a periodic wake under agent.wake_mode ask: the owner " +
         "approves first)",
       /*
-       * wake_mode (1.1.0-rc5; asked for by a project): the periodic wakes
+       * agent.wake_mode (1.1.0-rc5; asked for by a project): the periodic wakes
        * an agent sets for itself (every, cron, idle) may need
        * the owner's approval (ask) or be refused (deny). The terms are
        * checked first. Setting a wake again with the terms it has asks
@@ -1575,7 +1577,7 @@ export async function startServer(
         // the default (allow) is the setting's own; a stored value that
         // is none of its values asks the owner
         const mode = String(
-          resolveSettings(settings.layers(), agent).values.wake_mode,
+          resolveSettings(settings.layers(), agent).values["agent.wake_mode"],
         )
         // set again as it is: nothing new to decide, under ask and deny
         const same = wakes.sameTerms(agent, def)
@@ -1584,8 +1586,8 @@ export async function startServer(
             throw new AutocodeError(
               "forbidden",
               "you cannot set periodic wakes (every, cron, idle): " +
-                "wake_mode is deny (the owner's setting); one-time wakes " +
-                "(in, at, fire-only) stay free",
+                "agent.wake_mode is deny (the owner's setting); one-time " +
+                "wakes (in, at, fire-only) stay free",
               403,
             )
           const approval = asks.proposeWake(
@@ -1745,8 +1747,8 @@ export async function startServer(
       access: ["session"],
       summary:
         "read the calling agent's waiting messages now, whole ({id, from, " +
-        "reply_to}; wait: seconds to wait for one, up to max_tool_wait); " +
-        "they are read and never injected",
+        "reply_to}; wait: seconds to wait for one, up to " +
+        "agent.max_tool_wait); they are read and never injected",
       handler: async ({ caller, body, req }) => {
         const agent = me(caller)
         const b = (await body()) ?? {}
@@ -1762,7 +1764,7 @@ export async function startServer(
         if (typeof b.wait !== "number" || !Number.isFinite(wait) || wait < 0)
           throw new AutocodeError("bad_request", "wait must be seconds")
         const values = resolveSettings(settings.layers(), agent).values
-        const most = parseDuration(String(values.max_tool_wait)) / 1000
+        const most = parseDuration(String(values["agent.max_tool_wait"])) / 1000
         return await messages.wait(
           agent,
           filter,
@@ -1876,7 +1878,7 @@ export async function startServer(
       access: ["session"],
       summary:
         "ask for an approval {text, options, expires}; routed by " +
-        "approval_mode",
+        "agent.approval_mode",
       handler: async ({ caller, body }) =>
         json(
           {
@@ -1891,7 +1893,7 @@ export async function startServer(
       access: ["session"],
       summary:
         "an approval of the caller (?wait=seconds waits until it closes, " +
-        "up to max_tool_wait)",
+        "up to agent.max_tool_wait)",
       handler: async ({ caller, params, url, req }) => {
         const agent = me(caller)
         const id = String(params.id)
@@ -1900,7 +1902,7 @@ export async function startServer(
           throw new AutocodeError("bad_request", "wait must be seconds")
         if (!wait) return { approval: asks.ownApproval(agent, id) }
         const values = resolveSettings(settings.layers(), agent).values
-        const most = parseDuration(String(values.max_tool_wait)) / 1000
+        const most = parseDuration(String(values["agent.max_tool_wait"])) / 1000
         const seconds = Math.min(wait, most, 240)
         return {
           approval: await asks.waitApproval(
@@ -2204,7 +2206,7 @@ export async function startServer(
   const addresses = parseListen(
     options.listen?.length
       ? options.listen.join(",")
-      : String(settings.value("listen")),
+      : String(settings.value("server.listen")),
   )
   const findTailscale = options.tailscale ?? tailscaleAddress
   const servers: ReturnType<typeof Bun.serve>[] = []
@@ -2262,7 +2264,7 @@ export async function startServer(
     hosts.sweep()
     hosts.prune()
     pruneTokens(db, now())
-    const days = Number(settings.value("history_days")) || 30
+    const days = Number(settings.value("server.history_days")) || 30
     history.trim(days)
     messages.trim(days)
     delivery.trim(days)
@@ -2270,7 +2272,7 @@ export async function startServer(
     // reports left open close by themselves (1.1.0)
     try {
       inbox.closeReports(
-        parseDuration(String(settings.value("report_close_after"))),
+        parseDuration(String(settings.value("server.report_close_after"))),
       )
     } catch (err) {
       log(`reports: ${(err as Error).message}`)
@@ -2282,15 +2284,17 @@ export async function startServer(
     turnWork.trim(days)
     trimAliases(db, now() - days * 86_400_000)
     jobs.trim(days)
-    // agents past expire_after since their last turn (tier 0e)
+    // agents past agent.expire_after since their last turn (tier 0e)
     for (const agent of costs.expired())
       try {
         agents.unregister(agent, "expired")
         history.record("agent.expired", { agent })
       } catch {}
-    // hosts offline for host_expire_after that nothing needs (1.0.1)
+    // hosts offline for server.host_expire_after that nothing needs (1.0.1)
     try {
-      hosts.expire(parseDuration(String(settings.value("host_expire_after"))))
+      hosts.expire(
+        parseDuration(String(settings.value("server.host_expire_after"))),
+      )
     } catch (err) {
       log(`hosts: ${(err as Error).message}`)
     }

@@ -183,7 +183,7 @@ const ME = {
     time: "2026-10-28T12:00:00.000Z",
     timezone: "America/Los_Angeles",
   },
-  settings: { max_tool_wait: "5m" },
+  settings: { "agent.max_tool_wait": "5m" },
 }
 
 function fake(answers: Record<string, unknown>) {
@@ -478,7 +478,7 @@ describe("autocode_approval", () => {
     })
   })
 
-  test("ask approved at once (approval_mode allow), and wait's outcomes", async () => {
+  test("ask approved at once (agent.approval_mode allow), and wait's outcomes", async () => {
     const { call } = fake({
       "GET /v1/me": ME,
       "POST /v1/me/approvals": {
@@ -491,7 +491,7 @@ describe("autocode_approval", () => {
       }),
     })
     expect(await runApproval({ action: "ask", text: "Go?" }, call)).toBe(
-      "Approval ask_2 is approved (by the setting approval_mode=allow).",
+      "Approval ask_2 is approved (by the setting agent.approval_mode=allow).",
     )
     expect(
       await runApproval({ action: "wait", id: "ask_3", seconds: 30 }, call),
@@ -511,9 +511,9 @@ describe("the guide's asks part", () => {
     const part = helpText(facts, "asks").replace(/\s+/g, " ")
     for (const answer of [
       "the question tool",
-      "`question_mode`",
-      "`permission_mode`",
-      "`approval_mode`",
+      "`agent.question_mode`",
+      "`agent.permission_mode`",
+      "`agent.approval_mode`",
       "your wakes and messages wait",
       "autocode_approval action=ask",
       "action=wait",

@@ -44,7 +44,7 @@ const turnEnds = (session = "ses_a") =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles" },
+    server: { "server.timezone": "America/Los_Angeles" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -74,7 +74,7 @@ describe("status", () => {
         time: "2026-10-28T12:00:00.000Z",
         timezone: "America/Los_Angeles",
       },
-      settings: { min_interval: "1m", max_tool_wait: "5m" },
+      settings: { "agent.min_interval": "1m", "agent.max_tool_wait": "5m" },
       wakes: {
         count: 2,
         next: { name: "sooner", due: "2026-10-28T12:30:00.000Z" },
@@ -190,7 +190,9 @@ describe("what an injected prompt says", () => {
   })
 
   test("one-shot, idle, fire-only and cron wakes say what they are", async () => {
-    await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.min_interval": "1s" },
+    })
     const cases: [string, string, string][] = [
       ["once", "in 5m", "(once, this was its only run)"],
       ["fired", "fire-only", "(fire-only)"],

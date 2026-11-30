@@ -54,7 +54,7 @@ export interface WakeView {
   text: string
   trigger: string
   check: string | null
-  // its check's own time limit ("5m"), or null: the owner's check_timeout
+  // its check's own time limit ("5m"), or null: agent.check_timeout
   check_timeout: string | null
   next: string | null
   // when it falls due next: its next run, or for an idle wake the time it
@@ -118,13 +118,13 @@ export class Wakes {
     private readonly now: () => number,
     private readonly timezone: () => string,
     // the longest a wake of this agent may ask for its check, in ms (the
-    // owner's check_timeout_max)
+    // agent.check_timeout_max)
     private readonly checkMax: (agent: string) => number = () => 600_000,
   ) {}
 
   /*
    * A wake's own time limit for its check (1.1.0): a duration of at least
-   * 1s and at most the owner's check_timeout_max; it needs a check.
+   * 1s and at most agent.check_timeout_max; it needs a check.
    */
   private checkTimeout(agent: string, body: any): number | null {
     const input = body.check_timeout
@@ -149,7 +149,7 @@ export class Wakes {
       throw new AutocodeError(
         "bad_request",
         `a check may run ${formatDuration(max)} at most here (the owner's ` +
-          `check_timeout_max); got ${formatDuration(ms)}`,
+          `agent.check_timeout_max); got ${formatDuration(ms)}`,
       )
     return ms
   }
@@ -162,8 +162,8 @@ export class Wakes {
 
   /*
    * A wake that is stored or cancelled, by anyone, makes its open proposal
-   * (wake_mode ask) stale: it is closed, with who did it and why, and this
-   * says whether there was one (the review before 1.1.0-rc5: a late
+   * (agent.wake_mode ask) stale: it is closed, with who did it and why, and
+   * this says whether there was one (the review before 1.1.0-rc5: a late
    * approval overwrote the wake).
    */
   dropProposal: (
@@ -211,7 +211,7 @@ export class Wakes {
   /*
    * A wake's terms, checked (nothing is stored): its name, text, trigger,
    * check and the check's time limit. What `set` and a proposal under
-   * wake_mode share.
+   * agent.wake_mode share.
    */
   check(agent: string, nameInput: unknown, body: any): WakeDef {
     this.agentExists(agent)
@@ -272,8 +272,8 @@ export class Wakes {
     return this.store(agent, this.check(agent, nameInput, body), by)
   }
 
-  // Whether a wake that exists has exactly these terms (wake_mode: setting
-  // it again as it is asks the owner nothing).
+  // Whether a wake that exists has exactly these terms (agent.wake_mode:
+  // setting it again as it is asks the owner nothing).
   sameTerms(agent: string, def: WakeDef): boolean {
     const row = this.row(agent, def.name)
     return (
@@ -286,9 +286,9 @@ export class Wakes {
   }
 
   /*
-   * A wake's terms as a body that `set` reads again, for a proposal that
-   * waits for the owner (wake_mode ask): the trigger in its own text, with
-   * its end as an instant, so that what is set later is what was shown.
+   * A wake's terms as a body that `set` reads again, for a proposal that waits
+   * for the owner (agent.wake_mode ask): the trigger in its own text, with its
+   * end as an instant, so that what is set later is what was shown.
    */
   proposal(def: WakeDef): Record<string, string> {
     return {

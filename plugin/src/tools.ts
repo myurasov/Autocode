@@ -91,8 +91,8 @@ export const ME_TOOL = {
       job: {
         type: "string",
         description:
-          "run, job_set, job_delete: the job's name (yours: <your ID>:<name>; " +
-          "the prefix is added)",
+          "run, job_set, job_delete: the job's name (yours: <your " +
+          "ID>:<name>; the prefix is added)",
       },
       model: {
         type: "string",
@@ -176,6 +176,13 @@ export type Call = (
 ) => Promise<any>
 
 // "in 45m", "in 2h 5m", "in 3d 2h", or "now".
+/*
+ * One of the agent's settings as /v1/me says it: under its name with the
+ * group in front (1.3.0), or without it, from a server older than that.
+ */
+export const ownSetting = (me: any, name: string): unknown =>
+  me?.settings?.[`agent.${name}`] ?? me?.settings?.[name]
+
 export function fromNow(at: number, now: number): string {
   const minutes = Math.round((at - now) / 60_000)
   if (minutes <= 0) return "now"
@@ -252,10 +259,10 @@ function errorLine(a: any, me: any, c: Clock): string {
       `${head} Blocked again: Autocode compacts this session at ` +
       `${when(e.next_retry, c)}, then retries; save what you need to files.`
     )
-  const max = Number(me?.settings?.retry_attempts) || 0
+  const max = Number(ownSetting(me, "retry_attempts")) || 0
   return (
     `${head} Autocode sends a retry prompt every ` +
-    `${me?.settings?.retry_interval ?? "1m"} (${e.retries} sent, ` +
+    `${ownSetting(me, "retry_interval") ?? "1m"} (${e.retries} sent, ` +
     `${max ? `at most ${max}` : "no limit"}); the next at ` +
     `${when(e.next_retry, c)}. Your wakes and messages come with it.`
   )
@@ -339,11 +346,12 @@ export async function runMe(
         ...serverLine(me, c),
       ]
       const set = me.settings
+      const wakeMode = ownSetting(me, "wake_mode")
       if (set)
         lines.push(
           "Delivery: only while this session is idle, at most once per " +
-            `${set.min_interval}; messages come whole, into a running turn ` +
-            "at its next step.",
+            `${ownSetting(me, "min_interval")}; messages come whole, into ` +
+            "a running turn at its next step.",
         )
       const w = me.wakes
       if (w)
@@ -357,22 +365,22 @@ export async function runMe(
                 "See autocode_wake list.",
         )
       /*
-       * Whether its wakes need anyone's word (wake_mode, 1.1.0-rc5). The
+       * Whether its wakes need anyone's word (agent.wake_mode, 1.1.0-rc5). The
        * default says so too: agents read its old name, `approve`, as
        * "needs approval" and asked the owner (the owner, 2026-11-22); it is
        * `allow` since 1.1.0-rc6, and `off` is `deny`.
        */
-      if (set?.wake_mode === "ask" || set?.wake_mode === "deny")
+      if (wakeMode === "ask" || wakeMode === "deny")
         lines.push(
           "Periodic wakes (every, cron, idle): " +
-            (set.wake_mode === "ask"
-              ? "the owner approves each one first (wake_mode ask)."
-              : "you cannot set them (wake_mode deny)."),
+            (wakeMode === "ask"
+              ? "the owner approves each one first (agent.wake_mode ask)."
+              : "you cannot set them (agent.wake_mode deny)."),
         )
-      else if (set?.wake_mode === "allow")
+      else if (wakeMode === "allow")
         lines.push(
           "Wakes: you set them yourself, at once; no approval is needed " +
-            "(wake_mode allow).",
+            "(agent.wake_mode allow).",
         )
       // the linked servers: their agents are SERVER/AGENT (1.2.0)
       if (Array.isArray(me.links) && me.links.length)
@@ -566,16 +574,16 @@ export interface WakeInput {
 export const WAKE_TOOL = {
   name: "autocode_wake",
   description:
-    "Autocode wakes: a prompt Autocode types into your session later (a " +
-    "user message starting with [autocode]), only while the session is " +
-    "idle (never into a running turn) and at most once per min_interval. " +
-    "Actions: set (name, trigger, text; optional check, check_timeout; " +
-    "the same name replaces the wake; it is set at once and you ask " +
-    "nobody, unless autocode_me status says that the owner approves " +
-    "periodic wakes first), list (when each falls due next, " +
-    "what each cost in the last 7 days), show (name), " +
-    "cancel (name), fire (agent, name, text: deliver now, skipping the " +
-    "check). Triggers: every 30m [from 09:00]; in 45m (once); at 09:00 or " +
+    "Autocode wakes: a prompt Autocode types into your session later (a user " +
+    "message starting with [autocode]), only while the session is idle " +
+    "(never into a running turn) and at most once per agent.min_interval. " +
+    "Actions: set (name, trigger, text; optional check, check_timeout; the " +
+    "same name replaces the wake; it is set at once and you ask nobody, " +
+    "unless autocode_me status says that the owner approves periodic wakes " +
+    "first), list (when each falls due next, what each cost in the last 7 " +
+    "days), show (name), cancel (name), fire (agent, name, text: deliver " +
+    "now, skipping the check). Triggers: every 30m [from 09:00]; in 45m " +
+    "(once); at 09:00 or " +
     'at 2026-11-30 18:00 (once); cron "*/30 8-16 * * 1-5" [zone]; idle 30m ' +
     "[repeat] (after that long idle, counted from your last turn's end); " +
     "fire-only (a job you start fires it by ending with: autocode fire me " +
@@ -616,8 +624,9 @@ export const WAKE_TOOL = {
         description:
           "set, optional: a shell command run in your folder when the wake " +
           "is due; exit 0 wakes you with its output, exit 1 skips the run " +
-          "(no model call), other exits fail; time limit: the owner's " +
-          "check_timeout, 60 s by default, or this wake's check_timeout. " +
+          "(no model call), other exits fail; time limit: " +
+          "agent.check_timeout, 60 s by default, or this wake's " +
+          "check_timeout. " +
           "It may do the routine pass itself and wake you only when " +
           "something needs you",
       },
@@ -625,8 +634,8 @@ export const WAKE_TOOL = {
         type: "string",
         description:
           "set, optional: how long this wake's check may run, like 5m (for " +
-          "a check that does the routine pass); at most the owner's " +
-          "check_timeout_max, 10m by default",
+          "a check that does the routine pass); at most " +
+          "agent.check_timeout_max, 10m by default",
       },
       agent: {
         type: "string",
@@ -656,19 +665,18 @@ export const MESSAGE_TOOL = {
   description:
     "Autocode messages between agents and the owner. Messages to you come " +
     "whole, in your turn's next step while it runs, else in an injected " +
-    "prompt. Actions: send (to: an agent ID, a pattern like team:*, a " +
-    "comma list, owner, or SERVER/AGENT for an agent of a linked server; " +
-    "subject; text; reply_to; report: true for one " +
-    "to the owner that needs no answer), list (what waits for " +
-    "you; from, reply_to), read (take what waits now, whole: id, from, " +
-    "reply_to; then it is not injected), wait (read that waits for a " +
-    "message: seconds, up to max_tool_wait; costs no tokens), answer (id, " +
-    "text: answer a question, permission or approval another agent sent " +
-    "you), escalate (id, text: say why you cannot; the owner takes it), " +
-    "close (id, text: close what you put in the owner's Inbox once it no " +
-    "longer matters, as when the owner answered in the session: a message " +
-    "or report you sent, or an approval you asked for; text: why, " +
-    "required).",
+    "prompt. Actions: send (to: an agent ID, a pattern like team:*, a comma " +
+    "list, owner, or SERVER/AGENT for an agent of a linked server; subject; " +
+    "text; reply_to; report: true for one to the owner that needs no " +
+    "answer), list (what waits for you; from, reply_to), read (take what " +
+    "waits now, whole: id, from, reply_to; then it is not injected), wait " +
+    "(read that waits for a message: seconds, up to agent.max_tool_wait; " +
+    "costs no tokens), answer (id, text: answer a question, permission or " +
+    "approval another agent sent you), escalate (id, text: say why you " +
+    "cannot; the owner takes it), close (id, text: close what you put in the " +
+    "owner's Inbox once it no longer matters, as when the owner answered in " +
+    "the session: a message or report you sent, or an approval you asked " +
+    "for; text: why, required).",
   input: {
     type: "object",
     properties: {
@@ -807,10 +815,10 @@ export const APPROVAL_TOOL = {
     "Autocode approvals: ask the owner (or whom the owner chose) to approve " +
     "something that must not be left to you: a payment, a trade, a " +
     "deployment, deleting data. Actions: ask (text; options: a comma list; " +
-    "expires: like 1h, then it counts as rejected), wait (id; seconds: " +
-    "hold this call until it is answered, up to max_tool_wait), close (id; " +
-    "text: why, required: take back one that no longer matters, as when " +
-    "the owner answered in the session; closed is not approved). The answer " +
+    "expires: like 1h, then it counts as rejected), wait (id; seconds: hold " +
+    "this call until it is answered, up to agent.max_tool_wait), close (id; " +
+    "text: why, required: take back one that no longer matters, as when the " +
+    "owner answered in the session; closed is not approved). The answer " +
     'also comes as a notice: [autocode] approval "..." approved or ' +
     "rejected. Until then your wakes and messages wait. Write it short and " +
     "plain: what, why, the options.",
@@ -952,12 +960,13 @@ function costLine(k: any): string {
     const unknown = k.context_limit ? "" : "; the model's window is not known"
     if (k.compact_at)
       line +=
-        `; compacted past ${tokens(k.compact_at)} (compact_at${unknown})` +
+        `; compacted past ${tokens(k.compact_at)} ` +
+        `(agent.compact_at${unknown})` +
         (k.context_share !== null && k.context_share !== undefined
           ? `: ${k.context_share}% of that`
           : "")
     else if (k.compact_at === null)
-      line += "; no compaction threshold (compact_at off)"
+      line += "; no compaction threshold (agent.compact_at off)"
     line += "."
   }
   return line
@@ -1139,7 +1148,7 @@ function setText(w: any, me: any): string {
         (w.check_timeout ? `, for up to ${w.check_timeout}` : "") +
         ": exit 0 wakes you with its output, exit 1 skips that run.",
     )
-  const every = me?.settings?.min_interval
+  const every = ownSetting(me, "min_interval")
   parts.push(
     "Delivered only while your session is idle" +
       (every ? `, at most once per ${every}.` : "."),
@@ -1158,7 +1167,7 @@ export async function runWake(input: WakeInput, call: Call): Promise<string> {
         ...(input.check ? { check: input.check } : {}),
         ...(input.check_timeout ? { check_timeout: input.check_timeout } : {}),
       })
-      // a periodic wake that the owner approves first (wake_mode ask)
+      // a periodic wake that the owner approves first (agent.wake_mode ask)
       if (res.state === "asked")
         return (
           `Wake "${res.name}" is not set yet: a periodic wake needs the ` +
@@ -1178,7 +1187,7 @@ export async function runWake(input: WakeInput, call: Call): Promise<string> {
       const res = await call("GET", "/v1/me/wakes")
       const c = clockOf(me)
       const working = inTurn(me)
-      // its periodic wakes that wait for the owner (wake_mode ask)
+      // its periodic wakes that wait for the owner (agent.wake_mode ask)
       const proposed: any[] = res.proposed ?? []
       const waiting = proposed.length
         ? "Waiting for the owner's approval: " +
@@ -1209,7 +1218,7 @@ export async function runWake(input: WakeInput, call: Call): Promise<string> {
           `Wake "${w.name}", set by ${setBy(w, me)} at ` +
             `${localTime(Date.parse(w.updated_at), c.tz)}.`,
           `Trigger: ${shownTrigger(w.trigger, c)}; ${timing(w, c, working)}.`,
-          // a change of it that waits for the owner (wake_mode ask)
+          // a change of it that waits for the owner (agent.wake_mode ask)
           ...(asked
             ? [
                 "A change waits for the owner's approval " +
@@ -1615,7 +1624,7 @@ function approvalLine(a: any): string {
     a.by === "owner"
       ? " by the owner"
       : a.by === "auto"
-        ? " (by the setting approval_mode=allow)"
+        ? " (by the setting agent.approval_mode=allow)"
         : a.by && a.by === a.agent
           ? " by you"
           : a.by

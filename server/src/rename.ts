@@ -13,7 +13,7 @@
  *   bill_to.
  * History keeps the old ID and gets agent.renamed. The old ID forwards
  * (agent_aliases): a message to it and a fire by it reach the new ID, until
- * somebody registers the old ID again or history_days pass.
+ * somebody registers the old ID again or server.history_days pass.
  */
 
 import type { Database } from "bun:sqlite"

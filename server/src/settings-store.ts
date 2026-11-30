@@ -9,9 +9,11 @@ import {
   AutocodeError,
   builtinDefaults,
   checkId,
+  currentKey,
   currentValue,
   normalizeLayers,
   record,
+  refuseRenamed,
   resolveSettings,
   SETTINGS,
   type SettingsLayers,
@@ -31,7 +33,9 @@ export class SettingsStore {
    * The stored layers. A setting no longer known (one the simplifications
    * removed, like total_usd) is left out, so it never blocks a change; an
    * old name of a mode value reads as its new one (1.1.0-rc6: one that
-   * migration 30 missed, in a database edited by hand).
+   * migration 30 missed, in a database edited by hand), and so does a
+   * setting's name from before the groups (1.3.0: one that migration 34
+   * missed), so that it is never dropped unseen.
    */
   layers(): SettingsLayers {
     const out: SettingsLayers = {
@@ -41,8 +45,10 @@ export class SettingsStore {
     }
     const known = (values: Record<string, unknown>) => {
       const kept = record<SettingValue>()
-      for (const [k, v] of Object.entries(values ?? {}))
+      for (const [old, v] of Object.entries(values ?? {})) {
+        const k = currentKey(old)
         if (settingDef(k)) kept[k] = currentValue(k, v as SettingValue)
+      }
       return kept
     }
     for (const row of this.db
@@ -50,8 +56,8 @@ export class SettingsStore {
       .all() as any[]) {
       const value = JSON.parse(row.value)
       if (row.scope === "server") {
-        if (settingDef(row.key))
-          out.server[row.key] = currentValue(row.key, value)
+        const key = currentKey(row.key)
+        if (settingDef(key)) out.server[key] = currentValue(key, value)
       } else if (row.scope === "rules")
         out.rules = (Array.isArray(value) ? value : []).map((r: any) => ({
           ...r,
@@ -73,6 +79,8 @@ export class SettingsStore {
       schema[key] = {
         kind: def.kind,
         scope: def.scope,
+        // the heading an agent's setting stands under (1.3.0)
+        ...(def.topic ? { topic: def.topic } : {}),
         default:
           typeof def.default === "function" ? def.default() : def.default,
         ...(def.values ? { values: def.values } : {}),
@@ -122,8 +130,11 @@ export class SettingsStore {
           "server must be an object of settings",
         )
       for (const [key, value] of Object.entries(change.server)) {
-        if (value === null) delete next.server[key]
-        else next.server[key] = value as SettingValue
+        // a name from before 1.3.0 would be cleared unseen: it is refused
+        if (value === null) {
+          refuseRenamed(key)
+          delete next.server[key]
+        } else next.server[key] = value as SettingValue
       }
     }
     if (change.rules !== undefined) {
@@ -162,8 +173,10 @@ export class SettingsStore {
         for (const [key, value] of Object.entries(
           values as Record<string, unknown>,
         )) {
-          if (value === null) delete merged[key]
-          else merged[key] = value as SettingValue
+          if (value === null) {
+            refuseRenamed(key)
+            delete merged[key]
+          } else merged[key] = value as SettingValue
         }
         if (Object.keys(merged).length) next.agents[id] = merged
         else delete next.agents[id]

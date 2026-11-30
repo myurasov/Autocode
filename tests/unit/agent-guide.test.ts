@@ -50,7 +50,7 @@ const ME = {
     time: "2026-10-28T12:00:00.000Z",
     timezone: "America/Los_Angeles",
   },
-  settings: { min_interval: "1m", max_tool_wait: "5m" },
+  settings: { "agent.min_interval": "1m", "agent.max_tool_wait": "5m" },
   wakes: { count: 0, next: null },
   waiting: 0,
 }
@@ -356,8 +356,8 @@ describe("autocode_me", () => {
           agent: { ...ME.agent, status: "error", error },
           settings: {
             ...ME.settings,
-            retry_interval: "1m",
-            retry_attempts: attempts,
+            "agent.retry_interval": "1m",
+            "agent.retry_attempts": attempts,
           },
         },
       }).call
@@ -639,7 +639,7 @@ describe("autocode_wake", () => {
     // the tool says what it is, and whose maximum holds
     const props = WAKE_TOOL.input.properties as any
     expect(props.check_timeout.description).toContain(
-      "the owner's check_timeout_max, 10m by default",
+      "at most agent.check_timeout_max, 10m by default",
     )
     expect(WAKE_TOOL.description).toContain("optional check, check_timeout")
   })
@@ -796,7 +796,7 @@ describe("the guide", () => {
       expect(own, answer).toContain(answer)
   })
 
-  // 1.1.0-rc5: wake_mode.
+  // 1.1.0-rc5: agent.wake_mode.
   test("1.1.0-rc5: the owner may gate periodic wakes, and what to do then", () => {
     const own = flat(guideText(FACTS))
     for (const answer of [
@@ -805,7 +805,7 @@ describe("the guide", () => {
       "You set your wakes yourself, at once. Autocode asks nobody for " +
         "them: do not ask the owner for an approval of a wake, and do not " +
         "wait for one, unless your own instructions say so.",
-      "That is the default, `wake_mode` `allow`. Before 1.1.0-rc6 that " +
+      "That is the default, `agent.wake_mode` `allow`. Before 1.1.0-rc6 that " +
         "value was called `approve`, and `deny` was called `off`: the " +
         "names changed, not what they do.",
       "Only where the owner changed the setting is that different, and " +
@@ -832,12 +832,12 @@ describe("the guide", () => {
   test("1.1.0-rc6: the guide names the mode values by their new names only", () => {
     const own = flat(guideText(FACTS))
     for (const old of [
-      "`wake_mode` `approve`",
-      "wake_mode approve",
-      "wake_mode off",
+      "`agent.wake_mode` `approve`",
+      "agent.wake_mode approve",
+      "agent.wake_mode off",
       "With `off`",
       "under `off`",
-      "job_mode off",
+      "agent.job_mode off",
       "`auto` mode",
     ])
       expect(own, old).not.toContain(old)
@@ -866,7 +866,7 @@ describe("the guide", () => {
       "the server's zone",
       // a failed turn (tier 0b3)
       "`[autocode] retry 2`",
-      "`retry_interval`",
+      "`agent.retry_interval`",
       "Continue where you left off",
       // why a wake did not come: the error state too
       "you are in the error state (`autocode_me status`)",
@@ -917,10 +917,10 @@ describe("the guide", () => {
       // the example prompt carries it, as its last line (1.1.0-rc5: it
       // says how to get help, and no footer follows)
       "Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of " +
-        "compact_at (100,000). Cost today: $3.10 (no daily cap). " +
+        "agent.compact_at (100,000). Cost today: $3.10 (no daily cap). " +
         '"autocode_me action=help" for more info. ```',
       "The last line says the server's time, your context against " +
-        "`compact_at` and what you spent today",
+        "`agent.compact_at` and what you spent today",
       "do not call `autocode_me status` just to learn them",
       "It ends with how to read this guide.",
       "says today's spend and your context in its last line",
@@ -934,7 +934,7 @@ describe("the guide", () => {
       "exits 0 only when something needs you",
       "that pass costs no model call",
       "`check_timeout` on the wake (`check_timeout=5m`; at most the " +
-        "owner's `check_timeout_max`, 10m by default)",
+        "owner's `agent.check_timeout_max`, 10m by default)",
       "safe to run again, and while a turn of yours runs",
       // the recipe
       "A routine pass that costs nothing when nothing needs you",

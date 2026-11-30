@@ -19,36 +19,36 @@ import {
 describe("settings", () => {
   test("the built-in defaults are the spec's", () => {
     const d = builtinDefaults()
-    expect(d.min_interval).toBe("1m")
+    expect(d["agent.min_interval"]).toBe("1m")
     // Phase 1: no inline_limit (messages come whole)
     expect(d).not.toHaveProperty("inline_limit")
-    expect(d.question_mode).toBe("ask")
-    expect(d.auto_answer_text).toBe(
+    expect(d["agent.question_mode"]).toBe("ask")
+    expect(d["agent.auto_answer_text"]).toBe(
       "Act according to your best judgement " +
         "and safe practices to achieve my goals.",
     )
-    expect(d.permission_mode).toBe("ask")
-    expect(d.approval_mode).toBe("ask")
+    expect(d["agent.permission_mode"]).toBe("ask")
+    expect(d["agent.approval_mode"]).toBe("ask")
     // jobs set by agents: an approval of the owner first (the owner,
     // 2026-11-09, rc2)
-    expect(d.job_mode).toBe("ask")
+    expect(d["agent.job_mode"]).toBe("ask")
     // periodic wakes set by agents: at once, as before (1.1.0-rc5); the
     // value is called allow since 1.1.0-rc6
-    expect(d.wake_mode).toBe("allow")
-    expect(d.compact_at).toBe("50% max 500000")
-    expect(d.check_timeout).toBe("60s")
-    expect(d.check_output).toBe(2000)
-    expect(d.max_tool_wait).toBe("5m")
-    expect(d.daily_usd).toBe("off")
-    expect(d.cap_warn).toBe("90%")
+    expect(d["agent.wake_mode"]).toBe("allow")
+    expect(d["agent.compact_at"]).toBe("50% max 500000")
+    expect(d["agent.check_timeout"]).toBe("60s")
+    expect(d["agent.check_output"]).toBe(2000)
+    expect(d["agent.max_tool_wait"]).toBe("5m")
+    expect(d["agent.daily_usd"]).toBe("off")
+    expect(d["agent.cap_warn"]).toBe("90%")
     // tier 0b3 (the owner, 2026-11-04): every minute, no limit
-    expect(d.retry_interval).toBe("1m")
-    expect(d.retry_attempts).toBe(0)
+    expect(d["agent.retry_interval"]).toBe("1m")
+    expect(d["agent.retry_attempts"]).toBe(0)
     expect("retry" in d).toBe(false)
-    expect(d.expire_after).toBe("14d")
-    expect(d.history_days).toBe(30)
-    expect(typeof d.timezone).toBe("string")
-    // the owner, 2026-11-07: no tools setting, one cap (daily_usd), jobs
+    expect(d["agent.expire_after"]).toBe("14d")
+    expect(d["server.history_days"]).toBe(30)
+    expect(typeof d["server.timezone"]).toBe("string")
+    // the owner, 2026-11-07: no tools setting, one cap (agent.daily_usd), jobs
     // without keep_failed, and no restart setting
     for (const gone of [
       "tools",
@@ -57,28 +57,28 @@ describe("settings", () => {
       "restart_opencode",
     ])
       expect(gone in d, gone).toBe(false)
-    expect(d.listen).toBe("localhost,tailscale:4848")
+    expect(d["server.listen"]).toBe("localhost,tailscale:4848")
   })
 
   // 1.1.0-rc7: one provider charges about double for one model above a
   // context size; that line is the model's, not the agent's.
-  test("compact_at takes thresholds for models after its default", () => {
+  test("agent.compact_at takes thresholds for models after its default", () => {
     const set = "50% max 500000, */gpt-6.2-*=250000, x/*=off"
     expect(
       normalizeSetting(
-        "compact_at",
+        "agent.compact_at",
         " 50% max 500000 ,  */gpt-6.2-* = 250000,x/*=off ",
       ),
     ).toBe(set)
-    expect(normalizeSetting("compact_at", "300000, a/b=40%")).toBe(
+    expect(normalizeSetting("agent.compact_at", "300000, a/b=40%")).toBe(
       "300000, a/b=40%",
     )
-    expect(normalizeSetting("compact_at", "off, a/b:c@d+e_f.g=20000")).toBe(
-      "off, a/b:c@d+e_f.g=20000",
-    )
+    expect(
+      normalizeSetting("agent.compact_at", "off, a/b:c@d+e_f.g=20000"),
+    ).toBe("off, a/b:c@d+e_f.g=20000")
     // a plain value is stored as it always was
-    expect(normalizeSetting("compact_at", "300000")).toBe(300000)
-    expect(normalizeSetting("compact_at", "50% max 500000")).toBe(
+    expect(normalizeSetting("agent.compact_at", "300000")).toBe(300000)
+    expect(normalizeSetting("agent.compact_at", "50% max 500000")).toBe(
       "50% max 500000",
     )
     const many = Array.from({ length: 21 }, (_, i) => `m/${i}=20000`)
@@ -96,9 +96,11 @@ describe("settings", () => {
       `50%, ${"x".repeat(201)}=250000`,
       `50%, ${many.join(", ")}`,
     ])
-      expect(() => normalizeSetting("compact_at", bad)).toThrow()
+      expect(() => normalizeSetting("agent.compact_at", bad)).toThrow()
     // the refusal says which entry
-    expect(() => normalizeSetting("compact_at", "50%, a/b=5")).toThrow("a/b")
+    expect(() => normalizeSetting("agent.compact_at", "50%, a/b=5")).toThrow(
+      "a/b",
+    )
     // which value holds for a model: the first entry that matches, the
     // whole ID, case-sensitive; else the default
     expect(compactFor(set, "hub/openai/gpt-6.2-astra")).toBe(250000)
@@ -120,41 +122,45 @@ describe("settings", () => {
   })
 
   test("values are checked and normalized per key", () => {
-    expect(normalizeSetting("min_interval", "90s")).toBe("1m30s")
-    expect(normalizeSetting("check_output", "2048")).toBe(2048)
-    expect(normalizeSetting("question_mode", "auto_answer")).toBe("auto_answer")
-    expect(normalizeSetting("daily_usd", 12.5)).toBe(12.5)
-    expect(normalizeSetting("daily_usd", "off")).toBe("off")
-    expect(normalizeSetting("cap_warn", "80%")).toBe("80%")
-    expect(normalizeSetting("compact_at", "off")).toBe("off")
-    expect(normalizeSetting("compact_at", "200000")).toBe(200000)
-    expect(normalizeSetting("compact_at", "40%")).toBe("40%")
-    expect(normalizeSetting("timezone", "America/Los_Angeles")).toBe(
+    expect(normalizeSetting("agent.min_interval", "90s")).toBe("1m30s")
+    expect(normalizeSetting("agent.check_output", "2048")).toBe(2048)
+    expect(normalizeSetting("agent.question_mode", "auto_answer")).toBe(
+      "auto_answer",
+    )
+    expect(normalizeSetting("agent.daily_usd", 12.5)).toBe(12.5)
+    expect(normalizeSetting("agent.daily_usd", "off")).toBe("off")
+    expect(normalizeSetting("agent.cap_warn", "80%")).toBe("80%")
+    expect(normalizeSetting("agent.compact_at", "off")).toBe("off")
+    expect(normalizeSetting("agent.compact_at", "200000")).toBe(200000)
+    expect(normalizeSetting("agent.compact_at", "40%")).toBe("40%")
+    expect(normalizeSetting("server.timezone", "America/Los_Angeles")).toBe(
       "America/Los_Angeles",
     )
-    expect(normalizeSetting("retry_interval", "90s")).toBe("1m30s")
-    expect(normalizeSetting("retry_attempts", "5")).toBe(5)
-    expect(normalizeSetting("retry_attempts", 0)).toBe(0)
+    expect(normalizeSetting("agent.retry_interval", "90s")).toBe("1m30s")
+    expect(normalizeSetting("agent.retry_attempts", "5")).toBe(5)
+    expect(normalizeSetting("agent.retry_attempts", 0)).toBe(0)
   })
 
   test("bad values and unknown keys are refused with the key in the message", () => {
-    expect(() => normalizeSetting("min_interval", "soon")).toThrow(
+    expect(() => normalizeSetting("agent.min_interval", "soon")).toThrow(
       /min_interval/,
     )
-    expect(() => normalizeSetting("question_mode", "maybe")).toThrow(
+    expect(() => normalizeSetting("agent.question_mode", "maybe")).toThrow(
       /question_mode/,
     )
-    expect(() => normalizeSetting("check_output", -1)).toThrow(/check_output/)
-    expect(() => normalizeSetting("retry_attempts", -1)).toThrow(
+    expect(() => normalizeSetting("agent.check_output", -1)).toThrow(
+      /check_output/,
+    )
+    expect(() => normalizeSetting("agent.retry_attempts", -1)).toThrow(
       /retry_attempts/,
     )
-    expect(() => normalizeSetting("retry_interval", "soon")).toThrow(
+    expect(() => normalizeSetting("agent.retry_interval", "soon")).toThrow(
       /retry_interval/,
     )
     expect(() => normalizeSetting("retry", "1m max 3")).toThrow(/retry/)
-    expect(() => normalizeSetting("daily_usd", -3)).toThrow(/daily_usd/)
-    expect(() => normalizeSetting("cap_warn", "150%")).toThrow(/cap_warn/)
-    expect(() => normalizeSetting("timezone", "Mars/Olympus")).toThrow(
+    expect(() => normalizeSetting("agent.daily_usd", -3)).toThrow(/daily_usd/)
+    expect(() => normalizeSetting("agent.cap_warn", "150%")).toThrow(/cap_warn/)
+    expect(() => normalizeSetting("server.timezone", "Mars/Olympus")).toThrow(
       /timezone/,
     )
     expect(() => normalizeSetting("no_such_key", 1)).toThrow(/no_such_key/)
@@ -172,21 +178,25 @@ describe("settings", () => {
   })
 
   test("a dollar amount needs digits: '$' alone or an empty text is refused, not taken as $0", () => {
-    expect(normalizeSetting("daily_usd", "$12.50")).toBe(12.5)
-    expect(normalizeSetting("daily_usd", "3")).toBe(3)
+    expect(normalizeSetting("agent.daily_usd", "$12.50")).toBe(12.5)
+    expect(normalizeSetting("agent.daily_usd", "3")).toBe(3)
     for (const bad of ["$", "", " ", "$$1", "1e3", "0x10", "12,50"])
-      expect(() => normalizeSetting("daily_usd", bad)).toThrow(/daily_usd/)
+      expect(() => normalizeSetting("agent.daily_usd", bad)).toThrow(
+        /daily_usd/,
+      )
   })
 
   test("listen takes names and IPv4 addresses with a port; anything that can never be bound is refused", () => {
-    expect(normalizeSetting("listen", "localhost,tailscale:4848")).toBe(
+    expect(normalizeSetting("server.listen", "localhost,tailscale:4848")).toBe(
       "localhost,tailscale:4848",
     )
-    expect(normalizeSetting("listen", "0.0.0.0:4848")).toBe("0.0.0.0:4848")
-    expect(normalizeSetting("listen", "127.0.0.1:4848,100.64.0.1:4849")).toBe(
-      "127.0.0.1:4848,100.64.0.1:4849",
+    expect(normalizeSetting("server.listen", "0.0.0.0:4848")).toBe(
+      "0.0.0.0:4848",
     )
-    expect(normalizeSetting("listen", "machine-a.lan:4848")).toBe(
+    expect(
+      normalizeSetting("server.listen", "127.0.0.1:4848,100.64.0.1:4849"),
+    ).toBe("127.0.0.1:4848,100.64.0.1:4849")
+    expect(normalizeSetting("server.listen", "machine-a.lan:4848")).toBe(
       "machine-a.lan:4848",
     )
     for (const bad of [
@@ -198,7 +208,7 @@ describe("settings", () => {
       "-x:4848",
       "a/b:1",
     ])
-      expect(() => normalizeSetting("listen", bad)).toThrow(/listen/)
+      expect(() => normalizeSetting("server.listen", bad)).toThrow(/listen/)
   })
 
   test("parseListen gives every name its port: a shared one at the end, or its own", () => {
@@ -219,11 +229,15 @@ describe("settings", () => {
   })
 
   test("an agent whose valid ID is __proto__ keeps its own values, and rules ignore prototype keys", () => {
-    const agents = JSON.parse('{"__proto__": {"min_interval": "5m"}}')
+    const agents = JSON.parse('{"__proto__": {"agent.min_interval": "5m"}}')
     const layers = normalizeLayers({ server: {}, rules: [], agents })
     expect(Object.keys(layers.agents)).toEqual(["__proto__"])
-    expect(resolveSettings(layers, "__proto__").values.min_interval).toBe("5m")
-    expect(resolveSettings(layers, "other").values.min_interval).toBe("1m")
+    expect(
+      resolveSettings(layers, "__proto__").values["agent.min_interval"],
+    ).toBe("5m")
+    expect(resolveSettings(layers, "other").values["agent.min_interval"]).toBe(
+      "1m",
+    )
     expect(() =>
       normalizeLayers({
         server: {},
@@ -234,80 +248,87 @@ describe("settings", () => {
   })
 
   test("server-wide keys cannot be set for a pattern or an agent", () => {
-    for (const key of ["history_days", "timezone", "listen"])
+    for (const key of [
+      "server.history_days",
+      "server.timezone",
+      "server.listen",
+    ])
       expect(SETTINGS[key]?.scope).toBe("server")
-    expect(SETTINGS.min_interval?.scope).toBe("agent")
+    expect(SETTINGS["agent.min_interval"]?.scope).toBe("agent")
   })
 
   test("an agent's value wins over the first matching rule, which wins over the server default", () => {
     const layers: SettingsLayers = {
-      server: { min_interval: "2m", check_timeout: "30s" },
+      server: { "agent.min_interval": "2m", "agent.check_timeout": "30s" },
       rules: [
         {
           match: "kaggle:*",
-          settings: { min_interval: "5m", question_mode: "auto_answer" },
+          settings: {
+            "agent.min_interval": "5m",
+            "agent.question_mode": "auto_answer",
+          },
         },
         {
           match: "kaggle:lead",
-          settings: { min_interval: "10m", check_output: 10 },
+          settings: { "agent.min_interval": "10m", "agent.check_output": 10 },
         },
-        { match: "*:reviewer", settings: { check_timeout: "99s" } },
+        { match: "*:reviewer", settings: { "agent.check_timeout": "99s" } },
       ],
-      agents: { "kaggle:lead": { question_mode: "ask" } },
+      agents: { "kaggle:lead": { "agent.question_mode": "ask" } },
     }
     const lead = resolveSettings(layers, "kaggle:lead")
-    expect(lead.values.min_interval).toBe("5m")
-    expect(lead.sources.min_interval).toBe("rule 1 (kaggle:*)")
-    expect(lead.values.check_output).toBe(2000)
-    expect(lead.values.question_mode).toBe("ask")
-    expect(lead.sources.question_mode).toBe("agent")
-    expect(lead.values.check_timeout).toBe("30s")
-    expect(lead.sources.check_timeout).toBe("server")
-    expect(lead.values.approval_mode).toBe("ask")
-    expect(lead.sources.approval_mode).toBe("default")
+    expect(lead.values["agent.min_interval"]).toBe("5m")
+    expect(lead.sources["agent.min_interval"]).toBe("rule 1 (kaggle:*)")
+    expect(lead.values["agent.check_output"]).toBe(2000)
+    expect(lead.values["agent.question_mode"]).toBe("ask")
+    expect(lead.sources["agent.question_mode"]).toBe("agent")
+    expect(lead.values["agent.check_timeout"]).toBe("30s")
+    expect(lead.sources["agent.check_timeout"]).toBe("all agents")
+    expect(lead.values["agent.approval_mode"]).toBe("ask")
+    expect(lead.sources["agent.approval_mode"]).toBe("default")
 
     const reviewer = resolveSettings(layers, "x:reviewer")
-    expect(reviewer.values.check_timeout).toBe("99s")
-    expect(reviewer.values.min_interval).toBe("2m")
+    expect(reviewer.values["agent.check_timeout"]).toBe("99s")
+    expect(reviewer.values["agent.min_interval"]).toBe("2m")
   })
 
   test("server-wide keys resolve from the server layer only", () => {
     const r = resolveSettings(
-      { server: { history_days: 7 }, rules: [], agents: {} },
+      { server: { "server.history_days": 7 }, rules: [], agents: {} },
       "a",
     )
-    expect(r.values.history_days).toBe(7)
+    expect(r.values["server.history_days"]).toBe(7)
   })
 })
 
-// The owner, 2026-11-09 (rc2): job_mode, per agent and pattern: ask (an
+// The owner, 2026-11-09 (rc2): agent.job_mode, per agent and pattern: ask (an
 // approval of the owner), allow (at once) or deny (agents cannot set jobs).
-test("job_mode takes ask, allow or deny, and nothing else", () => {
+test("agent.job_mode takes ask, allow or deny, and nothing else", () => {
   for (const v of ["ask", "allow", "deny"])
-    expect(normalizeSetting("job_mode", v)).toBe(v)
+    expect(normalizeSetting("agent.job_mode", v)).toBe(v)
   for (const v of ["agent:team:lead", "job:mail", "auto_answer", ""])
-    expect(() => normalizeSetting("job_mode", v), v).toThrow(
+    expect(() => normalizeSetting("agent.job_mode", v), v).toThrow(
       "expected one of ask, allow, deny",
     )
-  expect(SETTINGS.job_mode?.scope).toBe("agent")
-  expect(SETTINGS.job_mode?.help).toBe(
+  expect(SETTINGS["agent.job_mode"]?.scope).toBe("agent")
+  expect(SETTINGS["agent.job_mode"]?.help).toBe(
     "jobs an agent sets: an approval of the owner first (ask), set at once " +
       "(allow), or refused (deny)",
   )
 })
 
-// 1.1.0-rc5 (asked for by a project): wake_mode, per agent and pattern,
+// 1.1.0-rc5 (asked for by a project): agent.wake_mode, per agent and pattern,
 // for the periodic wakes an agent sets: allow (at once, the default), ask
 // (an approval of the owner) or deny.
-test("wake_mode takes ask, allow or deny, and nothing else", () => {
+test("agent.wake_mode takes ask, allow or deny, and nothing else", () => {
   for (const v of ["ask", "allow", "deny"])
-    expect(normalizeSetting("wake_mode", v)).toBe(v)
+    expect(normalizeSetting("agent.wake_mode", v)).toBe(v)
   for (const v of ["agent:team:lead", "job:mail", "auto_answer", ""])
-    expect(() => normalizeSetting("wake_mode", v), v).toThrow(
+    expect(() => normalizeSetting("agent.wake_mode", v), v).toThrow(
       "expected one of ask, allow, deny",
     )
-  expect(SETTINGS.wake_mode?.scope).toBe("agent")
-  expect(SETTINGS.wake_mode?.help).toBe(
+  expect(SETTINGS["agent.wake_mode"]?.scope).toBe("agent")
+  expect(SETTINGS["agent.wake_mode"]?.help).toBe(
     "periodic wakes an agent sets (every, cron, idle): set at once, " +
       "with nobody asked (allow), an approval of the owner first " +
       "(ask), or refused (deny)",
@@ -323,11 +344,16 @@ test("wake_mode takes ask, allow or deny, and nothing else", () => {
 describe("the mode values' names since 1.1.0-rc6", () => {
   test("each mode setting takes its new values", () => {
     const takes: Record<string, string[]> = {
-      question_mode: ["ask", "auto_answer", "agent:team:lead", "job:mail"],
-      permission_mode: ["ask", "allow", "agent:team:lead", "job:mail"],
-      approval_mode: ["ask", "allow", "agent:team:lead", "job:mail"],
-      job_mode: ["ask", "allow", "deny"],
-      wake_mode: ["ask", "allow", "deny"],
+      "agent.question_mode": [
+        "ask",
+        "auto_answer",
+        "agent:team:lead",
+        "job:mail",
+      ],
+      "agent.permission_mode": ["ask", "allow", "agent:team:lead", "job:mail"],
+      "agent.approval_mode": ["ask", "allow", "agent:team:lead", "job:mail"],
+      "agent.job_mode": ["ask", "allow", "deny"],
+      "agent.wake_mode": ["ask", "allow", "deny"],
     }
     for (const [key, values] of Object.entries(takes)) {
       for (const v of values) expect(normalizeSetting(key, v), key).toBe(v)
@@ -335,18 +361,18 @@ describe("the mode values' names since 1.1.0-rc6", () => {
         values.filter((v) => !v.includes(":")),
       )
     }
-    expect(SETTINGS.question_mode?.help).toBe(
+    expect(SETTINGS["agent.question_mode"]?.help).toBe(
       "questions go to the owner (ask), are answered at once " +
         "(auto_answer), or go to agent:<id> or job:<name>",
     )
-    expect(SETTINGS.auto_answer_text?.help).toBe(
-      "the answer given under question_mode auto_answer",
+    expect(SETTINGS["agent.auto_answer_text"]?.help).toBe(
+      "the answer given under agent.question_mode auto_answer",
     )
-    expect(SETTINGS.permission_mode?.help).toBe(
+    expect(SETTINGS["agent.permission_mode"]?.help).toBe(
       "permission prompts go to the owner (ask), are allowed once " +
         "(allow), or go to agent:<id> or job:<name>",
     )
-    expect(SETTINGS.approval_mode?.help).toBe(
+    expect(SETTINGS["agent.approval_mode"]?.help).toBe(
       "approvals go to the owner (ask), are approved at once (allow), or " +
         "go to agent:<id> or job:<name>",
     )
@@ -354,13 +380,13 @@ describe("the mode values' names since 1.1.0-rc6", () => {
 
   test("an old name is refused, and the message names the new one", () => {
     const old: [string, string, string][] = [
-      ["question_mode", "auto", "auto_answer"],
-      ["permission_mode", "approve", "allow"],
-      ["approval_mode", "approve", "allow"],
-      ["job_mode", "approve", "allow"],
-      ["job_mode", "off", "deny"],
-      ["wake_mode", "approve", "allow"],
-      ["wake_mode", "off", "deny"],
+      ["agent.question_mode", "auto", "auto_answer"],
+      ["agent.permission_mode", "approve", "allow"],
+      ["agent.approval_mode", "approve", "allow"],
+      ["agent.job_mode", "approve", "allow"],
+      ["agent.job_mode", "off", "deny"],
+      ["agent.wake_mode", "approve", "allow"],
+      ["agent.wake_mode", "off", "deny"],
     ]
     for (const [key, was, now] of old) {
       let message = ""
@@ -379,22 +405,23 @@ describe("the mode values' names since 1.1.0-rc6", () => {
     }
     // whatever its case (the review: "Approve" and "OFF" got no hint)
     for (const [key, typed, now] of [
-      ["wake_mode", "Approve", "allow"],
-      ["wake_mode", "OFF", "deny"],
-      ["question_mode", "Auto", "auto_answer"],
+      ["agent.wake_mode", "Approve", "allow"],
+      ["agent.wake_mode", "OFF", "deny"],
+      ["agent.question_mode", "Auto", "auto_answer"],
     ])
       expect(() => normalizeSetting(key!, typed!)).toThrow(
         `${key}: "${typed}" is now "${now}" (renamed in 1.1.0-rc6); expected `,
       )
     // a value that was never one of a setting's gets the plain message
-    expect(() => normalizeSetting("question_mode", "approve")).toThrow(
-      "question_mode: expected ask, auto_answer, agent:<id> or job:<name>",
+    expect(() => normalizeSetting("agent.question_mode", "approve")).toThrow(
+      "agent.question_mode: expected ask, auto_answer, agent:<id> or " +
+        "job:<name>",
     )
-    expect(() => normalizeSetting("permission_mode", "off")).toThrow(
-      "permission_mode: expected ask, allow, agent:<id> or job:<name>",
+    expect(() => normalizeSetting("agent.permission_mode", "off")).toThrow(
+      "agent.permission_mode: expected ask, allow, agent:<id> or job:<name>",
     )
-    expect(() => normalizeSetting("job_mode", "auto")).toThrow(
-      "job_mode: expected one of ask, allow, deny",
+    expect(() => normalizeSetting("agent.job_mode", "auto")).toThrow(
+      "agent.job_mode: expected one of ask, allow, deny",
     )
   })
 
@@ -406,40 +433,40 @@ describe("the mode values' names since 1.1.0-rc6", () => {
    * reads as its new one.
    */
   test("a stored old name reads as its new name", () => {
-    expect(currentValue("wake_mode", "approve")).toBe("allow")
-    expect(currentValue("wake_mode", "off")).toBe("deny")
-    expect(currentValue("job_mode", "off")).toBe("deny")
-    expect(currentValue("question_mode", "auto")).toBe("auto_answer")
-    expect(currentValue("permission_mode", "approve")).toBe("allow")
-    expect(currentValue("approval_mode", "approve")).toBe("allow")
+    expect(currentValue("agent.wake_mode", "approve")).toBe("allow")
+    expect(currentValue("agent.wake_mode", "off")).toBe("deny")
+    expect(currentValue("agent.job_mode", "off")).toBe("deny")
+    expect(currentValue("agent.question_mode", "auto")).toBe("auto_answer")
+    expect(currentValue("agent.permission_mode", "approve")).toBe("allow")
+    expect(currentValue("agent.approval_mode", "approve")).toBe("allow")
     // everything else is read as it stands
-    expect(currentValue("wake_mode", "allow")).toBe("allow")
-    expect(currentValue("wake_mode", "Approve")).toBe("Approve")
-    expect(currentValue("question_mode", "approve")).toBe("approve")
-    expect(currentValue("compact_at", "off")).toBe("off")
-    expect(currentValue("daily_usd", "off")).toBe("off")
-    expect(currentValue("approval_mode", "agent:team:approve")).toBe(
+    expect(currentValue("agent.wake_mode", "allow")).toBe("allow")
+    expect(currentValue("agent.wake_mode", "Approve")).toBe("Approve")
+    expect(currentValue("agent.question_mode", "approve")).toBe("approve")
+    expect(currentValue("agent.compact_at", "off")).toBe("off")
+    expect(currentValue("agent.daily_usd", "off")).toBe("off")
+    expect(currentValue("agent.approval_mode", "agent:team:approve")).toBe(
       "agent:team:approve",
     )
     expect(currentValue("constructor", "approve")).toBe("approve")
-    expect(currentValue("wake_mode", "constructor")).toBe("constructor")
+    expect(currentValue("agent.wake_mode", "constructor")).toBe("constructor")
     expect(currentValue("check_output", 2000)).toBe(2000)
   })
 
   test("off stays the word of the settings where it means not in use", () => {
-    expect(normalizeSetting("compact_at", "off")).toBe("off")
-    expect(normalizeSetting("daily_usd", "off")).toBe("off")
-    expect(normalizeSetting("filter_recovery", "off")).toBe("off")
+    expect(normalizeSetting("agent.compact_at", "off")).toBe("off")
+    expect(normalizeSetting("agent.daily_usd", "off")).toBe("off")
+    expect(normalizeSetting("agent.filter_recovery", "off")).toBe("off")
   })
 })
 
 // 1.1.0-rc5 (asked for by a project): 0 means never, as for a host's
 // record and a report; the help says so.
-test("expire_after takes 0 for never, and its help says so", () => {
-  expect(normalizeSetting("expire_after", "0")).toBe(
-    normalizeSetting("host_expire_after", "0"),
+test("agent.expire_after takes 0 for never, and its help says so", () => {
+  expect(normalizeSetting("agent.expire_after", "0")).toBe(
+    normalizeSetting("server.host_expire_after", "0"),
   )
-  expect(SETTINGS.expire_after?.help).toBe(
+  expect(SETTINGS["agent.expire_after"]?.help).toBe(
     "unregister an agent this long after its session's last turn " +
       "(0: never)",
   )

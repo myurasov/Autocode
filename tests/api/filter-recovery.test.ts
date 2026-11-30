@@ -7,7 +7,7 @@
  * file, and warns that another block compacts the session. Blocked again:
  * a compaction (no compaction notice), then a retry. A third block, or a
  * compaction that fails: no more retries, an inbox alert. A turn that
- * succeeds starts it over. filter_recovery: retry compact (the default),
+ * succeeds starts it over. agent.filter_recovery: retry compact (the default),
  * retry, off. A run of a job takes the same steps before it fails.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
@@ -67,7 +67,7 @@ const kinds = async (kind: string) =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles" },
+    server: { "server.timezone": "America/Los_Angeles" },
   })
   await hello(t, HOST)
   await registered(t, HOST, "ses_a", "team:a")
@@ -171,9 +171,9 @@ describe("a blocked reply", () => {
     )
   })
 
-  test("filter_recovery retry: one retry, no compaction; off: not retried, as before", async () => {
+  test("agent.filter_recovery retry: one retry, no compaction; off: not retried, as before", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { filter_recovery: "retry" } },
+      agents: { "team:a": { "agent.filter_recovery": "retry" } },
     })
     await turn("failed", FILTER)
     t.clock.advance(MIN)
@@ -185,7 +185,7 @@ describe("a blocked reply", () => {
     expect((await alerts()).length).toBe(1)
     await turn("succeeded")
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { filter_recovery: "off" } },
+      agents: { "team:a": { "agent.filter_recovery": "off" } },
     })
     await turn("failed", FILTER)
     expect((await agent()).error).toMatchObject({
@@ -203,19 +203,21 @@ describe("a blocked reply", () => {
       expect(
         (
           await owner("PATCH", "/v1/settings", {
-            agents: { "team:a": { filter_recovery: v } },
+            agents: { "team:a": { "agent.filter_recovery": v } },
           })
         ).status,
         v,
       ).toBe(200)
     const bad = await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { filter_recovery: "compact" } },
+      agents: { "team:a": { "agent.filter_recovery": "compact" } },
     })
     expect(bad.status).toBe(400)
   })
 
-  test("retry_attempts set lower still caps it", async () => {
-    await owner("PATCH", "/v1/settings", { server: { retry_attempts: 1 } })
+  test("agent.retry_attempts set lower still caps it", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
     await turn("failed", FILTER)
     t.clock.advance(MIN)
     await tick()
@@ -235,7 +237,7 @@ describe("a blocked reply", () => {
 
   test("the owner's retry still works after it stopped", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { filter_recovery: "off" } },
+      agents: { "team:a": { "agent.filter_recovery": "off" } },
     })
     await turn("failed", FILTER)
     const res = await owner("POST", "/v1/agents/team:a/retry")

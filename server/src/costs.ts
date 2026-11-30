@@ -2,15 +2,15 @@
  * Tier 0e: costs, the daily cap, compaction, cut turns and expiry (spec,
  * Costs and Caps; Context Size; Retries and Resume; Expiry and History).
  * The plugin reports each model step's cost and context (session.step.ended);
- * they add up per agent and day in the server's zone. At cap_warn of
- * daily_usd the agent gets one notice a day; past the cap, once its turn
+ * they add up per agent and day in the server's zone. At agent.cap_warn of
+ * agent.daily_usd the agent gets one notice a day; past the cap, once its turn
  * ends, it is paused ("cap") and the owner alerted, until the next day, a
- * higher cap or a resume. A session whose last context passed compact_at
+ * higher cap or a resume. A session whose last context passed agent.compact_at
  * (or that asked) is compacted before its next injection; once that
  * compaction's turn succeeds, "compaction done" tells it to go on (the owner,
  * 2026-11-17: a session stopped after it with work left). A turn that was
  * running when its OpenCode went away is "cut" and gets a resume prompt.
- * An agent expire_after its last turn is unregistered. Tier 0g: what the
+ * An agent agent.expire_after its last turn is unregistered. Tier 0g: what the
  * owner and the agent see of it (view, list, days): today, the total (kept
  * in cost_totals past trims and unregistering), the cap and what is left,
  * the context and its share of the compaction threshold.
@@ -130,7 +130,7 @@ export class Costs {
 
   // Today in the server's zone, YYYY-MM-DD.
   day(at = this.now()): string {
-    const tz = String(this.settings.value("timezone")) || "UTC"
+    const tz = String(this.settings.value("server.timezone")) || "UTC"
     const w = wallTime(at, tz)
     const pad = (n: number) => String(n).padStart(2, "0")
     return `${w.year}-${pad(w.month)}-${pad(w.day)}`
@@ -308,7 +308,8 @@ export class Costs {
     return week
   }
 
-  // An agent's spend per day, newest first (the days history_days keeps).
+  // An agent's spend per day, newest first (the days server.history_days
+  // keeps).
   days(agent: string): { day: string; usd: number; steps: number }[] {
     return (
       this.db
@@ -331,7 +332,7 @@ export class Costs {
   }
 
   private cap(agent: string): number | null {
-    const v = this.values(agent).daily_usd
+    const v = this.values(agent)["agent.daily_usd"]
     return v === "off" || v === undefined || v === null ? null : Number(v)
   }
 
@@ -356,7 +357,8 @@ export class Costs {
       total_usd: this.total(agent),
       runs_today_usd: runs.today,
       runs_total_usd: runs.total,
-      daily_usd: (this.values(agent).daily_usd as number | "off") ?? "off",
+      daily_usd:
+        (this.values(agent)["agent.daily_usd"] as number | "off") ?? "off",
       left_usd: cap === null ? null : round(Math.max(0, cap - today)),
       context,
       context_limit: window,
@@ -369,17 +371,17 @@ export class Costs {
   }
 
   /*
-   * compact_at in tokens for an agent whose model has this window: a number,
-   * a share of the window (at most its "max N" when it has one: the default
-   * is "50% max 500000"), or null (off); of a value with thresholds for
-   * models, the one that holds for the agent's model. A share alone is
-   * that share, not capped (the owner, 2026-11-08: "90%" of a 1,000,000
-   * window is 900,000).
-   * Without a known window a share is its max, or MAX_COMPACT (the final
-   * review: a long session must not go without compaction for want of it).
+   * agent.compact_at in tokens for an agent whose model has this window: a
+   * number, a share of the window (at most its "max N" when it has one: the
+   * default is "50% max 500000"), or null (off); of a value with thresholds for
+   * models, the one that holds for the agent's model. A share alone is that
+   * share, not capped (the owner, 2026-11-08: "90%" of a 1,000,000 window is
+   * 900,000). Without a known window a share is its max, or MAX_COMPACT (the
+   * final review: a long session must not go without compaction for want of
+   * it).
    */
   threshold(agent: string, window: number | null): number | null {
-    const all = this.values(agent).compact_at
+    const all = this.values(agent)["agent.compact_at"]
     if (all === undefined || all === null) return null
     /*
      * With thresholds for models (1.1.0-rc7), the one of the agent's model
@@ -634,11 +636,11 @@ export class Costs {
       })
   }
 
-  // The notice at cap_warn, once a day.
+  // The notice at agent.cap_warn, once a day.
   private warn(agent: string) {
     const cap = this.cap(agent)
     if (cap === null || cap <= 0) return
-    const share = parseFloat(String(this.values(agent).cap_warn)) / 100
+    const share = parseFloat(String(this.values(agent)["agent.cap_warn"])) / 100
     const spent = this.today(agent)
     const day = this.day()
     const row = this.db
@@ -658,7 +660,8 @@ export class Costs {
         subject: "cost warning",
         text:
           `You have spent ${usd(spent)} today of your daily cap of ` +
-          `${usd(cap)} (cap_warn ${this.values(agent).cap_warn}). Past the ` +
+          `${usd(cap)} (agent.cap_warn ` +
+          `${this.values(agent)["agent.cap_warn"]}). Past the ` +
           "cap you are paused after your turn until tomorrow (in the " +
           "server's zone) or until the owner raises it. Finish what " +
           "matters, and keep your state in files.",
@@ -718,7 +721,7 @@ export class Costs {
       title: `${agent} reached its daily cap (${usd(spent)} of ${usd(cap)})`,
       body:
         "It is paused until tomorrow (the server's zone), or until you " +
-        "raise daily_usd or resume it.",
+        "raise agent.daily_usd or resume it.",
     })
   }
 
@@ -743,7 +746,7 @@ export class Costs {
 
   /*
    * Whether a session should be compacted before its next injection: it
-   * asked, or its last step's context passed compact_at.
+   * asked, or its last step's context passed agent.compact_at.
    */
   compactDue(agent: string): CompactDue | null {
     const row = this.db
@@ -764,7 +767,8 @@ export class Costs {
       return null
     }
     if (context <= limit) {
-      // below the threshold again (a raised compact_at): the notice is void
+      // below the threshold again (a raised agent.compact_at): the notice is
+      // void
       this.forgetNotice(agent, row)
       return null
     }
@@ -789,7 +793,8 @@ export class Costs {
       header: "compaction next",
       text:
         `Your session's context is ${n(due.context)} tokens, past its ` +
-        `compaction threshold of ${n(due.limit)} (compact_at). When this ` +
+        `compaction threshold of ${n(due.limit)} (agent.compact_at). ` +
+        "When this " +
         "turn ends, Autocode compacts this session: a summary replaces the " +
         "conversation so far. Before you end this turn, bring your work to a " +
         "stable state (finish or pause the step you are in; nothing half " +
@@ -850,8 +855,8 @@ export class Costs {
           "Autocode compacted this session: a summary now stands for the " +
           "conversation before it. If work was planned or in progress, carry " +
           "on with the steps that are left, without waiting to be asked: " +
-          "first read the notes you wrote down (the task, where you are, what " +
-          "comes next). If nothing is left to do, end your turn.",
+          "first read the notes you wrote down (the task, where you are, " +
+          "what comes next). If nothing is left to do, end your turn.",
       })
     } catch {}
   }
@@ -1103,9 +1108,12 @@ export class Costs {
     return counted
   }
 
-  // The days whose spend is kept: history_days, at least 31.
+  // The days whose spend is kept: server.history_days, at least 31.
   private keptDays(): number {
-    return Math.max(Number(this.settings.value("history_days")) || 30, 31)
+    return Math.max(
+      Number(this.settings.value("server.history_days")) || 30,
+      31,
+    )
   }
 
   // The resume prompt a cut turn is due for, once.
@@ -1127,7 +1135,7 @@ export class Costs {
     this.history.record("turn.resumed", { agent })
   }
 
-  // Agents whose session's last turn ended expire_after ago.
+  // Agents whose session's last turn ended agent.expire_after ago.
   expired(): string[] {
     const out: string[] = []
     for (const row of this.db
@@ -1140,7 +1148,9 @@ export class Costs {
                            AND k.wake_def IS NULL)`,
       )
       .all() as any[]) {
-      const after = parseDuration(String(this.values(row.id).expire_after))
+      const after = parseDuration(
+        String(this.values(row.id)["agent.expire_after"]),
+      )
       // its session's last turn, or its registration when that is later:
       // an ID given to a session that was idle for long is new all the same
       // (the third review before 1.1.0-rc4)

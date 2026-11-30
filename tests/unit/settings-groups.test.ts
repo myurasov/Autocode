@@ -1,0 +1,211 @@
+/*
+ * Settings in two groups (1.3.0; the owner, 2026-11-29: "separate settings
+ * into groups - for the server and for agents ... and prefix each one with
+ * server., agent., etc."; "add a server setting "server.active_threshold"
+ * ... 24h by default", then "lets make it 3h"). Every setting's name has
+ * its group in front; the agents' settings have a topic each and stand in
+ * the topics' order; an old name is refused with the new one.
+ */
+import { describe, expect, test } from "bun:test"
+import {
+  builtinDefaults,
+  currentKey,
+  normalizeLayers,
+  normalizeSetting,
+  resolveSettings,
+  SETTINGS,
+  TOPICS,
+} from "@autocode/shared"
+
+const NAMES = [
+  "agent.min_interval",
+  "agent.max_tool_wait",
+  "agent.question_mode",
+  "agent.auto_answer_text",
+  "agent.permission_mode",
+  "agent.approval_mode",
+  "agent.wake_mode",
+  "agent.job_mode",
+  "agent.check_timeout",
+  "agent.check_timeout_max",
+  "agent.check_output",
+  "agent.compact_at",
+  "agent.expire_after",
+  "agent.daily_usd",
+  "agent.cap_warn",
+  "agent.retry_interval",
+  "agent.retry_attempts",
+  "agent.filter_recovery",
+  "server.timezone",
+  "server.listen",
+  "server.history_days",
+  "server.host_expire_after",
+  "server.report_close_after",
+  "server.active_threshold",
+]
+
+describe("the settings' names and groups", () => {
+  test("every name has its group in front, and the group is its scope", () => {
+    expect(Object.keys(SETTINGS)).toEqual(NAMES)
+    for (const [key, def] of Object.entries(SETTINGS))
+      expect(key.startsWith(`${def.scope}.`), key).toBe(true)
+    expect(
+      Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
+    ).toBe(18)
+  })
+
+  test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
+    expect([...TOPICS]).toEqual([
+      "Delivery",
+      "Asks",
+      "Wakes and Jobs",
+      "Session",
+      "Costs",
+      "Retries",
+    ])
+    const of = (topic: string) =>
+      Object.entries(SETTINGS)
+        .filter(([, d]) => d.topic === topic)
+        .map(([key]) => key)
+    expect(of("Delivery")).toEqual([
+      "agent.min_interval",
+      "agent.max_tool_wait",
+    ])
+    expect(of("Asks")).toEqual([
+      "agent.question_mode",
+      "agent.auto_answer_text",
+      "agent.permission_mode",
+      "agent.approval_mode",
+    ])
+    expect(of("Wakes and Jobs")).toEqual([
+      "agent.wake_mode",
+      "agent.job_mode",
+      "agent.check_timeout",
+      "agent.check_timeout_max",
+      "agent.check_output",
+    ])
+    expect(of("Session")).toEqual(["agent.compact_at", "agent.expire_after"])
+    expect(of("Costs")).toEqual(["agent.daily_usd", "agent.cap_warn"])
+    expect(of("Retries")).toEqual([
+      "agent.retry_interval",
+      "agent.retry_attempts",
+      "agent.filter_recovery",
+    ])
+    // in the topics' order, with no topic twice
+    const seen = Object.values(SETTINGS)
+      .filter((d) => d.scope === "agent")
+      .map((d) => d.topic)
+    expect([...new Set(seen)]).toEqual([...TOPICS])
+    const order: readonly string[] = TOPICS
+    const at = seen.map((topic) => order.indexOf(topic ?? ""))
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    for (const def of Object.values(SETTINGS))
+      if (def.scope === "server") expect(def.topic).toBeUndefined()
+  })
+
+  test("server.active_threshold: a duration, three hours by default; 0 is every agent", () => {
+    const def = SETTINGS["server.active_threshold"]!
+    expect(def).toMatchObject({ kind: "duration", scope: "server" })
+    expect(def.help).toBe(
+      "an agent counts as active this long after its last activity " +
+        "(0: every agent does)",
+    )
+    expect(builtinDefaults()["server.active_threshold"]).toBe("3h")
+    const set = (value: unknown) =>
+      normalizeSetting("server.active_threshold", value)
+    expect(set("90s")).toBe("1m30s")
+    expect(set("30m")).toBe("30m")
+    expect(set("24h")).toBe("1d")
+    expect(set("7d")).toBe("7d")
+    expect(set("1h30m")).toBe("1h30m")
+    expect(set("0")).toBe("0s")
+    expect(() => set("soon")).toThrow(
+      "server.active_threshold: expected a duration like 90s, 5m or 1h30m " +
+        '(got "soon")',
+    )
+    // the server's alone: not for a pattern, not for one agent
+    expect(() =>
+      normalizeLayers({
+        server: {},
+        rules: [
+          { match: "team:*", settings: { "server.active_threshold": "1h" } },
+        ],
+        agents: {},
+      }),
+    ).toThrow(
+      "server.active_threshold: is the server's and cannot be set for a " +
+        "pattern",
+    )
+    expect(() =>
+      normalizeLayers({
+        server: {},
+        rules: [],
+        agents: { "team:a": { "server.timezone": "UTC" } },
+      }),
+    ).toThrow("server.timezone: is the server's and cannot be set for an agent")
+  })
+})
+
+describe("a name from before 1.3.0", () => {
+  test("is refused with its new name, never taken as a second one", () => {
+    expect(() => normalizeSetting("daily_usd", 20)).toThrow(
+      'daily_usd: is now "agent.daily_usd" (renamed in 1.3.0)',
+    )
+    expect(() => normalizeSetting("timezone", "UTC")).toThrow(
+      'timezone: is now "server.timezone" (renamed in 1.3.0)',
+    )
+    expect(() =>
+      normalizeLayers({
+        server: { min_interval: "5m" },
+        rules: [],
+        agents: {},
+      }),
+    ).toThrow('min_interval: is now "agent.min_interval" (renamed in 1.3.0)')
+    expect(() =>
+      normalizeLayers({
+        server: {},
+        rules: [{ match: "team:*", settings: { job_mode: "allow" } }],
+        agents: {},
+      }),
+    ).toThrow('job_mode: is now "agent.job_mode" (renamed in 1.3.0)')
+    // one that never was a setting is no setting, as before
+    expect(() => normalizeSetting("no_such", 1)).toThrow(
+      "no_such: no such setting",
+    )
+    // a group in front of a name of the other group is no setting either
+    expect(() => normalizeSetting("server.daily_usd", 1)).toThrow(
+      "server.daily_usd: no such setting",
+    )
+  })
+
+  test("every old name has its new one; a new name is itself", () => {
+    for (const name of NAMES) {
+      if (name === "server.active_threshold") continue
+      const old = name.slice(name.indexOf(".") + 1)
+      expect(currentKey(old)).toBe(name)
+      expect(currentKey(name)).toBe(name)
+    }
+    expect(currentKey("active_threshold")).toBe("active_threshold")
+    expect(currentKey("no_such")).toBe("no_such")
+    expect(currentKey("toString")).toBe("toString")
+  })
+})
+
+describe("where a value comes from", () => {
+  test("the value for every agent is called all agents, not server", () => {
+    const layers = normalizeLayers({
+      server: { "agent.daily_usd": 300, "server.history_days": 60 },
+      rules: [{ match: "team:*", settings: { "agent.job_mode": "allow" } }],
+      agents: { "team:a": { "agent.cap_warn": "50%" } },
+    })
+    const { values, sources } = resolveSettings(layers, "team:a")
+    expect(values["agent.daily_usd"]).toBe(300)
+    expect(sources["agent.daily_usd"]).toBe("all agents")
+    expect(sources["agent.job_mode"]).toBe("rule 1 (team:*)")
+    expect(sources["agent.cap_warn"]).toBe("agent")
+    expect(sources["agent.min_interval"]).toBe("default")
+    // a setting of the server is set in one place only
+    expect(sources["server.history_days"]).toBe("server")
+    expect(sources["server.timezone"]).toBe("default")
+  })
+})

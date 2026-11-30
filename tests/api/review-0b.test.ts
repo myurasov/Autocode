@@ -58,7 +58,7 @@ const turnEnds = (session = "ses_a", at?: number) =>
 
 beforeEach(async () => {
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { timezone: "UTC" } })
+  await owner("PATCH", "/v1/settings", { server: { "server.timezone": "UTC" } })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
   b = await registered(t, HOST, "ses_b", "team:b")
@@ -295,7 +295,7 @@ describe("messages and the inbox", () => {
   test("answering an item whose message is gone still answers", async () => {
     // the agent must outlive the history (expiry: tier 0e)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { expire_after: "60d" } },
+      agents: { "team:a": { "agent.expire_after": "60d" } },
     })
     await as(a, "POST", "/v1/messages", { to: "owner", text: "old question" })
     const [item] = (await owner("GET", "/v1/inbox")).body.items

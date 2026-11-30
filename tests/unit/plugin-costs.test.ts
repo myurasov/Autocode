@@ -239,7 +239,7 @@ describe("autocode_me compact and status", () => {
         time: "2026-10-28T12:00:00.000Z",
         timezone: "America/Los_Angeles",
       },
-      settings: { min_interval: "1m" },
+      settings: { "agent.min_interval": "1m" },
       wakes: { count: 0, next: null },
       waiting: 0,
       cost: {
@@ -257,7 +257,7 @@ describe("autocode_me compact and status", () => {
     expect(await runMe({ action: "status" }, call as any)).toContain(
       "Cost today: $0.46 of your daily cap of $2.00 ($1.54 left); in total " +
         "$12.35. Context: 53,200 tokens of the model's 200,000; compacted " +
-        "past 100,000 (compact_at): 53.2% of that.",
+        "past 100,000 (agent.compact_at): 53.2% of that.",
     )
   })
 
@@ -272,7 +272,7 @@ describe("autocode_me compact and status", () => {
         time: "2026-10-28T12:00:00.000Z",
         timezone: "America/Los_Angeles",
       },
-      settings: { min_interval: "1m" },
+      settings: { "agent.min_interval": "1m" },
       wakes: { count: 0, next: null },
       waiting: 0,
       cost: { today_usd: 20, total_usd: 40, daily_usd: "off", ...cost },
@@ -374,7 +374,7 @@ describe("autocode_me compact and status", () => {
         time: "2026-10-28T12:00:00.000Z",
         timezone: "America/Los_Angeles",
       },
-      settings: { min_interval: "1m" },
+      settings: { "agent.min_interval": "1m" },
       wakes: { count: 0, next: null },
       waiting: 0,
       cost: {
@@ -390,7 +390,7 @@ describe("autocode_me compact and status", () => {
     })
     expect(await runMe({ action: "status" }, call as any)).toContain(
       "Cost today: $0.10 (no daily cap); in total $0.10. Context: 9,000 " +
-        "tokens; no compaction threshold (compact_at off).",
+        "tokens; no compaction threshold (agent.compact_at off).",
     )
   })
 })
@@ -407,7 +407,7 @@ test("status says how much of the spend was its runs'", async () => {
       time: "2026-10-28T12:00:00.000Z",
       timezone: "UTC",
     },
-    settings: { min_interval: "1m" },
+    settings: { "agent.min_interval": "1m" },
     wakes: { count: 0, next: null },
     waiting: 0,
     cost: {
@@ -437,7 +437,7 @@ describe("status lists the agent's runs of today", () => {
     session: "ses_a",
     agent: { id: "a:b", description: "", status: "idle", machine: "m" },
     server: { id: "s", time: "2026-10-28T12:00:00.000Z", timezone: "UTC" },
-    settings: { min_interval: "1m" },
+    settings: { "agent.min_interval": "1m" },
     wakes: { count: 0, next: null },
     waiting: 0,
     cost: {
@@ -533,15 +533,15 @@ describe("the guide's costs part", () => {
     }
     const part = helpText(facts, "costs").replace(/\s+/g, " ")
     for (const answer of [
-      "`daily_usd`",
-      "`cap_warn`",
+      "`agent.daily_usd`",
+      "`agent.cap_warn`",
       "`[autocode] cost warning`",
       "paused after the turn",
       "the server's zone",
-      "`compact_at`",
+      "`agent.compact_at`",
       "autocode_me action=compact",
       "keep your working state in files",
-      "`expire_after`",
+      "`agent.expire_after`",
       // tier 0g: the notice before a compaction, and the numbers in status
       "`[autocode] compaction next`",
       "bring your work to a stable state",
@@ -577,7 +577,7 @@ describe("review of 0e: status of a cap's pause", () => {
         time: "2026-10-28T12:00:00.000Z",
         timezone: "America/Los_Angeles",
       },
-      settings: { min_interval: "1m" },
+      settings: { "agent.min_interval": "1m" },
       wakes: { count: 0, next: null },
       waiting: 0,
     })

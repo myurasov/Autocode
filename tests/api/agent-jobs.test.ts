@@ -1,14 +1,13 @@
 /*
  * Jobs that agents set (the owner, 2026-11-09, rc2): `autocode_me
  * action=job_set` and `job_delete` (POST /v1/me/jobs, DELETE
- * /v1/me/jobs/{name}) take a job's whole definition; its name is prefixed
- * with the agent's ID (<agent>:<name>), so the owner's rules for that pattern
- * apply to its runs; run_usd is required. job_mode, per agent and pattern:
- * ask (the default: an approval in the owner's inbox with the whole
- * definition; the job exists once the owner approves it), allow (set at
- * once), deny (refused). Changing a job asks again. The job records its
- * creator; all its runs count for the creator; it is deleted when the creator
- * unregisters.
+ * /v1/me/jobs/{name}) take a job's whole definition; its name is prefixed with
+ * the agent's ID (<agent>:<name>), so the owner's rules for that pattern apply
+ * to its runs; run_usd is required. agent.job_mode, per agent and pattern: ask
+ * (the default: an approval in the owner's inbox with the whole definition; the
+ * job exists once the owner approves it), allow (set at once), deny (refused).
+ * Changing a job asks again. The job records its creator; all its runs count
+ * for the creator; it is deleted when the creator unregisters.
  */
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
@@ -69,7 +68,9 @@ const notices = async () =>
 beforeEach(async () => {
   spawned = 0
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await owner("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   await hello(t, HOST)
   lead = await registered(t, HOST, "ses_lead", "team:lead")
   for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
@@ -92,7 +93,7 @@ describe("an agent sets a job", () => {
     expect((await owner("GET", "/v1/inbox")).body.items).toEqual([])
   })
 
-  test("job_mode ask: an approval with the whole definition; the job exists once the owner approves", async () => {
+  test("agent.job_mode ask: an approval with the whole definition; the job exists once the owner approves", async () => {
     const res = await as(lead, "POST", "/v1/me/jobs", DEF)
     expect(res.status).toBe(202)
     expect(res.body).toMatchObject({
@@ -149,9 +150,9 @@ describe("an agent sets a job", () => {
     expect(notice).toContain("not every weekday")
   })
 
-  test("job_mode allow: set at once; deny: refused", async () => {
+  test("agent.job_mode allow: set at once; deny: refused", async () => {
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "team:*", settings: { job_mode: "allow" } }],
+      rules: [{ match: "team:*", settings: { "agent.job_mode": "allow" } }],
     })
     const res = await as(lead, "POST", "/v1/me/jobs", DEF)
     expect(res.status).toBe(201)
@@ -161,12 +162,12 @@ describe("an agent sets a job", () => {
     })
     expect(await approvalOf()).toBeUndefined()
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "deny" } },
+      agents: { "team:lead": { "agent.job_mode": "deny" } },
     })
     const no = await as(lead, "POST", "/v1/me/jobs", { ...DEF, name: "other" })
     expect(no.status).toBe(403)
     expect(no.body.error.message).toBe(
-      "you cannot set jobs: job_mode is deny (the owner's setting)",
+      "you cannot set jobs: agent.job_mode is deny (the owner's setting)",
     )
   })
 
@@ -175,20 +176,20 @@ describe("an agent sets a job", () => {
    * (a database edited by hand). An old name reads as its new one; a
    * value that is none of the setting's asks the owner.
    */
-  test("a stored job_mode that no PATCH would take: an old name counts as its new one, anything else asks", async () => {
+  test("a stored agent.job_mode that no PATCH would take: an old name counts as its new one, anything else asks", async () => {
     const store = (value: string) => {
       const db = new Database(join(t.dataDir, "autocode.db"))
       db.run(
         "INSERT OR REPLACE INTO settings (scope, key, value) VALUES " +
           "('agent', 'team:lead', ?)",
-        [`{"job_mode": ${JSON.stringify(value)}}`],
+        [`{"agent.job_mode": ${JSON.stringify(value)}}`],
       )
       db.close()
     }
     store("off")
     const no = await as(lead, "POST", "/v1/me/jobs", DEF)
     expect(no.status).toBe(403)
-    expect(no.body.error.message).toContain("job_mode is deny")
+    expect(no.body.error.message).toContain("agent.job_mode is deny")
     store("maybe")
     const asked = await as(lead, "POST", "/v1/me/jobs", DEF)
     expect(asked.status).toBe(202)
@@ -207,7 +208,7 @@ describe("an agent sets a job", () => {
     expect(res.body.error.message).toContain("run_usd is required")
     // a name already prefixed is not prefixed twice
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     const twice = await as(lead, "POST", "/v1/me/jobs", {
       ...DEF,
@@ -226,11 +227,11 @@ describe("an agent sets a job", () => {
 
   test("changing a job asks again; it stays as it was until approved", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     await as(lead, "POST", "/v1/me/jobs", DEF)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "ask" } },
+      agents: { "team:lead": { "agent.job_mode": "ask" } },
     })
     const res = await as(lead, "POST", "/v1/me/jobs", {
       ...DEF,
@@ -261,7 +262,7 @@ describe("an agent sets a job", () => {
 
   test("job_delete: an agent's own jobs only", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     await as(lead, "POST", "/v1/me/jobs", DEF)
     await owner("PUT", "/v1/jobs/mail", {
@@ -281,7 +282,7 @@ describe("an agent sets a job", () => {
 
   test("its runs count for the creator, scheduled ones too", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     await as(lead, "POST", "/v1/me/jobs", { ...DEF, trigger: "fire-only" })
     await owner(
@@ -306,7 +307,7 @@ describe("an agent sets a job", () => {
   // job=count, then run job=count said "no job count".
   test("run takes the agent's own job by its short name too", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     await as(lead, "POST", "/v1/me/jobs", { ...DEF, trigger: "fire-only" })
     const res = await as(lead, "POST", "/v1/jobs/digest/run", {})
@@ -326,7 +327,7 @@ describe("an agent sets a job", () => {
 
   test("the creator's jobs go when it unregisters", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { job_mode: "allow" } },
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
     await as(lead, "POST", "/v1/me/jobs", DEF)
     await as(lead, "POST", "/v1/me/jobs", { ...DEF, name: "second" })

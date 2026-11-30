@@ -1,10 +1,11 @@
 /*
- * Tier 0g over the API (the owner, 2026-11-08): each agent's spend and
- * context as the owner and the agent see them. Today, the total (kept past
- * history_days and an unregistering), the daily cap and what is left, the
- * spend per day, the context with its compaction threshold (compact_at
- * resolved for the agent's model) and the share used; GET /v1/costs for
- * every agent, /v1/costs/{agent} with its days, admin and consumer only.
+ * Tier 0g over the API (the owner, 2026-11-08): each agent's spend and context
+ * as the owner and the agent see them. Today, the total (kept past
+ * server.history_days and an unregistering), the daily cap and what is left,
+ * the spend per day, the context with its compaction threshold
+ * (agent.compact_at resolved for the agent's model) and the share used; GET
+ * /v1/costs for every agent, /v1/costs/{agent} with its days, admin and
+ * consumer only.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
@@ -40,7 +41,10 @@ const step = (usd: number, context = 1000, session = "ses_a") => ({
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles", min_interval: "1s" },
+    server: {
+      "server.timezone": "America/Los_Angeles",
+      "agent.min_interval": "1s",
+    },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -51,7 +55,12 @@ afterEach(() => t.stop())
 describe("an agent's spend and context", () => {
   test("today, total, the cap and what is left, the context and its share of the threshold", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 2, compact_at: "50% max 500000" } },
+      agents: {
+        "team:a": {
+          "agent.daily_usd": 2,
+          "agent.compact_at": "50% max 500000",
+        },
+      },
     })
     await report(t, HOST, [step(0.25), step(0.5, 30_000)])
     const view = {
@@ -85,7 +94,7 @@ describe("an agent's spend and context", () => {
     })
   })
 
-  test("no cap, compact_at off or a number of tokens, and no context yet", async () => {
+  test("no cap, agent.compact_at off or a number of tokens, and no context yet", async () => {
     let cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     // no window known yet: the default's cap (the final review)
     expect(cost).toMatchObject({
@@ -95,11 +104,15 @@ describe("an agent's spend and context", () => {
       compact_at: 500_000,
       context_share: null,
     })
-    await owner("PATCH", "/v1/settings", { server: { compact_at: 80_000 } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": 80_000 },
+    })
     await report(t, HOST, [step(0.01, 20_000)])
     cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     expect(cost).toMatchObject({ compact_at: 80_000, context_share: 25 })
-    await owner("PATCH", "/v1/settings", { server: { compact_at: "off" } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "off" },
+    })
     cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     expect(cost).toMatchObject({ compact_at: null, context_share: null })
   })
@@ -110,32 +123,36 @@ describe("an agent's spend and context", () => {
     const big = { ...step(0.01, 300_000), limit: 1_000_000 }
     await report(t, HOST, [big])
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: "90%" } },
+      agents: { "team:a": { "agent.compact_at": "90%" } },
     })
     let cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     expect(cost).toMatchObject({ compact_at: 900_000, context_share: 33.3 })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: "90% max 600000" } },
+      agents: { "team:a": { "agent.compact_at": "90% max 600000" } },
     })
     cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     expect(cost.compact_at).toBe(600_000)
     // the default keeps its own cap: 50% of 1,000,000, at most 500,000
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: null } },
+      agents: { "team:a": { "agent.compact_at": null } },
     })
     cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
     expect(cost.compact_at).toBe(500_000)
   })
 
   // 1.1.0-rc7: a threshold for the sessions on a model, after the default.
-  test("compact_at by model: the entry of the agent's model holds, and follows its model", async () => {
+  test("agent.compact_at by model: the entry of the agent's model holds, and follows its model", async () => {
     const set = "50% max 500000, */gpt-6.2-*=30000"
     const patched = await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: ` ${set.replace("=", " = ")} ` } },
+      agents: {
+        "team:a": { "agent.compact_at": ` ${set.replace("=", " = ")} ` },
+      },
     })
     expect(patched.status).toBe(200)
     expect(
-      (await owner("GET", "/v1/settings?agent=team:a")).body.values.compact_at,
+      (await owner("GET", "/v1/settings?agent=team:a")).body.values[
+        "agent.compact_at"
+      ],
     ).toBe(set)
     // no model known yet: the default (no window either: its cap)
     let cost = (await owner("GET", "/v1/agents/team:a")).body.agent.cost
@@ -157,7 +174,7 @@ describe("an agent's spend and context", () => {
     expect(cost.compact_at).toBe(100_000)
     // a bad entry is refused, and says which
     const bad = await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { compact_at: "50%, a/b=5" } },
+      agents: { "team:a": { "agent.compact_at": "50%, a/b=5" } },
     })
     expect(bad.status).toBe(400)
     expect(bad.body.error.code).toBe("bad_setting")
@@ -166,7 +183,7 @@ describe("an agent's spend and context", () => {
 
   test("what is left is never below zero", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1 } },
+      agents: { "team:a": { "agent.daily_usd": 1 } },
     })
     await report(t, HOST, [step(1.5)])
     expect(
@@ -174,12 +191,12 @@ describe("an agent's spend and context", () => {
     ).toBe(0)
   })
 
-  test("the total outlives history_days and an unregistering", async () => {
+  test("the total outlives server.history_days and an unregistering", async () => {
     await report(t, HOST, [step(0.4)])
     await owner("PATCH", "/v1/settings", {
-      server: { history_days: 1, expire_after: "90d" },
+      server: { "server.history_days": 1, "agent.expire_after": "90d" },
     })
-    // days are kept history_days, at least 31
+    // days are kept server.history_days, at least 31
     t.clock.advance(60 * DAY)
     t.server.maintenance()
     await report(t, HOST, [step(0.1)])
@@ -200,7 +217,7 @@ describe("an agent's spend and context", () => {
  * 1.1.0 (the owner, 2026-11-20, from the review of real sessions: agents
  * called autocode_me status in 176 of 235 hourly turns to learn these): the
  * last line of a prompt says the server's time, the context against
- * compact_at and today's spend against the cap.
+ * agent.compact_at and today's spend against the cap.
  */
 describe("a prompt's status line", () => {
   // The status line of the prompt a fired wake brings, without the help
@@ -225,20 +242,22 @@ describe("a prompt's status line", () => {
     return lines.at(-1)!.slice(0, -help.length)
   }
 
-  test("the time, the context with its share of compact_at, the spend and the cap", async () => {
+  test("the time, the context with its share of agent.compact_at, the spend and the cap", async () => {
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "fire-only" })
     // nothing known yet: the time and the spend
     expect(await line()).toBe(
       "Server time 2026-10-28 05:00 PDT. Cost today: $0.00 (no daily cap).",
     )
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: 1000, compact_at: 500_000 } },
+      agents: {
+        "team:a": { "agent.daily_usd": 1000, "agent.compact_at": 500_000 },
+      },
     })
     await report(t, HOST, [step(41.2, 331_204)])
     expect(await line()).toBe(
       "Server time 2026-10-28 05:00 PDT. Context: 331,204 tokens, 66.2% " +
-        "of compact_at (500,000). Cost today: $41.20 of your daily cap of " +
-        "$1000.00.",
+        "of agent.compact_at (500,000). Cost today: $41.20 of your daily cap " +
+        "of $1000.00.",
     )
     // the same numbers as the agent's status
     expect((await as(a, "GET", "/v1/me")).body.cost).toMatchObject({
@@ -248,11 +267,13 @@ describe("a prompt's status line", () => {
       context_share: 66.2,
     })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { daily_usd: "off", compact_at: "off" } },
+      agents: {
+        "team:a": { "agent.daily_usd": "off", "agent.compact_at": "off" },
+      },
     })
     expect(await line()).toBe(
       "Server time 2026-10-28 05:00 PDT. Context: 331,204 tokens " +
-        "(compact_at off). Cost today: $41.20 (no daily cap).",
+        "(agent.compact_at off). Cost today: $41.20 (no daily cap).",
     )
   })
 

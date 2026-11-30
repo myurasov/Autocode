@@ -5,9 +5,9 @@
  * instead of asking the server for another (the owner, 2026-11-05). A kept
  * token carries a mark of the consumer token it was got with: a replaced
  * consumer token ends every session token (autocode token rotate
- * --consumer), so one kept from before is not used again, and the ones held
- * are forgotten. A kept token may be dead for other reasons too (its host's
- * record went with its sessions' tokens: host_expire_after, 1.0.1; it was
+ * --consumer), so one kept from before is not used again, and the ones held are
+ * forgotten. A kept token may be dead for other reasons too (its host's record
+ * went with its sessions' tokens: server.host_expire_after, 1.0.1; it was
  * unused for 30 days): the server is asked about it once before it is used,
  * because a shell, unlike a tool call, does not renew a refused token.
  */

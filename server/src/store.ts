@@ -889,6 +889,58 @@ export const MIGRATIONS: string[] = [
     AND EXISTS (SELECT 1 FROM jobs j
       WHERE j.name = runs.job AND j.updated_at < runs.started_at);
   `,
+  /*
+   * 34 (1.3.0; the owner, 2026-11-29: "separate settings into groups - for
+   * the server and for agents ... and prefix each one with server.,
+   * agent., etc."): every setting's name has its group in front, and what
+   * the database holds takes the new names: the keys of the server's rows
+   * (the server's own settings, and the agents' settings set for all
+   * agents); and the keys inside the rules and inside each agent's values,
+   * which are compact JSON as JSON.stringify writes it, so a key stands as
+   * "key": (inside a text a quote is escaped, so a text that quotes a name
+   * is not touched). The names are those of schema 33, written out here: a
+   * migration never goes by what the settings are called later. History
+   * keeps what it recorded. And what an agent was last told of its
+   * settings, while that differs from what holds (settings_told, JSON): an
+   * agent that is not active is told of a change inside its next turn.
+   */
+  `
+  UPDATE settings SET key = 'agent.' || key
+    WHERE scope = 'server' AND key IN (
+      'min_interval', 'max_tool_wait', 'question_mode', 'auto_answer_text',
+      'permission_mode', 'approval_mode', 'wake_mode', 'job_mode',
+      'check_timeout', 'check_timeout_max', 'check_output', 'compact_at',
+      'expire_after', 'daily_usd', 'cap_warn', 'retry_interval',
+      'retry_attempts', 'filter_recovery');
+  UPDATE settings SET key = 'server.' || key
+    WHERE scope = 'server' AND key IN (
+      'timezone', 'listen', 'history_days', 'host_expire_after',
+      'report_close_after');
+  UPDATE settings SET value =
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(
+      value,
+      '"min_interval":', '"agent.min_interval":'),
+      '"max_tool_wait":', '"agent.max_tool_wait":'),
+      '"question_mode":', '"agent.question_mode":'),
+      '"auto_answer_text":', '"agent.auto_answer_text":'),
+      '"permission_mode":', '"agent.permission_mode":'),
+      '"approval_mode":', '"agent.approval_mode":'),
+      '"wake_mode":', '"agent.wake_mode":'),
+      '"job_mode":', '"agent.job_mode":'),
+      '"check_timeout":', '"agent.check_timeout":'),
+      '"check_timeout_max":', '"agent.check_timeout_max":'),
+      '"check_output":', '"agent.check_output":'),
+      '"compact_at":', '"agent.compact_at":'),
+      '"expire_after":', '"agent.expire_after":'),
+      '"daily_usd":', '"agent.daily_usd":'),
+      '"cap_warn":', '"agent.cap_warn":'),
+      '"retry_interval":', '"agent.retry_interval":'),
+      '"retry_attempts":', '"agent.retry_attempts":'),
+      '"filter_recovery":', '"agent.filter_recovery":')
+    WHERE scope IN ('rules', 'agent');
+  ALTER TABLE agents ADD COLUMN settings_told TEXT;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

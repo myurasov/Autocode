@@ -2,7 +2,7 @@
  * The history API: entries come newest first and filter by agent (or an agent
  * pattern), kind (or a kind prefix), since, before (paging) and limit; the
  * kinds there are, with counts; the consumer token may read them, a session
- * token may not; entries older than history_days are trimmed.
+ * token may not; entries older than server.history_days are trimmed.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import {
@@ -80,7 +80,7 @@ describe("history", () => {
     expect((await call(t.url, token, "GET", "/v1/history")).status).toBe(403)
   })
 
-  test("entries older than history_days are trimmed", async () => {
+  test("entries older than server.history_days are trimmed", async () => {
     const t = await start()
     await hello(t, "m:1")
     t.clock.advance(29 * DAY)
@@ -97,11 +97,11 @@ describe("history", () => {
     )
   })
 
-  test("a shorter history_days trims sooner", async () => {
+  test("a shorter server.history_days trims sooner", async () => {
     const t = await start()
     await hello(t, "m:1")
     await call(t.url, t.admin, "PATCH", "/v1/settings", {
-      server: { history_days: 1 },
+      server: { "server.history_days": 1 },
     })
     t.clock.advance(DAY + 1000)
     t.server.maintenance()

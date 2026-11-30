@@ -41,7 +41,9 @@ const turnEnds = (session: string) =>
 
 beforeEach(async () => {
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await owner("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
   b = await registered(t, HOST, "ses_b", "team:b")

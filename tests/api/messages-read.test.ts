@@ -58,7 +58,9 @@ const view = async (id: string) =>
 
 beforeEach(async () => {
   t = await testServer()
-  await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await owner("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
   b = await registered(t, HOST, "ses_b", "team:b")
@@ -140,7 +142,7 @@ describe("steer: into a running turn", () => {
       state: "processed",
       processed_via: "steer",
     })
-    // the turn goes on: still busy, and min_interval does not count it
+    // the turn goes on: still busy, and agent.min_interval does not count it
     expect((await as(b, "GET", "/v1/me")).body.agent.busy).toBe(true)
     const second = await send(c, { to: "team:b", text: "Me too." })
     const [p2] = await injects()
@@ -353,8 +355,10 @@ describe("list, read and wait", () => {
     expect((await view(other)).state).toBe("queued")
   })
 
-  test("wait gives up after its seconds (at most max_tool_wait) with nothing", async () => {
-    await owner("PATCH", "/v1/settings", { server: { max_tool_wait: "1s" } })
+  test("wait gives up after its seconds (at most agent.max_tool_wait) with nothing", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.max_tool_wait": "1s" },
+    })
     const start = Date.now()
     const res = (await as(b, "POST", "/v1/me/messages/read", { wait: 30 })).body
     expect(res.messages).toEqual([])

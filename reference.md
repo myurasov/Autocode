@@ -82,7 +82,7 @@ must be reachable from each machine.
 | job | a saved task: a prompt, a model, a host and a trigger |
 | run | one execution of a job, in a fresh session that is an agent for as long as the run lasts. The word is used for nothing else here: a wake falls due, is fired, is delivered |
 | context | everything the model reads again at each step, measured in tokens. The model's window is the most context that the model can hold |
-| compaction | OpenCode replaces the older part of a session with a summary, so that the session can go on. Autocode starts it past `compact_at` |
+| compaction | OpenCode replaces the older part of a session with a summary, so that the session can go on. Autocode starts it past `agent.compact_at` |
 | token | two things. A secret: the admin token, the consumer token, a session token (see [Tokens](#tokens)). A size: context tokens, as in "500K tokens" |
 | TUI | OpenCode's terminal interface, where you talk to a session |
 | background service | the OpenCode server that runs without a terminal (`opencode serve --service`). A TUI attaches to it by default |
@@ -115,7 +115,7 @@ Autocode types a prompt into an agent's session only when all of these hold:
 1. No turn runs in the session: it is idle.
 2. The agent is not paused, and none of its asks is open.
 3. Its host is online.
-4. The last prompt was at least `min_interval` ago (1 minute by default).
+4. The last prompt was at least `agent.min_interval` ago (1 minute by default).
 
 Whatever falls due meanwhile waits. Then it arrives together, in one prompt that starts with `[autocode]`.
 
@@ -126,8 +126,8 @@ Whatever falls due meanwhile waits. Then it arrives together, in one prompt that
 - **Wakes** always wait for the turn to end.
 - **An agent in `error`** gets only retry prompts. Each carries the messages that waited, and the wakes without a
   check.
-- **Two prompts do not wait for `min_interval`:** the retry prompt after a failed turn, and the resume prompt after
-  a turn that a restart of OpenCode cut (see [When Things Fail](#when-things-fail)).
+- **Two prompts do not wait for `agent.min_interval`:** the retry prompt after a failed turn, and the resume prompt
+  after a turn that a restart of OpenCode cut (see [When Things Fail](#when-things-fail)).
 - What waits is kept in the database, also across server restarts.
 
 ### Patterns
@@ -214,7 +214,7 @@ files.
 | Flag | Meaning | Without it |
 |---|---|---|
 | `--id ID` | the server ID. Machines connected with `--server-id` refuse a server with another ID | the `id` in `~/.autocode/config.json`, else the machine's name |
-| `--listen ADDRESSES` | the addresses the server answers on | the `listen` setting: `localhost,tailscale:4848` |
+| `--listen ADDRESSES` | the addresses the server answers on | the `server.listen` setting: `localhost,tailscale:4848` |
 | `--data DIR` | where the database and the two token files go | `~/.autocode` |
 
 `--listen` takes names that share one port, or addresses that each have a port:
@@ -391,10 +391,10 @@ An agent is unregistered in one of four ways:
 
 1. It calls `autocode_me action=unregister`.
 2. You unregister it: **Unregister** on the Agents tab, or `autocode agents rm AGENT`.
-3. `expire_after` (14 days) passes after its session's last turn. An agent paused by you or by Stop All does not
+3. `agent.expire_after` (14 days) passes after its session's last turn. An agent paused by you or by Stop All does not
    expire, and neither does one with an open ask. A job or a wake that it proposed and that waits for your approval
-   is not an open ask: it goes with the agent. With `expire_after` `0` an agent never expires: for agents that
-   stay idle for months and wake only on a message (`autocode settings set expire_after 0 --match 'PATTERN'`).
+   is not an open ask: it goes with the agent. With `agent.expire_after` `0` an agent never expires: for agents that
+   stay idle for months and wake only on a message (`autocode settings set agent.expire_after 0 --match 'PATTERN'`).
 4. It is a run of a job, and the run ends.
 
 Unregistering removes the agent's wakes and the jobs that it set, releases its locks, closes its open asks and
@@ -420,13 +420,13 @@ The agent stays what it is: the same session, status and context. Everything tha
 | Inbox items | show the new ID |
 | spend: today, per day and in total | kept. If the new ID was used before, the two are added |
 | its own settings | moved. A value that the new ID already has stays |
-| settings that send asks to it, like `question_mode agent:OLD` | name the new ID |
+| settings that send asks to it, like `agent.question_mode agent:OLD` | name the new ID |
 | the jobs it set | renamed from `OLD:name` to `NEW:name`, with their runs |
 | History | keeps the old ID in what it recorded, and adds `agent.renamed` |
 
 - **The old ID forwards.** A message sent to the old ID goes to the agent, and the sender is told the new ID. A
   fire of one of its wakes by the old ID works too. This ends when another session registers the old ID, or
-  after `history_days`. A pattern like `kaggle:*` matches only the IDs that are registered now.
+  after `server.history_days`. A pattern like `kaggle:*` matches only the IDs that are registered now.
 - **Refused:** a new ID that another agent holds (`id_taken`), a reserved one (`reserved_id`), the run of a job,
   and a rename that would give one of the agent's jobs the name of an existing job (`job_exists`).
 - **The session's title** in OpenCode follows: `@` and the new ID.
@@ -540,8 +540,8 @@ autocode_wake  action=fire  agent=kaggle:worker-1  name=new-fold  text="Folds v3
 | `cron "0 9 * * 1-5" until 2027-03-01 18:00` | as that `cron`, until that local time |
 | `idle 30m repeat until 18:00` | as `idle 30m repeat`, until the next 18:00 |
 
-- **Zone.** Times without a zone are in the server's zone: the `timezone` setting. `autocode_me action=status` shows
-  it.
+- **Zone.** Times without a zone are in the server's zone: the `server.timezone` setting. `autocode_me action=status`
+  shows it.
 - **Durations** look like `90s`, `30m`, `2h`, `1d` or `1h30m`.
 - **`every` and daylight saving.** `every` counts fixed steps, so a daylight-saving change shifts its clock times by
   an hour. For clock times, use `cron`.
@@ -574,7 +574,7 @@ autocode_wake  action=fire  agent=kaggle:worker-1  name=new-fold  text="Folds v3
   its end if its trigger has one (`until`): cancel a wake when it is no longer needed. Unregistering removes all of
   an agent's wakes.
 - **`fire`** delivers a wake now. Any agent may fire any agent's wake. A fired wake skips its check. It still waits
-  for an idle session and for `min_interval`. The prompt says who fired it, and quotes the extra text as theirs.
+  for an idle session and for `agent.min_interval`. The prompt says who fired it, and quotes the extra text as theirs.
 - **Merging.** A wake that falls due several times before it can be delivered arrives once. Different wakes never
   merge, even with the same text, and neither do messages.
 - **After a server outage,** a wake that fell due meanwhile is delivered once. A wake whose end passed meanwhile is
@@ -585,7 +585,7 @@ autocode_wake  action=fire  agent=kaggle:worker-1  name=new-fold  text="Folds v3
 ### Your Approval of Periodic Wakes
 
 A periodic wake costs a turn each time it falls due, and a turn reads the session's whole context again. The
-`wake_mode` setting decides, per agent or pattern, what happens to the periodic wakes that an agent sets for
+`agent.wake_mode` setting decides, per agent or pattern, what happens to the periodic wakes that an agent sets for
 itself: `every`, `cron` and `idle`. An `idle` wake counts also without `repeat`: it falls due once in every idle
 stretch, and each of its own turns starts a new one.
 
@@ -597,7 +597,7 @@ stretch, and each of its own turns starts a new one.
 - `deny`: the wake is refused.
 
 ```sh
-autocode settings set wake_mode ask --match 'kaggle:worker-*'
+autocode settings set agent.wake_mode ask --match 'kaggle:worker-*'
 ```
 
 - **Meanwhile** the agent goes on with its work: a proposed wake does not make it `waiting`. It is told by a notice,
@@ -618,11 +618,11 @@ autocode settings set wake_mode ask --match 'kaggle:worker-*'
 - **A proposal goes with its agent.** It does not keep the agent from expiring, and it closes when the agent
   unregisters or its session is deleted.
 - **Patterns and renames.** A rule for a pattern holds for the IDs that match it, and an agent can rename itself.
-  To gate every agent, set `wake_mode` server-wide and exempt the ones you trust by ID:
+  To gate every agent, set `agent.wake_mode` server-wide and exempt the ones you trust by ID:
 
   ```sh
-  autocode settings set wake_mode ask
-  autocode settings set wake_mode allow --agent kaggle:lead
+  autocode settings set agent.wake_mode ask
+  autocode settings set agent.wake_mode allow --agent kaggle:lead
   ```
 
 - **The plugin.** An agent's `set` under `ask` needs the plugin of 1.1.0-rc5 or later on its machine
@@ -637,7 +637,7 @@ with 1 while no file has arrived.
 When and where it runs:
 
 - It runs when the wake is due and Autocode is about to deliver: the session is idle, the agent is not paused, and
-  `min_interval` has passed.
+  `agent.min_interval` has passed.
 - The plugin runs it on the agent's machine, in the session's folder, with `bash -c`.
 - Its environment is OpenCode's, plus the four `AUTOCODE_*` values and `~/.autocode/bin` first in the `PATH`. So
   `autocode` in a check acts as the agent. A check has them on every host, also on one marked **no shell values**.
@@ -646,10 +646,10 @@ What its exit code means:
 
 | Exit | Result |
 |---|---|
-| 0 | The agent is woken. The start of the check's output is quoted in the prompt: stdout, then stderr, up to `check_output` characters (2000) |
-| 1 | The wake is skipped quietly this time: no prompt, no model call. It does not count toward `min_interval` |
+| 0 | The agent is woken. The start of the check's output is quoted in the prompt: stdout, then stderr, up to `agent.check_output` characters (2000) |
+| 1 | The wake is skipped quietly this time: no prompt, no model call. It does not count toward `agent.min_interval` |
 | any other | A failed check: the wake is skipped this time. Three failures in a row open an alert in your Inbox |
-| none, after its time limit | The check and the commands it started are stopped. It counts as a failed check. The limit is `check_timeout` (60 s), or the wake's own |
+| none, after its time limit | The check and the commands it started are stopped. It counts as a failed check. The limit is `agent.check_timeout` (60 s), or the wake's own |
 
 - One check runs at a time per wake. If the wake falls due again meanwhile, the two count as one.
 - **A check may do the routine pass.** A wake that mostly finds nothing to do costs a whole turn each time. Put
@@ -657,12 +657,12 @@ What its exit code means:
   the agent must know in its output, only when something needs the agent. A pass that ends with 1 costs no model
   call.
 - **Its own time limit.** Such a check may need minutes. A wake can carry its own limit: `check_timeout=5m` in
-  `autocode_wake action=set`, or `--check-timeout 5m`. The most a wake may ask for is `check_timeout_max`, 10
+  `autocode_wake action=set`, or `--check-timeout 5m`. The most a wake may ask for is `agent.check_timeout_max`, 10
   minutes unless you set another, for an agent, a pattern or the server. A wake without its own limit gets
-  `check_timeout`.
+  `agent.check_timeout`.
 - **A check must be safe to run again, and while a turn runs.** A turn can start during a long check: you write
   to the agent, or a message comes. Messages and other wakes wait for a running check no longer than
-  `check_timeout`; the check's own wake comes after that turn.
+  `agent.check_timeout`; the check's own wake comes after that turn.
 
 ```
 autocode_wake  action=set  name=hourly  trigger="every 1h"  text="The hourly pass found work: read its output."
@@ -697,7 +697,7 @@ Where it shows: `autocode_wake action=list` and `action=show` for the agent; `au
 - **Where the start of some work is not known,** because the plugin was loaded after it began, its turn counts
   for the wake of the turn before it.
 - **The numbers stay with the agent and the wake's name.** Setting the wake again keeps them. They go when the
-  agent unregisters, and after `history_days`, though never in less than 31 days.
+  agent unregisters, and after `server.history_days`, though never in less than 31 days.
 - **What to do about a costly wake.** If most of its turns find nothing to do, move the routine pass into its
   check: see [Checks](#checks).
 
@@ -761,7 +761,7 @@ autocode_message  action=send  to=owner  report=true  subject="Nightly run"  tex
   box hides and shows them; it is on at first, and the browser remembers it. You can answer or close a report
   like any message.
 - **It closes by itself.** A report that is still open 7 days after it came is closed by the server:
-  `report_close_after`, server-wide; `0` keeps reports until you close them.
+  `server.report_close_after`, server-wide; `0` keeps reports until you close them.
 - **Only to you.** The mark is refused unless `owner` is among the recipients. Agents that get the same message
   get it plain.
 - **What is not a report:** a question, a blocker, a choice. The agents' guide tells agents to send those plain.
@@ -774,7 +774,7 @@ An agent can also take its messages itself:
 |---|---|
 | `autocode_message action=list` | shows what waits: sender, subject and size, without the text. It marks nothing |
 | `autocode_message action=read` | takes what waits now, whole, oldest first: up to 32,000 characters a call. It says how many more wait |
-| `autocode_message action=wait seconds=120` | waits for a message, then reads it. At most `max_tool_wait` (5 minutes). Waiting costs no model calls |
+| `autocode_message action=wait seconds=120` | waits for a message, then reads it. At most `agent.max_tool_wait` (5 minutes). Waiting costs no model calls |
 
 - All three take `from=` and `reply_to=` as filters. `read` and `wait` also take `id=`.
 - A message arrives once: what `read` or `wait` returned never comes in a prompt.
@@ -794,7 +794,7 @@ An agent can also take its messages itself:
 | `processed (link)` | it was for an agent of a linked server, and that server took it. What became of it there, that server's Messages tab says |
 | `dropped` | its agent was unregistered before the message arrived; or it was for a linked server, which did not take it |
 
-A message is deleted `history_days` (30 days) after it was sent, whatever its state: also one that still waits.
+A message is deleted `server.history_days` (30 days) after it was sent, whatever its state: also one that still waits.
 
 ### Notices
 
@@ -995,22 +995,22 @@ Three settings decide, one per kind. Each can differ per agent or pattern (see [
 
 | Setting | Values, the default first |
 |---|---|
-| `question_mode` | `ask`: your Inbox. `auto_answer`: answered at once with `auto_answer_text`. `agent:<id>`. `job:<name>` |
-| `permission_mode` | `ask`: your Inbox, with Allow Once, Allow Always and Reject. `allow`: allowed once, at once. `agent:<id>`. `job:<name>` |
-| `approval_mode` | `ask`: your Inbox. `allow`: approved at once. `agent:<id>`. `job:<name>` |
+| `agent.question_mode` | `ask`: your Inbox. `auto_answer`: answered at once with `agent.auto_answer_text`. `agent:<id>`. `job:<name>` |
+| `agent.permission_mode` | `ask`: your Inbox, with Allow Once, Allow Always and Reject. `allow`: allowed once, at once. `agent:<id>`. `job:<name>` |
+| `agent.approval_mode` | `ask`: your Inbox. `allow`: approved at once. `agent:<id>`. `job:<name>` |
 
 - **`agent:<id>`** sends the ask to that agent, as a notice. It goes to you instead if that agent is not registered,
   or is the agent that asks. When that agent unregisters, its open asks come back to you.
 - **`job:<name>`** starts a run of that job with the ask in its prompt, and the run answers it. The ask goes to you
   instead if the job cannot start a run now: one is running, or there is no such job. Asks still open when the run
   ends come to you too.
-- **`auto_answer`** answers a question with `auto_answer_text`. By default that tells the agent to use its best
+- **`auto_answer`** answers a question with `agent.auto_answer_text`. By default that tells the agent to use its best
   judgement and safe practices: it chooses, goes on, and records what it chose.
 
 An example that sends the questions of the workers to their lead:
 
 ```sh
-autocode settings set question_mode agent:kaggle:lead --match 'kaggle:worker-*'
+autocode settings set agent.question_mode agent:kaggle:lead --match 'kaggle:worker-*'
 ```
 
 Rules that hold for every ask:
@@ -1028,7 +1028,7 @@ Rules that hold for every ask:
 ### Approvals
 
 For anything that spends money, trades, deploys, deletes data or cannot be undone, agents ask for an approval, not a
-question. An approval is settled automatically only if you set `approval_mode=allow` on purpose.
+question. An approval is settled automatically only if you set `agent.approval_mode=allow` on purpose.
 
 ```
 autocode_approval  action=ask  text="Pay the electricity bill: $142.17 from checking"  expires=2d
@@ -1040,7 +1040,7 @@ autocode_approval  action=wait  id=ask_42  seconds=240
 - **`expires`:** from 1s to 30d. Past it, the approval counts as rejected, and the agent is told.
 - **The answer** comes as a notice, `[autocode] approval "..." approved`. It carries approved or rejected, the
   option, and your note.
-- **`action=wait`** holds the call until the answer comes, at most `max_tool_wait`.
+- **`action=wait`** holds the call until the answer comes, at most `agent.max_tool_wait`.
 - **`action=close`** takes back an approval that no longer matters, as when you answered in the session itself. The
   agent stops waiting at once, and its wakes and messages come again. A closed approval is not an approved one.
 - Agents act only on what was approved.
@@ -1075,7 +1075,7 @@ Where to see it: the Agents tab; `autocode agents AGENT --json`, under `error` (
 status); and `autocode_me action=status` for the agent itself. They show the error type, when it began, how many
 retries were sent and when the next is due.
 
-**Retries.** Every `retry_interval` (1 minute) Autocode types a retry prompt. It carries the messages that waited,
+**Retries.** Every `agent.retry_interval` (1 minute) Autocode types a retry prompt. It carries the messages that waited,
 and the wakes without a check. A wake with a check waits until a turn has succeeded: its check runs then.
 
 ```
@@ -1084,11 +1084,11 @@ and the wakes without a check. A wake with a check waits until a turn has succee
 Your last turn failed: provider.internal (...). Continue where you left off.
 ```
 
-- `min_interval` does not apply to retries.
+- `agent.min_interval` does not apply to retries.
 - A turn that succeeds brings the agent out of `error`.
-- **With the default, Autocode retries without end and raises no alert.** `retry_attempts` is 0: no limit. An
+- **With the default, Autocode retries without end and raises no alert.** `agent.retry_attempts` is 0: no limit. An
   agent whose provider stays down gets a retry prompt every minute.
-- **To be told,** set a limit: `autocode settings set retry_attempts 10`. When the retries run out, an Inbox alert
+- **To be told,** set a limit: `autocode settings set agent.retry_attempts 10`. When the retries run out, an Inbox alert
   says so.
 - **To stop the retries of one agent,** pause it: `autocode pause AGENT`.
 
@@ -1108,8 +1108,8 @@ Both alerts close by themselves once a turn of the agent succeeds again.
 ### A Blocked Reply
 
 `provider.content-filter` means that the provider's content filter blocked the reply. The filter often lets the same
-content through when it is written again, differently. The `filter_recovery` setting decides what Autocode does. It
-can differ per agent or pattern.
+content through when it is written again, differently. The `agent.filter_recovery` setting decides what Autocode does.
+It can differ per agent or pattern.
 
 With `retry compact`, the default:
 
@@ -1122,7 +1122,7 @@ With `retry compact`, the default:
 With `retry`: step 1, then the alert. With `off`: no retry, as for the errors that are not retried.
 
 - A turn that succeeds starts the steps over.
-- `retry_attempts` still limits the retries.
+- `agent.retry_attempts` still limits the retries.
 - A run of a job takes the same steps before it fails.
 - The Agents tab says the next step: `blocked: retry 1 in 40s`, or `blocked: compaction in 40s, then a retry`.
   `autocode_me action=status` says the same in a sentence.
@@ -1181,8 +1181,8 @@ the machine is on again, Autocode brings the agents back by itself. Nobody has t
 
 - **A quick reboot.** The server takes a host for connected until 65 seconds after it last heard from it. After a
   reboot that is quicker than that, it starts OpenCode once those seconds have passed.
-- **A long outage.** An agent is unregistered when its last turn ended longer ago than `expire_after` (14 days by
-  default), and the time that the machine was off counts. Raise `expire_after` for agents that must outlast that,
+- **A long outage.** An agent is unregistered when its last turn ended longer ago than `agent.expire_after` (14 days by
+  default), and the time that the machine was off counts. Raise `agent.expire_after` for agents that must outlast that,
   or set it to `0`: never.
 - **What the last moments can lose.** The database is never left damaged by a cut. What the server wrote in the
   last second or so before the cut can be missing: a prompt may then be typed again, and a cost may not be counted.
@@ -1203,14 +1203,14 @@ Autocode counts each agent's spend, can cap it per day, and compacts long sessio
   it ran.
   - What the session spent earlier today counts toward today's cap. A session that registers past its cap is
     paused when its turn ends.
-  - Days older than Autocode keeps (`history_days`, at least 31 days) are not listed by day: they add to the total
-    only.
+  - Days older than Autocode keeps (`server.history_days`, at least 31 days) are not listed by day: they add to the
+    total only.
   - No wake gets these steps: they show on the Costs tab, not under a wake.
   - It happens once for a session. If the session unregisters and registers again, nothing is counted twice, and
     what it spent while it was not registered stays out.
   - For a session that was registered before, under any ID, only what it spent before its first registration is
     counted: its later steps were counted as they ran. Autocode knows the first registration from History, so it
-    knows it for `history_days` (30 days).
+    knows it for `server.history_days` (30 days).
   - History shows `cost.before` with the steps, the dollars and the days.
   - It cannot count a Subagent's session that was deleted in OpenCode. And it needs OpenCode's background service
     or an `opencode serve` whose shells get Autocode's values (see
@@ -1224,14 +1224,14 @@ Autocode counts each agent's spend, can cap it per day, and compacts long sessio
 - **What the agent sees.** `autocode_me action=status` shows its spend today and in total, its cap and what is left,
   today's spend by kind and by what started the turn (see [Where the Money Goes](#where-the-money-goes)),
   and its context with its compaction threshold.
-- **The cap.** `daily_usd` caps an agent's spend per day. It is off by default.
-- **The warning.** At `cap_warn` of the cap (90%) the agent gets `[autocode] cost warning`, once a day.
+- **The cap.** `agent.daily_usd` caps an agent's spend per day. It is off by default.
+- **The warning.** At `agent.cap_warn` of the cap (90%) the agent gets `[autocode] cost warning`, once a day.
 - **Past the cap.** The running turn may finish. Then the agent is paused by `cap`, and an Inbox alert says how
   much it spent. The pause ends on the next day, when you raise the cap, or when you press **Resume**
   (`autocode resume AGENT`). After a Resume of an agent that the cap paused, the cap does not pause it again that
   day.
 
-To cap one agent at $20 a day: `autocode settings set daily_usd 20 --agent kaggle:lead`. To stop an agent that
+To cap one agent at $20 a day: `autocode settings set agent.daily_usd 20 --agent kaggle:lead`. To stop an agent that
 spends too much right now, see [Stop an Agent That Overspends](#stop-an-agent-that-overspends).
 
 ### Where the Money Goes
@@ -1292,7 +1292,7 @@ spend three ways: by kind, by Subagents, and by what started the turn.
     the data (`--json`) says `turns: 0` and the requests as `steps`, and the turns of a period stay the agent's.
   - **Each day says it.** The Costs tab's Days table has a Warming column, and so has the spend per day of
     `autocode costs AGENT`.
-  - **It counts toward `daily_usd`.** A paused agent's session is still warmed: the pause stops turns, not
+  - **It counts toward `agent.daily_usd`.** A paused agent's session is still warmed: the pause stops turns, not
     OpenCode's warming. Turn `warming` off in OpenCode's config for a model that must not spend while paused.
   - **Not counted:** warming requests made while the plugin did not run, or before the session registered; and
     a session's title, a small request that OpenCode makes beside the first turn.
@@ -1322,14 +1322,14 @@ per wake, so you see which turns pay mostly to get started.
 
 The numbers start with v1.1.0-rc7. Over a period that reaches back before it, the split covers the part it knows:
 the Split bar's tip and `autocode costs AGENT` say how many dollars that is, and how many were spent before it.
-Like the total, the split over all time outlives `history_days`; the split per day goes with the spend per day.
+Like the total, the split over all time outlives `server.history_days`; the split per day goes with the spend per day.
 
 ### Compaction
 
 Each wake reads the whole context again, so a long context costs more per wake. Compaction replaces the older part
-of the session with a summary. Autocode starts it between turns, once the context passes `compact_at`.
+of the session with a summary. Autocode starts it between turns, once the context passes `agent.compact_at`.
 
-**The threshold, `compact_at`:**
+**The threshold, `agent.compact_at`:**
 
 | Value | Means |
 |---|---|
@@ -1344,7 +1344,7 @@ If the model's window is not known, a share counts as its `max`, or as 500,000 t
 carry thresholds for models after its default:
 
 ```sh
-autocode settings set compact_at \
+autocode settings set agent.compact_at \
   '50% max 500000, */gpt-6.2-*=250000' --agent kaggle:lead
 ```
 
@@ -1364,7 +1364,7 @@ autocode settings set compact_at \
 1. **The agent is told first:** `[autocode] compaction next`, with its context and the threshold. The notice is
    sent as soon as the context passes the threshold. Into a running turn it reads `compaction next, during your
    turn`. An idle agent gets it as a prompt of its own, even when nothing waits for it: for example after your own
-   turns in the TUI. Such a prompt comes at most once per `min_interval`. An agent in `error` gets none.
+   turns in the TUI. Such a prompt comes at most once per `agent.min_interval`. An agent in `error` gets none.
 2. **The agent saves its state.** In that turn it brings its work to a stable point and writes down in files what it
    needs: the task, where it is, decisions, open points.
 3. **The session is compacted** when that turn ends.
@@ -1471,7 +1471,7 @@ After a failure:
 3. Its session is **kept**, so that you can look at it. Open it in OpenCode on that host's folder: its title is the
    run's ID.
 4. Delete the session when you are done: **Delete Session** on the Jobs tab, or `autocode job delete-session RUN`.
-   Autocode never removes it by itself. Do it within `history_days`: after that the run's record is gone, and the
+   Autocode never removes it by itself. Do it within `server.history_days`: after that the run's record is gone, and the
    session can only be deleted in OpenCode. The command also deletes the session that a `--keep-session` job kept
    after a run that succeeded; the Jobs tab has the button for failed runs only.
 
@@ -1489,7 +1489,7 @@ what was spent. Which row is decided when the run starts:
 | started by you or by a schedule | the job's own row, `job:<name>` |
 
 - **The paying agent's numbers.** Its runs count toward its Today, Daily Cap, Last 7 Days and Total, and toward its
-  `daily_usd`.
+  `agent.daily_usd`.
 - **Past the cap.** The agent is warned and paused as usual, once no turn of its own runs. The run itself continues
   until its own `run_usd` or time limit.
 - **How much was runs.** The tooltip on an agent's Today and Total says how much of it was its runs'. So do
@@ -1524,7 +1524,7 @@ autocode_me  action=job_delete  job=digest
 - **Its name** becomes `<agent>:<name>`, like `kaggle:lead:digest`. So your settings rules for that ID pattern apply
   to its runs. `run` finds it by either name.
 - **Defaults.** The host is the agent's own folder. Results go to the agent.
-- **Your approval.** The `job_mode` setting decides, per agent or pattern:
+- **Your approval.** The `agent.job_mode` setting decides, per agent or pattern:
   - `ask`, the default: an approval lands in your Inbox, with the whole definition and prompt. The job exists only
     once you approve it.
   - `allow`: the job is set at once.
@@ -1554,7 +1554,7 @@ Its check said:
 Message m_123 from agent kaggle:worker-1, subject "results":
 > Done: 0.91.
 
-Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100,000). Cost today: $3.10 (no daily cap). "autocode_me action=help" for more info.
+Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_at (100,000). Cost today: $3.10 (no daily cap). "autocode_me action=help" for more info.
 ```
 
 | Part | What it holds |
@@ -1562,7 +1562,7 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of compact_at (100
 | Header | the reasons. Into a running turn it ends with `, during your turn` |
 | Wakes | what kind each wake is and when it runs next, then its text. `Added by ...:` carries the extra text of a fired wake. `Its check said:` carries the check's output |
 | Messages | `Message <id> from agent X, subject "...":`, or `from the owner`, then the text |
-| Status line | the server's time in its zone; the agent's context and its share of `compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one. So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
+| Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one. So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
 
 Headers you will see:
 
@@ -1573,7 +1573,7 @@ Headers you will see:
 | `[autocode] retry 3` | the last turn failed, and this is the third retry |
 | `[autocode] resume` | the last turn was cut by an OpenCode restart |
 | `[autocode] lock "gpu:0" granted` | a queued lock is now the agent's |
-| `[autocode] cost warning` | the agent reached `cap_warn` of its daily cap |
+| `[autocode] cost warning` | the agent reached `agent.cap_warn` of its daily cap |
 | `[autocode] your settings changed` | a setting that holds for the agent changed: you changed it, or a rename brought the agent under other rules |
 | `[autocode] compaction next` | the session will be compacted when this turn ends |
 | `[autocode] compaction done` | the session was compacted |
@@ -1683,7 +1683,7 @@ are those of `autocode --help`.
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
 | `autocode wakes [AGENT]` | every wake, or one agent's: agent, name, trigger, next, check, turns, cost and reload in the last 7 days, last set, text |
-| `autocode wake set AGENT NAME --trigger TRIGGER --text TEXT [--check COMMAND] [--check-timeout DURATION]` | set or replace a wake. `--check-timeout`: the check's own time limit, at most `check_timeout_max` |
+| `autocode wake set AGENT NAME --trigger TRIGGER --text TEXT [--check COMMAND] [--check-timeout DURATION]` | set or replace a wake. `--check-timeout`: the check's own time limit, at most `agent.check_timeout_max` |
 | `autocode wake cancel AGENT NAME` | remove a wake |
 | `autocode fire AGENT WAKE [--text TEXT]` | deliver a wake now. It skips its check. The prompt says that the owner fired it |
 | **Messages and Inbox** | |
@@ -1753,7 +1753,7 @@ by one kind, or by a group such as `wake.*`.
 |---|---|
 | `server.started`, `settings.changed` | the server started; a setting changed |
 | `host.online`, `host.offline` | a host connected; the server stopped hearing from it |
-| `host.removed` | a host's row was removed: by `expired` (offline for `host_expire_after`) or by `owner` (`autocode hosts rm`). The data has its machine, its folder and when it was last heard from |
+| `host.removed` | a host's row was removed: by `expired` (offline for `server.host_expire_after`) or by `owner` (`autocode hosts rm`). The data has its machine, its folder and when it was last heard from |
 | `host.load`, `host.load_failed` | the server loaded an unloaded folder again; it could not |
 | `opencode.restarted` | the server started a background service that was gone |
 | `session.token`, `session.deleted` | a new session token was made; a session was deleted in OpenCode |
@@ -1763,14 +1763,14 @@ by one kind, or by a group such as `wake.*`.
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
 | `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
-| `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `expire_after` passed, and the agent was unregistered |
+| `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |
 | `agent.error`, `agent.recovered` | a turn failed and the agent went into `error`; a turn succeeded again |
 | `turn.ended` | a turn ended: succeeded, failed or interrupted |
 | `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself |
-| `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `retry_attempts` ran out |
+| `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
@@ -1904,7 +1904,7 @@ tab are days in the server's zone.
   [A Host Is Marked "no shell values"](#a-host-is-marked-no-shell-values)).
 - Offline hosts show only with the **Offline** box. A link to an offline host turns the box on. A host marked
   "too old" always shows.
-- An offline host leaves the list a day after it was last heard from (`host_expire_after`), unless an agent is
+- An offline host leaves the list a day after it was last heard from (`server.host_expire_after`), unless an agent is
   registered there, a job is set on it or a run still runs there. When its folder is opened in OpenCode again, it
   is back.
 - A TUI attaches to the background service by default. So its folders stay loaded after the TUI exits, and their
@@ -2039,94 +2039,153 @@ tab are days in the server's zone.
 Settings tune delivery, asks, retries, costs and the server. Change them with `autocode settings set` or on the
 Settings tab.
 
-### Layers
+### Two Groups
 
-Autocode uses the first of these that exists for an agent:
+Every setting's name says whose it is:
 
-1. the agent's own value, set with `--agent ID`;
-2. the first pattern rule that matches its ID, set with `--match PATTERN`. A new rule goes last. A rule applies to
-   every agent whose ID matches it, also to one that registers after the rule was set;
-3. the server-wide value;
-4. the built-in default.
+- **`server.NAME`** is a setting of the server alone. It has one value, set in one place.
+- **`agent.NAME`** holds per agent. Autocode uses the first of these that exists for an agent:
+  1. the agent's own value, set with `--agent ID`;
+  2. the first pattern rule that matches its ID, set with `--match PATTERN`. A new rule goes last. A rule applies
+     to every agent whose ID matches it, also to one that registers after the rule was set;
+  3. the value for all agents, set without `--agent` or `--match`;
+  4. the built-in default.
 
-Settings of scope `server` exist only server-wide. `autocode settings --agent ID` shows an agent's values and where
-each comes from.
+`autocode settings --agent ID` shows an agent's values and where each comes from: `agent`, `rule 1 (PATTERN)`,
+`all agents` or `default`.
 
-**An agent is told when its settings change.** When you change settings, each registered agent for whom a value
-really changed gets one notice, `[autocode] your settings changed`. It names each setting, what it is for, its
-value before and its value now:
+```sh
+autocode settings set server.active_threshold 6h
+autocode settings set agent.min_interval 5m
+autocode settings set agent.question_mode agent:kaggle:lead --match 'kaggle:worker-*'
+autocode settings set agent.daily_usd 20 --agent kaggle:lead
+autocode settings unset agent.daily_usd --agent kaggle:lead
+```
+
+The first line sets a setting of the server, the second a value for all agents, the third a pattern rule, the
+fourth one agent's own value. The fifth clears that value again.
+
+### Who Is Told of a Change
+
+**An active agent is told when its settings change.** When you change settings, each registered agent that is
+active and for whom a value of an `agent.` setting really changed gets one notice, `[autocode] your settings
+changed`. It names each setting, what it is for, its value before and its value now:
 
 ```
 The owner changed settings that hold for you. Each line: a setting, what it is for, its value before, its value now.
-- daily_usd (the agent's cap per day, in dollars, or off): off, now 300
+- agent.daily_usd (the agent's cap per day, in dollars, or off): off, now 300
 ```
 
-- **Only the agents it concerns.** An agent whose own value or whose rule covers a changed server-wide value
+- **Active** means: the agent works now, or its last activity is less than `server.active_threshold` ago (3 hours
+  unless you set another). Its last activity is what the Agents tab shows as Last Active: a turn's start, step or
+  end, or the agent's own call to Autocode. With `0` every agent counts as active.
+- **An agent that is not active is not woken.** It gets the notice inside its next turn: in the next prompt that
+  Autocode writes for it (a wake, a message), or, when you write in its session yourself, as a message into that
+  turn. Its first line then says "Settings that hold for you changed while you were not active." Several changes
+  while it was away come as one notice, from the value it knew to the value now; a change that you took back
+  says nothing.
+- **Only the agents it concerns.** An agent whose own value or whose rule covers a changed value for all agents
   hears nothing. Neither does anyone when you set a value to what it already was.
-- **The time zone counts:** a wake at a clock time and the day of an agent's spend go by it. The other settings
-  of scope `server` are no agent's.
+- **A `server.` setting tells nobody,** the time zone included: every prompt's status line carries the server's
+  time and zone.
 - **A rename** tells the agent too, when its new ID falls under other rules.
 - **A job's run is not told.** Its limits are its job's.
-- **It starts a turn of an idle agent,** as every notice does, and waits for one that is offline or paused. So a
-  change of a server-wide value wakes every agent it holds for: each of those turns costs what the agent's
-  context costs to read.
-
-```sh
-autocode settings set min_interval 5m
-autocode settings set question_mode agent:kaggle:lead --match 'kaggle:worker-*'
-autocode settings set daily_usd 20 --agent kaggle:lead
-autocode settings unset daily_usd --agent kaggle:lead
-```
-
-The first line sets a server-wide value, the second a pattern rule, the third one agent's own value. The fourth
-clears that value again.
+- **It starts a turn of an idle agent that is active,** as every notice does, and waits for one that is offline
+  or paused. So a change of a value for all agents wakes every active agent it holds for: each of those turns
+  costs what the agent's context costs to read. A shorter `server.active_threshold` wakes fewer.
 
 ### All Settings
 
-| Setting | Scope | Default | What it does |
-|---|---|---|---|
-| `min_interval` | agent | `1m` | at most one prompt per session this often |
-| `check_timeout` | agent | `60s` | a wake's check is stopped after this long, unless the wake has its own limit |
-| `check_timeout_max` | agent | `10m` | the longest time a wake may ask for its own check (`check_timeout` on the wake) |
-| `check_output` | agent | `2000` | how many characters of a check's output go into the prompt |
-| `max_tool_wait` | agent | `5m` | the longest a tool waits inside a turn: `autocode_message action=wait`, `autocode_approval action=wait` |
-| `question_mode` | agent | `ask` | where questions go: `ask`, `auto_answer`, `agent:<id>` or `job:<name>` (see [Where Each Ask Goes](#where-each-ask-goes)) |
-| `auto_answer_text` | agent | "Act according to your best judgement and safe practices to achieve my goals." | the answer under `question_mode` `auto_answer` |
-| `permission_mode` | agent | `ask` | where permission prompts go: `ask`, `allow`, `agent:<id>` or `job:<name>` |
-| `approval_mode` | agent | `ask` | where approvals go: `ask`, `allow`, `agent:<id>` or `job:<name>` |
-| `job_mode` | agent | `ask` | jobs that an agent sets: you approve first (`ask`), set at once (`allow`), or refused (`deny`) |
-| `wake_mode` | agent | `allow` | periodic wakes that an agent sets (`every`, `cron`, `idle`): set at once, with nobody asked (`allow`), you approve first (`ask`), or refused (`deny`) (see [Your Approval of Periodic Wakes](#your-approval-of-periodic-wakes)) |
-| `filter_recovery` | agent | `retry compact` | after a blocked reply: `retry compact`, `retry` or `off` (see [A Blocked Reply](#a-blocked-reply)) |
-| `retry_interval` | agent | `1m` | the wait after a failed turn before a retry prompt, and between retries |
-| `retry_attempts` | agent | `0` | the most retries in a row before Autocode stops and tells you. 0: no limit |
-| `daily_usd` | agent | `off` | the agent's cost cap per day, in dollars: `12.50` or `$12.50`, or `off` |
-| `cap_warn` | agent | `90%` | warn the agent at this share of its cap |
-| `compact_at` | agent | `50% max 500000` | compact a session past this context size; thresholds for models may follow (see [Compaction](#compaction)) |
-| `expire_after` | agent | `14d` | unregister an agent this long after its session's last turn. `0`: never |
-| `host_expire_after` | server | `1d` | forget a host this long after it was last heard from, once it is offline and nothing needs it. `0`: never (see [What the Database Keeps](#what-the-database-keeps)) |
-| `report_close_after` | server | `7d` | close a report in the Inbox this long after it came. `0`: never (see [Reports](#reports)) |
-| `history_days` | server | `30` | how many days history is kept, at least 1 (see [What the Database Keeps](#what-the-database-keeps)) |
-| `timezone` | server | the server machine's zone | the days of caps and costs, and the zone of `at` and `cron` triggers without one. A `cron` wake keeps the zone it was set with |
-| `listen` | server | `localhost,tailscale:4848` | the addresses and the port the server answers on. A change takes effect at the next start. The `--listen` flag wins over it |
+**The server's**
 
-Durations look like `90s`, `5m` or `1h30m`.
+| Setting | Default | What it does |
+|---|---|---|
+| `server.timezone` | the server machine's zone | the days of caps and costs, and the zone of `at` and `cron` triggers without one. A `cron` wake keeps the zone it was set with |
+| `server.listen` | `localhost,tailscale:4848` | the addresses and the port the server answers on. A change takes effect at the next start. The `--listen` flag wins over it |
+| `server.history_days` | `30` | how many days history is kept, at least 1 (see [What the Database Keeps](#what-the-database-keeps)) |
+| `server.host_expire_after` | `1d` | forget a host this long after it was last heard from, once it is offline and nothing needs it. `0`: never (see [What the Database Keeps](#what-the-database-keeps)) |
+| `server.report_close_after` | `7d` | close a report in the Inbox this long after it came. `0`: never (see [Reports](#reports)) |
+| `server.active_threshold` | `3h` | an agent counts as active this long after its last activity. `0`: every agent does (see [Who Is Told of a Change](#who-is-told-of-a-change)) |
+
+**The agents'**, by topic
+
+**Delivery**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.min_interval` | `1m` | at most one prompt per session this often |
+| `agent.max_tool_wait` | `5m` | the longest a tool waits inside a turn: `autocode_message action=wait`, `autocode_approval action=wait` |
+
+**Asks**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.question_mode` | `ask` | where questions go: `ask`, `auto_answer`, `agent:<id>` or `job:<name>` (see [Where Each Ask Goes](#where-each-ask-goes)) |
+| `agent.auto_answer_text` | "Act according to your best judgement and safe practices to achieve my goals." | the answer under `agent.question_mode` `auto_answer` |
+| `agent.permission_mode` | `ask` | where permission prompts go: `ask`, `allow`, `agent:<id>` or `job:<name>` |
+| `agent.approval_mode` | `ask` | where approvals go: `ask`, `allow`, `agent:<id>` or `job:<name>` |
+
+**Wakes and Jobs**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.wake_mode` | `allow` | periodic wakes that an agent sets (`every`, `cron`, `idle`): set at once, with nobody asked (`allow`), you approve first (`ask`), or refused (`deny`) (see [Your Approval of Periodic Wakes](#your-approval-of-periodic-wakes)) |
+| `agent.job_mode` | `ask` | jobs that an agent sets: you approve first (`ask`), set at once (`allow`), or refused (`deny`) |
+| `agent.check_timeout` | `60s` | a wake's check is stopped after this long, unless the wake has its own limit |
+| `agent.check_timeout_max` | `10m` | the longest time a wake may ask for its own check (`check_timeout` on the wake) |
+| `agent.check_output` | `2000` | how many characters of a check's output go into the prompt |
+
+**Session**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.compact_at` | `50% max 500000` | compact a session past this context size; thresholds for models may follow (see [Compaction](#compaction)) |
+| `agent.expire_after` | `14d` | unregister an agent this long after its session's last turn. `0`: never |
+
+**Costs**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.daily_usd` | `off` | the agent's cost cap per day, in dollars: `12.50` or `$12.50`, or `off` |
+| `agent.cap_warn` | `90%` | warn the agent at this share of its cap |
+
+**Retries**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.retry_interval` | `1m` | the wait after a failed turn before a retry prompt, and between retries |
+| `agent.retry_attempts` | `0` | the most retries in a row before Autocode stops and tells you. 0: no limit |
+| `agent.filter_recovery` | `retry compact` | after a blocked reply: `retry compact`, `retry` or `off` (see [A Blocked Reply](#a-blocked-reply)) |
+
+Durations look like `90s`, `5m`, `3h`, `7d` or `1h30m`.
+
+**Renamed in 1.3.0.** Every setting's name got its group in front: `daily_usd` is `agent.daily_usd`, `timezone` is
+`server.timezone`. What they do is unchanged.
+
+- **What you had set** is renamed when the server is upgraded: the server's settings, the values for all agents,
+  the rules and each agent's own.
+- **An old name is refused**, and the message names the new one: `daily_usd: is now "agent.daily_usd" (renamed in
+  1.3.0)`. So a script that still writes an old name fails, and no setting has two names.
+- **The plugin.** Update it on every machine when you update the server (`autocode plugin install`). Until then
+  an older plugin still finds the values it reads under their old names.
 
 **Renamed in 1.1.0-rc6.** Three values of the mode settings have new names. What they do is unchanged.
 
 | Before | Now | Settings |
 |---|---|---|
-| `approve` | `allow` | `permission_mode`, `approval_mode`, `job_mode`, `wake_mode` |
-| `auto` | `auto_answer` | `question_mode` |
-| `off` | `deny` | `job_mode`, `wake_mode` |
+| `approve` | `allow` | `agent.permission_mode`, `agent.approval_mode`, `agent.job_mode`, `agent.wake_mode` |
+| `auto` | `auto_answer` | `agent.question_mode` |
+| `off` | `deny` | `agent.job_mode`, `agent.wake_mode` |
 
 - **What you had set** is renamed when the server is upgraded: the server-wide values, the rules and each agent's
   own.
-- **An old name is refused**, and the message names the new one: `wake_mode: "approve" is now "allow" (renamed in
+- **An old name is refused**, and the message names the new one: `agent.wake_mode: "approve" is now "allow" (renamed in
   1.1.0-rc6)`. So a script that still writes an old name fails, and no value has two names.
-- **Unchanged:** `ask`, `agent:<id>` and `job:<name>`; `off` where it means not in use (`compact_at`, `daily_usd`,
-  a job's `run_usd`, `filter_recovery`); and the words of an answer, as in `autocode answer ID approve`.
+- **Unchanged:** `ask`, `agent:<id>` and `job:<name>`; `off` where it means not in use (`agent.compact_at`,
+  `agent.daily_usd`, a job's `run_usd`, `agent.filter_recovery`); and the words of an answer, as in `autocode answer ID
+  approve`.
 - **The plugin.** Update it on every machine when you update the server (`autocode plugin install`): an older
-  plugin does not know the new names, and its status says nothing of `wake_mode` under `allow` or `deny`.
+  plugin does not know the new names, and its status says nothing of `agent.wake_mode` under `allow` or `deny`.
 
 ## Files, Tokens and Backups
 
@@ -2204,22 +2263,23 @@ The server cleans the database by itself: at each start, and then every 5 second
 
 | What | Kept for |
 |---|---|
-| history events | `history_days` (30 days) |
-| messages, with their text | `history_days` after they were sent, whatever their state: also one that still waits |
-| the prompts that Autocode typed | `history_days` |
-| closed Inbox items | `history_days` after they were closed. Open items stay |
-| answered, rejected and expired asks | `history_days` after they were closed. Open asks stay |
-| ended runs, with their results | `history_days` after they ended |
-| each agent's spend per day | `history_days`, but at least 31 days |
+| history events | `server.history_days` (30 days) |
+| messages, with their text | `server.history_days` after they were sent, whatever their state: also one that still waits |
+| the prompts that Autocode typed | `server.history_days` |
+| closed Inbox items | `server.history_days` after they were closed. Open items stay |
+| answered, rejected and expired asks | `server.history_days` after they were closed. Open asks stay |
+| ended runs, with their results | `server.history_days` after they ended |
+| each agent's spend per day | `server.history_days`, but at least 31 days |
 | each agent's spend in total | for good, also after it unregistered |
 | agents, wakes, locks, jobs, settings, links | until they are removed |
 | messages that wait for a linked server | 6 hours. Then they are dropped, and their senders are told |
-| hosts | `host_expire_after` (1 day) after they were last heard from, once offline. Not while an agent is registered there, a job is set on it or a run still runs there |
+| hosts | `server.host_expire_after` (1 day) after they were last heard from, once offline. Not while an agent is registered there, a job is set on it or a run still runs there |
 
-`history_days` is a whole number of days, at least 1. To change it: `autocode settings set history_days 60`.
+`server.history_days` is a whole number of days, at least 1. To change it: `autocode settings set server.history_days
+60`.
 
-`host_expire_after` is a duration, like `1d` or `36h`; `0` keeps every host. A host that is forgotten loses its row,
-its sessions and their tokens; History says `host.removed`. Nothing else is lost: when its folder is opened in
+`server.host_expire_after` is a duration, like `1d` or `36h`; `0` keeps every host. A host that is forgotten loses its
+row, its sessions and their tokens; History says `host.removed`. Nothing else is lost: when its folder is opened in
 OpenCode again, it is a host again. To remove one offline host at once: `autocode hosts rm HOST`.
 
 The file does not shrink by itself: the space of deleted rows is used again for new ones. To make it smaller, see
@@ -2384,9 +2444,9 @@ What changes with the machine:
   folder again, only on the server's own machine. After the move that is `machine-c`. The agents on `machine-a` are
   then in the position of any other machine: see
   [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders).
-- **The zone.** The `timezone` setting defaults to the server machine's zone. If the new machine is in another
+- **The zone.** The `server.timezone` setting defaults to the server machine's zone. If the new machine is in another
   zone, the days of caps and costs move with it. To keep the old zone, set it:
-  `autocode settings set timezone America/Los_Angeles`.
+  `autocode settings set server.timezone America/Los_Angeles`.
 - **The ID.** Without `--id` and without `config.json`, the server ID is the machine's name, so it would change.
   Machines connected with `--server-id` then refuse the server.
 - **Old shells.** Shells and commands that agents started before the move keep the old address.
@@ -2490,7 +2550,7 @@ No command recovers it: the database holds only its hash.
      that work for an agent, and the turn that OpenCode starts in an agent when its Subagent is stopped. Afterwards
      `autocode resume-all` ends those pauses; the agent that you paused in step 2 stays paused. The other agents
      lose their running turn: each goes on at its next wake or message.
-4. **Cap it for the future:** `autocode settings set daily_usd 20 --agent AGENT`. Past the cap the agent is paused
+4. **Cap it for the future:** `autocode settings set agent.daily_usd 20 --agent AGENT`. Past the cap the agent is paused
    after its turn, until the next day.
 5. **End your pause** when you are ready: `autocode resume AGENT`. The cap still holds: an agent that is already
    past it today is paused by the cap after its next turn. Only a Resume of an agent that the cap itself paused
@@ -2516,7 +2576,7 @@ background, such as a training command started with `nohup`: stop those yourself
 Autocode has no command for this. The database is a plain SQLite file, so `sqlite3` can rebuild it without the
 empty space. Run this on the server machine.
 
-1. To keep less, lower `history_days` first, and wait a minute for the cleanup. This also deletes the messages
+1. To keep less, lower `server.history_days` first, and wait a minute for the cleanup. This also deletes the messages
    older than that, those that still wait included.
 2. Back up: see [Back Up](#back-up).
 3. `systemctl --user stop autocode`
@@ -2555,7 +2615,7 @@ upgrade. Read the log, `journalctl --user -u autocode -n 20`, and find its line 
 |---|---|
 | `is at schema N, newer than this autocode knows` | this binary is older than the database: install the newer binary again, or [roll back](#roll-back) |
 | a failure to listen on an address, or a port in use | another program holds the port, or `--listen` names an address that this machine does not have: free the port, or change `--listen` |
-| `needs a port at the end`, `bad port in`, `is not a host name or IPv4 address` | `--listen` or the `listen` setting is written wrongly (see [Install the Server](#install-the-server)) |
+| `needs a port at the end`, `bad port in`, `is not a host name or IPv4 address` | `--listen` or the `server.listen` setting is written wrongly (see [Install the Server](#install-the-server)) |
 | `the server ID from ... must be 1 to 255 characters` | fix `--id`, or the `id` in `~/.autocode/config.json` |
 | `cannot read .../config.json` | `config.json` is not valid JSON: fix it or delete it |
 | an SQL error right after an upgrade | the new version could not change the database. It changes it in numbered steps, and a step that fails is undone; steps before it stay. [Roll back](#roll-back): the old binary opens the database if no step had passed, and refuses it otherwise. Keep the log |
@@ -2597,7 +2657,7 @@ offline 65 seconds after the server last heard from its plugin.
    turns.
 
 The row of a host whose folder is gone leaves by itself, a day after the host was last heard from
-(`host_expire_after`). To remove it now: `autocode hosts rm HOST`.
+(`server.host_expire_after`). To remove it now: `autocode hosts rm HOST`.
 
 ### The Tools Are Missing
 
@@ -2634,7 +2694,7 @@ Until then nothing on the hosts of that OpenCode is served:
 - their shells get no Autocode values;
 - the Hosts tab keeps the mark, and shows such a host also when the **Offline** box is off.
 
-You get one Inbox alert for the host and its version. Once closed, it does not come again for `history_days`. No
+You get one Inbox alert for the host and its version. Once closed, it does not come again for `server.history_days`. No
 "OpenCode ... is gone" alert is raised for such a host.
 
 ### A Host Is Marked "no shell values"
@@ -2687,7 +2747,7 @@ Then check, in order:
 2. **A long turn.** A wake waits for the running turn to end.
 3. **The check.** Exit 1 skips the wake quietly: History shows `wake.skipped`. A failed check shows
    `wake.check_failed`.
-4. **`min_interval`.** Was the last prompt less than `min_interval` ago? The wake comes when it has passed.
+4. **`agent.min_interval`.** Was the last prompt less than `agent.min_interval` ago? The wake comes when it has passed.
 5. **History:** `autocode history --agent AGENT --kind 'wake.*'` shows whether the wake fell due (`wake.due`).
 
 ### A Message Does Not Arrive
@@ -2695,16 +2755,16 @@ Then check, in order:
 Run `autocode messages --from SENDER`: it lists what the sender sent, to whomever, with the newest 200 messages.
 Read the STATE column. [Message States](#message-states) says what each state means.
 
-1. **`queued`:** it waits. Look at the recipient's status in `autocode agents`: a paused, offline or `waiting`
-   agent, or one in `error`, gets it later. A working agent gets it when the tool call that runs now ends. For an
-   idle agent, `min_interval` has not passed yet. A message to `SERVER/AGENT` waits for that server: `autocode links`
-   shows the link's state and its last error.
+1. **`queued`:** it waits. Look at the recipient's status in `autocode agents`: a paused, offline or `waiting` agent, or
+   one in `error`, gets it later. A working agent gets it when the tool call that runs now ends. For an idle agent,
+   `agent.min_interval` has not passed yet. A message to `SERVER/AGENT` waits for that server: `autocode links` shows
+   the link's state and its last error.
 2. **`processed`:** it arrived. With `(read)` or `(wait)` the agent took it with its own tool, so no prompt came.
 3. **`dropped`:** the agent unregistered before it arrived. Send it again, to an agent that is registered. For
    `SERVER/AGENT`: the linked server did not take it within 6 hours, or refused it; History's
    `message.forward_failed` has the reason.
 4. **Not listed:** the send was refused, for an unknown ID or a pattern that matches nobody; IDs are
-   case-sensitive. Or the message is older than `history_days` and was deleted, even if it still waited.
+   case-sensitive. Or the message is older than `server.history_days` and was deleted, even if it still waited.
 
 ### An Agent Is Not Idle or Working
 
@@ -2712,8 +2772,8 @@ Read the STATE column. [Message States](#message-states) says what each state me
 |---|---|
 | `offline` | Its host is offline: see [A Host Is Offline Though OpenCode Runs](#a-host-is-offline-though-opencode-runs). Or its session was deleted in OpenCode: move the ID and its wakes to a new session with `autocode agents register ID --session SES` |
 | `waiting` | It has an open ask. `autocode inbox` shows it; TO says whether it went to another agent. Answer it. Its wakes and messages wait until then |
-| `error` | Its last turn failed: `autocode agents AGENT --json` shows the error, and [A Failed Turn](#a-failed-turn) what Autocode does. If the error is not retried, fix the cause, then **Retry** or `autocode retry AGENT`. If it is retried without end, set `retry_attempts`, or pause the agent |
-| `paused` by `cap` | It passed `daily_usd` today. It stays paused until the next day, until you raise the cap with `autocode settings set daily_usd 20 --agent AGENT`, or until you resume it |
+| `error` | Its last turn failed: `autocode agents AGENT --json` shows the error, and [A Failed Turn](#a-failed-turn) what Autocode does. If the error is not retried, fix the cause, then **Retry** or `autocode retry AGENT`. If it is retried without end, set `agent.retry_attempts`, or pause the agent |
+| `paused` by `cap` | It passed `agent.daily_usd` today. It stays paused until the next day, until you raise the cap with `autocode settings set agent.daily_usd 20 --agent AGENT`, or until you resume it |
 | `paused` by `owner` or `stop-all` | You paused it, or Stop All did. End the pause: `autocode resume AGENT`, or `autocode resume-all` |
 
 ### Other Symptoms
@@ -2725,7 +2785,7 @@ Read the STATE column. [Message States](#message-states) says what each state me
 | An agent or a run spends too much | See [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent, or stops one run by its ID |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |
-| A session's context grows without end | Is `compact_at` `off` for it? `autocode settings --agent AGENT` shows it. Otherwise look in History: `session.compact.failed` says that OpenCode could not compact it, and why |
+| A session's context grows without end | Is `agent.compact_at` `off` for it? `autocode settings --agent AGENT` shows it. Otherwise look in History: `session.compact.failed` says that OpenCode could not compact it, and why |
 | OpenCode was restarted under a turn | Nothing to do if it is back: see [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders) |
 | A lock stays held | `autocode locks` shows the holder and when the hold runs out. It is freed then, or at once with `autocode locks release NAME AGENT`. Unregistering an agent releases its locks |
 | The database file is large | It never shrinks by itself: see [What the Database Keeps](#what-the-database-keeps) and [Shrink the Database](#shrink-the-database) |

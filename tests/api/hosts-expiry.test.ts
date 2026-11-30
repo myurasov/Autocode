@@ -2,7 +2,7 @@
  * Host records expire (1.0.1; the owner, 2026-11-19: "lets implement fix for
  * stale host records": a server held 299 of them, 4 online, every folder
  * OpenCode had ever opened). A host that has been offline for
- * host_expire_after (a day) is forgotten with its sessions, their tokens
+ * server.host_expire_after (a day) is forgotten with its sessions, their tokens
  * and its queued instructions, unless an agent, a job or a run still needs
  * it; a folder that comes back is a host again. The owner removes one
  * offline host at once.
@@ -136,15 +136,15 @@ describe("a host's record expires", () => {
     expect(await hostIds(t)).toEqual(["r:1"])
   })
 
-  test("host_expire_after sets how long; 0 keeps every record; it is the server's, not an agent's", async () => {
+  test("server.host_expire_after sets how long; 0 keeps every record; it is the server's, not an agent's", async () => {
     const t = await start()
     const set = (value: unknown) =>
       owner(t, "PATCH", "/v1/settings", {
-        server: { host_expire_after: value },
+        server: { "server.host_expire_after": value },
       })
     const view = (await owner(t, "GET", "/v1/settings")).body
-    expect(view.defaults.host_expire_after).toBe("1d")
-    expect(view.schema.host_expire_after).toMatchObject({
+    expect(view.defaults["server.host_expire_after"]).toBe("1d")
+    expect(view.schema["server.host_expire_after"]).toMatchObject({
       kind: "duration",
       scope: "server",
     })
@@ -158,7 +158,7 @@ describe("a host's record expires", () => {
     expect(
       (
         await owner(t, "PATCH", "/v1/settings", {
-          agents: { "team:a": { host_expire_after: "1h" } },
+          agents: { "team:a": { "server.host_expire_after": "1h" } },
         })
       ).status,
     ).toBe(400)

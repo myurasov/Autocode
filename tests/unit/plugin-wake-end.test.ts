@@ -16,7 +16,7 @@ const ME = {
     time: "2026-10-28T12:00:00.000Z",
     timezone: "America/Los_Angeles",
   },
-  settings: { min_interval: "1m", max_tool_wait: "5m" },
+  settings: { "agent.min_interval": "1m", "agent.max_tool_wait": "5m" },
   wakes: { count: 0, next: null },
   waiting: 0,
 }

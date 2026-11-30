@@ -9,8 +9,25 @@ import { AutocodeError } from "./errors.ts"
 import { isReservedId, isValidId } from "./ids.ts"
 import { matchesGlob, matchesPattern, parsePattern } from "./patterns.ts"
 
-// Server-wide defaults, overridable by rules for ID patterns (first match wins)
-// and per agent. Keys with scope "server" exist only server-wide.
+/*
+ * Two groups, and every setting's name has its group in front (1.3.0; the
+ * owner, 2026-11-29: "separate settings into groups - for the server and
+ * for agents ... and prefix each one with server., agent., etc."):
+ * server.NAME is the server's alone; agent.NAME holds per agent: its
+ * built-in default, the value for all agents, the first rule whose pattern
+ * matches the agent's ID, the agent's own value. The agents' settings have
+ * a topic each (headings on the Settings tab and in the docs, not names)
+ * and stand in the topics' order.
+ */
+export const TOPICS = [
+  "Delivery",
+  "Asks",
+  "Wakes and Jobs",
+  "Session",
+  "Costs",
+  "Retries",
+] as const
+export type Topic = (typeof TOPICS)[number]
 
 export type SettingValue = string | number | boolean
 type Kind =
@@ -29,6 +46,8 @@ type Kind =
 export interface SettingDef {
   kind: Kind
   scope: "agent" | "server"
+  // of an agent's setting: the heading it stands under
+  topic?: Topic
   default: SettingValue | (() => SettingValue)
   values?: readonly string[]
   min?: number
@@ -36,80 +55,69 @@ export interface SettingDef {
 }
 
 export const SETTINGS: Record<string, SettingDef> = {
-  min_interval: {
+  "agent.min_interval": {
     kind: "duration",
     scope: "agent",
+    topic: "Delivery",
     default: "1m",
     help: "at most one injection per session this often",
+  },
+  "agent.max_tool_wait": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Delivery",
+    default: "5m",
+    help: "the longest a tool waits inside a turn",
   },
   // Tier 0d: who handles an ask; also agent:<id> (another agent) and
   // job:<name> (a run of a job, tier 0f). The values that answer at once
   // are auto_answer and allow since 1.1.0-rc6 (see RENAMED_VALUES).
-  question_mode: {
+  "agent.question_mode": {
     kind: "mode",
     scope: "agent",
+    topic: "Asks",
     default: "ask",
     values: ["ask", "auto_answer"],
     help:
       "questions go to the owner (ask), are answered at once " +
       "(auto_answer), or go to agent:<id> or job:<name>",
   },
-  auto_answer_text: {
+  "agent.auto_answer_text": {
     kind: "text",
     scope: "agent",
+    topic: "Asks",
     default:
       "Act according to your best judgement " +
       "and safe practices to achieve my goals.",
-    help: "the answer given under question_mode auto_answer",
+    help: "the answer given under agent.question_mode auto_answer",
   },
-  permission_mode: {
+  "agent.permission_mode": {
     kind: "mode",
     scope: "agent",
+    topic: "Asks",
     default: "ask",
     values: ["ask", "allow"],
     help:
       "permission prompts go to the owner (ask), are allowed once " +
       "(allow), or go to agent:<id> or job:<name>",
   },
-  approval_mode: {
+  "agent.approval_mode": {
     kind: "mode",
     scope: "agent",
+    topic: "Asks",
     default: "ask",
     values: ["ask", "allow"],
     help:
       "approvals go to the owner (ask), are approved at once (allow), or " +
       "go to agent:<id> or job:<name>",
   },
-  // Phase 2 (the owner, 2026-11-09): a reply the content filter blocked is
-  // retried once, then the session compacted and retried (retry compact), only
-  // retried (retry), or not retried (off).
-  filter_recovery: {
-    kind: "enum",
-    scope: "agent",
-    default: "retry compact",
-    values: ["retry compact", "retry", "off"],
-    help:
-      "a reply the provider's content filter blocked: a retry, then a " +
-      "compaction and a retry (retry compact), one retry (retry), or none (off)",
-  },
-  // The owner, 2026-11-09 (rc2): whether an agent may set jobs of its own:
-  // ask (an approval of the owner with the whole definition), allow (at
-  // once) or deny.
-  job_mode: {
-    kind: "enum",
-    scope: "agent",
-    default: "ask",
-    values: ["ask", "allow", "deny"],
-    help:
-      "jobs an agent sets: an approval of the owner first (ask), set at once " +
-      "(allow), or refused (deny)",
-  },
   // 1.1.0-rc5 (asked for by a project; the owner, 2026-11-22, tabled only
   // the push notice of that list): whether an agent may set periodic wakes
   // for itself. One-time wakes and the owner's own setting are free.
-  wake_mode: {
+  "agent.wake_mode": {
     kind: "enum",
     scope: "agent",
+    topic: "Wakes and Jobs",
     default: "allow",
     values: ["ask", "allow", "deny"],
     help:
@@ -117,9 +125,47 @@ export const SETTINGS: Record<string, SettingDef> = {
       "with nobody asked (allow), an approval of the owner first " +
       "(ask), or refused (deny)",
   },
-  compact_at: {
+  // The owner, 2026-11-09 (rc2): whether an agent may set jobs of its own:
+  // ask (an approval of the owner with the whole definition), allow (at
+  // once) or deny.
+  "agent.job_mode": {
+    kind: "enum",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: "ask",
+    values: ["ask", "allow", "deny"],
+    help:
+      "jobs an agent sets: an approval of the owner first (ask), set at once " +
+      "(allow), or refused (deny)",
+  },
+  "agent.check_timeout": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: "60s",
+    help: "a wake's check is stopped after this long",
+  },
+  // 1.1.0 (the owner, 2026-11-20): a wake may ask for more time for its own
+  // check (a check that does the routine pass), up to this.
+  "agent.check_timeout_max": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: "10m",
+    help: "the longest time a wake may ask for its own check",
+  },
+  "agent.check_output": {
+    kind: "int",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: 2000,
+    min: 0,
+    help: "characters of a check's output put into the prompt",
+  },
+  "agent.compact_at": {
     kind: "compact",
     scope: "agent",
+    topic: "Session",
     default: "50% max 500000",
     help:
       "compact between turns past this context size: tokens, a " +
@@ -127,71 +173,82 @@ export const SETTINGS: Record<string, SettingDef> = {
       "thresholds for models may follow, the first that matches the " +
       "agent's model holds (50% max 500000, */gpt-6.2-*=250000)",
   },
-  check_timeout: {
+  "agent.expire_after": {
     kind: "duration",
     scope: "agent",
-    default: "60s",
-    help: "a wake's check is stopped after this long",
-  },
-  // 1.1.0 (the owner, 2026-11-20): a wake may ask for more time for its own
-  // check (a check that does the routine pass), up to this.
-  check_timeout_max: {
-    kind: "duration",
-    scope: "agent",
-    default: "10m",
-    help: "the longest time a wake may ask for its own check",
-  },
-  check_output: {
-    kind: "int",
-    scope: "agent",
-    default: 2000,
-    min: 0,
-    help: "characters of a check's output put into the prompt",
-  },
-  max_tool_wait: {
-    kind: "duration",
-    scope: "agent",
-    default: "5m",
-    help: "the longest a tool waits inside a turn",
-  },
-  daily_usd: {
-    kind: "usd",
-    scope: "agent",
-    default: "off",
-    help: "the agent's cap per day, in dollars, or off",
-  },
-  cap_warn: {
-    kind: "percent",
-    scope: "agent",
-    default: "90%",
-    help: "warn the agent at this share of a cap",
-  },
-  // Tier 0b3 (the owner, 2026-11-04): a failed turn is retried every
-  // retry_interval, at most retry_attempts times (0: no limit).
-  retry_interval: {
-    kind: "duration",
-    scope: "agent",
-    default: "1m",
-    help: "wait this long after a failed turn before a retry prompt",
-  },
-  retry_attempts: {
-    kind: "int",
-    scope: "agent",
-    default: 0,
-    min: 0,
-    help: "the most retries of failed turns in a row (0: no limit)",
-  },
-  expire_after: {
-    kind: "duration",
-    scope: "agent",
+    topic: "Session",
     default: "14d",
     help:
       "unregister an agent this long after its session's last turn " +
       "(0: never)",
   },
+  "agent.daily_usd": {
+    kind: "usd",
+    scope: "agent",
+    topic: "Costs",
+    default: "off",
+    help: "the agent's cap per day, in dollars, or off",
+  },
+  "agent.cap_warn": {
+    kind: "percent",
+    scope: "agent",
+    topic: "Costs",
+    default: "90%",
+    help: "warn the agent at this share of a cap",
+  },
+  // Tier 0b3 (the owner, 2026-11-04): a failed turn is retried every
+  // agent.retry_interval, at most agent.retry_attempts times (0: no limit).
+  "agent.retry_interval": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Retries",
+    default: "1m",
+    help: "wait this long after a failed turn before a retry prompt",
+  },
+  "agent.retry_attempts": {
+    kind: "int",
+    scope: "agent",
+    topic: "Retries",
+    default: 0,
+    min: 0,
+    help: "the most retries of failed turns in a row (0: no limit)",
+  },
+  // Phase 2 (the owner, 2026-11-09): a reply the content filter blocked is
+  // retried once, then the session compacted and retried (retry compact), only
+  // retried (retry), or not retried (off).
+  "agent.filter_recovery": {
+    kind: "enum",
+    scope: "agent",
+    topic: "Retries",
+    default: "retry compact",
+    values: ["retry compact", "retry", "off"],
+    help:
+      "a reply the provider's content filter blocked: a retry, then a " +
+      "compaction and a retry (retry compact), one retry (retry), or none " +
+      "(off)",
+  },
+  "server.timezone": {
+    kind: "timezone",
+    scope: "server",
+    default: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    help: "the server's time zone (days for caps, the default for cron)",
+  },
+  "server.listen": {
+    kind: "listen",
+    scope: "server",
+    default: "localhost,tailscale:4848",
+    help: "addresses and port to server.listen on (used at start)",
+  },
+  "server.history_days": {
+    kind: "int",
+    scope: "server",
+    default: 30,
+    min: 1,
+    help: "days of history kept",
+  },
   // 1.0.1 (the owner, 2026-11-19: "fix for stale host records"): a server
   // held 299 host records, 4 online.
-  host_expire_after: {
+  "server.host_expire_after": {
     kind: "duration",
     scope: "server",
     default: "1d",
@@ -199,30 +256,23 @@ export const SETTINGS: Record<string, SettingDef> = {
   },
   // 1.1.0 (the owner, 2026-11-20): a message to the owner marked as a
   // report needs no answer; one left open closes by itself.
-  report_close_after: {
+  "server.report_close_after": {
     kind: "duration",
     scope: "server",
     default: "7d",
     help: "close a report in the Inbox this long after it came (0: never)",
   },
-  history_days: {
-    kind: "int",
+  // 1.3.0 (the owner, 2026-11-29: "add a server setting
+  // "server.active_threshold" ... that setting will be used to determine
+  // "active" agents", then "lets make it 3h"): only active agents are told
+  // at once when their settings change.
+  "server.active_threshold": {
+    kind: "duration",
     scope: "server",
-    default: 30,
-    min: 1,
-    help: "days of history kept",
-  },
-  timezone: {
-    kind: "timezone",
-    scope: "server",
-    default: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-    help: "the server's time zone (days for caps, the default for cron)",
-  },
-  listen: {
-    kind: "listen",
-    scope: "server",
-    default: "localhost,tailscale:4848",
-    help: "addresses and port to listen on (used at start)",
+    default: "3h",
+    help:
+      "an agent counts as active this long after its last activity " +
+      "(0: every agent does)",
   },
 }
 
@@ -246,15 +296,71 @@ function fail(key: string, message: string): never {
  * "off" to "deny""; agents had read approve as "needs approval"). An old
  * name is refused with the new one, never taken as a second name; migration
  * 30 renames what a database holds, and a stored one that it missed reads
- * as the new one (currentValue). `off` of the other settings (compact_at,
- * daily_usd, run_usd, filter_recovery) means "not in use" and stays.
+ * as the new one (currentValue). `off` of the other settings
+ * (agent.compact_at, agent.daily_usd, a job's run_usd,
+ * agent.filter_recovery) means "not in use" and stays.
  */
 export const RENAMED_VALUES: Record<string, Record<string, string>> = {
-  question_mode: { auto: "auto_answer" },
-  permission_mode: { approve: "allow" },
-  approval_mode: { approve: "allow" },
-  job_mode: { approve: "allow", off: "deny" },
-  wake_mode: { approve: "allow", off: "deny" },
+  "agent.question_mode": { auto: "auto_answer" },
+  "agent.permission_mode": { approve: "allow" },
+  "agent.approval_mode": { approve: "allow" },
+  "agent.job_mode": { approve: "allow", off: "deny" },
+  "agent.wake_mode": { approve: "allow", off: "deny" },
+}
+
+/*
+ * The settings' names until 1.2.3, which had no group in front. An old
+ * name is refused with the new one, never taken as a second name
+ * (renamedSetting); migration 34 renames what a database holds, and a
+ * stored one that it missed reads as the new one (currentKey). A setting
+ * that came with the groups or later never had another name.
+ */
+const UNGROUPED: Record<"agent" | "server", readonly string[]> = {
+  agent: [
+    "min_interval",
+    "max_tool_wait",
+    "question_mode",
+    "auto_answer_text",
+    "permission_mode",
+    "approval_mode",
+    "wake_mode",
+    "job_mode",
+    "check_timeout",
+    "check_timeout_max",
+    "check_output",
+    "compact_at",
+    "expire_after",
+    "daily_usd",
+    "cap_warn",
+    "retry_interval",
+    "retry_attempts",
+    "filter_recovery",
+  ],
+  server: [
+    "timezone",
+    "listen",
+    "history_days",
+    "host_expire_after",
+    "report_close_after",
+  ],
+}
+
+// The name that a setting's name from before 1.3.0 has now, or undefined.
+export function renamedSetting(key: string): string | undefined {
+  for (const group of ["agent", "server"] as const)
+    if (UNGROUPED[group].includes(key)) return `${group}.${key}`
+  return undefined
+}
+
+// A stored name as it reads now: one from before 1.3.0 as its new one.
+export function currentKey(key: string): string {
+  return renamedSetting(key) ?? key
+}
+
+// A name from before 1.3.0 is refused, with its new one.
+export function refuseRenamed(key: string): void {
+  const now = renamedSetting(key)
+  if (now) fail(key, `is now "${now}" (renamed in 1.3.0)`)
 }
 
 // The name that an old name of a mode value has now, or undefined.
@@ -381,7 +487,7 @@ function compactValue(key: string, text: unknown): SettingValue {
 
 /*
  * The compaction threshold that holds for a model (1.1.0-rc7): of a
- * compact_at value with thresholds for models, the first entry whose
+ * agent.compact_at value with thresholds for models, the first entry whose
  * pattern matches the whole model ID (case-sensitive, * for any run of
  * characters); else its default part, also while the model is not known. A
  * plain value is itself. What comes back is tokens, a share of the window
@@ -403,7 +509,7 @@ export function compactFor(
       if (eq <= 0) continue
       if (!matchesGlob(part.slice(0, eq).trim(), model)) continue
       try {
-        return compactValue("compact_at", part.slice(eq + 1).trim())
+        return compactValue("agent.compact_at", part.slice(eq + 1).trim())
       } catch {
         break
       }
@@ -413,7 +519,10 @@ export function compactFor(
 
 export function normalizeSetting(key: string, value: unknown): SettingValue {
   const def = settingDef(key)
-  if (!def) fail(key, "no such setting")
+  if (!def) {
+    refuseRenamed(key)
+    return fail(key, "no such setting")
+  }
   const text = typeof value === "string" ? value.trim() : value
   switch (def.kind) {
     case "duration": {
@@ -565,9 +674,11 @@ export function resolveSettings(
   const sources: Record<string, string> = {}
   for (const key of Object.keys(values)) sources[key] = "default"
   for (const [key, value] of Object.entries(layers.server)) {
-    if (!settingDef(key)) continue
+    const def = settingDef(key)
+    if (!def) continue
     values[key] = value
-    sources[key] = "server"
+    // an agent's setting set there holds for all agents (1.3.0)
+    sources[key] = def.scope === "agent" ? "all agents" : "server"
   }
   const index = layers.rules.findIndex((rule) => matchesPattern(rule.match, id))
   const rule = layers.rules[index]
@@ -587,9 +698,9 @@ export function resolveSettings(
 }
 
 /*
- * Checks a whole layer set and returns it normalized; refuses server-wide keys
- * outside the server layer. The returned objects have no prototype, so every
- * key is an ordinary own key.
+ * Checks a whole layer set and returns it normalized; refuses the server's
+ * settings outside the server layer. The returned objects have no prototype, so
+ * every key is an ordinary own key.
  */
 export function normalizeLayers(layers: SettingsLayers): SettingsLayers {
   const server = record<SettingValue>()
@@ -602,7 +713,7 @@ export function normalizeLayers(layers: SettingsLayers): SettingsLayers {
     const settings = record<SettingValue>()
     for (const [key, value] of Object.entries(rule.settings ?? {})) {
       if (settingDef(key)?.scope === "server")
-        fail(key, "is server-wide and cannot be set for a pattern")
+        fail(key, "is the server's and cannot be set for a pattern")
       settings[key] = normalizeSetting(key, value)
     }
     return { match: rule.match, settings }
@@ -612,7 +723,7 @@ export function normalizeLayers(layers: SettingsLayers): SettingsLayers {
     const out = record<SettingValue>()
     for (const [key, value] of Object.entries(values ?? {})) {
       if (settingDef(key)?.scope === "server")
-        fail(key, "is server-wide and cannot be set for an agent")
+        fail(key, "is the server's and cannot be set for an agent")
       out[key] = normalizeSetting(key, value)
     }
     agents[id] = out

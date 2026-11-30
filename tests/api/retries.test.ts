@@ -1,9 +1,9 @@
 /*
  * The error state and retries (tier 0b3): a failed turn puts its agent in the
- * error state; Autocode sends a retry prompt every retry_interval, carrying
- * the wakes and messages that waited, up to retry_attempts (0: no limit),
- * then alerts the owner; failures that would fail again are not retried; a
- * turn that succeeds clears the state; the owner can retry at once.
+ * error state; Autocode sends a retry prompt every agent.retry_interval,
+ * carrying the wakes and messages that waited, up to agent.retry_attempts (0:
+ * no limit), then alerts the owner; failures that would fail again are not
+ * retried; a turn that succeeds clears the state; the owner can retry at once.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -78,7 +78,7 @@ const kinds = async (kind: string) =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles" },
+    server: { "server.timezone": "America/Los_Angeles" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -108,12 +108,12 @@ describe("the error state", () => {
     expect(me.agent.status).toBe("error")
     expect(me.agent.error.type).toBe("provider.internal")
     expect(me.settings).toMatchObject({
-      retry_interval: "1m",
-      retry_attempts: 0,
+      "agent.retry_interval": "1m",
+      "agent.retry_attempts": 0,
     })
   })
 
-  test("retries every retry_interval while it fails; a turn that succeeds clears it", async () => {
+  test("retries every agent.retry_interval while it fails; a turn that succeeds clears it", async () => {
     await fail()
     t.clock.advance(30 * SEC)
     expect(await tick()).toEqual([])
@@ -161,7 +161,7 @@ describe("the error state", () => {
 
   test("the retry interval is a setting, per agent", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:a": { retry_interval: "5m" } },
+      agents: { "team:a": { "agent.retry_interval": "5m" } },
     })
     await fail()
     expect((await agent()).error.next_retry).toBe("2026-10-28T12:05:00.000Z")
@@ -230,8 +230,10 @@ describe("holding", () => {
 })
 
 describe("limits and alerts", () => {
-  test("retry_attempts: after that many retries failed, no more, and an inbox alert", async () => {
-    await owner("PATCH", "/v1/settings", { server: { retry_attempts: 2 } })
+  test("agent.retry_attempts: after that many retries failed, no more, and an inbox alert", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 2 },
+    })
     await fail()
     for (const n of [1, 2]) {
       t.clock.advance(MIN)
@@ -255,9 +257,10 @@ describe("limits and alerts", () => {
   })
 
   test("a failure that would fail again is not retried: the error state and an inbox alert", async () => {
-    // a blocked reply is retried since Phase 2, unless filter_recovery is off
+    // a blocked reply is retried since Phase 2, unless agent.filter_recovery is
+    // off
     await owner("PATCH", "/v1/settings", {
-      server: { filter_recovery: "off" },
+      server: { "agent.filter_recovery": "off" },
     })
     for (const type of [
       "provider.auth",
@@ -312,10 +315,12 @@ describe("limits and alerts", () => {
    */
   test("an agent's error alerts close when it recovers; other alerts stay", async () => {
     await owner("PATCH", "/v1/settings", {
-      server: { filter_recovery: "off" },
+      server: { "agent.filter_recovery": "off" },
     })
     await fail("provider.content-filter")
-    await owner("PATCH", "/v1/settings", { server: { retry_attempts: 1 } })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
     await ended("succeeded")
     await fail()
     t.clock.advance(MIN)

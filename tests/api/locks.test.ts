@@ -59,7 +59,7 @@ const kinds = async (kind: string) =>
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles" },
+    server: { "server.timezone": "America/Los_Angeles" },
   })
   await hello(t, HOST)
   a = await registered(t, HOST, "ses_a", "team:a")

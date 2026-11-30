@@ -153,7 +153,7 @@ beforeEach(async () => {
   })
   t = await server()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "UTC", min_interval: "1s" },
+    server: { "server.timezone": "UTC", "agent.min_interval": "1s" },
   })
   await hello(t, HOST, { process: { pid: 77, kind: "service" } })
   a = await registered(t, HOST, "ses_a", "team:a")
@@ -431,7 +431,7 @@ describe("a long outage (3 days)", () => {
     expect(approval.status).toBe(201)
     await powerCycle(3 * DAY)
     // registered still, and its host kept though it is long past
-    // host_expire_after: an agent needs it
+    // server.host_expire_after: an agent needs it
     const agent = (await owner("GET", "/v1/agents/team:a")).body.agent
     expect(agent).toMatchObject({ id: "team:a", session: "ses_a" })
     const hosts = (await owner("GET", "/v1/hosts")).body.hosts

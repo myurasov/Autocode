@@ -103,7 +103,7 @@ export class TurnWork {
       .run(agent)
   }
 
-  // Kept as long as the wakes' numbers: history_days, at least 31 days.
+  // Kept as long as the wakes' numbers: server.history_days, at least 31 days.
   trim(days: number) {
     this.db
       .query("DELETE FROM turn_work WHERE at < ?")

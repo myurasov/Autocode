@@ -40,7 +40,9 @@ const titles = async () =>
 
 beforeEach(async () => {
   t = await testServer({ machine: "m" })
-  await owner("PATCH", "/v1/settings", { server: { min_interval: "1s" } })
+  await owner("PATCH", "/v1/settings", {
+    server: { "agent.min_interval": "1s" },
+  })
   await hello(t, HOST, { process: { kind: "tui", pid: 77 } })
 })
 afterEach(() => t.stop())

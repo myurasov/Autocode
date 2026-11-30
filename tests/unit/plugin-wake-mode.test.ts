@@ -1,5 +1,5 @@
 /*
- * The plugin's words for wake_mode (spec, Wakes; 1.1.0-rc5): a periodic
+ * The plugin's words for agent.wake_mode (spec, Wakes; 1.1.0-rc5): a periodic
  * wake that the owner approves first (ask), what `list` shows of it, the
  * status line, and closing such a proposal.
  */
@@ -21,7 +21,7 @@ const ME = {
     time: "2026-10-28T12:00:00.000Z",
     timezone: "America/Los_Angeles",
   },
-  settings: { min_interval: "1m", max_tool_wait: "5m" },
+  settings: { "agent.min_interval": "1m", "agent.max_tool_wait": "5m" },
   wakes: { count: 0, next: null },
   waiting: 0,
 }
@@ -51,7 +51,7 @@ function server(answers: Record<string, unknown>) {
   return { call }
 }
 
-describe("wake_mode", () => {
+describe("agent.wake_mode", () => {
   /*
    * The owner, 2026-11-22: "agent seem to be confused about wake_mode set
    * to approval. make sure it is explained in the instructions and docs
@@ -156,24 +156,24 @@ describe("wake_mode", () => {
       )
     expect(await status("ask")).toContain(
       "Periodic wakes (every, cron, idle): the owner approves each one " +
-        "first (wake_mode ask).",
+        "first (agent.wake_mode ask).",
     )
     expect(await status("deny")).toContain(
       "Periodic wakes (every, cron, idle): you cannot set them " +
-        "(wake_mode deny).",
+        "(agent.wake_mode deny).",
     )
     // the default says plainly that nobody is asked (the owner,
     // 2026-11-22: agents read the old name, `approve`, as "needs approval")
     expect(await status("allow")).toContain(
       "Wakes: you set them yourself, at once; no approval is needed " +
-        "(wake_mode allow).",
+        "(agent.wake_mode allow).",
     )
     expect(await status("allow")).not.toContain("Periodic wakes")
     // a server before 1.1.0-rc5 says nothing of it, and the names of rc5
     // (approve, off) are not read: the plugin and its server are one build
-    expect(await status()).not.toContain("wake_mode")
-    expect(await status("approve")).not.toContain("wake_mode")
-    expect(await status("off")).not.toContain("wake_mode")
+    expect(await status()).not.toContain("agent.wake_mode")
+    expect(await status("approve")).not.toContain("agent.wake_mode")
+    expect(await status("off")).not.toContain("agent.wake_mode")
   })
 
   test("closing a wake that waits for the owner says that it is not set", async () => {

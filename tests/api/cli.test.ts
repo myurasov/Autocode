@@ -135,7 +135,8 @@ describe("autocode CLI", () => {
 
   test("settings shows, sets and clears values server-wide, for a pattern and for an agent", async () => {
     expect(
-      (await cli(["settings", "set", "min_interval", "90s"], asAdmin())).code,
+      (await cli(["settings", "set", "agent.min_interval", "90s"], asAdmin()))
+        .code,
     ).toBe(0)
     expect(
       (
@@ -143,7 +144,7 @@ describe("autocode CLI", () => {
           [
             "settings",
             "set",
-            "question_mode",
+            "agent.question_mode",
             "auto_answer",
             "--match",
             "kaggle:*",
@@ -155,7 +156,14 @@ describe("autocode CLI", () => {
     expect(
       (
         await cli(
-          ["settings", "set", "check_output", "99", "--agent", "kaggle:lead"],
+          [
+            "settings",
+            "set",
+            "agent.check_output",
+            "99",
+            "--agent",
+            "kaggle:lead",
+          ],
           asAdmin(),
         )
       ).code,
@@ -172,32 +180,39 @@ describe("autocode CLI", () => {
     )
     expect(resolved.stdout).toMatch(/check_output\s+99\s+agent/)
     const bad = await cli(
-      ["settings", "set", "min_interval", "soon"],
+      ["settings", "set", "agent.min_interval", "soon"],
       asAdmin(),
     )
     expect(bad.code).toBe(1)
-    expect(bad.stderr).toContain("min_interval")
+    expect(bad.stderr).toContain("agent.min_interval")
     // 1.1.0-rc6: an old name of a mode value is refused, with the new one
     const renamed = await cli(
-      ["settings", "set", "wake_mode", "approve", "--agent", "kaggle:lead"],
+      [
+        "settings",
+        "set",
+        "agent.wake_mode",
+        "approve",
+        "--agent",
+        "kaggle:lead",
+      ],
       asAdmin(),
     )
     expect(renamed.code).toBe(1)
     expect(renamed.stderr).toContain(
-      'wake_mode: "approve" is now "allow" (renamed in 1.1.0-rc6)',
+      'agent.wake_mode: "approve" is now "allow" (renamed in 1.1.0-rc6)',
     )
     for (const args of [
-      ["settings", "set", "wake_mode", "deny", "--agent", "kaggle:lead"],
-      ["settings", "unset", "wake_mode", "--agent", "kaggle:lead"],
+      ["settings", "set", "agent.wake_mode", "deny", "--agent", "kaggle:lead"],
+      ["settings", "unset", "agent.wake_mode", "--agent", "kaggle:lead"],
     ])
       expect((await cli(args, asAdmin())).code, args[1]).toBe(0)
     expect(
-      (await cli(["settings", "unset", "min_interval"], asAdmin())).code,
+      (await cli(["settings", "unset", "agent.min_interval"], asAdmin())).code,
     ).toBe(0)
     expect(
       (
         await cli(
-          ["settings", "unset", "question_mode", "--match", "kaggle:*"],
+          ["settings", "unset", "agent.question_mode", "--match", "kaggle:*"],
           asAdmin(),
         )
       ).code,
@@ -205,7 +220,7 @@ describe("autocode CLI", () => {
     expect(
       (
         await cli(
-          ["settings", "unset", "check_output", "--agent", "kaggle:lead"],
+          ["settings", "unset", "agent.check_output", "--agent", "kaggle:lead"],
           asAdmin(),
         )
       ).code,

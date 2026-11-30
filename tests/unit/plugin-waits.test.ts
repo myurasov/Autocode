@@ -1,6 +1,6 @@
 /*
  * A tool's wait inside a turn (autocode_message wait, autocode_approval
- * wait) lasts at most the agent's max_tool_wait. The documentation's fact
+ * wait) lasts at most the agent's agent.max_tool_wait. The documentation's fact
  * check before 1.0.0: the server caps each call of a wait, and the plugin
  * asked again until `seconds` had passed, so with the default of 5 minutes a
  * wait of 900 s lasted 900 s.
@@ -27,7 +27,7 @@ function server(cap = Number.POSITIVE_INFINITY) {
 const done = (res: { messages: string[] }) => res.messages.length > 0
 
 describe("a tool's wait", () => {
-  test("lasts at most max_tool_wait, in calls of at most 240 s", async () => {
+  test("lasts at most agent.max_tool_wait, in calls of at most 240 s", async () => {
     const s = server()
     await waitInCalls({ seconds: 900, most: async () => 300, ...s, done })
     expect(s.calls).toEqual([240, 60])
@@ -71,7 +71,7 @@ describe("a tool's wait", () => {
       done,
     })
     expect(s.calls).toEqual([240, 240, 20])
-    // the server's own cap (a max_tool_wait under 240 s) ends it
+    // the server's own cap (a agent.max_tool_wait under 240 s) ends it
     const cut = server(60)
     await waitInCalls({
       seconds: 500,

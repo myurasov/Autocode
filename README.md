@@ -57,7 +57,7 @@ talk to the same server.
   end, types Autocode's prompts into agents' sessions, and gives agents their tools, named `autocode_*`. You do not
   call the tools: you ask the agent in plain words. A session that has not registered gets no prompts from Autocode.
 - **Delivery:** Autocode never interrupts a turn with a wake. It waits until the session is idle, and sends at most
-  one prompt a minute (the `min_interval` setting). Wakes that pile up arrive in one prompt, which starts with
+  one prompt a minute (the `agent.min_interval` setting). Wakes that pile up arrive in one prompt, which starts with
   `[autocode]`. Messages do not wait: they join a running turn at its next step, the model's next call.
 
 ## Install
@@ -242,7 +242,7 @@ An agent that wakes itself every 30 minutes.
    Wake "tick" (every 30m; next 2026-11-17 14:30 PST):
    Append the current date and time to wake.log.
 
-   Server time 2026-11-17 14:02 PST. Context: 14,210 tokens, 14.2% of compact_at (100,000). Cost today: $0.04 (no daily cap). "autocode_me action=help" for more info.
+   Server time 2026-11-17 14:02 PST. Context: 14,210 tokens, 14.2% of agent.compact_at (100,000). Cost today: $0.04 (no daily cap). "autocode_me action=help" for more info.
    ```
 
    Check: `cat wake.log` in that folder shows one line. At the time that `autocode wakes demo:lead` gives under
@@ -262,10 +262,10 @@ An agent that wakes itself every 30 minutes.
   again or send one of its sessions a prompt. To avoid this on `machine-b`, give the agent one wake of 30 minutes
   or less.
 
-**What it costs:** Autocode itself is free. Every wake is a turn that your model provider bills, and no cap is set
-at first. To cap this agent at 5 dollars a day: `autocode settings set daily_usd 5 --agent demo:lead`. Past the cap
-the agent is paused when its turn ends, and your Inbox gets an alert; it goes on the next day. `autocode costs`
-shows what each agent spent, beside its cap.
+**What it costs:** Autocode itself is free. Every wake is a turn that your model provider bills, and no cap is set at
+first. To cap this agent at 5 dollars a day: `autocode settings set agent.daily_usd 5 --agent demo:lead`. Past the cap
+the agent is paused when its turn ends, and your Inbox gets an alert; it goes on the next day. `autocode costs` shows
+what each agent spent, beside its cap.
 
 **Stop it,** in a terminal of your own on `machine-a`:
 

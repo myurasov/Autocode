@@ -84,7 +84,10 @@ beforeEach(async () => {
   spawned = 0
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { timezone: "America/Los_Angeles", min_interval: "1s" },
+    server: {
+      "server.timezone": "America/Los_Angeles",
+      "agent.min_interval": "1s",
+    },
   })
   await hello(t, HOST)
   lead = await registered(t, HOST, "ses_lead", "team:lead")
@@ -497,7 +500,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name>: a run starts with the ask in its prompt and answers it", async () => {
     await owner("PUT", "/v1/jobs/answerer", { ...JOB, prompt: "Answer it." })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { question_mode: "job:answerer" } },
+      agents: { "team:lead": { "agent.question_mode": "job:answerer" } },
     })
     await report(t, HOST, [
       {
@@ -556,7 +559,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name> question: the run's answer reaches the asking session", async () => {
     await owner("PUT", "/v1/jobs/answerer", { ...JOB, prompt: "Answer it." })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { question_mode: "job:answerer" } },
+      agents: { "team:lead": { "agent.question_mode": "job:answerer" } },
     })
     await report(t, HOST, [
       {
@@ -599,7 +602,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name> permission: the run allows once or rejects; always stays the owner's", async () => {
     await owner("PUT", "/v1/jobs/guard", { ...JOB, prompt: "Decide it." })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { permission_mode: "job:guard" } },
+      agents: { "team:lead": { "agent.permission_mode": "job:guard" } },
     })
     const permission = (ref: string) => ({
       type: "ask.opened",
@@ -642,7 +645,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name> approval: the run approves or rejects; the asker's wait and notice say so", async () => {
     await owner("PUT", "/v1/jobs/approver", { ...JOB, prompt: "Review it." })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { approval_mode: "job:approver" } },
+      agents: { "team:lead": { "agent.approval_mode": "job:approver" } },
     })
     const asked = await as(lead, "POST", "/v1/me/approvals", {
       text: "Deploy v2?",
@@ -685,7 +688,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name> approval closed by its asker before the run starts: the run's prompt says so and asks for no answer", async () => {
     await owner("PUT", "/v1/jobs/approver", { ...JOB, prompt: "Review it." })
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { approval_mode: "job:approver" } },
+      agents: { "team:lead": { "agent.approval_mode": "job:approver" } },
     })
     const asked = await as(lead, "POST", "/v1/me/approvals", {
       text: "Deploy v2?",
@@ -716,7 +719,7 @@ describe("asks answered by a job's run", () => {
   test("job:<name>: the run escalates; the reason is on the owner's item, and the owner answers", async () => {
     await owner("PUT", "/v1/jobs/answerer", JOB)
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { approval_mode: "job:answerer" } },
+      agents: { "team:lead": { "agent.approval_mode": "job:answerer" } },
     })
     const asked = await as(lead, "POST", "/v1/me/approvals", {
       text: "Pay it?",
@@ -737,8 +740,12 @@ describe("asks answered by a job's run", () => {
     ).toMatchObject({ state: "rejected", by: "owner" })
   })
 
-  test("question_mode, permission_mode and approval_mode take job:<name>", async () => {
-    for (const mode of ["question_mode", "permission_mode", "approval_mode"]) {
+  test("agent.question_mode, agent.permission_mode and agent.approval_mode take job:<name>", async () => {
+    for (const mode of [
+      "agent.question_mode",
+      "agent.permission_mode",
+      "agent.approval_mode",
+    ]) {
       const res = await owner("PATCH", "/v1/settings", {
         agents: { "team:lead": { [mode]: "job:answerer" } },
       })
@@ -753,7 +760,7 @@ describe("asks answered by a job's run", () => {
   test("an ask while the job's run works goes to the owner alone", async () => {
     await owner("PUT", "/v1/jobs/answerer", JOB)
     await owner("PATCH", "/v1/settings", {
-      server: { question_mode: "job:answerer" },
+      server: { "agent.question_mode": "job:answerer" },
     })
     await owner("POST", "/v1/jobs/answerer/run")
     await started("answerer")

@@ -1,8 +1,8 @@
 /*
- * wake_mode (spec, Wakes; 1.1.0-rc5; asked for by a project: "the owner
+ * agent.wake_mode (spec, Wakes; 1.1.0-rc5; asked for by a project: "the owner
  * approves every periodic wake with its exact terms. A wake re-reads the
  * whole context, so an unapproved hourly wake gets costly"). Per agent and
- * pattern, like job_mode, for the periodic wakes an agent sets for itself
+ * pattern, like agent.job_mode, for the periodic wakes an agent sets for itself
  * (every, cron, idle with or without repeat): allow (the default: set at
  * once), ask (an approval in the owner's Inbox with the wake's exact terms;
  * the wake is set once the owner approves it) or deny (refused). One-time
@@ -55,7 +55,7 @@ const answer = (id: string, text: string) =>
   owner("POST", `/v1/asks/${id}/answer`, { text })
 const mode = (value: string) =>
   owner("PATCH", "/v1/settings", {
-    agents: { "team:lead": { wake_mode: value } },
+    agents: { "team:lead": { "agent.wake_mode": value } },
   })
 // One tick; the prompts it sent to the agent's session (acked).
 async function prompts(): Promise<string[]> {
@@ -71,7 +71,7 @@ async function prompts(): Promise<string[]> {
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { min_interval: "1s", timezone: "UTC" },
+    server: { "agent.min_interval": "1s", "server.timezone": "UTC" },
   })
   await hello(t, HOST)
   lead = await registered(t, HOST, "ses_lead", "team:lead")
@@ -79,7 +79,7 @@ beforeEach(async () => {
 })
 afterEach(() => t.stop())
 
-describe("wake_mode allow (the default)", () => {
+describe("agent.wake_mode allow (the default)", () => {
   test("a periodic wake is set at once, as before, and nothing is asked", async () => {
     const res = await set("tick", "every 1h")
     expect(res.status).toBe(201)
@@ -89,10 +89,10 @@ describe("wake_mode allow (the default)", () => {
   })
 })
 
-describe("wake_mode ask", () => {
+describe("agent.wake_mode ask", () => {
   beforeEach(async () => {
     await owner("PATCH", "/v1/settings", {
-      rules: [{ match: "team:*", settings: { wake_mode: "ask" } }],
+      rules: [{ match: "team:*", settings: { "agent.wake_mode": "ask" } }],
     })
   })
 
@@ -143,7 +143,7 @@ describe("wake_mode ask", () => {
     const me = (await as(lead, "GET", "/v1/me")).body
     expect(me.asks).toEqual([])
     // and how its periodic wakes are gated
-    expect(me.settings.wake_mode).toBe("ask")
+    expect(me.settings["agent.wake_mode"]).toBe("ask")
     expect((await owner("GET", "/v1/agents/team:lead")).body.agent.status).toBe(
       "idle",
     )
@@ -369,7 +369,7 @@ describe("wake_mode ask", () => {
   test("a check's time limit above a maximum that was lowered meanwhile: the same", async () => {
     await set("w", "every 1h", { check: "./c.sh", check_timeout: "8m" })
     await owner("PATCH", "/v1/settings", {
-      server: { check_timeout_max: "2m" },
+      server: { "agent.check_timeout_max": "2m" },
     })
     const [item] = await approvals()
     await answer(item.id, "approve")
@@ -552,7 +552,7 @@ describe("wake_mode ask", () => {
 
   test("a proposal neither keeps its agent from expiring nor outlives it or its session", async () => {
     await owner("PATCH", "/v1/settings", {
-      agents: { "team:lead": { expire_after: "2d" } },
+      agents: { "team:lead": { "agent.expire_after": "2d" } },
     })
     await set("w", "every 1h")
     expect((await approvals()).length).toBe(1)
@@ -617,7 +617,7 @@ describe("wake_mode ask", () => {
   })
 })
 
-describe("wake_mode deny", () => {
+describe("agent.wake_mode deny", () => {
   test("a periodic wake is refused, with the reason; one-time wakes are set", async () => {
     await mode("deny")
     for (const trigger of [
@@ -631,9 +631,9 @@ describe("wake_mode deny", () => {
       expect(res.body.error).toEqual({
         code: "forbidden",
         message:
-          "you cannot set periodic wakes (every, cron, idle): wake_mode " +
-          "is deny (the owner's setting); one-time wakes (in, at, " +
-          "fire-only) stay free",
+          "you cannot set periodic wakes (every, cron, idle): " +
+          "agent.wake_mode is deny (the owner's setting); one-time wakes " +
+          "(in, at, fire-only) stay free",
       })
     }
     expect((await set("once", "in 45m")).status).toBe(201)
@@ -658,13 +658,13 @@ describe("wake_mode deny", () => {
  * reads as its new one; a value that is none of the setting's asks the
  * owner, and never sets a periodic wake at once.
  */
-describe("a stored wake_mode that no PATCH would take", () => {
+describe("a stored agent.wake_mode that no PATCH would take", () => {
   const store = (value: string) => {
     const db = new Database(join(t.dataDir, "autocode.db"))
     db.run(
       "INSERT OR REPLACE INTO settings (scope, key, value) VALUES " +
         "('agent', 'team:lead', ?)",
-      [`{"wake_mode": ${JSON.stringify(value)}}`],
+      [`{"agent.wake_mode": ${JSON.stringify(value)}}`],
     )
     db.close()
   }
@@ -673,16 +673,16 @@ describe("a stored wake_mode that no PATCH would take", () => {
     store("off")
     const no = await set("p", "every 1h")
     expect(no.status).toBe(403)
-    expect(no.body.error.message).toContain("wake_mode is deny")
-    expect((await as(lead, "GET", "/v1/me")).body.settings.wake_mode).toBe(
-      "deny",
-    )
+    expect(no.body.error.message).toContain("agent.wake_mode is deny")
+    expect(
+      (await as(lead, "GET", "/v1/me")).body.settings["agent.wake_mode"],
+    ).toBe("deny")
     store("approve")
     expect((await set("p", "every 1h")).status).toBe(201)
     expect(await approvals()).toEqual([])
-    expect((await as(lead, "GET", "/v1/me")).body.settings.wake_mode).toBe(
-      "allow",
-    )
+    expect(
+      (await as(lead, "GET", "/v1/me")).body.settings["agent.wake_mode"],
+    ).toBe("allow")
   })
 
   test("a value that is none of the setting's asks the owner", async () => {
