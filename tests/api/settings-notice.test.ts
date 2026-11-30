@@ -76,8 +76,8 @@ async function settle() {
 const EACH =
   "Each line: a setting, what it is for, its value before, its value now."
 const OWNER = `The owner changed settings that hold for you. ${EACH}`
-const LATER =
-  "Settings that hold for you changed while you were not active. " + EACH
+const AWAY = "Settings that hold for you changed while you were not active."
+const LATER = `${AWAY} ${EACH}`
 const CAP = "- agent.daily_usd (the agent's cap per day, in dollars, or off): "
 
 beforeEach(async () => {
