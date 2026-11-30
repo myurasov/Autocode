@@ -8,7 +8,12 @@
  * is set once the owner approves it (1.1.0-rc5).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { admin, callTool, readySession } from "../helpers/autocode.ts"
+import {
+  admin,
+  callTool,
+  readySession,
+  settingsTold,
+} from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
@@ -133,6 +138,8 @@ describe("wakes on real sessions", () => {
     await admin("PATCH", "/v1/settings", {
       agents: { [a.id]: { wake_mode: "ask" } },
     })
+    // it is told of the change, in a turn of its own (1.2.3)
+    await settingsTold(a.id, a.oc, a.session)
     try {
       const asked = await wake(a, {
         action: "set",
@@ -164,6 +171,8 @@ describe("wakes on real sessions", () => {
       await wake(a, { action: "cancel", name: "once" })
     } finally {
       await admin("PATCH", "/v1/settings", { agents: { [a.id]: null } })
+      // and of the change back, before the next test's prompts
+      await settingsTold(a.id, a.oc, a.session)
     }
   }, 240_000)
 

@@ -15,6 +15,7 @@ import {
   agentStatus,
   callTool,
   readySession,
+  settingsTold,
 } from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
@@ -145,6 +146,8 @@ test("a compaction's cost is counted when its turn ends", async () => {
   await admin("PATCH", "/v1/settings", {
     agents: { [id]: { compact_at: "off" } },
   })
+  // it is told of the change, in a turn of its own (1.2.3)
+  await settingsTold(id, oc, session)
   const start = await cost()
   const fake = new FakeModel(node)
   // the agent asks for a compaction; it comes when this turn ends

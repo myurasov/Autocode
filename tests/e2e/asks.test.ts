@@ -8,7 +8,12 @@
  * an agent closes its own approval and its own message to the owner.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { admin, callTool, readySession } from "../helpers/autocode.ts"
+import {
+  admin,
+  callTool,
+  readySession,
+  settingsTold,
+} from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
@@ -160,6 +165,8 @@ describe("asks across machines", () => {
     await admin("PATCH", "/v1/settings", {
       agents: { [b.id]: { permission_mode: "allow" } },
     })
+    // it is told of the change, in a turn of its own (1.2.3)
+    await settingsTold(b.id, b.oc, b.session)
     await fake.script(
       [shell(`auto-${run}`), { session: b.session, reply: "ran it too" }],
       true,
@@ -174,6 +181,8 @@ describe("asks across machines", () => {
     await admin("PATCH", "/v1/settings", {
       agents: { [a.id]: { question_mode: `agent:${b.id}` } },
     })
+    // it is told of the change, in a turn of its own (1.2.3)
+    await settingsTold(a.id, a.oc, a.session)
     await new FakeModel(a.node).script(
       [
         {

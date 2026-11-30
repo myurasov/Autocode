@@ -12,7 +12,13 @@
  * of the job, with autocode_message, and the answer reaches the starter.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { admin, callTool, hostOf, readySession } from "../helpers/autocode.ts"
+import {
+  admin,
+  callTool,
+  hostOf,
+  readySession,
+  settingsTold,
+} from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
@@ -310,6 +316,8 @@ describe("jobs across machines", () => {
         },
       },
     })
+    // it is told of the change, in a turn of its own (1.2.3)
+    await settingsTold(starter.id, starter.oc, starter.session)
     const jobNode = nodes.at(-1)!
     const runFake = new FakeModel(jobNode)
     const starterFake = new FakeModel(starter.node)

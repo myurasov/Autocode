@@ -13,6 +13,7 @@ import {
   agentStatus,
   callTool,
   readySession,
+  settingsTold,
 } from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
@@ -485,6 +486,8 @@ describe("costs and compaction", () => {
     await admin("PATCH", "/v1/settings", {
       agents: { [id]: { compact_at: "off" } },
     })
+    // it is told of the change, in a turn of its own (1.2.3)
+    await settingsTold(id, oc, session)
     const fake = new FakeModel(node)
     // the fake model's price: input $1, output $2 per million tokens
     await fake.script(
@@ -511,6 +514,9 @@ describe("costs and compaction", () => {
     await admin("PATCH", "/v1/settings", {
       agents: { [id]: { daily_usd: 0.5, compact_at: "off" } },
     })
+    // it is told of its cap, in a turn of its own (1.2.3): that turn
+    // ends past the cap already, and the next one below finds it paused
+    await settingsTold(id, oc, session)
     await fake.script([{ session, reply: "one more" }], true)
     await oc.run(session, "one more turn", 90_000)
     await until(async () => (await agent()).paused === "cap", {
@@ -528,6 +534,8 @@ describe("costs and compaction", () => {
       timeoutMs: 30_000,
       what: "the pause lifted",
     })
+    // told that its cap is gone, once the pause is lifted
+    await settingsTold(id, oc, session)
     await admin("POST", `/v1/inbox/${alert.id}/close`)
   }, 240_000)
 

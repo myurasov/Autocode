@@ -111,6 +111,48 @@ export async function callTool(
   return toolResults(await fake.requests(), sessionID).at(-1) ?? ""
 }
 
+/*
+ * An agent is told when its settings change (1.2.3): the notice comes to
+ * its session as a prompt of its own. After a test changed the settings of
+ * an agent that is registered, this waits until no such notice waits for
+ * the agent and the turn it started has ended (the fake model answers it
+ * "ok"), so that what the test scripts and prompts next is its own. A
+ * change that left the agent's values as they were tells nothing, and
+ * then only the session's rest is waited for.
+ */
+export async function settingsTold(
+  agent: string,
+  oc: OpenCode,
+  session: string,
+): Promise<void> {
+  const mine = `/v1/messages?agent=${encodeURIComponent(agent)}&processed=0`
+  await until(
+    async () =>
+      !((await admin("GET", mine)).messages as any[]).some(
+        (m) =>
+          m.from === "autocode" &&
+          m.to === agent &&
+          m.subject === "your settings changed",
+      ),
+    {
+      timeoutMs: 60_000,
+      intervalMs: 300,
+      what: `${agent} told of its changed settings`,
+    },
+  )
+  await until(
+    async () => {
+      const s = await oc.getSession(session)
+      return s?.time?.idle && s.outcome ? s : undefined
+    },
+    {
+      timeoutMs: 90_000,
+      intervalMs: 300,
+      what: `${agent} idle after the notice of its settings`,
+    },
+  )
+}
+
 // Starts a session whose workspace folder has the plugin loaded.
 export async function readySession(oc: OpenCode): Promise<{ id: string }> {
   await oc.loadLocation()
