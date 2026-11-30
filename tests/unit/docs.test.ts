@@ -859,28 +859,47 @@ test("the reference has the settings in two groups, the agents' by topic, and wh
 // 1.3.2 (the owner, 2026-11-30: "a second host can't take over a session
 // that is already on another online host, and that host's session.deleted
 // can't delete it").
-test("the reference says that a session stays on its host, and that a copy can be deleted", () => {
+test("the reference says that a session stays on its host, and when a copy can be deleted", () => {
   const ref = flat("reference.md")
   for (const part of [
     "**A session lives on one host.** The first host that reports a " +
       "session holds it, and an agent's prompts go there.",
+    "cannot take it while the holder is online, and never by merely " +
+      "having it",
     "### A Session Exists on Two Machines",
+    'The symptom: an alert "Host H has a copy of AGENT\'s session" in ' +
+      "the Inbox; `session.claim_refused` in History",
     "While that host is online, a host on another machine cannot take the " +
       "session: its hello, which lists its folder's sessions, changes " +
       "nothing; its copy gets no token (`session_elsewhere`), so the copy " +
-      "cannot act for the agent; a turn in the copy does not count.",
-    "**Deleting the copy is safe.** A `session.deleted` counts from the " +
-      "holder only.",
-    "**A session still moves** when its holder is offline and the session " +
-      "is used on another machine, and at once between folders of one " +
-      "machine.",
-    "**Do not keep two copies.** While the holder is offline, the copy can " +
-      "take the session; when the first machine returns, it is the one " +
-      "that is refused.",
+      "cannot act for the agent; a turn, a question or a cost of the copy " +
+      "does not count.",
+    "**An agent's session never moves because another machine has it.** " +
+      "It moves to another machine only when it is used there (a turn of " +
+      "it, or a tool of it) while its holder is offline.",
+    "the session's tokens of before end",
+    // the review before 1.3.2: "safe" needs its condition, and the other
+    // case its order
+    "**Deleting the copy is safe while the agent is on its own host.** " +
+      "Look at the Agents tab first: the agent's Host must be the machine " +
+      "that should have it, not the copy's.",
+    "A deletion counts from the holder's machine only, so the agent and " +
+      "its session stay.",
+    "**If the copy holds the session** (the Agents tab shows the agent on " +
+      "the wrong machine), do not delete the copy first: its deletion " +
+      "would delete the agent's session.",
+    "1. Stop the OpenCode that has the copy, and wait until its host is " +
+      "offline (65 seconds).",
+    "2. On the right machine, write a prompt in the agent's session: that " +
+      "turn takes the session back.",
+    "3. Only then delete the copy.",
     "**After a server start,** the hosts that were online before keep " +
       "their sessions for 65 seconds",
+    "**Machines are told apart by their names.**",
     "| `session.moved`, `session.claim_refused` | a session went to " +
       "another host",
+    "| `session_elsewhere` | another host, online and on another machine, " +
+      "holds the session",
   ])
     expect(ref, part).toContain(part)
 })

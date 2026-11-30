@@ -161,6 +161,14 @@ export class Hosts {
   // A host whose OpenCode is older than the minimum said hello (the owner's
   // alert, once while it is open).
   onTooOld: (host: string, machine: string, version: string) => void = () => {}
+  // A host reported an agent's session that another host holds, and did
+  // not get it (1.3.2: the owner's alert, once).
+  onCopy: (
+    host: string,
+    session: string,
+    agent: string,
+    holder: string,
+  ) => void = () => {}
 
   /*
    * A session stays on its host (1.3.2; the owner, 2026-11-30: "a second
@@ -235,14 +243,26 @@ export class Hosts {
   }
 
   /*
-   * A host reports a session that another host holds: a claim. It is
-   * refused while the holder is online and on another machine (a copy of
-   * the session there); it moves the session, as before, when the holder
-   * is offline (the session is used on another machine now) or on the
-   * same machine (it was moved to another folder: one OpenCode has a
-   * session once). History says which, a refusal at most once an hour for
-   * a session and a host. `by`: what claimed (hello, session.created,
-   * token, turn.started). The caller moves the session.
+   * A host reports a session that another host holds: a claim. `by`: what
+   * claimed (hello, session.created, token, turn.started). The caller
+   * moves the session when the claim counts.
+   *
+   * - The holder is on the same machine: it moves (a session moved to
+   *   another folder: one OpenCode has a session once).
+   * - The holder is online, on another machine: refused (a copy of the
+   *   session there).
+   * - The holder is offline: it moves, as before; but an agent's session
+   *   only when it is USED on the other machine (a token for it, a turn of
+   *   it), not when it is merely listed or appeared there. A hello lists
+   *   what a folder has: if that moved an agent's session once its
+   *   machine was away for a minute, the machine with a stale copy would
+   *   take the agent, and the agent's own machine would be the one
+   *   refused when it returns (the review before 1.3.2).
+   *
+   * A session that goes to another machine leaves its tokens behind: what
+   * the first machine's plugin holds no longer acts for it, and the new
+   * holder's plugin is told to get one of its own. History says a move,
+   * and a refusal at most once an hour for a session and a host.
    */
   private claims(
     host: string,
@@ -252,17 +272,23 @@ export class Hosts {
   ): boolean {
     const agent = this.agentOf(session)
     const same = this.machineOf(host) === this.machineOf(holder)
-    if (same || !this.holds(holder)) {
-      this.history.record("session.moved", {
-        host,
-        session,
-        ...(agent ? { agent } : {}),
-        data: { from: holder, by },
-      })
-      return true
+    const used = by === "token" || by === "turn.started"
+    if (!same && (this.holds(holder) || (agent && !used))) {
+      this.refused(host, session, holder, by)
+      return false
     }
-    this.refused(host, session, holder, by)
-    return false
+    this.history.record("session.moved", {
+      host,
+      session,
+      ...(agent ? { agent } : {}),
+      data: { from: holder, by },
+    })
+    if (!same) {
+      revokeSessionTokens(this.db, session, this.now())
+      // a token request gets its token as its answer
+      if (agent && by !== "token") this.enqueue(host, "token", { session })
+    }
+    return true
   }
 
   private refused(host: string, session: string, holder: string, by: string) {
@@ -277,6 +303,11 @@ export class Hosts {
       ...(agent ? { agent } : {}),
       data: { holder, by },
     })
+    // the owner's alert: a copy of an agent's session is elsewhere
+    if (agent && by !== "session.deleted")
+      try {
+        this.onCopy(host, session, agent, holder)
+      } catch {}
   }
 
   private row(id: string): any {
@@ -380,17 +411,22 @@ export class Hosts {
   /*
    * Whether an event of a session counts from this host (1.3.2): from its
    * holder. Another host's start of a turn is a claim (the session is
-   * used there); its session.deleted never is (nobody takes a session in
-   * order to delete it), so a copy can be deleted without harm; and
-   * nothing else of it counts.
+   * used there). Its session.deleted never is (nobody takes a session in
+   * order to delete it): from another machine it is dropped, so a copy
+   * can be deleted without harm; from another folder of the holder's
+   * machine it counts, since every folder's plugin of an OpenCode sees
+   * the deletion of that OpenCode's session. Nothing else of a host that
+   * does not hold the session counts.
    */
   private own(host: string, session: string, type: string): boolean {
     const holder = this.holder(session)
     if (!holder || holder === host) return true
-    if (type !== "turn.started") {
-      if (type === "session.deleted") this.refused(host, session, holder, type)
+    if (type === "session.deleted") {
+      if (this.machineOf(host) === this.machineOf(holder)) return true
+      this.refused(host, session, holder, type)
       return false
     }
+    if (type !== "turn.started") return false
     if (!this.claims(host, session, holder, type)) return false
     this.db
       .query("UPDATE sessions SET host_id = ?, last_seen = ? WHERE id = ?")

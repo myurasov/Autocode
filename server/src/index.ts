@@ -231,11 +231,53 @@ export async function startServer(
         "its sessions are not connected.",
     })
   }
+  /*
+   * A host on another machine reported an agent's session and did not get
+   * it (1.3.2; the owner, 2026-11-30: a stale copy of a session took a
+   * working agent's prompts): the owner is told once where the copy is,
+   * and that it can be deleted. Not again after the alert was closed.
+   */
+  hosts.onCopy = (host, session, agent, holder) => {
+    const title = `Host ${host} has a copy of ${agent}'s session`
+    if (
+      db
+        .query("SELECT 1 FROM inbox WHERE kind = 'alert' AND title = ?")
+        .get(title)
+    )
+      return
+    const machine = (id: string) =>
+      (
+        db.query("SELECT machine FROM hosts WHERE id = ?").get(id) as {
+          machine: string
+        } | null
+      )?.machine ?? id
+    inbox.open("alert", {
+      agent,
+      title,
+      body:
+        `Host ${host} (machine ${machine(host)}) reported session ` +
+        `${session}, which is ${agent}'s and lives on host ${holder} ` +
+        `(machine ${machine(holder)}). Autocode keeps the agent where it ` +
+        "is: the copy gets no prompts and no token. A session that was " +
+        "exported and imported has the same ID on both machines. Delete " +
+        `the copy on ${machine(host)} (opencode session delete ` +
+        `${session}): that is safe while the Agents tab shows ${agent} ` +
+        `on ${holder}.`,
+    })
+  }
+  // What a host says of sessions counts for those that it holds (1.3.2).
+  const heldBy = (host: string, pending: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(pending).filter(([session]) => {
+        const holder = hosts.holder(session)
+        return holder === undefined || holder === host
+      }),
+    )
   hosts.onHello = (host, body) => {
     loader.online(host)
     // the forms and requests OpenCode still has (the review of 0d)
     if (body?.pending && typeof body.pending === "object")
-      asks.stillPending(body.pending)
+      asks.stillPending(heldBy(host, body.pending))
   }
   hosts.onSessionTurnEnded = (session) => {
     asks.turnEnded(session)
@@ -614,7 +656,7 @@ export async function startServer(
   hosts.onAsk = (host, event) => {
     if (event.type === "asks.pending") {
       if (event.pending && typeof event.pending === "object")
-        asks.stillPending(event.pending)
+        asks.stillPending(heldBy(host, event.pending))
       return
     }
     if (event.type === "ask.settled") {

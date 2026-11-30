@@ -110,7 +110,8 @@ old".
 
 **A session lives on one host.** The first host that reports a session holds it, and an agent's prompts go there.
 A copy of the session on another machine (a session that was exported and imported keeps its ID) cannot take it
-while the holder is online: see [A Session Exists on Two Machines](#a-session-exists-on-two-machines).
+while the holder is online, and never by merely having it: see
+[A Session Exists on Two Machines](#a-session-exists-on-two-machines).
 
 ### How Delivery Works
 
@@ -1761,7 +1762,7 @@ by one kind, or by a group such as `wake.*`.
 | `host.load`, `host.load_failed` | the server loaded an unloaded folder again; it could not |
 | `opencode.restarted` | the server started a background service that was gone |
 | `session.token`, `session.deleted` | a new session token was made; a session was deleted in OpenCode |
-| `session.moved`, `session.claim_refused` | a session went to another host (the data: the host before, and what reported it); a host reported a session that another, online host on another machine holds, and did not get it (the data: the holder). See [A Session Exists on Two Machines](#a-session-exists-on-two-machines) |
+| `session.moved`, `session.claim_refused` | a session went to another host (the data: the host before, and what reported it); a host on another machine reported a session, or its deletion, and that did not count (the data: the holder, and what was reported). See [A Session Exists on Two Machines](#a-session-exists-on-two-machines) |
 | `token.rotated` | a token was replaced: an agent's, the admin token or the consumer token |
 | `agent.registered`, `agent.moved` | a session registered an ID; an ID moved to another session |
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
@@ -2803,23 +2804,33 @@ Read the STATE column. [Message States](#message-states) says what each state me
 
 ### A Session Exists on Two Machines
 
-The symptom: History shows `session.claim_refused`; or an agent's prompts went to an old copy of its session on
-another machine. A session that is exported on one machine and imported on another keeps its ID, so both OpenCodes
-have it, and both report it to the server.
+The symptom: an alert "Host H has a copy of AGENT's session" in the Inbox; `session.claim_refused` in History; or an
+agent's prompts went to an old copy of its session on another machine. A session that is exported on one machine
+and imported on another keeps its ID, so both OpenCodes have it, and both report it to the server.
 
 - **The holder keeps it.** The host that reported the session first holds it. While that host is online, a host on
   another machine cannot take the session: its hello, which lists its folder's sessions, changes nothing; its
-  copy gets no token (`session_elsewhere`), so the copy cannot act for the agent; a turn in the copy does not
-  count. History says `session.claim_refused`, with the host that asked and the holder, at most once an hour.
-- **Deleting the copy is safe.** A `session.deleted` counts from the holder only. Delete the copy on the other
-  machine: `opencode session delete SESSION` there. The agent and its session stay.
-- **A session still moves** when its holder is offline and the session is used on another machine, and at once
-  between folders of one machine. History says `session.moved`.
-- **Do not keep two copies.** While the holder is offline, the copy can take the session; when the first machine
-  returns, it is the one that is refused. If that happened, delete the copy that should not be the agent's,
-  or stop the OpenCode that has it, and restart the OpenCode of the right machine.
+  copy gets no token (`session_elsewhere`), so the copy cannot act for the agent; a turn, a question or a cost
+  of the copy does not count. History says `session.claim_refused`, with the host that asked and the holder, at
+  most once an hour; for an agent's session the Inbox gets one alert.
+- **An agent's session never moves because another machine has it.** It moves to another machine only when it is
+  used there (a turn of it, or a tool of it) while its holder is offline. Then History says `session.moved`, and
+  the session's tokens of before end: what the first machine holds no longer acts for the agent. Between
+  folders of one machine a session moves at once.
+- **Deleting the copy is safe while the agent is on its own host.** Look at the Agents tab first: the agent's
+  Host must be the machine that should have it, not the copy's. Then delete the copy on the other machine:
+  `opencode session delete SESSION` there. A deletion counts from the holder's machine only, so the agent and
+  its session stay.
+- **If the copy holds the session** (the Agents tab shows the agent on the wrong machine), do not delete the
+  copy first: its deletion would delete the agent's session.
+  1. Stop the OpenCode that has the copy, and wait until its host is offline (65 seconds).
+  2. On the right machine, write a prompt in the agent's session: that turn takes the session back. Check the
+     agent's Host on the Agents tab.
+  3. Only then delete the copy.
 - **After a server start,** the hosts that were online before keep their sessions for 65 seconds, so that the
   first plugin to return does not take the sessions of one that has not returned yet.
+- **Machines are told apart by their names.** Two machines with the same short host name count as one machine,
+  and a session moves between them at once.
 
 ### Other Symptoms
 
