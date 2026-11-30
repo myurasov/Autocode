@@ -39,6 +39,9 @@ interface Field {
   marked: boolean
 }
 
+// The Inbox's choices of a question: the one field whose kind is computed.
+const CHOICE = `[type]="q.multiple ? 'checkbox' : 'radio'"`
+
 // The single-line text fields of a template: each <input> that is no
 // checkbox or radio button, by its id or its label.
 function fields(path: string): Field[] {
@@ -48,8 +51,10 @@ function fields(path: string): Field[] {
     const tag = m[1]!.replace(/\s+/g, " ")
     const type = /\btype="([^"]+)"/.exec(tag)?.[1] ?? "text"
     if (type === "checkbox" || type === "radio") continue
-    // a kind that the template decides: the question's choices
-    if (/\[type\]=/.test(tag)) continue
+    // a kind that the template decides: only the question's choices, a
+    // checkbox or a radio button each (another such field is a text field
+    // until this test is told otherwise)
+    if (tag.includes(CHOICE)) continue
     const name =
       /\bid="([^"]+)"/.exec(tag)?.[1] ??
       /\baria-label="([^"]+)"/.exec(tag)?.[1] ??
@@ -126,6 +131,74 @@ test("every single-line text field of the web UI is a draft, a filter or a field
       `${f.file} #${f.name} marked ${kind === "draft"}`,
     )
   }
+})
+
+/*
+ * The shared field of a value (<app-value-input>) is marked by what stands
+ * around each of its uses (the second look of the review: the list knew it
+ * once, however often it is used). Each use, in its template's order: the
+ * tag that opens right before it, or the part of the page it stands in.
+ */
+test("every use of the shared value field is a draft by the part around it, or keeps its value", () => {
+  const read = (file: string) => readFileSync(join(app, file), "utf8")
+  const uses = (file: string) =>
+    [...read(file).matchAll(/<app-value-input\b/g)].map((m) => m.index!)
+  // the opening tag right before a use
+  const before = (file: string, at: number) => {
+    const text = read(file).slice(0, at)
+    return text.slice(text.lastIndexOf("<")).replace(/\s+/g, " ").trim()
+  }
+  const counted = templates()
+    .map((path) => [relative(app, path), uses(relative(app, path)).length])
+    .filter(([, n]) => n)
+  expect(counted).toEqual([
+    ["settings/agent-values.html", 2],
+    ["settings/rules.html", 1],
+    ["settings/settings-page.html", 1],
+  ])
+  // a setting's value: a draft while it differs from the saved one
+  const [page] = uses("settings/settings-page.html")
+  expect(before("settings/settings-page.html", page!)).toBe(
+    '<div class="inline-edit" [attr.data-draft]="edited(key) ? \'\' : null" >',
+  )
+  // an agent's own value while it is changed: a draft; the value of a new
+  // one starts with the setting's default and keeps it: not marked
+  const [changing, adding] = uses("settings/agent-values.html")
+  expect(before("settings/agent-values.html", changing!)).toBe(
+    '<div class="inline-edit" data-draft>',
+  )
+  expect(before("settings/agent-values.html", adding!)).toBe("</label>")
+  const values = read("settings/agent-values.html")
+  expect(
+    values.slice(values.lastIndexOf("<div", adding!), adding!),
+  ).not.toContain("data-draft")
+  // a rule's values: inside the rule's editor, which is a draft as a whole
+  const rules = read("settings/rules.html")
+  const [inRule] = uses("settings/rules.html")
+  const editor = rules.indexOf('<div class="editor" data-draft>')
+  expect(editor).toBeGreaterThan(-1)
+  expect(inRule!).toBeGreaterThan(editor)
+  // the editor ends where the template goes on with "} @else {"
+  expect(rules.indexOf("} @else {", editor)).toBeGreaterThan(inRule!)
+  expect(rules.indexOf('id="rule-match"')).toBeGreaterThan(editor)
+  expect(rules.indexOf("} @else {", editor)).toBeGreaterThan(
+    rules.indexOf('id="rule-match"'),
+  )
+})
+
+test("a field whose kind the template computes is only the Inbox's choice of a question", () => {
+  const computed = templates().flatMap((path) =>
+    [...readFileSync(path, "utf8").matchAll(/<input\b([^>]*?)\/?>/gs)]
+      .map((m) => m[1]!.replace(/\s+/g, " "))
+      .filter((tag) => /\[type\]=|\[attr\.type\]=/.test(tag))
+      .map((tag) => [relative(app, path), tag.includes(CHOICE)]),
+  )
+  expect(computed).toEqual([["inbox/inbox-page.html", true]])
+  // and every component's own template is written between backticks,
+  // which is how this test finds them
+  for (const path of templates())
+    if (path.endsWith(".ts"))
+      expect(readFileSync(path, "utf8"), path).not.toMatch(/template:\s*['"]/)
 })
 
 test("a filter stands in a toolbar; a shared field is marked by the part of the page around it", () => {

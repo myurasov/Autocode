@@ -49,9 +49,10 @@
   </button>
 </header>
 <!--
-  The server runs another version and the page has not reloaded itself: text
-  is being written, or a reload for that version changed nothing (the owner,
-  2026-11-30).
+  The server runs another version and the page has not reloaded itself: a
+  text is not sent yet; or it will not by itself (a reload for that version
+  changed nothing, it reloaded less than a minute ago, or the browser keeps
+  no note for the tab). The owner, 2026-11-30.
 -->
 @if (upgrade.waits(); as why) {
   @if (upgrade.server(); as next) {

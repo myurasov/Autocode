@@ -354,6 +354,41 @@ describe('SettingsPage', () => {
     expect(page.querySelectorAll('table.settings [data-draft]').length).toBe(0);
   });
 
+  // The review's second look before 1.3.2: the server takes 120s as 2m;
+  // with 2m saved already nothing changed for the page, which kept "120s"
+  // in the field, Save enabled, and the value marked as not sent for good.
+  it('a saved value shows as the server keeps it: one that the server reads as the saved one is no draft', async () => {
+    const page = await open(withServer({ 'agent.min_interval': '2m' }));
+    const edit = () =>
+      row(page, 'agent.min_interval').querySelector('.inline-edit')!;
+    const field = () =>
+      edit().querySelector(
+        'input[aria-label="Value of agent.min_interval"]',
+      ) as HTMLInputElement;
+    type(field(), '120s');
+    await settle(fixture);
+    expect(edit().hasAttribute('data-draft')).toBe(true);
+    button(edit(), 'Save')!.click();
+    const req = patch();
+    expect(req.request.body).toEqual({
+      server: { 'agent.min_interval': '120s' },
+    });
+    // the server's answer: 2m, as before
+    req.flush(withServer({ 'agent.min_interval': '2m' }));
+    await settle(fixture);
+    expect(field().value).toBe('2m');
+    expect(edit().hasAttribute('data-draft')).toBe(false);
+    expect(button(edit(), 'Save')!.disabled).toBe(true);
+    // Reset does the same: the default shows, and nothing is marked
+    type(field(), '3m');
+    await settle(fixture);
+    button(edit(), 'Reset')!.click();
+    patch().flush(withServer({}));
+    await settle(fixture);
+    expect(field().value).toBe('1m');
+    expect(edit().hasAttribute('data-draft')).toBe(false);
+  });
+
   it('admin sets a value as typed and sees the saved one', async () => {
     const page = await open();
     const min = row(page, 'agent.min_interval');

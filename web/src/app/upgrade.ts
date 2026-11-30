@@ -24,7 +24,8 @@ export const RELOAD = new InjectionToken<() => void>('reload', {
 
 // Kept for the tab: the server's version the page last reloaded for.
 export const RELOADED_KEY = 'autocode.reloaded';
-// When it last reloaded by itself (ms): at most once a minute.
+// When it last reloaded, by itself or at Reload Now (ms): by itself at
+// most once a minute.
 export const RELOADED_AT_KEY = 'autocode.reloaded-at';
 // Written and read back to see whether the browser keeps notes at all.
 const PROBE_KEY = 'autocode.reloaded-probe';
@@ -133,8 +134,11 @@ export class Upgrade {
    */
   private may(version: string): boolean {
     if (this.kept(RELOADED_KEY) === version) return false;
+    // a time that is no number, or lies ahead (the clock was set back),
+    // is no time
     const at = Number(this.kept(RELOADED_AT_KEY));
-    if (at && Date.now() - at < RELOAD_EVERY_MS) return false;
+    const since = Date.now() - at;
+    if (at && since >= 0 && since < RELOAD_EVERY_MS) return false;
     return this.keep(PROBE_KEY, '1') && this.kept(PROBE_KEY) === '1';
   }
 

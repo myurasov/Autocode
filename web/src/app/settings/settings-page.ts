@@ -93,19 +93,31 @@ export class SettingsPage {
   protected async save(key: string): Promise<void> {
     const value = this.drafts()[key];
     if (value === undefined || !this.changed(key)) return;
-    await this.state.change(
+    const saved = await this.state.change(
       { server: { [key]: value } },
       `Saved ${key}.`,
       this.group(key),
     );
+    if (saved) this.shown(key);
   }
 
   protected async reset(key: string): Promise<void> {
-    await this.state.change(
+    const saved = await this.state.change(
       { server: { [key]: null } },
       `${key} is back to its built-in default.`,
       this.group(key),
     );
+    if (saved) this.shown(key);
+  }
+
+  /*
+   * After a change the field shows the value as the server keeps it. The
+   * server may read what was typed as the value it had (120s for 2m): then
+   * its view did not change for the key, and the field would keep what
+   * was typed, as if it were not saved (the review before 1.3.2).
+   */
+  private shown(key: string): void {
+    this.setDraft(key, draftOf(this.state.serverValue(key)));
   }
 
   // The group whose table a setting stands in: its outcome shows there.

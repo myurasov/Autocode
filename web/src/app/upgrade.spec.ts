@@ -318,6 +318,25 @@ describe('Upgrade (the page reloads itself)', () => {
       }
     });
 
+    it('a time of the last reload that lies ahead (the clock was set back) is no time', () => {
+      const clock = vi.spyOn(Date, 'now');
+      try {
+        clock.mockReturnValue(1_000_000);
+        sessionStorage.setItem(RELOADED_AT_KEY, '5000000');
+        tag('1.3.1-build111');
+        const upgrade = start();
+        upgrade.seen('1.3.2-build112');
+        expect(reload).toHaveBeenCalledTimes(1);
+        // and one that is no number
+        sessionStorage.setItem(RELOADED_AT_KEY, 'soon');
+        sessionStorage.removeItem(RELOADED_KEY);
+        upgrade.seen('1.3.3-build113');
+        expect(reload).toHaveBeenCalledTimes(2);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('an already reloaded page with text being written says both versions, not that it waits for the text', () => {
       sessionStorage.setItem(RELOADED_KEY, '1.3.2-build112');
       tag('1.3.1-build111');

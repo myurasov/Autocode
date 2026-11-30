@@ -61,8 +61,8 @@ export class App {
   constructor() {
     /*
      * The server's version: now, every 10 seconds, and at once when the
-     * tab comes to the front or goes to the back (a tab in the back is
-     * asked less often by the browser; and in the back nobody types).
+     * tab comes to the front or goes to the back (the browser lets a tab
+     * in the back ask less often).
      */
     void this.check();
     const checks = setInterval(() => void this.check(), REFRESH_MS);

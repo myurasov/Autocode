@@ -1869,10 +1869,10 @@ theme.
 - **The page reloads itself.** It asks the server's version every 10 seconds, and at once when its tab comes to
   the front. When the server runs another version than the page's own, newer or older, the page reloads. You stay
   signed in, on the same tab. What a reload by hand loses is lost here too, like an opened row.
-- **It waits while a text of yours is not sent.** That is an answer, a reason or a note in the Inbox, a message, a
-  wake's or a job's form, a description, a rule that you edit, or a setting's new value. A line under the header
-  says so, with **Reload Now**. The page reloads once the text is sent or cleared, or when you leave its tab of the
-  UI. A filter does not hold it back, and neither does a field that keeps its value after a send, like a form's
+- **It waits while a text of yours is not sent.** That is an answer in your own words, a reason or a note in the Inbox,
+  a message, a wake's or a job's form, a description, a rule that you edit, or a setting's new value. A line under the
+  header says so, with **Reload Now**. The page reloads once the text is sent or cleared, or when you leave its tab of
+  the UI. A filter does not hold it back, and neither does a field that keeps its value after a send, like a form's
   Agent ID.
 - **Once for a version, and at most once a minute.** A page that still is another version after its reload does
   not reload again by itself: the line says both versions, with **Reload Now**. The same holds in a browser that
