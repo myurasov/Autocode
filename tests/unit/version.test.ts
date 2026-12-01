@@ -37,10 +37,13 @@ describe("the version", () => {
     // and prefix each one with server., agent., etc."; "5 1.3.0 with full
     // ci"): every setting's name changes, so the minor number goes up;
     // the build counter keeps counting
+    // 1.3.3 (the owner, 2026-12-01: "we would like to publish compiled
+    // binaries for linux arm, linux x8664, mac before announcement"): a
+    // release carries the binaries, and the docs and Help say so
     // 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh
     // when new autocode version is available"): the page reloads itself
-    expect(RELEASE).toBe("1.3.2")
-    expect(versionOf(RELEASE, "112")).toBe("1.3.2-build112")
+    expect(RELEASE).toBe("1.3.3")
+    expect(versionOf(RELEASE, "113")).toBe("1.3.3-build113")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
     expect(versionOf("0.1.0", "")).toBe("0.1.0-dev")
     expect(versionOf("0.1.0")).toBe("0.1.0-dev")

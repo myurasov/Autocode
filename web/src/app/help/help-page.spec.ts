@@ -1707,14 +1707,17 @@ describe('HelpPage', () => {
   // The 1.0.0 pass: the owner's tokens can be replaced.
   it('tells how to install, connect and sign in, and how to replace a token', async () => {
     const page = await open();
+    // 1.3.3 (the owner, 2026-12-01: "we would like to publish compiled
+    // binaries ..."): the binary comes from a release's download
     expect(text(page.querySelector('#install ~ pre'))).toBe(
-      'dist/autocode install --id home --listen localhost,tailscale:4848',
+      './autocode install --id home --listen localhost,tailscale:4848',
     );
     const install = section(page, 'install');
     for (const part of [
       '--listen 0.0.0.0:4848',
       // the reader has no README at hand: where it is
-      'The README at github.com/myurasov/Autocode says how',
+      './autocode is the binary of a release, downloaded and unpacked. ' +
+        'The README at github.com/myurasov/Autocode says how',
       // with --data the tokens are there, and the CLI does not look there
       "--data DIR keeps the server's data, with admin.token and " +
         'consumer.token, in DIR',
@@ -1729,13 +1732,16 @@ describe('HelpPage', () => {
         'whole path',
       // on the server machine
       'autocode plugin install --url http://127.0.0.1:4848 --server-id home',
-      // on a second machine: the binary and the token first
-      'scp -p machine-a:.autocode/bin/autocode ~/autocode',
+      // on a second machine: its own binary of the same release, and the
+      // token
+      "On machine-b, download the release's archive for machine-b's kind " +
+        'and unpack it, as the README says: the same release as the ' +
+        "server's. Then copy the consumer token from machine-a",
       'scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token',
-      '~/autocode plugin install --url http://machine-a:4848 --server-id home',
+      './autocode plugin install --url http://machine-a:4848 --server-id home',
       '--consumer-token-file ~/.autocode/consumer.token',
       'copies the binary to ~/.autocode/bin/autocode',
-      'On machine-b you can delete ~/autocode after it',
+      'On machine-b you can delete ./autocode after it',
       'On machine-a every command of yours works',
       'lists the folder as online',
     ])

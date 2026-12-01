@@ -19,8 +19,8 @@ If Autocode is useful to you, a star on GitHub helps other OpenCode users find i
 Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux machine or several.
 
 **What you install:** one Autocode server on one of your machines, and a plugin in each machine's OpenCode. Both
-come from a single `autocode` binary, which is also the command line and holds the web UI. You build it from source
-and host it yourself.
+come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
+release, or build it from source, and host it yourself.
 
 - [Why Autocode](#why-autocode)
 - [How It Works](#how-it-works)
@@ -104,39 +104,45 @@ You need:
 - Your normal user on each machine, not root.
 - A network between the machines: [Tailscale](https://tailscale.com), or a LAN that you trust. Autocode speaks plain
   HTTP. Tailscale encrypts it; on a plain LAN the tokens, which are Autocode's passwords, travel unencrypted.
-- To build the binary, on `machine-a` only: git, [Bun](https://bun.sh) and Docker. Your user must be able to run
-  `docker` without `sudo`. Autocode's own tests use Bun 1.4.3. `machine-b` needs none of these: it gets a copy of
-  the binary.
 
 ### 1. Get the Binary
 
-Releases on GitHub carry no binaries: you build `autocode` from source, once. The build downloads packages and a
-container image, and takes some minutes. If `machine-b` has another CPU than `machine-a` (`uname -m` prints it on
-each), or is a Mac, type `AUTOCODE_TARGETS=all ci/dist.sh` as the last line. On `machine-a`:
+Each release on GitHub carries the binary for three kinds of machine. `uname -sm` prints which kind a machine is:
+
+| `uname -sm` prints | Machine | Archive |
+|---|---|---|
+| `Linux x86_64` | Linux, x86-64 | `autocode-linux-x64.tar.gz` |
+| `Linux aarch64` | Linux, ARM64 | `autocode-linux-arm64.tar.gz` |
+| `Darwin arm64` | a Mac with Apple silicon | `autocode-darwin-arm64.tar.gz` |
+
+On `machine-a`, in a folder of your choice, with the name of its archive in the first line (here Linux, x86-64):
 
 ```sh
-git clone https://github.com/myurasov/Autocode
-cd Autocode
-ci/dist.sh
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+./autocode --version
 ```
 
-It worked if the last line names the build, like `build 1: v1.3.2-build1`. The binary is `dist/autocode`, for the
-CPU of the machine that built it. With `AUTOCODE_TARGETS=all` the build also makes `dist/autocode-linux-x64` (for
-`x86_64`), `dist/autocode-linux-arm64` (for `aarch64`) and `dist/autocode-darwin-arm64` (for a Mac). A clone gives the
-`main` branch, the newest code. To build a release, check out its tag before `ci/dist.sh`: `git tag` lists them.
+It worked if the second line prints the release and its build, like `v1.3.3-build1`. The archive holds one file,
+`autocode`, for the newest release.
+
+- **To check the download:** `SHA256SUMS` beside the archives has their sums. See
+  [Get the Binary](reference.md#get-the-binary) in the reference.
+- **On a Mac,** use the `curl` line, not a browser: the binary is not signed with an Apple developer ID, and macOS
+  refuses to open one that a browser downloaded. There is no binary for Intel Macs.
+- **To build it yourself** from source: [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 ### 2. Install the Server
 
-On `machine-a`, in the `Autocode` folder. With Tailscale:
+On `machine-a`, in the folder of step 1. With Tailscale:
 
 ```sh
-dist/autocode install --id home --listen localhost,tailscale:4848
+./autocode install --id home --listen localhost,tailscale:4848
 ```
 
 On a LAN without Tailscale:
 
 ```sh
-dist/autocode install --id home --listen 0.0.0.0:4848
+./autocode install --id home --listen 0.0.0.0:4848
 ```
 
 - `--id` names this server; `home` is an example. Without it, the name is the machine's name.
@@ -161,8 +167,8 @@ Run this once, or the server stops when you log out of `machine-a`: `sudo loginc
 lingering, systemd runs the service only while you are logged in, and does not start it at boot.
 
 **Typing `autocode`.** The binary is now `~/.autocode/bin/autocode`, and the rest of this README writes `autocode`
-for it. Nothing changes the `PATH` of your own terminal: type the full path, or add the folder once and open a new
-terminal. For bash (for zsh, write `~/.zshrc`):
+for it. You can delete the downloaded `./autocode`. Nothing changes the `PATH` of your own terminal: type the full
+path, or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
 
 ```sh
 echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc
@@ -182,23 +188,22 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token
 ```
 
-On `machine-b`, copy the binary and the consumer token from `machine-a` first. Copy the token as a file: do not
-paste it into a terminal or a chat. In the commands below, write for `machine-a` the server machine as `machine-b`
-reaches it: its Tailscale name, or its LAN address, such as `192.168.1.10`. If your user name on `machine-a`
-differs, write `NAME@machine-a:`.
+On `machine-b`, get the binary for `machine-b`'s own kind as in step 1, and copy the consumer token from
+`machine-a`. Copy the token as a file: do not paste it into a terminal or a chat. In the commands below, write for
+`machine-a` the server machine as `machine-b` reaches it: its Tailscale name, or its LAN address, such as
+`192.168.1.10`. If your user name on `machine-a` differs, write `NAME@machine-a:`.
 
 ```sh
 mkdir -p ~/.autocode && chmod 700 ~/.autocode
-scp -p machine-a:.autocode/bin/autocode ~/autocode
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
 scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
-~/autocode plugin install --url http://machine-a:4848 --server-id home \
+./autocode plugin install --url http://machine-a:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token
 ```
 
-- With another CPU, or on a Mac, change the first `scp` line. For `aarch64`:
-  `scp -p machine-a:Autocode/dist/autocode-linux-arm64 ~/autocode`. For `x86_64`: the same with
-  `autocode-linux-x64`. A Mac takes `autocode-darwin-arm64`, also when `machine-a` is ARM64. `Autocode` is the
-  folder of step 1, here in your home folder on `machine-a`.
+- Write the archive of `machine-b`'s kind in the `curl` line: a Mac takes `autocode-darwin-arm64.tar.gz`.
+- Every machine runs the same release as the server. If the server is not the newest release, write
+  `download/v1.3.3` in place of `latest/download`, with the release that `autocode info` prints on `machine-a`.
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.
 
@@ -210,7 +215,7 @@ On either machine, the command:
 - writes the machine's client config, `~/.autocode/client.json`: the server's address and the token.
 
 It worked if it prints `plugin installed in ...` and `client config ... points at home`. On `machine-b` you can
-delete `~/autocode` now. Add `~/.autocode/bin` to the `PATH` there too, as in step 2.
+delete `./autocode` now. Add `~/.autocode/bin` to the `PATH` there too, as in step 2.
 
 Then, on each machine:
 

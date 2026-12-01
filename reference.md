@@ -157,27 +157,51 @@ Many fields take an ID pattern: `discover`, the `to` of a message, the rules of 
   host of it: see [A Host Is Marked "too old"](#a-host-is-marked-too-old).
 - **The server:** one Linux machine with systemd, ARM64 or x86-64. It may also run agents. The server installs as a
   systemd user service.
-- **macOS (ARM64):** a Mac needs its own binary, `dist/autocode-darwin-arm64`, also when the server machine is
-  ARM64. It runs the CLI, `plugin install` and `autocode serve` in the foreground. It cannot install a service.
+- **macOS (ARM64):** a Mac has its own archive, `autocode-darwin-arm64.tar.gz`. It runs the CLI, `plugin install`
+  and `autocode serve` in the foreground. It cannot install a service.
 - **The plugin** runs wherever OpenCode does.
 - **Network:** each machine must reach the server's address and port (4848 by default), over a LAN or Tailscale. The
   server speaks plain HTTP, so tokens cross the network as they are: use a network you trust.
 
 ### Get the Binary
 
-The releases on GitHub carry no binaries. Build it from source, on Linux with git, [Bun](https://bun.sh) and Docker:
+Each release on GitHub carries the binary for three kinds of machine, and a file with their sums:
+
+| Asset | For | `uname -sm` prints |
+|---|---|---|
+| `autocode-linux-x64.tar.gz` | Linux, x86-64 | `Linux x86_64` |
+| `autocode-linux-arm64.tar.gz` | Linux, ARM64 | `Linux aarch64` |
+| `autocode-darwin-arm64.tar.gz` | a Mac with Apple silicon | `Darwin arm64` |
+| `SHA256SUMS` | the SHA-256 sums of the three archives | |
+
+Each archive holds one file, `autocode`. Download and unpack the one for your machine, here Linux on x86-64:
 
 ```sh
-git clone https://github.com/myurasov/Autocode
-cd Autocode
-ci/dist.sh
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+./autocode --version
 ```
 
-- The result is `dist/autocode`, for the CPU of the machine that built it.
-- `AUTOCODE_TARGETS=all ci/dist.sh` also builds `dist/autocode-linux-arm64`, `dist/autocode-linux-x64` and
-  `dist/autocode-darwin-arm64`.
+It worked if the second line prints the release and its build, like `v1.3.3-build1`.
 
-More about building: [`DEVELOPMENT.md`](DEVELOPMENT.md).
+- **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
+  one, write its tag: `releases/download/v1.3.3/NAME`. Every machine must run the same release as the server.
+- **Check the download.** Get the archive and the sums as files, then check and unpack:
+
+  ```sh
+  curl -fsSLO https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz
+  curl -fsSLO https://github.com/myurasov/Autocode/releases/latest/download/SHA256SUMS
+  sha256sum -c --ignore-missing SHA256SUMS
+  tar -xzf autocode-linux-x64.tar.gz
+  ```
+
+  On a Mac, the third line is `shasum -a 256 -c --ignore-missing SHA256SUMS`. It worked if the line with your
+  archive's name ends in `OK`.
+- **macOS.** The binary is not signed with an Apple developer ID. Downloaded with `curl`, as above, it runs. A
+  browser marks what it downloads, and macOS then refuses to open the binary: remove the mark with
+  `xattr -d com.apple.quarantine autocode`. There is no binary for Intel Macs.
+- **Older x86-64 CPUs.** The x86-64 binary needs no AVX2, so it also runs on CPUs from before 2013.
+- **Build it yourself.** [`DEVELOPMENT.md`](DEVELOPMENT.md) says how to build `autocode` from source, on Linux with
+  git, [Bun](https://bun.sh) and Docker.
 
 **Where the binary ends up.** `autocode install` and `autocode plugin install` both copy the binary they are run
 from to `~/.autocode/bin/autocode`. So on every machine that has run one of them, that is where it is.
@@ -196,14 +220,14 @@ ID. Put your own in their place.
 
 ### Install the Server
 
-On the server machine, as your normal user, not root. From the folder where you built it:
+On the server machine, as your normal user, not root. From the folder with the downloaded binary:
 
 ```sh
-dist/autocode install --id home --listen localhost,tailscale:4848
+./autocode install --id home --listen localhost,tailscale:4848
 ```
 
-`home` is the server ID: a name you choose. If you copied the binary to this machine, type its path, such as
-`~/autocode`, in place of `dist/autocode`.
+`home` is the server ID: a name you choose. If the binary is elsewhere on this machine, type its path in place of
+`./autocode`.
 
 What it does:
 
@@ -213,7 +237,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.3.2-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.3.3-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -256,11 +280,11 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
 
 **On another machine** (`machine-b`), run all three steps on `machine-b`:
 
-1. **Copy the binary.** Any place will do. If `machine-b` has another CPU than `machine-a`, or is a Mac, copy the
-   binary for it from the build's `dist/` folder instead.
+1. **Get the binary** for `machine-b`'s kind, of the server's release, as in [Get the Binary](#get-the-binary).
+   Any folder will do. Here Linux on x86-64:
 
    ```sh
-   scp -p machine-a:.autocode/bin/autocode ~/autocode
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
    ```
 
 2. **Copy the consumer token.**
@@ -273,11 +297,11 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
 3. **Install the plugin.** The address is the server's, as `machine-b` reaches it:
 
    ```sh
-   ~/autocode plugin install --url http://machine-a:4848 --server-id home \
+   ./autocode plugin install --url http://machine-a:4848 --server-id home \
      --consumer-token-file ~/.autocode/consumer.token
    ```
 
-   From then on the binary is at `~/.autocode/bin/autocode` on `machine-b` too. You may delete `~/autocode`.
+   From then on the binary is at `~/.autocode/bin/autocode` on `machine-b` too. You may delete `./autocode`.
 
 **Then, on either machine:**
 
@@ -317,7 +341,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.3.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your build's
+   `server home, autocode v1.3.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your build's
    number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -2357,10 +2381,11 @@ The server and the plugin come from one binary and are tested together: bring ev
 
 3. **Find the flags of the last install.** `systemctl --user cat autocode` prints the unit. Its `ExecStart` line
    ends with the flags the service was installed with.
-4. **Run the new binary's `install` with the same flags.** From the folder where you built it, for example:
+4. **Get the new release's binary** as in [Get the Binary](#get-the-binary), in a folder of its own, and run its
+   `install` with the same flags, for example:
 
    ```sh
-   dist/autocode install --id home --listen localhost,tailscale:4848
+   ./autocode install --id home --listen localhost,tailscale:4848
    ```
 
    It replaces `~/.autocode/bin/autocode` and restarts the service. The data and the tokens stay. The new server
@@ -2369,8 +2394,8 @@ The server and the plugin come from one binary and are tested together: bring ev
    header, a page in front within seconds: see [Sign In and Behavior](#sign-in-and-behavior).
 6. **On the server machine,** run `autocode plugin install` as in [Connect Each Machine](#connect-each-machine),
    then restart OpenCode. Do not repeat step 2 there: the binary is already the new one.
-7. **On each other connected machine:** keep the old binary as in step 2, copy the new binary there as
-   `~/autocode`, run `~/autocode plugin install` with the same flags as before, then restart OpenCode.
+7. **On each other connected machine:** keep the old binary as in step 2, download the same release's archive for
+   that machine, run `./autocode plugin install` with the same flags as before, then restart OpenCode.
 8. **Check:** `autocode hosts` shows the new version under PLUGIN, for each host that is online.
 
 ### Roll Back
@@ -2437,12 +2462,12 @@ sent. So move the server while the agents are idle, or after Stop All.
 
    If `machine-a` has `~/.autocode/config.json`, copy it the same way; and its `~/.autocode/links/` folder, with
    `scp -rp`, if the server has links to other servers.
-3. **On `machine-c`,** copy the binary there as `~/autocode`, as in
+3. **On `machine-c`,** get the binary of the same release, as in
    [Connect Each Machine](#connect-each-machine), step 1. Install the server with the same ID, then keep it running
    after you log out:
 
    ```sh
-   ~/autocode install --id home --listen localhost,tailscale:4848
+   ./autocode install --id home --listen localhost,tailscale:4848
    sudo loginctl enable-linger $USER
    ```
 

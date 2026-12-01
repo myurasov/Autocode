@@ -3154,11 +3154,11 @@ nohup sh -c 'python train.py > log.txt 2>&amp;1
       On machine-a, the Linux machine that should run the server, as the user
       that should own it:
     </p>
-    <pre>dist/autocode install --id home --listen localhost,tailscale:4848</pre>
+    <pre>./autocode install --id home --listen localhost,tailscale:4848</pre>
     <ul>
       <li>
-        <code>dist/autocode</code> is the binary you built from the source.
-        The README at github.com/myurasov/Autocode says how.
+        <code>./autocode</code> is the binary of a release, downloaded and
+        unpacked. The README at github.com/myurasov/Autocode says how.
       </li>
       <li>
         <code>--id</code> names the server. Without it, the ID comes from
@@ -3219,14 +3219,14 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token</pre
     >
     <p>
-      On machine-b, copy the binary and the consumer token from machine-a
-      first:
+      On machine-b, download the release's archive for machine-b's kind and
+      unpack it, as the README says: the same release as the server's. Then
+      copy the consumer token from machine-a:
     </p>
     <pre>
 mkdir -p ~/.autocode &amp;&amp; chmod 700 ~/.autocode
-scp -p machine-a:.autocode/bin/autocode ~/autocode
 scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
-~/autocode plugin install --url http://machine-a:4848 --server-id home \
+./autocode plugin install --url http://machine-a:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token</pre
     >
     <p>Then, on either machine:</p>
@@ -3246,7 +3246,7 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
         The command puts the plugin into OpenCode's plugin folder, writes the
         client config, <code>~/.autocode/client.json</code>, and copies the
         binary to <code>~/.autocode/bin/autocode</code>. On machine-b you can
-        delete <code>~/autocode</code> after it.
+        delete <code>./autocode</code> after it.
       </li>
       <li>
         <code>--server-id</code> makes this machine refuse a server that has

@@ -12,7 +12,7 @@
 import { expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { SETTINGS } from "@autocode/shared"
+import { RELEASE, SETTINGS } from "@autocode/shared"
 import { TOPICS } from "../../plugin/src/guide.ts"
 
 const root = resolve(import.meta.dir, "../..")
@@ -943,4 +943,156 @@ test("the reference says that the web UI reloads itself after an upgrade, and wh
       "Behavior](#sign-in-and-behavior).",
   ])
     expect(ref, part).toContain(part)
+})
+
+/*
+ * 1.3.3 (the owner, 2026-12-01: "we would like to publish compiled binaries
+ * for linux arm, linux x8664, mac before announcement"): a release carries
+ * the binaries, so the docs tell a reader to download one, and building from
+ * source is DEVELOPMENT.md's matter.
+ */
+const LATEST = "https://github.com/myurasov/Autocode/releases/latest/download"
+const ASSET_ROWS = [
+  "| `Linux x86_64` | Linux, x86-64 | `autocode-linux-x64.tar.gz` |",
+  "| `Linux aarch64` | Linux, ARM64 | `autocode-linux-arm64.tar.gz` |",
+  "| `Darwin arm64` | a Mac with Apple silicon | " +
+    "`autocode-darwin-arm64.tar.gz` |",
+]
+
+test("the README tells a reader to download the binary, and where the server and a second machine go on from there", () => {
+  const readme = flat("README.md")
+  for (const part of [
+    "Both come from a single `autocode` binary, which is also the command " +
+      "line and holds the web UI. You download it from a release, or " +
+      "build it from source, and host it yourself.",
+    "Each release on GitHub carries the binary for three kinds of machine.",
+    ...ASSET_ROWS,
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    "./autocode --version",
+    "It worked if the second line prints the release and its build, like " +
+      `\`v${RELEASE}-build1\`.`,
+    // the sums, the Mac, and the other way
+    "`SHA256SUMS` beside the archives has their sums",
+    "**On a Mac,** use the `curl` line, not a browser",
+    "There is no binary for Intel Macs.",
+    "**To build it yourself** from source: " +
+      "[`DEVELOPMENT.md`](DEVELOPMENT.md).",
+    // the server, from the folder of the download
+    "./autocode install --id home --listen localhost,tailscale:4848",
+    "./autocode install --id home --listen 0.0.0.0:4848",
+    // a second machine: its own archive, the server's release, the token
+    "./autocode plugin install --url http://machine-a:4848 --server-id home",
+    "Every machine runs the same release as the server.",
+    `write \`download/v${RELEASE}\` in place of \`latest/download\``,
+    "scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token",
+  ])
+    expect(readme, part).toContain(part)
+  for (const gone of [
+    "carry no binaries",
+    "dist/autocode",
+    "ci/dist.sh",
+    "AUTOCODE_TARGETS",
+    "scp -p machine-a:.autocode/bin/autocode",
+    "To build the binary",
+    "~/autocode ",
+  ])
+    expect(readme, gone).not.toContain(gone)
+})
+
+test("the reference lists a release's assets, how to check a download, and upgrades by downloading", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "Each release on GitHub carries the binary for three kinds of " +
+      "machine, and a file with their sums:",
+    "| `autocode-linux-x64.tar.gz` | Linux, x86-64 | `Linux x86_64` |",
+    "| `autocode-linux-arm64.tar.gz` | Linux, ARM64 | `Linux aarch64` |",
+    "| `autocode-darwin-arm64.tar.gz` | a Mac with Apple silicon | " +
+      "`Darwin arm64` |",
+    "| `SHA256SUMS` | the SHA-256 sums of the three archives | |",
+    "Each archive holds one file, `autocode`.",
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    // a certain release
+    `\`releases/download/v${RELEASE}/NAME\``,
+    "Every machine must run the same release as the server.",
+    // the sums, on Linux and on a Mac
+    `curl -fsSLO ${LATEST}/SHA256SUMS`,
+    "sha256sum -c --ignore-missing SHA256SUMS",
+    "shasum -a 256 -c --ignore-missing SHA256SUMS",
+    // macOS: not signed; what a browser's download needs
+    "The binary is not signed with an Apple developer ID.",
+    "xattr -d com.apple.quarantine autocode",
+    "There is no binary for Intel Macs.",
+    "The x86-64 binary needs no AVX2",
+    "[`DEVELOPMENT.md`](DEVELOPMENT.md) says how to build `autocode` " +
+      "from source",
+    // a Mac, among the requirements
+    "**macOS (ARM64):** a Mac has its own archive, " +
+      "`autocode-darwin-arm64.tar.gz`.",
+    // the server, from the folder of the download
+    "From the folder with the downloaded binary:",
+    "./autocode install --id home --listen localhost,tailscale:4848",
+    // an upgrade
+    "**Get the new release's binary** as in " +
+      "[Get the Binary](#get-the-binary), in a folder of its own, and " +
+      "run its `install` with the same flags",
+    "download the same release's archive for that machine, run " +
+      "`./autocode plugin install` with the same flags as before",
+  ])
+    expect(ref, part).toContain(part)
+  for (const gone of [
+    "carry no binaries",
+    "dist/autocode",
+    "where you built it",
+    "scp -p machine-a:.autocode/bin/autocode",
+    "~/autocode ",
+    "`~/autocode`",
+  ])
+    expect(ref, gone).not.toContain(gone)
+})
+
+test("the admin guide installs and upgrades from a release's binary", () => {
+  const guide = flat("autocode.admin.agent.md")
+  for (const part of [
+    "**Get the binary.** Each release on GitHub carries it for three " +
+      "kinds of machine",
+    "`autocode-linux-x64.tar.gz` (`uname -sm` prints `Linux x86_64`)",
+    "`autocode-linux-arm64.tar.gz` (`Linux aarch64`)",
+    "`autocode-darwin-arm64.tar.gz` (`Darwin arm64`, a Mac with Apple " +
+      "silicon)",
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    `like \`v${RELEASE}-build1\``,
+    "./autocode install --id home --listen localhost,tailscale:4848",
+    "./autocode plugin install --url http://machine-a:4848 --server-id home",
+    "Every machine runs the same release as the server",
+    // the upgrade
+    "Get the new release's binary as in Install, step 1",
+    // building is the other file's matter
+    "To build it from source instead, see [`DEVELOPMENT.md`]" +
+      "(DEVELOPMENT.md).",
+  ])
+    expect(guide, part).toContain(part)
+  for (const gone of [
+    "carry no binaries",
+    "dist/autocode",
+    "ci/dist.sh",
+    "scp -p machine-a:.autocode/bin/autocode",
+    "~/autocode ",
+    "`~/autocode`",
+  ])
+    expect(guide, gone).not.toContain(gone)
+})
+
+test("DEVELOPMENT.md says how a release's assets are made and checked", () => {
+  const dev = flat("DEVELOPMENT.md")
+  for (const part of [
+    "### A Release's Assets",
+    "`ci/assets.sh`",
+    "`dist/assets/`",
+    "`SHA256SUMS`",
+    "`ci/asset-check.sh dist/assets/autocode-linux-arm64.tar.gz`",
+    "`ci/x64-check.sh dist/assets/autocode-linux-x64.tar.gz`",
+    "Bun does not run under QEMU's user-mode emulation",
+    "gh release create",
+  ])
+    expect(dev, part).toContain(part)
 })

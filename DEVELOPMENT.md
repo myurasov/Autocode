@@ -33,7 +33,7 @@ ci/dist.sh
 ```
 
 The result is `dist/autocode`: one binary with the server, the CLI, the plugin and the web UI inside, for the CPU of
-the machine that built it. The last line says which build it is, like `build 1: v1.3.2-build1`.
+the machine that built it. The last line says which build it is, like `build 1: v1.3.3-build1`.
 
 `ci/dist.sh` does five things:
 
@@ -52,6 +52,29 @@ Binaries for other machines:
 | `AUTOCODE_TARGETS=all ci/dist.sh` | also `dist/autocode-linux-arm64`, `dist/autocode-linux-x64` and `dist/autocode-darwin-arm64` |
 | `AUTOCODE_TARGETS=darwin-arm64 ci/dist.sh` | also only the one named; a comma list names several |
 
+### A Release's Assets
+
+A release on GitHub carries the binary for each kind of machine: three archives, each with one file, `autocode`,
+and `SHA256SUMS`. They are made from one build of the release's commit, and each is checked on a machine of its
+kind before the release is published.
+
+| Step | Command |
+|---|---|
+| build every target | `AUTOCODE_TARGETS=all ci/dist.sh` |
+| pack them into `dist/assets/` | `ci/assets.sh` |
+| check the Linux ARM64 archive, on such a machine | `ci/asset-check.sh dist/assets/autocode-linux-arm64.tar.gz` |
+| check the x86-64 archive, on a machine of another kind | `ci/x64-check.sh dist/assets/autocode-linux-x64.tar.gz` |
+| check the Mac's archive, on a Mac | `ci/asset-check.sh autocode-darwin-arm64.tar.gz`, then `ci/mac-check.sh` with the unpacked binary |
+| publish | `gh release create vX.Y.Z dist/assets/* --title "Autocode X.Y.Z" --notes-file NOTES` |
+
+- `ci/assets.sh` refuses a build that lacks a target. An archive's bytes depend only on the binary and its time.
+- `ci/asset-check.sh ARCHIVE` needs no other file of the repository: copy it to the machine beside the archive and
+  `SHA256SUMS`. With `AUTOCODE_EXPECT_VERSION=vX.Y.Z-buildN` the binary must say exactly that version.
+- `ci/x64-check.sh` boots an x86-64 Ubuntu under QEMU's full-system emulation, in a container, and runs
+  `ci/asset-check.sh` in it. Bun does not run under QEMU's user-mode emulation, so a whole machine is emulated: it
+  takes some minutes, and downloads a cloud image of about 600 MB once, to `~/.autocode-dev/x64-vm`. On an x86-64
+  machine, run `ci/asset-check.sh` itself.
+
 **Without Docker** you can still compile a binary:
 
 ```sh
@@ -67,7 +90,7 @@ plugin work. Its version ends in `-dev`.
 A version has two parts: the release and the build.
 
 - **The release** is `RELEASE` in `shared/src/version.ts`, and `version` in `package.json`.
-- **A numbered build** says `v<release>-build<n>`, like `v1.3.2-build57`. Only `ci/dist.sh` makes numbered builds.
+- **A numbered build** says `v<release>-build<n>`, like `v1.3.3-build57`. Only `ci/dist.sh` makes numbered builds.
 - **Any other build** says `v<release>-dev`: `bun cli/build.ts` by hand, and the binaries that the test suites
   build.
 
@@ -164,6 +187,9 @@ How `ci/run.sh` runs them:
 | `ci/build-number.sh FILE` | adds one to the number in `FILE` and prints it |
 | `ci/run.sh [SUITE...]` | runs the test suites (see [Tests](#tests)) |
 | `ci/dev.sh` | copies the source to a second machine, or to a scratch folder on this one, and runs commands there |
+| `ci/assets.sh [DIST]` | packs a build's binaries as a release's assets (see [A Release's Assets](#a-releases-assets)) |
+| `ci/asset-check.sh ARCHIVE` | checks one archive of a release on a machine of its kind |
+| `ci/x64-check.sh ARCHIVE` | checks the x86-64 archive in an emulated x86-64 machine |
 | `ci/mac-check.sh [BINARY]` | on a Mac: checks the macOS binary, its paths, and `autocode plugin install` into a throwaway config. Everything runs under `__out/mac/` |
 | `ci/live-server.sh start\|stop\|restart\|status` | runs the server of an install in tmux instead of systemd |
 | `ci/live-check.ts`, `ci/live-check-0b.ts` | manual checks with real models against a running server. They are not part of any suite; each file's header says how to run it |

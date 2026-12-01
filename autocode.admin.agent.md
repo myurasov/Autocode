@@ -52,22 +52,24 @@ You need OpenCode 2.3.0 or later on every machine (`opencode --version`), and Li
 machine, ARM64 or x86-64. Run every command as the owner's normal user, not as root. Autocode speaks plain HTTP:
 Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
-1. **Get the binary.** Releases carry no binaries. Build it on Linux with git, [Bun](https://bun.sh) and Docker:
+1. **Get the binary.** Each release on GitHub carries it for three kinds of machine, as an archive that holds one
+   file, `autocode`: `autocode-linux-x64.tar.gz` (`uname -sm` prints `Linux x86_64`),
+   `autocode-linux-arm64.tar.gz` (`Linux aarch64`) and `autocode-darwin-arm64.tar.gz` (`Darwin arm64`, a Mac with
+   Apple silicon). On `machine-a`, in a folder of the owner's choice, with its archive's name in the first line:
 
    ```sh
-   git clone https://github.com/myurasov/Autocode
-   cd Autocode
-   ci/dist.sh
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+   ./autocode --version
    ```
 
-   It worked if the last line names the build, like `build 1: v1.3.2-build1`. The binary is `dist/autocode`, for
-   this machine's CPU. For another CPU, or for a Mac, run `AUTOCODE_TARGETS=all ci/dist.sh`: it also makes
-   `dist/autocode-linux-x64`, `dist/autocode-linux-arm64` and `dist/autocode-darwin-arm64`.
+   It worked if the second line prints the release and its build, like `v1.3.3-build1`. `SHA256SUMS` beside the
+   archives has their sums: `reference.md`, Get the Binary, says how to check a download. To build it from source
+   instead, see [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
-2. **Install the server** on `machine-a`, in the `Autocode` folder:
+2. **Install the server** on `machine-a`, in the folder of step 1:
 
    ```sh
-   dist/autocode install --id home --listen localhost,tailscale:4848
+   ./autocode install --id home --listen localhost,tailscale:4848
    sudo loginctl enable-linger $USER
    ```
 
@@ -96,15 +98,17 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    ```sh
    mkdir -p ~/.autocode && chmod 700 ~/.autocode
-   scp -p machine-a:.autocode/bin/autocode ~/autocode
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
    scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
-   ~/autocode plugin install --url http://machine-a:4848 --server-id home \
+   ./autocode plugin install --url http://machine-a:4848 --server-id home \
      --consumer-token-file ~/.autocode/consumer.token
    ```
 
-   - With another CPU on `machine-b`, or on a Mac, copy the matching file from step 1 as `~/autocode` instead. A
-     Mac takes `dist/autocode-darwin-arm64`, also when `machine-a` is ARM64.
-   - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `~/autocode` afterwards.
+   - The first line takes the archive of `machine-b`'s own kind, as in step 1: a Mac takes
+     `autocode-darwin-arm64.tar.gz`. Every machine runs the same release as the server: if the server is not the
+     newest release, write `download/v1.3.3` in place of `latest/download`, with the release that `autocode info`
+     prints on `machine-a`.
+   - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `./autocode` afterwards.
    - It worked if it prints `plugin installed in ...` and `client config ... points at home`.
    - Keep the copied token file: an upgrade runs the same command again.
    - On `machine-a` the owner's commands work as they are: they use the server's own `admin.token`. To run them on
@@ -122,7 +126,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
 | Run | It worked if |
 |---|---|
-| `autocode info` | it prints `server home, autocode v1.3.2-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
+| `autocode info` | it prints `server home, autocode v1.3.3-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
 | `systemctl --user status autocode` on `machine-a` | it says `active (running)` |
 | `autocode hosts`, after OpenCode has opened a project folder | that machine and folder are listed, with `yes` under ONLINE and the plugin's version under PLUGIN |
 | in an OpenCode session: "what is your Autocode status?" | the agent calls `autocode_me` and answers; it is not registered at first |
@@ -134,7 +138,7 @@ Logs: the server's with `journalctl --user -u autocode`, the plugin's in `~/.aut
 
 ## Upgrade
 
-1. Build the new binary: `git pull`, then `ci/dist.sh`, in the `Autocode` folder.
+1. Get the new release's binary as in Install, step 1, in a folder of its own.
 2. On `machine-a`, keep the old binary, back up the database and save the two token files beside it. The backup
    may run while the server runs:
 
@@ -151,14 +155,14 @@ Logs: the server's with `journalctl --user -u autocode`, the plugin's in `~/.aut
    shows them in its `ExecStart` line.
 
    ```sh
-   dist/autocode install --id home --listen localhost,tailscale:4848
+   ./autocode install --id home --listen localhost,tailscale:4848
    ```
 
    It replaces `~/.autocode/bin/autocode` and restarts the service. The data and the tokens stay, and the database
    is brought up to date at the start. It worked if `autocode info` prints the new version.
 4. On `machine-a`, run the same `autocode plugin install` command as in Install, step 3.
-5. On `machine-b`, keep the old binary the same way. Then copy the new one as `~/autocode` and run the same
-   `~/autocode plugin install` command as in Install, step 3: it replaces `~/.autocode/bin/autocode`.
+5. On `machine-b`, keep the old binary the same way. Then download the same release's archive for `machine-b` and
+   run the same `./autocode plugin install` command as in Install, step 3: it replaces `~/.autocode/bin/autocode`.
 6. On every machine: `opencode service restart`. Ask the owner first: turns that run are cut, and Autocode resumes
    them. It worked if `autocode hosts` shows the new version under PLUGIN for each host that is online.
 
