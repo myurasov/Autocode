@@ -75,7 +75,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.2.3-build1',
+    plugin_version: '1.3.2-build1',
     last_seen: seen ?? iso(base),
   }));
 
@@ -328,7 +328,7 @@ window.DEMO_WORLD = function buildWorld(base) {
       title: 'home:photos reached its daily cap ($8.02 of $8.00)',
       body:
         "It is paused until tomorrow (the server's zone), or until you " +
-        'raise daily_usd or resume it.',
+        'raise agent.daily_usd or resume it.',
     },
     {
       id: 'm_60d2c8f1a3e94b7705bc', kind: 'message', report: true,
@@ -420,7 +420,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['m_5d9b2e7a4c1f0836b9e5', at('08:07'), 'home:books', 'home:house', 'Water bill twice the usual',
       'The water bill is $340.10 against $168 on average. Before I ask the owner to pay it: is anything leaking, or did the irrigation run more than it should?', 'processed', 'prompt'],
     ['m_60d2c8f1a3e94b7705bc', at('08:06'), 'home:books', 'owner', 'Bills this week', BILLS, 'queued'],
-    ['m_c94e1a7f3b0d5268e4a1', at('08:02'), 'autocode', 'home:chief', `result of run ${RUN('weekly-costs', '08:00')}`, COSTS, 'processed', 'prompt'],
+    ['m_c94e1a7f3b0d5268e4a1', at('08:02'), 'autocode', 'home:chief', `result of run ${RUN('weekly-costs', '08:00')} ($0.11)`, COSTS, 'processed', 'prompt'],
     ['m_a3e7c05b9d2f4186c0a7', at('07:40'), 'home:watch', 'home:books', 'Bank feed and bills',
       "Since yesterday: 3 new transactions, all known. The water utility's bill is in the mail archive: $340.10, due Friday.", 'processed', 'prompt'],
     ['m_41f6a9d0c3e85b27a94d', at('07:28'), 'autocode', 'home:photos', 'cost warning',
@@ -432,14 +432,14 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['m_c6a8f24e0b7d1935e82f', at('06:40'), 'trailmap:api', 'trailmap:tests', 'PR 418 merged',
       'The SQLite schema is on main behind `TILE_CACHE=sqlite`. Please run the cache suites with the flag on and off.', 'processed', 'prompt'],
     ['m_a81f5e2c907d4b3610fe', at('06:34'), 'home:chief', 'owner', 'Morning briefing', BRIEF, 'queued'],
-    ['m_7a2c4e6b8d0f1357a9c2', at('06:26'), 'autocode', 'trailmap:api', `result of run ${RUN('trailmap:api:pr-review', '06:20')}`, REVIEW, 'processed', 'prompt'],
-    ['m_0d4f6a8c2e1b3957c4d6', at('04:04'), 'autocode', 'home:chief', `result of run ${RUN('backup-check', '04:00')}`, BACKUP, 'processed', 'prompt'],
+    ['m_7a2c4e6b8d0f1357a9c2', at('06:26'), 'autocode', 'trailmap:api', `result of run ${RUN('trailmap:api:pr-review', '06:20')} ($1.12)`, REVIEW, 'processed', 'prompt'],
+    ['m_0d4f6a8c2e1b3957c4d6', at('04:04'), 'autocode', 'home:chief', `result of run ${RUN('backup-check', '04:00')} ($0.06)`, BACKUP, 'processed', 'prompt'],
     ['m_f4b7093e1d2c5a68e970', at('03:55'), 'trailmap:elevation', 'owner', 'exp-26 finished, exp-27 started', EXP, 'queued'],
     ['m_0b6c3e9a7f2d4518c7e0', at('03:53'), 'autocode', 'trailmap:elevation', 'lock "gpu:0" granted',
       'You hold "gpu:0" until 12:53. Renew it before then, or release it when you are done.', 'processed', 'steer'],
     ['m_5e2a8d1c9b0f7346a2d8', at('03:52'), 'home:photos', 'trailmap:elevation', 'gpu:0 is yours',
       "The night's sorting is done: 2,318 photos, 41 minutes. I released gpu:0.", 'processed', 'steer'],
-    ['m_b61d0f9e3a7c4825d3f8', at('03:09'), 'autocode', 'trailmap:tests', `result of run ${RUN('nightly-audit', '03:00')}`, AUDIT, 'processed', 'prompt'],
+    ['m_b61d0f9e3a7c4825d3f8', at('03:09'), 'autocode', 'trailmap:tests', `result of run ${RUN('nightly-audit', '03:00')} ($0.87)`, AUDIT, 'processed', 'prompt'],
     ['m_4a1c7e92d05b3f68c7e1', at('08:52'), 'studio/trailmap:docs', 'trailmap:release', 'Re: v0.19.0 on staging',
       'The API pages for 0.19.0 are drafted on the docs branch: `/routes/nearby` with `radius_m`, and `/tiles` marked as gone. I publish them when you tell me it is live.', 'queued'],
     ['m_c3f8b1a6e4d05927b6f0', at('01:28'), 'trailmap:release', 'studio/trailmap:docs', 'v0.19.0 on staging',
@@ -737,57 +737,62 @@ window.DEMO_WORLD = function buildWorld(base) {
   });
 
   /*
-   * Settings: what the owner set server-wide, the rules, and the agents' own
-   * values. The built-in defaults are the product's own.
+   * Settings (1.3.0: every name has its group in front): the server's own,
+   * and the agents', under their topics. What the owner set for the server
+   * and for all agents, the rules, and the agents' own values. The built-in
+   * defaults, the order and the texts are the product's own.
+   * [kind, topic (an agent's setting) or null, default, help, values]
    */
   const defs = {
-    min_interval: ['duration', 'agent', '1m', 'at most one injection per session this often'],
-    question_mode: ['mode', 'agent', 'ask', 'questions go to the owner (ask), are answered at once (auto_answer), or go to agent:<id> or job:<name>', ['ask', 'auto_answer']],
-    auto_answer_text: ['text', 'agent', 'Act according to your best judgement and safe practices to achieve my goals.', 'the answer given under question_mode auto_answer'],
-    permission_mode: ['mode', 'agent', 'ask', 'permission prompts go to the owner (ask), are allowed once (allow), or go to agent:<id> or job:<name>', ['ask', 'allow']],
-    approval_mode: ['mode', 'agent', 'ask', 'approvals go to the owner (ask), are approved at once (allow), or go to agent:<id> or job:<name>', ['ask', 'allow']],
-    filter_recovery: ['enum', 'agent', 'retry compact', "a reply the provider's content filter blocked: a retry, then a compaction and a retry (retry compact), one retry (retry), or none (off)", ['retry compact', 'retry', 'off']],
-    job_mode: ['enum', 'agent', 'ask', 'jobs an agent sets: an approval of the owner first (ask), set at once (allow), or refused (deny)', ['ask', 'allow', 'deny']],
-    wake_mode: ['enum', 'agent', 'allow', 'periodic wakes an agent sets (every, cron, idle): set at once, with nobody asked (allow), an approval of the owner first (ask), or refused (deny)', ['ask', 'allow', 'deny']],
-    compact_at: ['compact', 'agent', '50% max 500000', 'compact between turns past this context size: tokens, a percentage of the window (with max N, at most N tokens), or off'],
-    check_timeout: ['duration', 'agent', '60s', "a wake's check is stopped after this long"],
-    check_timeout_max: ['duration', 'agent', '10m', 'the longest time a wake may ask for its own check'],
-    check_output: ['int', 'agent', 2000, "characters of a check's output put into the prompt"],
-    max_tool_wait: ['duration', 'agent', '5m', 'the longest a tool waits inside a turn'],
-    daily_usd: ['usd', 'agent', 'off', "the agent's cap per day, in dollars, or off"],
-    cap_warn: ['percent', 'agent', '90%', 'warn the agent at this share of a cap'],
-    retry_interval: ['duration', 'agent', '1m', 'wait this long after a failed turn before a retry prompt'],
-    retry_attempts: ['int', 'agent', 0, 'the most retries of failed turns in a row (0: no limit)'],
-    expire_after: ['duration', 'agent', '14d', "unregister an agent this long after its session's last turn (0: never)"],
-    host_expire_after: ['duration', 'server', '1d', 'forget a host this long after it went offline (0: never)'],
-    report_close_after: ['duration', 'server', '7d', 'close a report in the Inbox this long after it came (0: never)'],
-    history_days: ['int', 'server', 30, 'days of history kept'],
-    timezone: ['timezone', 'server', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', "the server's time zone (days for caps, the default for cron)"],
-    listen: ['listen', 'server', 'localhost,tailscale:4848', 'addresses and port to listen on (used at start)'],
+    'agent.min_interval': ['duration', 'Delivery', '1m', 'at most one injection per session this often'],
+    'agent.max_tool_wait': ['duration', 'Delivery', '5m', 'the longest a tool waits inside a turn'],
+    'agent.question_mode': ['mode', 'Asks', 'ask', 'questions go to the owner (ask), are answered at once (auto_answer), or go to agent:<id> or job:<name>', ['ask', 'auto_answer']],
+    'agent.auto_answer_text': ['text', 'Asks', 'Act according to your best judgement and safe practices to achieve my goals.', 'the answer given under agent.question_mode auto_answer'],
+    'agent.permission_mode': ['mode', 'Asks', 'ask', 'permission prompts go to the owner (ask), are allowed once (allow), or go to agent:<id> or job:<name>', ['ask', 'allow']],
+    'agent.approval_mode': ['mode', 'Asks', 'ask', 'approvals go to the owner (ask), are approved at once (allow), or go to agent:<id> or job:<name>', ['ask', 'allow']],
+    'agent.wake_mode': ['enum', 'Wakes and Jobs', 'allow', 'periodic wakes an agent sets (every, cron, idle): set at once, with nobody asked (allow), an approval of the owner first (ask), or refused (deny)', ['ask', 'allow', 'deny']],
+    'agent.job_mode': ['enum', 'Wakes and Jobs', 'ask', 'jobs an agent sets: an approval of the owner first (ask), set at once (allow), or refused (deny)', ['ask', 'allow', 'deny']],
+    'agent.check_timeout': ['duration', 'Wakes and Jobs', '60s', "a wake's check is stopped after this long"],
+    'agent.check_timeout_max': ['duration', 'Wakes and Jobs', '10m', 'the longest time a wake may ask for its own check'],
+    'agent.check_output': ['int', 'Wakes and Jobs', 2000, "characters of a check's output put into the prompt"],
+    'agent.compact_at': ['compact', 'Session', '50% max 500000', "compact between turns past this context size: tokens, a percentage of the window (with max N, at most N tokens), or off; thresholds for models may follow, the first that matches the agent's model holds (50% max 500000, */gpt-6.2-*=250000)"],
+    'agent.expire_after': ['duration', 'Session', '14d', "unregister an agent this long after its session's last turn (0: never)"],
+    'agent.daily_usd': ['usd', 'Costs', 'off', "the agent's cap per day, in dollars, or off"],
+    'agent.cap_warn': ['percent', 'Costs', '90%', 'warn the agent at this share of a cap'],
+    'agent.retry_interval': ['duration', 'Retries', '1m', 'wait this long after a failed turn before a retry prompt'],
+    'agent.retry_attempts': ['int', 'Retries', 0, 'the most retries of failed turns in a row (0: no limit)'],
+    'agent.filter_recovery': ['enum', 'Retries', 'retry compact', "a reply the provider's content filter blocked: a retry, then a compaction and a retry (retry compact), one retry (retry), or none (off)", ['retry compact', 'retry', 'off']],
+    'server.timezone': ['timezone', null, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', "the server's time zone (days for caps, the default for cron)"],
+    'server.listen': ['listen', null, 'localhost,tailscale:4848', 'addresses and port to listen on (used at start)'],
+    'server.history_days': ['int', null, 30, 'days of history kept'],
+    'server.host_expire_after': ['duration', null, '1d', 'forget a host this long after it went offline (0: never)'],
+    'server.report_close_after': ['duration', null, '7d', 'close a report in the Inbox this long after it came (0: never)'],
+    'server.active_threshold': ['duration', null, '3h', 'an agent counts as active this long after its last activity (0: every agent does)'],
   };
   const settings = {
     defs: Object.fromEntries(
-      Object.entries(defs).map(([key, [kind, scope, def, help, values]]) => [
-        key, { kind, scope, default: def, help, values: values ?? null },
+      Object.entries(defs).map(([key, [kind, topic, def, help, values]]) => [
+        key, { kind, scope: key.startsWith('agent.') ? 'agent' : 'server', topic, default: def, help, values: values ?? null },
       ]),
     ),
-    server: { daily_usd: 10, expire_after: '30d', host_expire_after: '7d' },
+    // what was set: a server's setting, or an agent's for all agents
+    server: { 'agent.daily_usd': 10, 'agent.expire_after': '30d', 'server.host_expire_after': '7d' },
     // the first rule that matches an agent counts, whole
     rules: [
-      { match: 'home:chief,home:books,home:trip', values: { permission_mode: 'ask', daily_usd: 6 } },
-      { match: 'home:*', values: { permission_mode: 'agent:home:chief', daily_usd: 6 } },
-      { match: 'trailmap:*', values: { daily_usd: 20, question_mode: 'auto_answer' } },
+      { match: 'home:chief,home:books,home:trip', values: { 'agent.permission_mode': 'ask', 'agent.daily_usd': 6 } },
+      { match: 'home:*', values: { 'agent.permission_mode': 'agent:home:chief', 'agent.daily_usd': 6 } },
+      { match: 'trailmap:*', values: { 'agent.daily_usd': 20, 'agent.question_mode': 'auto_answer' } },
     ],
     agents: [
-      { agent: 'home:chief', key: 'daily_usd', value: 12 },
-      { agent: 'home:photos', key: 'daily_usd', value: 8 },
-      { agent: 'trailmap:elevation', key: 'daily_usd', value: 40 },
-      { agent: 'trailmap:api', key: 'job_mode', value: 'allow' },
+      { agent: 'home:chief', key: 'agent.daily_usd', value: 12 },
+      { agent: 'home:photos', key: 'agent.daily_usd', value: 8 },
+      { agent: 'trailmap:elevation', key: 'agent.daily_usd', value: 40 },
+      { agent: 'trailmap:api', key: 'agent.job_mode', value: 'allow' },
     ],
   };
 
   return {
-    server: { id: 'home', version: '1.2.3-build1' },
+    server: { id: 'home', version: '1.3.2-build1' },
     hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, links,
     history, settings,
   };

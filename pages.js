@@ -236,6 +236,13 @@
   const check = (id, model, label) =>
     `<label class="check" for="${id}"><input id="${id}" type="checkbox"` +
     `${attr({ checked: !!valueAt(model), 'data-model': model })}> ${label}</label>`;
+  // Puts a field's first value under its path.
+  function setAt(model, value) {
+    const path = model.split('.');
+    let at = ui;
+    for (const part of path.slice(0, -1)) at = at[part] ??= {};
+    at[path.at(-1)] = value;
+  }
   // What a field's model holds: a path into the page's state.
   function valueAt(model) {
     let at = ui;
@@ -354,9 +361,13 @@
         : `<span class="bar${share >= 100 ? ' over' : share >= 75 ? ' near' : ''}">` +
           `<span style="width:${Math.min(100, share).toFixed(1)}%"></span></span>`;
     const title =
-      `${k.context.toLocaleString('en-US')} tokens now; compacted past ` +
-      `${(k.compact_at ?? 0).toLocaleString('en-US')} (compact_at); the model's window ` +
-      `${(k.context_limit ?? 0).toLocaleString('en-US')}`;
+      `${k.context.toLocaleString('en-US')} tokens now; ` +
+      (k.compact_at === null
+        ? 'no compaction threshold (agent.compact_at off)'
+        : `compacted past ${k.compact_at.toLocaleString('en-US')} (agent.compact_at)`) +
+      (k.context_limit
+        ? `; the model's window ${k.context_limit.toLocaleString('en-US')}`
+        : "; the model's window is not known");
     return (
       `<td class="context" title="${esc(title)}"><span class="numbers">` +
       `<a href="#/costs?agent=${encodeURIComponent(a.id)}">${numbers}</a></span>${bar}</td>`
@@ -1241,7 +1252,7 @@
     const days = all[0]?.week.map((b, i) => ({ day: b.day, usd: sum((a) => a.week[i]?.usd ?? 0) })) ?? [];
     return (
       '<div class="toolbar"><button type="button" data-act="refresh">Refresh</button>' +
-      `<span class="clock" title="When the data was read (the server's time, ${esc(W.settings.defs.timezone.default)})">${esc(localTime(AC.iso(now())))}</span>` +
+      `<span class="clock" title="When the data was read (the server's time, ${esc(W.settings.defs['server.timezone'].default)})">${esc(localTime(AC.iso(now())))}</span>` +
       '<span class="result"></span><label for="cost-match">Agent</label>' +
       input('cost-match', 'filter.costs', { placeholder: 'for example home:* or a,b:*' }) +
       '<label for="cost-days">Days</label>' +
@@ -1350,23 +1361,33 @@
     const s = W.settings;
     const keys = Object.keys(s.defs);
     const agentKeys = keys.filter((k) => s.defs[k].scope === 'agent');
-    ui.fields.set ??= {};
-    for (const k of keys) ui.fields.set[k] ??= valueText(k in s.server ? s.server[k] : s.defs[k].default);
-    const server = keys
-      .map((k) => {
-        const set = k in s.server;
-        const current = valueText(set ? s.server[k] : s.defs[k].default);
-        return (
-          `<tr data-key="${k}"><td class="key id-like"><code>${idHtml(k)}</code></td>` +
-          '<td class="value"><div class="inline-edit">' +
-          valueInput(`set-${k}`, `fields.set.${k}`, s.defs[k], `Value of ${k}`).replace('<input', `<input data-enter="save-setting" data-id="${k}"`) +
-          `<button type="button" class="small" data-act="save-setting" data-id="${k}"${String(ui.fields.set[k]) === current ? ' disabled' : ''}>Save</button>` +
-          `<button type="button" class="small" title="Back to the built-in default" data-act="reset-setting" data-id="${k}"${set ? '' : ' disabled'}>Reset</button></div></td>` +
-          `<td class="from${set ? ' set' : ''}">${set ? 'set server-wide' : 'built-in default'}</td>` +
-          `<td class="scope">${s.defs[k].scope}</td><td class="help">${esc(s.defs[k].help)}</td></tr>`
-        );
-      })
-      .join('');
+    const serverKeys = keys.filter((k) => s.defs[k].scope !== 'agent');
+    // what a field holds lies under the setting's name, group first
+    // (fields.set.agent.cap_warn): a field's path is split at its dots
+    for (const k of keys)
+      if (valueAt(`fields.set.${k}`) === '') setAt(`fields.set.${k}`, valueText(k in s.server ? s.server[k] : s.defs[k].default));
+    // one setting's row, in either group's table
+    const row = (k, from) => {
+      const set = k in s.server;
+      const current = valueText(set ? s.server[k] : s.defs[k].default);
+      return (
+        `<tr data-key="${k}"><td class="key id-like"><code>${idHtml(k)}</code></td>` +
+        '<td class="value"><div class="inline-edit">' +
+        valueInput(`set-${k.replace('.', '-')}`, `fields.set.${k}`, s.defs[k], `Value of ${k}`).replace('<input', `<input data-enter="save-setting" data-id="${k}"`) +
+        `<button type="button" class="small" data-act="save-setting" data-id="${k}"${String(valueAt(`fields.set.${k}`)) === current ? ' disabled' : ''}>Save</button>` +
+        `<button type="button" class="small" title="Back to the built-in default" data-act="reset-setting" data-id="${k}"${set ? '' : ' disabled'}>Reset</button></div></td>` +
+        `<td class="from${set ? ' set' : ''}">${set ? from : 'built-in default'}</td>` +
+        `<td class="help">${esc(s.defs[k].help)}</td></tr>`
+      );
+    };
+    const head = '<thead><tr><th>Setting</th><th>Value</th><th>From</th><th>Description</th></tr></thead>';
+    // the agents' settings under their topics, in the settings' order
+    const topics = [];
+    for (const k of agentKeys) {
+      const topic = s.defs[k].topic ?? '';
+      if (topics.at(-1)?.topic === topic) topics.at(-1).keys.push(k);
+      else topics.push({ topic, keys: [k] });
+    }
     const d = ui.rule;
     const rules = s.rules
       .map(
@@ -1425,18 +1446,32 @@
       .join('');
     const r = ui.resolved;
     return (
-      '<h2 class="first">Server Settings</h2><p class="muted">Each value applies to the whole server. ' +
-      'Settings with scope "agent" can be changed further by the rules and by an agent\'s own values below.</p>' +
+      '<h2 class="first">Server Settings</h2><p class="muted group-server">Settings of the server itself. ' +
+      'Each has one value. A change tells no agent.</p>' +
       message('server') +
-      '<table class="settings"><thead><tr><th>Setting</th><th>Value</th><th>From</th><th>Scope</th><th>Description</th></tr></thead>' +
-      `<tbody>${server}</tbody></table>` +
+      `<table class="settings" data-group="server">${head}<tbody>${serverKeys.map((k) => row(k, 'set')).join('')}</tbody></table>` +
+      '<h2>Agent Settings</h2><p class="muted group-agent">Settings that hold per agent. A value here holds for all ' +
+      "agents; the rules and an agent's own values below change it further. An active agent is told when a value " +
+      'changes for it; one that is not active learns it inside its next turn.</p>' +
+      message('all') +
+      `<table class="settings" data-group="agent">${head}` +
+      topics
+        .map(
+          (part) =>
+            '<tbody>' +
+            (part.topic ? `<tr class="topic"><th colspan="4" scope="rowgroup">${esc(part.topic)}</th></tr>` : '') +
+            part.keys.map((k) => row(k, 'set for all agents')).join('') +
+            '</tbody>',
+        )
+        .join('') +
+      '</table>' +
       '<h2>Rules</h2><p class="muted">A rule sets values for the agents whose ID matches its pattern (<code>*</code> ' +
       'matches anything; separate several patterns with commas). The first matching rule counts; an agent\'s own values count more.</p>' +
       message('rules') +
       '<table class="rules"><thead><tr><th>#</th><th>Match</th><th>Settings</th><th></th></tr></thead><tbody>' +
       (rules || '<tr><td class="muted" colspan="4">No rules.</td></tr>') +
       `</tbody></table>${editor}` +
-      "<h2>Agents' Own Values</h2><p class=\"muted\">Values set for one agent ID. They count more than the rules and the server-wide values.</p>" +
+      "<h2>Agents' Own Values</h2><p class=\"muted\">Values set for one agent ID. They count more than the rules and the values for all agents.</p>" +
       message('own') +
       '<table class="agent-values"><thead><tr><th>Agent</th><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>' +
       (own || '<tr><td class="muted" colspan="4">No agent has its own values.</td></tr>') +
@@ -1448,7 +1483,8 @@
       '</select></div><div><label>Value</label>' +
       valueInput('agent-value-value', 'newOwn.value', s.defs[ui.newOwn.key], 'Value').replace('<input', '<input data-enter="add-own"') +
       '</div><div class="go"><button type="button" data-act="add-own">Set</button></div></div>' +
-      '<h2>Resolved for an Agent</h2><p class="muted">The values an agent ID gets from all of the above, and where each one comes from.</p>' +
+      '<h2>Resolved for an Agent</h2><p class="muted">' +
+      "The agents' settings as an agent ID gets them from all of the above, and where each one comes from.</p>" +
       '<div class="toolbar"><label for="resolve-agent">Agent ID</label>' +
       input('resolve-agent', 'filter.resolve', { placeholder: 'for example home:chief', list: 'known-agents', enter: 'resolve' }) +
       '<button type="button" data-act="resolve">Show</button></div>' +

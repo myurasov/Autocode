@@ -40,7 +40,7 @@
     days: null,
     rule: null,
     own: null,
-    newOwn: { agent: '', key: 'daily_usd', value: '' },
+    newOwn: { agent: '', key: 'agent.daily_usd', value: '' },
     resolved: null,
     updatedAt: Date.now(),
     flash: null,
@@ -259,12 +259,12 @@
     const n = s.rules.findIndex((r) => ruleMatches(r.match, agent));
     if (n >= 0 && key in s.rules[n].values)
       return { value: s.rules[n].values[key], from: `rule ${n + 1} (${s.rules[n].match})` };
-    if (key in s.server) return { value: s.server[key], from: 'set server-wide' };
+    if (key in s.server) return { value: s.server[key], from: 'set for all agents' };
     return { value: s.defs[key].default, from: 'built-in default' };
   }
   // An agent's daily cap in dollars, or null without one.
   function capOf(agent) {
-    const v = resolve(agent, 'daily_usd').value;
+    const v = resolve(agent, 'agent.daily_usd').value;
     const n = Number(String(v).replace(/^\$/, ''));
     return v === 'off' || !Number.isFinite(n) || n <= 0 ? null : n;
   }
@@ -616,7 +616,7 @@
       log('agent.paused', a, { by: 'cap' });
       inboxOpen('alert', a.id,
         `${a.id} reached its daily cap (${costText(a.cost.today_usd)} of ${costText(cap)})`,
-        "It is paused until tomorrow (the server's zone), or until you raise daily_usd or resume it.");
+        "It is paused until tomorrow (the server's zone), or until you raise agent.daily_usd or resume it.");
     }
   }
 

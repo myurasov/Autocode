@@ -368,7 +368,8 @@
             ? `Approve. ${text || 'The pull request'}: no correctness problems; the tests cover the change. Two naming nits are in the review notes.`
             : 'Done.');
         log('run.finished', null, { run: run.id, state: 'succeeded', usd: run.cost });
-        if (agentOf(job.to)) send('autocode', job.to, `result of run ${run.id}`, run.result);
+        // the notice says what the run cost (1.2.2)
+        if (agentOf(job.to)) send('autocode', job.to, `result of run ${run.id} ($${run.cost.toFixed(2)})`, run.result);
       });
     },
     'edit-job'({ id }) {
@@ -432,19 +433,22 @@
     },
 
     // ----- settings
+    // A setting's outcome shows above its own table: the server's settings
+    // or the agents' values for all agents (1.3.0).
     'save-setting'({ id }) {
       const def = W.settings.defs[id];
-      const value = coerce(def, ui.fields.set[id]);
+      const value = coerce(def, AC.valueAt(`fields.set.${id}`));
       W.settings.server[id] = value;
-      ui.fields.set[id] = valueText(value);
-      log('settings.changed', null, { key: id, value, scope: 'server' });
-      note('server', `Saved ${id}.`);
+      setAt(`fields.set.${id}`, valueText(value));
+      log('settings.changed', null, { server: { [id]: value } });
+      note(def.scope === 'agent' ? 'all' : 'server', `Saved ${id}.`);
     },
     'reset-setting'({ id }) {
+      const def = W.settings.defs[id];
       delete W.settings.server[id];
-      ui.fields.set[id] = valueText(W.settings.defs[id].default);
-      log('settings.changed', null, { key: id, value: 'default', scope: 'server' });
-      note('server', `${id} is back to its built-in default.`);
+      setAt(`fields.set.${id}`, valueText(def.default));
+      log('settings.changed', null, { server: { [id]: null } });
+      note(def.scope === 'agent' ? 'all' : 'server', `${id} is back to its built-in default.`);
     },
     'add-rule'() {
       ui.rule = { index: null, match: '', items: [] };
@@ -476,7 +480,7 @@
       );
       if (d.index === null) W.settings.rules.push({ match, values });
       else W.settings.rules[d.index] = { match, values };
-      log('settings.changed', null, { rule: match, values });
+      log('settings.changed', null, { rules: W.settings.rules.map((r) => ({ match: r.match, values: r.values })) });
       note('rules', d.index === null ? `Added rule ${W.settings.rules.length}.` : `Saved rule ${d.index + 1}.`);
       ui.rule = null;
     },
@@ -504,7 +508,7 @@
     'save-own'() {
       const row = W.settings.agents[ui.own.n];
       row.value = coerce(W.settings.defs[row.key], ui.own.value);
-      log('settings.changed', row.agent, { key: row.key, value: row.value, scope: 'agent' });
+      log('settings.changed', null, { agents: { [row.agent]: { [row.key]: row.value } } });
       note('own', `Set ${row.key} for ${row.agent}.`);
       ui.own = null;
     },
@@ -526,7 +530,7 @@
       const old = W.settings.agents.find((r) => r.agent === agent && r.key === o.key);
       if (old) old.value = value;
       else W.settings.agents.push({ agent, key: o.key, value });
-      log('settings.changed', agentOf(agent), { key: o.key, value, scope: 'agent' });
+      log('settings.changed', null, { agents: { [agent]: { [o.key]: value } } });
       note('own', `Set ${o.key} for ${agent}.`);
       ui.newOwn = { agent: '', key: o.key, value: '' };
     },

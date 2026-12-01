@@ -440,6 +440,16 @@ td.from.set {
   color: var(--fg-strong);
   font-weight: var(--bold);
 }
+table.settings tr.topic th {
+  text-align: left;
+  color: var(--fg);
+}
+table.settings td.key {
+  width: 16rem;
+}
+table.settings td.from {
+  width: 10rem;
+}
 table.settings td.value {
   box-sizing: border-box;
   width: 25rem;
@@ -1264,6 +1274,14 @@ button.theme:hover {
   background: none;
   color: var(--fg);
 }
+p.upgrade {
+  margin: -0.4rem 0 1rem;
+  color: var(--fg-dim);
+  font-size: 15px;
+}
+p.upgrade button {
+  margin-left: 0.4rem;
+}
 /* the Help tab */
 .layout {
   display: grid;
@@ -1365,6 +1383,10 @@ article table.settings-help td:first-child,
 article table.tokens td:first-child,
 article table.provides td:first-child {
   white-space: nowrap;
+}
+article table.settings-help tr.topic th {
+  text-align: left;
+  color: var(--fg);
 }
 @media (max-width: 900px) {
   .layout {
