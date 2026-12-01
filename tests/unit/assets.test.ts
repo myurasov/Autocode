@@ -353,7 +353,11 @@ describe("ci/asset-check.sh", () => {
     expect(res.out).toContain("FAIL  autocode serve answers GET /v1/info")
     const said = readFileSync(record, "utf8")
     expect(said).toMatch(
-      /^ARGS serve --listen 127\.0\.0\.1:\d+ --id asset-check --data (\S+)\/home\/\.autocode$/m,
+      new RegExp(
+        "^ARGS serve --listen 127\\.0\\.0\\.1:\\d+ --id asset-check " +
+          "--data \\S+/home/\\.autocode$",
+        "m",
+      ),
     )
     expect(said).not.toMatch(/^AUTOCODE_/m)
     expect(said).not.toContain("the/owner")

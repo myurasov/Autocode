@@ -127,6 +127,10 @@ export function notices(options: {
       `${web} is missing: ci/dist.sh copies it from the web UI's build`,
     )
   const section = (title: string) => `${RULE}\n${title}\n${RULE}\n`
+  const bunLicense = readFileSync(
+    join(root, "ci/notices/bun-LICENSE.md"),
+    "utf8",
+  )
   const out = [
     "Third-party notices for the autocode binary\n",
     "The autocode binary is Autocode, under the Apache License 2.0 (the " +
@@ -135,7 +139,7 @@ export function notices(options: {
     section(`The Bun runtime, version ${bun} (https://bun.sh)`),
     `Its license file, LICENSE.md, at the tag bun-v${bun} of ` +
       "https://github.com/oven-sh/bun:\n",
-    `${readFileSync(join(root, "ci/notices/bun-LICENSE.md"), "utf8").trimEnd()}\n`,
+    `${bunLicense.trimEnd()}\n`,
     section("Packages in the server, the command line and the plugin"),
   ]
   for (const p of packages(root))
