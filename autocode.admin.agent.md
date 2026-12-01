@@ -52,10 +52,11 @@ You need OpenCode 2.3.0 or later on every machine (`opencode --version`), and Li
 machine, ARM64 or x86-64. Run every command as the owner's normal user, not as root. Autocode speaks plain HTTP:
 Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
-1. **Get the binary.** Each release on GitHub carries it for three kinds of machine, as an archive that holds one
-   file, `autocode`: `autocode-linux-x64.tar.gz` (`uname -sm` prints `Linux x86_64`),
+1. **Get the binary.** Each release on GitHub carries it for three kinds of machine, as an archive that holds the
+   binary, `autocode`, and its license files: `autocode-linux-x64.tar.gz` (`uname -sm` prints `Linux x86_64`),
    `autocode-linux-arm64.tar.gz` (`Linux aarch64`) and `autocode-darwin-arm64.tar.gz` (`Darwin arm64`, a Mac with
-   Apple silicon). On `machine-a`, in a folder of the owner's choice, with its archive's name in the first line:
+   Apple silicon). The Linux ones need glibc: not Alpine. On `machine-a`, in a folder of the owner's choice, with
+   its archive's name in the first line:
 
    ```sh
    curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
@@ -106,8 +107,9 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    - The first line takes the archive of `machine-b`'s own kind, as in step 1: a Mac takes
      `autocode-darwin-arm64.tar.gz`. Every machine runs the same release as the server: if the server is not the
-     newest release, write `download/v1.3.3` in place of `latest/download`, with the release that `autocode info`
-     prints on `machine-a`.
+     newest release, write `download/v1.3.3` in place of `latest/download`, with the server's release: the version
+     that `autocode info` prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no binaries:
+     upgrade the server first.
    - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `./autocode` afterwards.
    - It worked if it prints `plugin installed in ...` and `client config ... points at home`.
    - Keep the copied token file: an upgrade runs the same command again.

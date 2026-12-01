@@ -54,9 +54,9 @@ Binaries for other machines:
 
 ### A Release's Assets
 
-A release on GitHub carries the binary for each kind of machine: three archives, each with one file, `autocode`,
-and `SHA256SUMS`. They are made from one build of the release's commit, and each is checked on a machine of its
-kind before the release is published.
+A release on GitHub carries the binary for each kind of machine: three archives and `SHA256SUMS`. An archive holds
+the binary, `autocode`, with `LICENSE` and `THIRD-PARTY-NOTICES.txt`. They are made from one build of the release's
+commit, and each is checked on a machine of its kind before the release is published.
 
 | Step | Command |
 |---|---|
@@ -65,15 +65,25 @@ kind before the release is published.
 | check the Linux ARM64 archive, on such a machine | `ci/asset-check.sh dist/assets/autocode-linux-arm64.tar.gz` |
 | check the x86-64 archive, on a machine of another kind | `ci/x64-check.sh dist/assets/autocode-linux-x64.tar.gz` |
 | check the Mac's archive, on a Mac | `ci/asset-check.sh autocode-darwin-arm64.tar.gz`, then `ci/mac-check.sh` with the unpacked binary |
-| publish | `gh release create vX.Y.Z dist/assets/* --title "Autocode X.Y.Z" --notes-file NOTES` |
+| publish, once the tag is pushed | `gh release create vX.Y.Z dist/assets/* --verify-tag --title "Autocode X.Y.Z" --notes-file NOTES` |
+| check what was published | download the four assets and compare them with `dist/assets/SHA256SUMS` |
 
-- `ci/assets.sh` refuses a build that lacks a target. An archive's bytes depend only on the binary and its time.
+- `ci/assets.sh` refuses a build that lacks a target. An archive's bytes depend only on its three files and the
+  binary's time.
+- **The notices.** `ci/notices.ts` writes `THIRD-PARTY-NOTICES.txt`: what the binary contains besides Autocode.
+  That is the Bun runtime, the packages that the server and the plugin import, and the web UI's packages, whose
+  list the web UI's build writes and `ci/dist.sh` copies out. Bun's own license file is kept in
+  `ci/notices/bun-LICENSE.md`, for the version in `ci/notices/bun-version`: a build with another Bun is refused
+  until that version's `LICENSE.md` is there.
 - `ci/asset-check.sh ARCHIVE` needs no other file of the repository: copy it to the machine beside the archive and
-  `SHA256SUMS`. With `AUTOCODE_EXPECT_VERSION=vX.Y.Z-buildN` the binary must say exactly that version.
+  `SHA256SUMS`. With `AUTOCODE_EXPECT_VERSION=vX.Y.Z-buildN` the binary must say exactly that version. It starts
+  the binary with none of your shell's values and with a data folder of its own. Where programs may not be run
+  under `/tmp`, set `TMPDIR`.
 - `ci/x64-check.sh` boots an x86-64 Ubuntu under QEMU's full-system emulation, in a container, and runs
   `ci/asset-check.sh` in it. Bun does not run under QEMU's user-mode emulation, so a whole machine is emulated: it
-  takes some minutes, and downloads a cloud image of about 600 MB once, to `~/.autocode-dev/x64-vm`. On an x86-64
-  machine, run `ci/asset-check.sh` itself.
+  takes some minutes, and downloads a cloud image of about 600 MB once, to `~/.autocode-dev/x64-vm`. The machine
+  has `-cpu Nehalem`, a CPU without AVX2, as the baseline build promises. On an x86-64 machine, run
+  `ci/asset-check.sh` itself.
 
 **Without Docker** you can still compile a binary:
 
@@ -188,6 +198,7 @@ How `ci/run.sh` runs them:
 | `ci/run.sh [SUITE...]` | runs the test suites (see [Tests](#tests)) |
 | `ci/dev.sh` | copies the source to a second machine, or to a scratch folder on this one, and runs commands there |
 | `ci/assets.sh [DIST]` | packs a build's binaries as a release's assets (see [A Release's Assets](#a-releases-assets)) |
+| `bun ci/notices.ts` | prints the notices of what the binary contains besides Autocode |
 | `ci/asset-check.sh ARCHIVE` | checks one archive of a release on a machine of its kind |
 | `ci/x64-check.sh ARCHIVE` | checks the x86-64 archive in an emulated x86-64 machine |
 | `ci/mac-check.sh [BINARY]` | on a Mac: checks the macOS binary, its paths, and `autocode plugin install` into a throwaway config. Everything runs under `__out/mac/` |

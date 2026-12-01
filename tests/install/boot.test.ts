@@ -163,16 +163,21 @@ describe("autocode install", () => {
  * archive on a machine of its kind. Here with this machine's real binary.
  */
 describe("a release's archive", () => {
-  test("packed from this machine's binary, it passes ci/asset-check.sh here: the sum, the one file, the version, a server that answers, the tokens, the web UI, the command line", async () => {
+  test("packed from this machine's binary, it passes ci/asset-check.sh here: the sum, the files, the version, a server that answers, the tokens, the web UI, the command line; no server is left running", async () => {
     await userManager()
     const ci = resolve(import.meta.dir, "../../ci")
     const arch = (
       await docker(["exec", host, "uname", "-m"], 10_000)
     ).stdout.trim()
     const target = arch === "x86_64" ? "linux-x64" : "linux-arm64"
+    // /tmp is mounted noexec here: the check's work folder goes elsewhere
     expect(
-      (await docker([...asUser, "mkdir", "-p", "rel/ci", "rel/dist"], 10_000))
-        .code,
+      (
+        await docker(
+          [...asUser, "mkdir", "-p", "rel/ci", "rel/dist", "rel/tmp"],
+          10_000,
+        )
+      ).code,
     ).toBe(0)
     for (const script of ["assets.sh", "asset-check.sh"])
       expect(
@@ -189,8 +194,11 @@ describe("a release's archive", () => {
         ...asUser,
         "bash",
         "-c",
-        `cp /usr/local/bin/autocode rel/dist/autocode-${target} && ` +
-          `AUTOCODE_ASSET_TARGETS=${target} bash rel/ci/assets.sh rel/dist`,
+        // the notices need the build's folders: a stand-in here
+        "echo 'the notices' > rel/notices.txt && " +
+          `cp /usr/local/bin/autocode rel/dist/autocode-${target} && ` +
+          `AUTOCODE_ASSET_TARGETS=${target} AUTOCODE_NOTICES=rel/notices.txt ` +
+          "bash rel/ci/assets.sh rel/dist",
       ],
       180_000,
     )
@@ -199,12 +207,27 @@ describe("a release's archive", () => {
     const said = (
       await docker(["exec", host, "autocode", "--version"], 10_000)
     ).stdout.trim()
-    const checked = await docker(
+    // without it, the check says what is wrong with the folder
+    const noexec = await docker(
       [
         ...asUser,
         "bash",
         "rel/ci/asset-check.sh",
         `rel/dist/assets/autocode-${target}.tar.gz`,
+      ],
+      60_000,
+    )
+    expect(noexec.code).toBe(1)
+    expect(noexec.stdout).toContain(
+      "programs may not be run there: set TMPDIR to a folder where they may",
+    )
+    const checked = await docker(
+      [
+        ...asUser,
+        "bash",
+        "-c",
+        "TMPDIR=/home/ac/rel/tmp bash rel/ci/asset-check.sh " +
+          `rel/dist/assets/autocode-${target}.tar.gz`,
       ],
       240_000,
     )
@@ -212,7 +235,7 @@ describe("a release's archive", () => {
     for (const line of [
       "pass  its sum is the one in SHA256SUMS",
       `pass  the archive is for this machine (${target})`,
-      "pass  it holds one file, autocode",
+      "pass  it holds the binary, autocode, and its two license files",
       `pass  it starts and prints its version (${said})`,
       "pass  autocode serve answers GET /v1/info with that version",
       "pass  the first start saved the owner's tokens 0600",
@@ -221,7 +244,7 @@ describe("a release's archive", () => {
     ])
       expect(checked.stdout, line).toContain(line)
     expect(checked.code).toBe(0)
-    // it leaves nothing running and nothing in the user's own folders
+    // it leaves nothing running
     const left = await docker(
       [...asUser, "bash", "-c", "pgrep -u ac -f 'autocode serve' || true"],
       10_000,

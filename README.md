@@ -100,7 +100,8 @@ You need:
 
 - OpenCode 2.3.0 or later on every machine (`opencode --version`). An older one is refused: `autocode hosts` and
   the Hosts tab of the web UI mark it "too old".
-- Linux with systemd on the server machine, ARM64 or x86-64. Other machines run Linux, or macOS on ARM64.
+- Linux with systemd and glibc on the server machine, ARM64 or x86-64: most distributions, not Alpine. Other
+  machines run such a Linux, or macOS on ARM64.
 - Your normal user on each machine, not root.
 - A network between the machines: [Tailscale](https://tailscale.com), or a LAN that you trust. Autocode speaks plain
   HTTP. Tailscale encrypts it; on a plain LAN the tokens, which are Autocode's passwords, travel unencrypted.
@@ -122,8 +123,9 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.3.3-build1`. The archive holds one file,
-`autocode`, for the newest release.
+It worked if the second line prints the release and its build, like `v1.3.3-build1`. The archive holds the binary,
+`autocode`, and its license files: `LICENSE`, and `THIRD-PARTY-NOTICES.txt` for the Bun runtime and the packages
+built into the binary.
 
 - **To check the download:** `SHA256SUMS` beside the archives has their sums. See
   [Get the Binary](reference.md#get-the-binary) in the reference.
@@ -167,8 +169,8 @@ Run this once, or the server stops when you log out of `machine-a`: `sudo loginc
 lingering, systemd runs the service only while you are logged in, and does not start it at boot.
 
 **Typing `autocode`.** The binary is now `~/.autocode/bin/autocode`, and the rest of this README writes `autocode`
-for it. You can delete the downloaded `./autocode`. Nothing changes the `PATH` of your own terminal: type the full
-path, or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
+for it. You can delete the downloaded files. Nothing changes the `PATH` of your own terminal: type the full path,
+or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
 
 ```sh
 echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc
@@ -203,7 +205,8 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 
 - Write the archive of `machine-b`'s kind in the `curl` line: a Mac takes `autocode-darwin-arm64.tar.gz`.
 - Every machine runs the same release as the server. If the server is not the newest release, write
-  `download/v1.3.3` in place of `latest/download`, with the release that `autocode info` prints on `machine-a`.
+  `download/v1.3.3` in place of `latest/download`, with the server's release: the version that `autocode info`
+  prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no binaries: upgrade the server first.
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.
 

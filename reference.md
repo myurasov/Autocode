@@ -157,6 +157,8 @@ Many fields take an ID pattern: `discover`, the `to` of a message, the rules of 
   host of it: see [A Host Is Marked "too old"](#a-host-is-marked-too-old).
 - **The server:** one Linux machine with systemd, ARM64 or x86-64. It may also run agents. The server installs as a
   systemd user service.
+- **Linux with glibc.** The Linux binaries need glibc, which most distributions have (Debian, Ubuntu, Fedora,
+  Arch). They do not run on Alpine, which has musl in its place.
 - **macOS (ARM64):** a Mac has its own archive, `autocode-darwin-arm64.tar.gz`. It runs the CLI, `plugin install`
   and `autocode serve` in the foreground. It cannot install a service.
 - **The plugin** runs wherever OpenCode does.
@@ -174,7 +176,9 @@ Each release on GitHub carries the binary for three kinds of machine, and a file
 | `autocode-darwin-arm64.tar.gz` | a Mac with Apple silicon | `Darwin arm64` |
 | `SHA256SUMS` | the SHA-256 sums of the three archives | |
 
-Each archive holds one file, `autocode`. Download and unpack the one for your machine, here Linux on x86-64:
+Each archive holds the binary, `autocode`, with `LICENSE` and `THIRD-PARTY-NOTICES.txt`: Autocode's license, and
+those of the Bun runtime and of the packages built into the binary. Download and unpack the one for your machine,
+here Linux on x86-64:
 
 ```sh
 curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
@@ -184,7 +188,9 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 It worked if the second line prints the release and its build, like `v1.3.3-build1`.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.3.3/NAME`. Every machine must run the same release as the server.
+  one, write its tag: `releases/download/v1.3.3/NAME`. The tag is the version without `-buildN`: a server that
+  says `v1.3.3-build1` runs the release `v1.3.3`. Releases before 1.3.3 carry no binaries. Every machine must run
+  the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
   ```sh
@@ -199,7 +205,7 @@ It worked if the second line prints the release and its build, like `v1.3.3-buil
 - **macOS.** The binary is not signed with an Apple developer ID. Downloaded with `curl`, as above, it runs. A
   browser marks what it downloads, and macOS then refuses to open the binary: remove the mark with
   `xattr -d com.apple.quarantine autocode`. There is no binary for Intel Macs.
-- **Older x86-64 CPUs.** The x86-64 binary needs no AVX2, so it also runs on CPUs from before 2013.
+- **Older x86-64 CPUs.** The x86-64 binary needs no AVX2: it is Bun's baseline build.
 - **Build it yourself.** [`DEVELOPMENT.md`](DEVELOPMENT.md) says how to build `autocode` from source, on Linux with
   git, [Bun](https://bun.sh) and Docker.
 
@@ -2440,7 +2446,8 @@ server machine.
 6. Check: `autocode hosts` shows the old version under PLUGIN.
 
 Without a backup from before the upgrade, a database that the newer version changed cannot go back: install the
-newer binary again. Without `autocode-old`, build the old version from its source.
+newer binary again. Without `autocode-old`, download that release's binary (see
+[Get the Binary](#get-the-binary)); a release before 1.3.3 has none and is built from its source.
 
 ### Move the Server
 

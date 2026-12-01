@@ -16,7 +16,7 @@ if [ ! -s "$base" ]; then
   echo "x64-check: downloading $base (about 600 MB, once)"
   curl -fsSL --max-time 1800 -o "$base.part" "$site/$base"
   want=$(curl -fsSL --max-time 60 "$site/SHA256SUMS" |
-    grep " \*$base\$" | cut -d' ' -f1)
+    awk -v n="*$base" '$2 == n { print $1 }' || true)
   got=$(sha256sum "$base.part" | cut -d' ' -f1)
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
     echo "x64-check: $base is not the file Ubuntu's SHA256SUMS names" >&2
@@ -28,6 +28,8 @@ fi
 
 rm -rf run
 mkdir run
+# what this run leaves in the cache belongs to the cache folder's owner
+trap 'chown -R --reference=/vm /vm/run /vm/*.img 2>/dev/null || true' EXIT
 qemu-img create -q -f qcow2 -b "/vm/$base" -F qcow2 run/disk.qcow2 12G
 cat >run/user-data <<UD
 #cloud-config
@@ -49,9 +51,11 @@ printf 'instance-id: x64-check\nlocal-hostname: x64-check\n' >run/meta-data
 cloud-localds run/seed.iso run/user-data run/meta-data
 genisoimage -quiet -V ASSETS -r -J -o run/assets.iso /assets
 
+# -cpu Nehalem: a CPU of 2008, with SSE4.2 and without AVX and AVX2, so the
+# run also shows that the baseline binary needs neither.
 echo "x64-check: booting the emulated machine (some minutes)"
-timeout "${AUTOCODE_X64_TIMEOUT:-2400}" qemu-system-x86_64 \
-  -machine q35 -cpu max -smp 4 -m 4096 -nographic -no-reboot \
+timeout -k 30 "${AUTOCODE_X64_TIMEOUT:-2400}" qemu-system-x86_64 \
+  -machine q35 -cpu Nehalem -smp 4 -m 4096 -nographic -no-reboot \
   -drive file=run/disk.qcow2,if=virtio \
   -drive file=run/seed.iso,if=virtio,format=raw \
   -drive file=run/assets.iso,if=virtio,format=raw,readonly=on \

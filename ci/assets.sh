@@ -3,15 +3,19 @@
 # built them:
 #   AUTOCODE_TARGETS=all ci/dist.sh && ci/assets.sh [dist folder]
 # For each target, <dist>/autocode-<target> becomes
-# <dist>/assets/autocode-<target>.tar.gz, which holds one file, autocode
-# (mode 0755), and <dist>/assets/SHA256SUMS has the archives' sums. The dist
-# folder is dist/ unless named. A release carries every target: a missing one
-# is refused, unless AUTOCODE_ASSET_TARGETS names the ones to pack.
-# An archive's bytes depend only on the binary and its time: fixed order and
-# owner, and no time of packing (gzip -n).
+# <dist>/assets/autocode-<target>.tar.gz, which holds the binary, autocode
+# (mode 0755), Autocode's LICENSE and THIRD-PARTY-NOTICES.txt (what the
+# binary contains besides Autocode: ci/notices.ts); <dist>/assets/SHA256SUMS
+# has the archives' sums. The dist folder is dist/ unless named. A release
+# carries every target: a missing one is refused, unless
+# AUTOCODE_ASSET_TARGETS names the ones to pack. AUTOCODE_NOTICES names a
+# ready notices file (tests).
+# An archive's bytes depend only on its three files and the binary's time:
+# fixed order and owner, and no time of packing (gzip -n).
 set -euo pipefail
 
-dist=${1:-"$(dirname "$0")/../dist"}
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dist=${1:-"$root/dist"}
 targets=${AUTOCODE_ASSET_TARGETS:-linux-arm64 linux-x64 darwin-arm64}
 
 for target in $targets; do
@@ -22,17 +26,30 @@ for target in $targets; do
   fi
 done
 
-out="$dist/assets"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+if [ -n "${AUTOCODE_NOTICES:-}" ]; then
+  cp "$AUTOCODE_NOTICES" "$work/notices"
+else
+  (cd "$root" && bun ci/notices.ts) >"$work/notices"
+fi
+
+out="$dist/assets"
 rm -rf "$out"
 mkdir -p "$out"
 for target in $targets; do
   rm -rf "$work/in"
   mkdir "$work/in"
   cp -p "$dist/autocode-$target" "$work/in/autocode"
+  cp "$root/LICENSE" "$work/in/LICENSE"
+  cp "$work/notices" "$work/in/THIRD-PARTY-NOTICES.txt"
   chmod 0755 "$work/in/autocode"
-  tar -C "$work/in" --owner=0 --group=0 --numeric-owner -cf - autocode |
+  chmod 0644 "$work/in/LICENSE" "$work/in/THIRD-PARTY-NOTICES.txt"
+  # the license files carry the binary's time
+  touch -r "$work/in/autocode" "$work/in/LICENSE" \
+    "$work/in/THIRD-PARTY-NOTICES.txt"
+  tar -C "$work/in" --owner=0 --group=0 --numeric-owner -cf - \
+    autocode LICENSE THIRD-PARTY-NOTICES.txt |
     gzip -n -9 >"$out/autocode-$target.tar.gz"
 done
 (cd "$out" && sha256sum autocode-*.tar.gz >SHA256SUMS)

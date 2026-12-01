@@ -5,7 +5,8 @@
 # machine, beside the archive. What it checks, in this order:
 #   - the archive's sum, when SHA256SUMS lies beside the archive;
 #   - the archive's name fits this machine;
-#   - it holds one file, autocode, which may be run;
+#   - it holds the binary, autocode, which may be run, and its two license
+#     files, and nothing else;
 #   - the binary starts and prints its version (AUTOCODE_EXPECT_VERSION, like
 #     v1.3.3-build113, when set: exactly that one);
 #   - under a throwaway home folder, autocode serve answers GET /v1/info with
@@ -13,9 +14,12 @@
 #     whose page carries the version; the command line reaches it as the
 #     owner.
 # A check that fails ends the run when the later ones depend on it. The
-# user's own folders are never touched, and the server is stopped at the
-# end. AUTOCODE_CHECK_WAIT: how many seconds the server may take to answer
-# (60; more in an emulated machine).
+# binary is started with none of the caller's values (env -i) and with its
+# data folder named, so the user's own folders are never touched; the server
+# is stopped at the end. The work folder is made under TMPDIR (/tmp): set
+# TMPDIR when programs may not be run there (a noexec mount).
+# AUTOCODE_CHECK_WAIT: how many seconds the server may take to answer (60;
+# more in an emulated machine).
 set -uo pipefail
 
 archive=${1:-}
@@ -32,6 +36,12 @@ pid=""
 cleanup() {
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null
+    # ten seconds to end by itself, then it is made to
+    for _ in $(seq 50); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -9 "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
   fi
   rm -rf "$work"
@@ -71,12 +81,13 @@ sum_of() {
     shasum -a 256 "$1" | cut -d' ' -f1
   fi
 }
+# SHA256SUMS names the archive once, with its sum.
 same_sum() {
   local want got
-  want=$(grep " $name\$" "$dir/SHA256SUMS" | cut -d' ' -f1)
+  want=$(awk -v n="$name" '$2 == n { print $1 }' "$dir/SHA256SUMS")
   got=$(sum_of "$dir/$name")
   echo "SHA256SUMS says ${want:-nothing for $name}; the archive is $got"
-  [ -n "$want" ] && [ "$want" = "$got" ]
+  [ "$want" = "$got" ]
 }
 if [ -f "$dir/SHA256SUMS" ]; then
   check "its sum is the one in SHA256SUMS" same_sum || finish
@@ -97,26 +108,38 @@ for_here() {
 }
 check "the archive is for this machine ($here)" for_here || finish
 
-# The one file.
+# The files: the binary, a file of its own and no link, and the two
+# license files.
 bin="$work/bin/autocode"
-one_file() {
+holds_files() {
   local list
   list=$(tar -tzf "$dir/$name") || return 1
-  echo "the archive holds: $list"
-  [ "$list" = autocode ] || return 1
+  echo "the archive holds:"
+  echo "$list"
+  [ "$list" = "autocode
+LICENSE
+THIRD-PARTY-NOTICES.txt" ] || return 1
   mkdir -p "$work/bin"
-  tar -xzf "$dir/$name" -C "$work/bin" && [ -x "$bin" ]
+  tar -xzf "$dir/$name" -C "$work/bin" || return 1
+  [ -f "$bin" ] && [ ! -L "$bin" ] && [ -s "$work/bin/LICENSE" ] &&
+    [ -s "$work/bin/THIRD-PARTY-NOTICES.txt" ] || return 1
+  if [ ! -x "$bin" ]; then
+    echo "$work/bin/autocode may not be run. If the file's mode allows" \
+      "it, programs may not be run there: set TMPDIR to a folder where" \
+      "they may"
+    return 1
+  fi
 }
-check "it holds one file, autocode" one_file || finish
+check "it holds the binary, autocode, and its two license files" \
+  holds_files || finish
 
-# Run from an agent's shell, this script would pass that session's values on:
-# the binary starts without them, under a home folder of its own.
+# The binary starts with none of the caller's values, under a home folder
+# of its own: run from an agent's shell, or with AUTOCODE_HOME set, it would
+# else reach for that session or for the owner's real data.
 export HOME="$work/home"
 mkdir -p "$HOME"
-clean=(env -u OPENCODE_SESSION_ID -u OPENCODE -u AGENT -u AI_AGENT
-  -u OPENCODE_CALLER -u OPENCODE_TERMINAL -u AUTOCODE_URL -u AUTOCODE_TOKEN
-  -u AUTOCODE_SERVER_ID -u AUTOCODE_SESSION -u XDG_CONFIG_HOME
-  -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME)
+clean=(env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-C}"
+  USER="${USER:-}" LOGNAME="${LOGNAME:-}" TMPDIR="$work")
 
 # The version.
 said=$("${clean[@]}" "$bin" --version 2>"$work/version.err" | head -1)
@@ -127,19 +150,21 @@ says_version() {
   if [ -n "$expect" ]; then
     [ "$said" = "$expect" ]
   else
-    printf '%s' "$said" |
-      grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-(build[0-9]+|dev)$'
+    grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-(build[0-9]+|dev)$' <<<"$said"
   fi
 }
 check "it starts and prints its version (${expect:-$said})" says_version ||
   finish
 version=${said#v}
 
-# The server.
-port=$((20000 + RANDOM % 20000))
-url="http://127.0.0.1:$port"
+# The server, on a port where nothing answers yet.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  port=$((20000 + RANDOM % 20000))
+  url="http://127.0.0.1:$port"
+  curl -s --max-time 2 -o /dev/null "$url/" || break
+done
 "${clean[@]}" "$bin" serve --listen "127.0.0.1:$port" --id asset-check \
-  >"$work/serve.log" 2>&1 &
+  --data "$HOME/.autocode" >"$work/serve.log" 2>&1 &
 pid=$!
 info_says() {
   local info=""
@@ -149,8 +174,8 @@ info_says() {
   done
   echo "GET /v1/info: ${info:-no answer}"
   tail -5 "$work/serve.log"
-  printf '%s' "$info" | grep -q '"id":"asset-check"' &&
-    printf '%s' "$info" | grep -q "\"version\":\"$version\""
+  grep -q '"id":"asset-check"' <<<"$info" &&
+    grep -q "\"version\":\"$version\"" <<<"$info"
 }
 check "autocode serve answers GET /v1/info with that version" info_says ||
   finish
@@ -163,10 +188,10 @@ check "the first start saved the owner's tokens 0600" tokens_private
 web_ui() {
   local page
   page=$(curl -fsS --max-time 20 "$url/") || return 1
-  printf '%s' "$page" | grep -o '<meta name="autocode-version"[^>]*>'
-  printf '%s' "$page" | grep -q '<app-root' &&
-    printf '%s' "$page" |
-    grep -q "<meta name=\"autocode-version\" content=\"$version\">"
+  grep -o '<meta name="autocode-version"[^>]*>' <<<"$page"
+  grep -q '<app-root' <<<"$page" &&
+    grep -qF "<meta name=\"autocode-version\" content=\"$version\">" \
+      <<<"$page"
 }
 check "it serves the web UI, and the page carries that version" web_ui
 as_owner() {

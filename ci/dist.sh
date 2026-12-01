@@ -24,6 +24,10 @@ rm -rf web/dist
 mkdir -p web/dist/web
 timeout 120 docker cp "$name:/web/dist/web/browser" \
   web/dist/web/browser
+# the licenses of the web UI's packages, as its build lists them: for the
+# notices that go out with the binaries (ci/notices.ts)
+timeout 60 docker cp "$name:/web/dist/web/3rdpartylicenses.txt" \
+  web/dist/web/3rdpartylicenses.txt
 build=$(ci/build-number.sh \
   "${AUTOCODE_BUILD_FILE:-$HOME/.autocode-dev/build-number}")
 AUTOCODE_BUILD=$build timeout 900 bun cli/build.ts

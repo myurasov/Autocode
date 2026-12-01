@@ -985,10 +985,17 @@ test("the README tells a reader to download the binary, and where the server and
     "Every machine runs the same release as the server.",
     `write \`download/v${RELEASE}\` in place of \`latest/download\``,
     "scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token",
+    // the review before 1.3.3: what else the archive holds; the tag is not
+    // the whole version; older releases have nothing to download; glibc
+    "The archive holds the binary, `autocode`, and its license files",
+    "the version that `autocode info` prints on `machine-a`, without " +
+      "`-buildN`",
+    "Releases before 1.3.3 carry no binaries",
+    "Linux with systemd and glibc on the server machine",
   ])
     expect(readme, part).toContain(part)
   for (const gone of [
-    "carry no binaries",
+    "Releases on GitHub carry no binaries",
     "dist/autocode",
     "ci/dist.sh",
     "AUTOCODE_TARGETS",
@@ -1009,7 +1016,14 @@ test("the reference lists a release's assets, how to check a download, and upgra
     "| `autocode-darwin-arm64.tar.gz` | a Mac with Apple silicon | " +
       "`Darwin arm64` |",
     "| `SHA256SUMS` | the SHA-256 sums of the three archives | |",
-    "Each archive holds one file, `autocode`.",
+    "Each archive holds the binary, `autocode`, with `LICENSE` and " +
+      "`THIRD-PARTY-NOTICES.txt`",
+    // the review before 1.3.3
+    "The tag is the version without `-buildN`",
+    "Releases before 1.3.3 carry no binaries",
+    "**Linux with glibc.** The Linux binaries need glibc",
+    "They do not run on Alpine",
+    "Without `autocode-old`, download that release's binary",
     `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
     // a certain release
     `\`releases/download/v${RELEASE}/NAME\``,
@@ -1040,12 +1054,15 @@ test("the reference lists a release's assets, how to check a download, and upgra
   ])
     expect(ref, part).toContain(part)
   for (const gone of [
-    "carry no binaries",
+    "Releases on GitHub carry no binaries",
     "dist/autocode",
     "where you built it",
     "scp -p machine-a:.autocode/bin/autocode",
     "~/autocode ",
     "`~/autocode`",
+    // the review before 1.3.3: too wide a claim
+    "from before 2013",
+    "build the old version from its source",
   ])
     expect(ref, gone).not.toContain(gone)
 })
@@ -1055,6 +1072,9 @@ test("the admin guide installs and upgrades from a release's binary", () => {
   for (const part of [
     "**Get the binary.** Each release on GitHub carries it for three " +
       "kinds of machine",
+    "an archive that holds the binary, `autocode`, and its license files",
+    "Releases before 1.3.3 carry no binaries",
+    "without `-buildN`",
     "`autocode-linux-x64.tar.gz` (`uname -sm` prints `Linux x86_64`)",
     "`autocode-linux-arm64.tar.gz` (`Linux aarch64`)",
     "`autocode-darwin-arm64.tar.gz` (`Darwin arm64`, a Mac with Apple " +
@@ -1072,7 +1092,7 @@ test("the admin guide installs and upgrades from a release's binary", () => {
   ])
     expect(guide, part).toContain(part)
   for (const gone of [
-    "carry no binaries",
+    "Releases carry no binaries",
     "dist/autocode",
     "ci/dist.sh",
     "scp -p machine-a:.autocode/bin/autocode",
@@ -1093,6 +1113,14 @@ test("DEVELOPMENT.md says how a release's assets are made and checked", () => {
     "`ci/x64-check.sh dist/assets/autocode-linux-x64.tar.gz`",
     "Bun does not run under QEMU's user-mode emulation",
     "gh release create",
+    // the review before 1.3.3: the tag must exist; the published files
+    // are compared with the tested ones; the notices
+    "--verify-tag",
+    "`THIRD-PARTY-NOTICES.txt`",
+    "`ci/notices.ts`",
+    "`ci/notices/bun-LICENSE.md`",
+    "compare them with `dist/assets/SHA256SUMS`",
+    "`-cpu Nehalem`",
   ])
     expect(dev, part).toContain(part)
 })
