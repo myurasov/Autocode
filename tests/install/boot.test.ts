@@ -179,15 +179,16 @@ describe("a release's archive", () => {
         )
       ).code,
     ).toBe(0)
-    for (const script of ["assets.sh", "asset-check.sh"])
+    // the two scripts, and Autocode's LICENSE, which goes into the archive
+    for (const file of ["ci/assets.sh", "ci/asset-check.sh", "LICENSE"])
       expect(
         (
           await docker(
-            ["cp", `${ci}/${script}`, `${host}:/home/ac/rel/ci/${script}`],
+            ["cp", `${ci}/../${file}`, `${host}:/home/ac/rel/${file}`],
             30_000,
           )
         ).code,
-        script,
+        file,
       ).toBe(0)
     const packed = await docker(
       [
