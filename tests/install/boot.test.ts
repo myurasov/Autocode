@@ -245,9 +245,10 @@ describe("a release's archive", () => {
     ])
       expect(checked.stdout, line).toContain(line)
     expect(checked.code).toBe(0)
-    // it leaves nothing running
+    // it leaves nothing running ([a]: the pattern does not match the
+    // shell that carries it)
     const left = await docker(
-      [...asUser, "bash", "-c", "pgrep -u ac -f 'autocode serve' || true"],
+      [...asUser, "bash", "-c", "pgrep -u ac -f '[a]utocode serve' || true"],
       10_000,
     )
     expect(left.stdout.trim()).toBe("")
