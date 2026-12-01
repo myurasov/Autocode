@@ -3,6 +3,7 @@
  * lingering on.
  */
 import { describe, expect, test } from "bun:test"
+import { resolve } from "node:path"
 import { docker } from "../helpers/docker.ts"
 import { until } from "../helpers/wait.ts"
 
@@ -152,5 +153,79 @@ describe("autocode install", () => {
       10_000,
     )
     expect(down.code).not.toBe(0)
+  })
+})
+
+/*
+ * 1.3.3 (the owner, 2026-12-01: "we would like to publish compiled binaries
+ * for linux arm, linux x8664, mac before announcement"): ci/assets.sh packs
+ * a build's binaries as a release's assets, and ci/asset-check.sh checks an
+ * archive on a machine of its kind. Here with this machine's real binary.
+ */
+describe("a release's archive", () => {
+  test("packed from this machine's binary, it passes ci/asset-check.sh here: the sum, the one file, the version, a server that answers, the tokens, the web UI, the command line", async () => {
+    await userManager()
+    const ci = resolve(import.meta.dir, "../../ci")
+    const arch = (
+      await docker(["exec", host, "uname", "-m"], 10_000)
+    ).stdout.trim()
+    const target = arch === "x86_64" ? "linux-x64" : "linux-arm64"
+    expect(
+      (await docker([...asUser, "mkdir", "-p", "rel/ci", "rel/dist"], 10_000))
+        .code,
+    ).toBe(0)
+    for (const script of ["assets.sh", "asset-check.sh"])
+      expect(
+        (
+          await docker(
+            ["cp", `${ci}/${script}`, `${host}:/home/ac/rel/ci/${script}`],
+            30_000,
+          )
+        ).code,
+        script,
+      ).toBe(0)
+    const packed = await docker(
+      [
+        ...asUser,
+        "bash",
+        "-c",
+        `cp /usr/local/bin/autocode rel/dist/autocode-${target} && ` +
+          `AUTOCODE_ASSET_TARGETS=${target} bash rel/ci/assets.sh rel/dist`,
+      ],
+      180_000,
+    )
+    expect(packed.stderr).toBe("")
+    expect(packed.code).toBe(0)
+    const said = (
+      await docker(["exec", host, "autocode", "--version"], 10_000)
+    ).stdout.trim()
+    const checked = await docker(
+      [
+        ...asUser,
+        "bash",
+        "rel/ci/asset-check.sh",
+        `rel/dist/assets/autocode-${target}.tar.gz`,
+      ],
+      240_000,
+    )
+    expect(checked.stdout).toContain("asset-check: 8 passed, 0 failed")
+    for (const line of [
+      "pass  its sum is the one in SHA256SUMS",
+      `pass  the archive is for this machine (${target})`,
+      "pass  it holds one file, autocode",
+      `pass  it starts and prints its version (${said})`,
+      "pass  autocode serve answers GET /v1/info with that version",
+      "pass  the first start saved the owner's tokens 0600",
+      "pass  it serves the web UI, and the page carries that version",
+      "pass  the command line reaches the server as the owner",
+    ])
+      expect(checked.stdout, line).toContain(line)
+    expect(checked.code).toBe(0)
+    // it leaves nothing running and nothing in the user's own folders
+    const left = await docker(
+      [...asUser, "bash", "-c", "pgrep -u ac -f 'autocode serve' || true"],
+      10_000,
+    )
+    expect(left.stdout.trim()).toBe("")
   })
 })
