@@ -181,11 +181,12 @@ those of the Bun runtime and of the packages built into the binary. Download and
 here Linux on x86-64:
 
 ```sh
-curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.3.3-build1`.
+It worked if the second line prints the release and its build, like `v1.3.3-build1`. Without the name at the end,
+`tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
   one, write its tag: `releases/download/v1.3.3/NAME`. The tag is the version without `-buildN`: a server that
@@ -197,7 +198,7 @@ It worked if the second line prints the release and its build, like `v1.3.3-buil
   curl -fsSLO https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz
   curl -fsSLO https://github.com/myurasov/Autocode/releases/latest/download/SHA256SUMS
   sha256sum -c --ignore-missing SHA256SUMS
-  tar -xzf autocode-linux-x64.tar.gz
+  tar -xzf autocode-linux-x64.tar.gz autocode
   ```
 
   On a Mac, the third line is `shasum -a 256 -c --ignore-missing SHA256SUMS`. It worked if the line with your
@@ -290,7 +291,7 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
    Any folder will do. Here Linux on x86-64:
 
    ```sh
-   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
    ```
 
 2. **Copy the consumer token.**

@@ -967,7 +967,10 @@ test("the README tells a reader to download the binary, and where the server and
       "build it from source, and host it yourself.",
     "Each release on GitHub carries the binary for three kinds of machine.",
     ...ASSET_ROWS,
-    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    // the binary alone: the archive's license files do not land in the
+    // reader's folder, over files of the same names (the second look of
+    // the review before 1.3.3)
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz autocode`,
     "./autocode --version",
     "It worked if the second line prints the release and its build, like " +
       `\`v${RELEASE}-build1\`.`,
@@ -988,6 +991,7 @@ test("the README tells a reader to download the binary, and where the server and
     // the review before 1.3.3: what else the archive holds; the tag is not
     // the whole version; older releases have nothing to download; glibc
     "The archive holds the binary, `autocode`, and its license files",
+    "`tar -xz autocode` unpacks the binary alone",
     "the version that `autocode info` prints on `machine-a`, without " +
       "`-buildN`",
     "Releases before 1.3.3 carry no binaries",
@@ -1018,13 +1022,19 @@ test("the reference lists a release's assets, how to check a download, and upgra
     "| `SHA256SUMS` | the SHA-256 sums of the three archives | |",
     "Each archive holds the binary, `autocode`, with `LICENSE` and " +
       "`THIRD-PARTY-NOTICES.txt`",
+    "tar -xzf autocode-linux-x64.tar.gz autocode",
+    "Without the name at the end, `tar` unpacks the two license files " +
+      "too, over files of those names in the folder",
     // the review before 1.3.3
     "The tag is the version without `-buildN`",
     "Releases before 1.3.3 carry no binaries",
     "**Linux with glibc.** The Linux binaries need glibc",
     "They do not run on Alpine",
     "Without `autocode-old`, download that release's binary",
-    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    // the binary alone: the archive's license files do not land in the
+    // reader's folder, over files of the same names (the second look of
+    // the review before 1.3.3)
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz autocode`,
     // a certain release
     `\`releases/download/v${RELEASE}/NAME\``,
     "Every machine must run the same release as the server.",
@@ -1079,7 +1089,10 @@ test("the admin guide installs and upgrades from a release's binary", () => {
     "`autocode-linux-arm64.tar.gz` (`Linux aarch64`)",
     "`autocode-darwin-arm64.tar.gz` (`Darwin arm64`, a Mac with Apple " +
       "silicon)",
-    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz`,
+    // the binary alone: the archive's license files do not land in the
+    // reader's folder, over files of the same names (the second look of
+    // the review before 1.3.3)
+    `curl -fsSL ${LATEST}/autocode-linux-x64.tar.gz | tar -xz autocode`,
     `like \`v${RELEASE}-build1\``,
     "./autocode install --id home --listen localhost,tailscale:4848",
     "./autocode plugin install --url http://machine-a:4848 --server-id home",

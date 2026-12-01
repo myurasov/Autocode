@@ -178,6 +178,12 @@ describe("ci/assets.sh", () => {
         "with AUTOCODE_TARGETS=all ci/dist.sh",
     )
     expect(readdirSync(dir)).not.toContain("assets")
+    // nor the assets of a build before it: they could be published by
+    // mistake (the second look of the review before 1.3.3)
+    mkdirSync(join(dir, "assets"))
+    writeFileSync(join(dir, "assets/autocode-linux-x64.tar.gz"), "older")
+    expect(run("ci/assets.sh", [dir]).code).not.toBe(0)
+    expect(readdirSync(dir)).not.toContain("assets")
   })
 
   test("AUTOCODE_ASSET_TARGETS packs only the targets it names", () => {
@@ -227,7 +233,7 @@ describe("ci/asset-check.sh", () => {
     const res = run("ci/asset-check.sh", [join(dir, name)])
     expect(res.code).toBe(1)
     expect(res.out).toContain("FAIL  its sum is the one in SHA256SUMS")
-    expect(res.out).not.toContain("pass  it holds one file")
+    expect(res.out).not.toContain("it holds the binary")
   })
 
   const HOLDS = "it holds the binary, autocode, and its two license files"
@@ -427,8 +433,51 @@ describe("ci/notices.ts", () => {
     )
   })
 
-  test("the kept license file is the one of the Bun that builds and tests Autocode", () => {
-    // ci/images/builder/Dockerfile pins the same version
+  /*
+   * The second look of the review before 1.3.3: a tree whose packages are
+   * not installed gave notices without them, and said nothing.
+   */
+  test("refuses a tree in which a package that Autocode depends on is not installed", () => {
+    const bare = mkdtempSync(join(tmpdir(), "autocode-bare-"))
+    dirs.push(bare)
+    mkdirSync(join(bare, "ci/notices"), { recursive: true })
+    for (const file of ["bun-version", "bun-LICENSE.md"])
+      writeFileSync(
+        join(bare, "ci/notices", file),
+        readFileSync(join(root, "ci/notices", file)),
+      )
+    for (const own of ["cli", "server", "plugin", "shared"]) {
+      mkdirSync(join(bare, own))
+      writeFileSync(
+        join(bare, own, "package.json"),
+        JSON.stringify({
+          name: `@autocode/${own}`,
+          dependencies:
+            own === "server"
+              ? { "@autocode/shared": "workspace:*", "left-out": "1.0.0" }
+              : {},
+        }),
+      )
+    }
+    expect(() => notices({ root: bare, bun: BUN, web: web() })).toThrow(
+      "left-out, which @autocode/server depends on, is not installed: " +
+        "run bun install",
+    )
+  })
+
+  test("names where Autocode's source is, for a reader who wants to build the binary with another Bun", () => {
+    const text = notices({ root, bun: BUN, web: web() })
+    expect(text).toContain(
+      "Autocode's source is at https://github.com/myurasov/Autocode, at " +
+        "the tag of the release\nthat `autocode --version` names. Its " +
+        "DEVELOPMENT.md says how to build the binary,\nalso with a Bun " +
+        "that you built yourself.",
+    )
+  })
+
+  test("the kept license file is for the Bun that the CI's image has", () => {
+    // the Bun that compiles a release is checked when the notices are
+    // written (the refusal above); the image pins the same version
     const docker = readFileSync(
       join(root, "ci/images/builder/Dockerfile"),
       "utf8",

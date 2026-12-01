@@ -27,6 +27,14 @@ if [ -z "$archive" ] || [ ! -f "$archive" ]; then
   echo "usage: ci/asset-check.sh <autocode-TARGET.tar.gz>" >&2
   exit 2
 fi
+for tool in curl tar; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "asset-check: $tool is needed and is not installed" >&2
+    exit 2
+  fi
+done
+# The server is on this machine: never through a proxy.
+curl() { command curl --noproxy '*' "$@"; }
 
 work=$(mktemp -d)
 pass=0
@@ -37,11 +45,12 @@ cleanup() {
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null
     # ten seconds to end by itself, then it is made to
-    for _ in $(seq 50); do
-      kill -0 "$pid" 2>/dev/null || break
+    local left=50
+    while [ "$left" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do
       sleep 0.2
+      left=$((left - 1))
     done
-    kill -9 "$pid" 2>/dev/null
+    if [ "$left" -eq 0 ]; then kill -9 "$pid" 2>/dev/null; fi
     wait "$pid" 2>/dev/null
   fi
   rm -rf "$work"
@@ -87,7 +96,7 @@ same_sum() {
   want=$(awk -v n="$name" '$2 == n { print $1 }' "$dir/SHA256SUMS")
   got=$(sum_of "$dir/$name")
   echo "SHA256SUMS says ${want:-nothing for $name}; the archive is $got"
-  [ "$want" = "$got" ]
+  [ -n "$got" ] && [ "$want" = "$got" ]
 }
 if [ -f "$dir/SHA256SUMS" ]; then
   check "its sum is the one in SHA256SUMS" same_sum || finish

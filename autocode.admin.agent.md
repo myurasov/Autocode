@@ -59,7 +59,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
    its archive's name in the first line:
 
    ```sh
-   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
    ./autocode --version
    ```
 
@@ -99,7 +99,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    ```sh
    mkdir -p ~/.autocode && chmod 700 ~/.autocode
-   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+   curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
    scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
    ./autocode plugin install --url http://machine-a:4848 --server-id home \
      --consumer-token-file ~/.autocode/consumer.token

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the x86-64 archive of a release on a machine of another kind:
+# Checks the x86-64 archive of a release on a Linux machine of another kind:
 #   ci/x64-check.sh <autocode-linux-x64.tar.gz>
 # It boots an x86-64 Ubuntu in a container, under QEMU's full-system
 # emulation, and runs ci/asset-check.sh in it (ci/images/x64-vm). Bun does
@@ -28,6 +28,13 @@ from="$(cd "$(dirname "$archive")" && pwd)"
 cache=${AUTOCODE_X64_DIR:-$HOME/.autocode-dev/x64-vm}
 image=localhost/autocode-ci/x64-vm:latest
 name=autocode-x64-check
+for tool in docker flock timeout; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "x64-check: $tool is needed and is not installed (it runs on" \
+      "Linux)" >&2
+    exit 2
+  fi
+done
 mkdir -p "$cache"
 exec 9>"$cache/lock"
 if ! flock -n 9; then

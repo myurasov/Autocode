@@ -18,6 +18,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 dist=${1:-"$root/dist"}
 targets=${AUTOCODE_ASSET_TARGETS:-linux-arm64 linux-x64 darwin-arm64}
 
+# What a build before left goes first: after a refusal below, nothing
+# older lies there to be published by mistake.
+out="$dist/assets"
+rm -rf "$out"
 for target in $targets; do
   if [ ! -f "$dist/autocode-$target" ]; then
     echo "assets: $dist/autocode-$target is missing: build every target" \
@@ -34,8 +38,6 @@ else
   (cd "$root" && bun ci/notices.ts) >"$work/notices"
 fi
 
-out="$dist/assets"
-rm -rf "$out"
 mkdir -p "$out"
 for target in $targets; do
   rm -rf "$work/in"

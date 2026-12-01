@@ -59,7 +59,10 @@ function sourceOf(pkg: any): string {
 }
 
 // The packages in the binary: what this repository's packages depend on,
-// and what those depend on. A peer that is not installed is not in it.
+// and what those depend on. A peer or an optional one that is not
+// installed is not in it; a plain dependency that is not installed stops
+// the notices (a tree without its packages would give a list without
+// them).
 function packages(root: string): Found[] {
   const found = new Map<string, Found>()
   const walk = (dir: string, own: boolean) => {
@@ -72,7 +75,14 @@ function packages(root: string): Found[] {
     for (const [name, range] of Object.entries(needs)) {
       if (String(range).startsWith("workspace:")) continue
       const at = find(name, dir, root)
-      if (!at) continue
+      if (!at) {
+        if (pkg.dependencies?.[name] !== undefined)
+          throw new Error(
+            `${name}, which ${pkg.name} depends on, is not installed: ` +
+              "run bun install",
+          )
+        continue
+      }
       const dep = manifest(at)
       const key = `${dep.name}@${dep.version}`
       if (found.has(key)) continue
@@ -136,6 +146,10 @@ export function notices(options: {
     "The autocode binary is Autocode, under the Apache License 2.0 (the " +
       "file LICENSE),\nbuilt into one file with Bun. It contains the Bun " +
       "runtime and the packages below,\neach under its own license.\n",
+    "Autocode's source is at https://github.com/myurasov/Autocode, at " +
+      "the tag of the release\nthat `autocode --version` names. Its " +
+      "DEVELOPMENT.md says how to build the binary,\nalso with a Bun " +
+      "that you built yourself.\n",
     section(`The Bun runtime, version ${bun} (https://bun.sh)`),
     `Its license file, LICENSE.md, at the tag bun-v${bun} of ` +
       "https://github.com/oven-sh/bun:\n",

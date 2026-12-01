@@ -119,13 +119,13 @@ Each release on GitHub carries the binary for three kinds of machine. `uname -sm
 On `machine-a`, in a folder of your choice, with the name of its archive in the first line (here Linux, x86-64):
 
 ```sh
-curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
 ./autocode --version
 ```
 
 It worked if the second line prints the release and its build, like `v1.3.3-build1`. The archive holds the binary,
 `autocode`, and its license files: `LICENSE`, and `THIRD-PARTY-NOTICES.txt` for the Bun runtime and the packages
-built into the binary.
+built into the binary. `tar -xz autocode` unpacks the binary alone, so no file of yours is replaced.
 
 - **To check the download:** `SHA256SUMS` beside the archives has their sums. See
   [Get the Binary](reference.md#get-the-binary) in the reference.
@@ -169,8 +169,8 @@ Run this once, or the server stops when you log out of `machine-a`: `sudo loginc
 lingering, systemd runs the service only while you are logged in, and does not start it at boot.
 
 **Typing `autocode`.** The binary is now `~/.autocode/bin/autocode`, and the rest of this README writes `autocode`
-for it. You can delete the downloaded files. Nothing changes the `PATH` of your own terminal: type the full path,
-or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
+for it. You can delete the downloaded `./autocode`. Nothing changes the `PATH` of your own terminal: type the full
+path, or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
 
 ```sh
 echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc
@@ -197,7 +197,7 @@ On `machine-b`, get the binary for `machine-b`'s own kind as in step 1, and copy
 
 ```sh
 mkdir -p ~/.autocode && chmod 700 ~/.autocode
-curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz
+curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocode-linux-x64.tar.gz | tar -xz autocode
 scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 ./autocode plugin install --url http://machine-a:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token
