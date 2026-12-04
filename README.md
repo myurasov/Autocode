@@ -1,4 +1,4 @@
-# Autocode <!-- omit in toc -->
+# <img src="media/logo.svg" alt="" width="27" height="24"> Autocode <!-- omit in toc -->
 
 **Agentic autonomy, human-controlled.**
 
@@ -16,13 +16,7 @@ and every click stays in the page.
 
 If Autocode is useful to you, a star on GitHub helps other OpenCode users find it.
 
-Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux machine or several.
-
-**What you install:** one Autocode server on one of your machines, and a plugin in each machine's OpenCode. Both
-come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
-release, or build it from source, and host it yourself.
-
-- [Why Autocode](#why-autocode)
+- [Features](#features)
 - [How It Works](#how-it-works)
 - [Install](#install)
 - [First Agent](#first-agent)
@@ -31,30 +25,32 @@ release, or build it from source, and host it yourself.
 - [Development](#development)
 - [License](#license)
 
-## Why Autocode
+## Features
 
 An agent in a conversation stops when its turn ends and waits for someone to type. To work for days with nobody
-watching, it must come back to its work, work with others, get past failures and stay within limits. Every feature
-of Autocode is there for that.
+watching, it must come back to its work, work with others, get past failures and stay within limits.
 
 What Autocode provides:
 
 | Feature | What It Does |
 |---|---|
-| **Wakes** | wake an agent on a schedule, at a time or when idle, with nobody prompting |
-| **Long commands** | an agent starts a command that runs for hours, and is woken when it ends |
-| **Messages** | agents write to each other and to you, across machines and linked servers |
-| **Locks** | agents queue for what only one may use at a time, such as a GPU |
-| **Recovery** | a failed turn is tried again, and one cut by a restart is resumed |
-| **Limits** | long sessions are compacted to last for weeks, and a daily cap bounds each agent |
-| **Your Inbox** | an agent that needs your decision asks and waits, while the others keep working |
-| **Jobs** | a saved task that a fresh agent runs, on a schedule or on request |
-| **Control** | pause and resume an agent, stop all agents at once, and read the history |
+| **Wakes** | on a schedule, at a time, or when idle |
+| **Cost Caps and Tracking** | caps per agent, spend per wake |
+| **Messages and Locks** | agents coordinate and share resources across machines |
+| **Flexible Per-Agent Configuration** | for all agents, a pattern, or one |
+| **Recovery and Compaction** | failed turns retried, long sessions compacted automatically |
+| **Jobs** | saved tasks run by a fresh agent, on schedule |
+| **Inbox** | agents wait for your decisions; the others keep working |
+
+Also: long background commands, wake checks that cost no model call, asks routed to another agent or a job, Stop All.
 
 ## How It Works
 
-Each machine's OpenCode connects to the one Autocode server through the plugin. The command line and the web UI
-talk to the same server.
+Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux machine or several.
+
+**What you install:** one Autocode server on one of your machines, and a plugin in each machine's OpenCode. Both
+come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
+release, or build it from source, and host it yourself.
 
 ```mermaid
 flowchart LR
@@ -70,9 +66,7 @@ flowchart LR
   b -.->|model calls| provider
 ```
 
-You reach the server through the web UI or the command line, and each machine's OpenCode reaches it through the
-plugin. OpenCode goes on calling your model provider itself: the Autocode server calls no model and holds no
-provider key.
+Words used below:
 
 | Word | Meaning |
 |---|---|
@@ -82,8 +76,10 @@ provider key.
 | agent | a session that has registered with Autocode under an ID, such as `kaggle:lead` |
 | host | one project folder that OpenCode has open on one machine; a machine usually has several |
 
+The parts:
+
 - **The server** keeps the agents, their wakes and messages, your Inbox, the settings and the history, and decides
-  what is due.
+  what is due. It calls no model and holds no provider key: OpenCode goes on calling your model provider itself.
 - **The plugin** connects every project folder that OpenCode opens to the server. It reports when turns start and
   end, types Autocode's prompts into agents' sessions, and gives agents their tools, named `autocode_*`. You do not
   call the tools: you ask the agent in plain words. A session that has not registered gets no prompts from Autocode.
@@ -93,18 +89,18 @@ provider key.
 
 ## Install
 
-You do four things: get the binary, install the server on one machine, connect each machine's OpenCode, and sign in.
-The examples use two machines: `machine-a`, which runs the server, and `machine-b`. Both may run agents.
+Four steps: get the binary, install the server on one machine, connect each machine's OpenCode, and sign in. The
+examples use two machines: `machine-a`, which runs the server, and `machine-b`. Both may run agents.
 
 You need:
 
-- OpenCode 2.3.0 or later on every machine (`opencode --version`). An older one is refused: `autocode hosts` and
-  the Hosts tab of the web UI mark it "too old".
-- Linux with systemd and glibc on the server machine, ARM64 or x86-64: most distributions, not Alpine. Other
+- **OpenCode 2.3.0 or later** on every machine (`opencode --version`). An older one is refused: `autocode hosts`
+  and the Hosts tab of the web UI mark it "too old".
+- **Linux with systemd and glibc on the server machine,** ARM64 or x86-64: most distributions, not Alpine. Other
   machines run such a Linux, or macOS on ARM64.
-- Your normal user on each machine, not root.
-- A network between the machines: [Tailscale](https://tailscale.com), or a LAN that you trust. Autocode speaks plain
-  HTTP. Tailscale encrypts it; on a plain LAN the tokens, which are Autocode's passwords, travel unencrypted.
+- **Your normal user** on each machine, not root.
+- **A network between the machines:** [Tailscale](https://tailscale.com), or a LAN that you trust. Autocode speaks
+  plain HTTP. Tailscale encrypts it; on a plain LAN the tokens, which are Autocode's passwords, travel unencrypted.
 
 ### 1. Get the Binary
 
@@ -124,8 +120,7 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ```
 
 It worked if the second line prints the release and its build, like `v1.3.3-build1`. The archive holds the binary,
-`autocode`, and its license files: `LICENSE`, and `THIRD-PARTY-NOTICES.txt` for the Bun runtime and the packages
-built into the binary. `tar -xz autocode` unpacks the binary alone, so no file of yours is replaced.
+`autocode`, and its license files. `tar -xz autocode` unpacks the binary alone, so no file of yours is replaced.
 
 - **To check the download:** `SHA256SUMS` beside the archives has their sums. See
   [Get the Binary](reference.md#get-the-binary) in the reference.
@@ -165,32 +160,30 @@ creates two tokens. A token is a secret, like a password:
 It worked if it prints `server home ... answers at http://127.0.0.1:4848` and where the tokens are.
 `systemctl --user status autocode` then says `active (running)`.
 
-Run this once, or the server stops when you log out of `machine-a`: `sudo loginctl enable-linger $USER`. Without
-lingering, systemd runs the service only while you are logged in, and does not start it at boot.
+**Keep it running.** Run this once, or the server stops when you log out of `machine-a`:
+`sudo loginctl enable-linger $USER`. Without lingering, systemd runs the service only while you are logged in, and
+does not start it at boot.
 
 **Typing `autocode`.** The binary is now `~/.autocode/bin/autocode`, and the rest of this README writes `autocode`
-for it. You can delete the downloaded `./autocode`. Nothing changes the `PATH` of your own terminal: type the full
-path, or add the folder once and open a new terminal. For bash (for zsh, write `~/.zshrc`):
+for it. You can delete the downloaded `./autocode`. Type the full path, or add the folder to your `PATH` once and
+open a new terminal. For bash (for zsh, write `~/.zshrc`):
 
 ```sh
 echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc
 ```
 
-Scripts that agents start need no setup: the plugin puts that folder first in the `PATH` of their shells, on every
-host that `autocode hosts` lists with `yes` under SHELL VALUES.
-
 ### 3. Connect Each Machine
 
 Do this on every machine whose OpenCode should use Autocode, as the user who runs OpenCode there.
 
-On `machine-a`, where the binary and the consumer token already are:
+**On `machine-a`,** where the binary and the consumer token already are:
 
 ```sh
 autocode plugin install --url http://127.0.0.1:4848 --server-id home \
   --consumer-token-file ~/.autocode/consumer.token
 ```
 
-On `machine-b`, get the binary for `machine-b`'s own kind as in step 1, and copy the consumer token from
+**On `machine-b`,** get the binary for `machine-b`'s own kind as in step 1, and copy the consumer token from
 `machine-a`. Copy the token as a file: do not paste it into a terminal or a chat. In the commands below, write for
 `machine-a` the server machine as `machine-b` reaches it: its Tailscale name, or its LAN address, such as
 `192.168.1.10`. If your user name on `machine-a` differs, write `NAME@machine-a:`.
@@ -210,17 +203,11 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.
 
-On either machine, the command:
+**On either machine,** it worked if it prints `plugin installed in ...` and `client config ... points at home`.
+The binary is then at `~/.autocode/bin/autocode` there too: on `machine-b` you can delete `./autocode`, and add
+the folder to the `PATH` as in step 2.
 
-- checks the server and the token;
-- copies the binary to `~/.autocode/bin/autocode`;
-- puts the plugin into OpenCode's config folder, usually `~/.config/opencode/plugins/autocode/`;
-- writes the machine's client config, `~/.autocode/client.json`: the server's address and the token.
-
-It worked if it prints `plugin installed in ...` and `client config ... points at home`. On `machine-b` you can
-delete `./autocode` now. Add `~/.autocode/bin` to the `PATH` there too, as in step 2.
-
-Then, on each machine:
+**Then, on each machine:**
 
 1. Restart OpenCode's background service so that it loads the plugin, also when no OpenCode window is open:
    `opencode service restart`. This closes OpenCode's open terminal windows and interrupts running turns. The
@@ -229,10 +216,9 @@ Then, on each machine:
 3. Run `autocode hosts`. It worked if it lists that machine and folder with `yes` under ONLINE. A folder is listed
    only after OpenCode has opened it. If it is still missing, see [Troubleshooting](reference.md#troubleshooting).
 
-On `machine-a` you are the owner at the command line: every command works. On `machine-b` only `autocode info`,
-`hosts`, `agents`, `costs`, `history` and `settings` (to read) work. Every other command, `autocode wakes`, `inbox`
-and `messages` included, is refused. To be the owner there too, copy the admin token and run `plugin install` again
-with one more flag:
+**The owner's commands on `machine-b`.** On `machine-a` you are the owner at the command line: every command works.
+On `machine-b` only `autocode info`, `hosts`, `agents`, `costs`, `history` and `settings` (to read) work. To be
+the owner there too, copy the admin token and run `plugin install` again with one more flag:
 
 ```sh
 scp -p machine-a:.autocode/admin.token ~/.autocode/admin.token
@@ -288,25 +274,28 @@ An agent that wakes itself every 30 minutes.
    NEXT, a second line follows without you: the schedule works. If no line comes, look at the Inbox tab: the agent
    may be waiting for a permission.
 
-**What must keep running:**
+### What Must Keep Running
 
-- The `autocode` service on `machine-a`, and the agent's machine with its network. While that machine cannot reach
-  the server, the agent is `offline` and its wakes wait.
-- OpenCode on that machine. You can close OpenCode's terminal window: the session lives on in OpenCode's
+- **The `autocode` service** on `machine-a`, and the agent's machine with its network. While that machine cannot
+  reach the server, the agent is `offline` and its wakes wait.
+- **OpenCode** on that machine. You can close OpenCode's terminal window: the session lives on in OpenCode's
   background service, and Autocode keeps typing into it. Not so if you started OpenCode with `--standalone`.
-- The project folder, loaded in OpenCode. OpenCode unloads a folder that nothing has used for an hour, and an agent
-  in an unloaded folder is `offline`. A wake that prompts the agent every 30 minutes keeps the folder loaded. With
-  rarer wakes it depends on the machine. On `machine-a`, Autocode loads the folder again by itself. On `machine-b`
-  it cannot: the agent stays `offline`, and its wakes and messages wait, until you open OpenCode in that folder
-  again or send one of its sessions a prompt. To avoid this on `machine-b`, give the agent one wake of 30 minutes
-  or less.
+- **The project folder,** loaded in OpenCode. OpenCode unloads a folder that nothing has used for an hour, and an
+  agent in an unloaded folder is `offline`. On `machine-a`, Autocode loads the folder again by itself. On
+  `machine-b` it cannot: the agent's wakes and messages wait until you open OpenCode in that folder again. A wake
+  of 30 minutes or less keeps the folder loaded. See
+  [OpenCode Restarts and Unloaded Folders](reference.md#opencode-restarts-and-unloaded-folders).
 
-**What it costs:** Autocode itself is free. Every wake is a turn that your model provider bills, and no cap is set at
-first. To cap this agent at 5 dollars a day: `autocode settings set agent.daily_usd 5 --agent demo:lead`. Past the cap
-the agent is paused when its turn ends, and your Inbox gets an alert; it goes on the next day. `autocode costs` shows
-what each agent spent, beside its cap.
+### What It Costs
 
-**Stop it,** in a terminal of your own on `machine-a`:
+Autocode itself is free. Every wake is a turn that your model provider bills, and no cap is set at first. To cap
+this agent at 5 dollars a day: `autocode settings set agent.daily_usd 5 --agent demo:lead`. Past the cap the agent
+is paused when its turn ends, and your Inbox gets an alert; it goes on the next day. `autocode costs` shows what
+each agent spent, beside its cap.
+
+### Stop It
+
+In a terminal of your own on `machine-a`:
 
 | To | Run | What then |
 |---|---|---|
@@ -321,7 +310,9 @@ what each agent spent, beside its cap.
 
 Three ways in: talk to an agent in OpenCode, run `autocode`, or open the web UI.
 
-**In OpenCode,** ask in plain words, and the agent uses its tools:
+### In OpenCode
+
+Ask in plain words, and the agent uses its tools:
 
 > Register with Autocode as `kaggle:lead`. Every 30 minutes on weekdays between 09:00 and 17:00, look in `incoming/`
 > for new files and process them. Only wake up when there are new files.
@@ -330,10 +321,12 @@ Three ways in: talk to an agent in OpenCode, run `autocode`, or open the web UI.
 
 > Ask me through Autocode whether you may delete `old-logs/`, and follow my answer.
 
-**On the command line,** who you are depends on where you run it. On `machine-a`, or on a machine connected with
-`--admin-token-file`, you are the owner and every command works. On a machine connected without it, only the six
-commands named in step 3 work. In a shell that an agent started, the command acts as that agent: `autocode me`,
-`autocode fire` and `autocode send` work, and the owner's commands are refused.
+### On the Command Line
+
+On `machine-a`, or on a machine connected with `--admin-token-file`, you are the owner and every command works. On
+a machine connected without it, only the six commands named in step 3 work. In a shell that an agent started, the
+command acts as that agent: `autocode me`, `autocode fire` and `autocode send` work, and the owner's commands are
+refused.
 
 | Command, as the owner | Does |
 |---|---|
@@ -343,19 +336,25 @@ commands named in step 3 work. In a shell that an agent started, the command act
 | `autocode costs` | what each agent spent, today and in total, beside its daily cap, and what the money went to: cache writes, cache reads, input, output and Subagents |
 | `autocode history` | what happened, newest first |
 
-**In the web UI,** at `http://machine-a:4848/`, each tab is one view. **Hosts** and **Agents** show what is connected
-and what each agent does, with its spend and context. **Inbox** holds what waits for you: messages, alerts, questions,
-permission prompts and approvals. **Messages**, **Locks**, **Wakes** and **Jobs** list those and let you act on them.
-**Costs** shows the spend per agent and day, by kind and by what started the turns, **History** every event,
-**Settings** every setting, and **Help** is the manual. Click a column heading to sort. A filter field finds what you
-type anywhere in an ID: `lead` finds `kaggle:lead`. The [demo](https://myurasov.github.io/Autocode/) has every tab,
-with invented data.
+### In the Web UI
+
+At `http://machine-a:4848/`, each tab is one view:
+
+| Tab | Shows |
+|---|---|
+| **Hosts**, **Agents** | what is connected and what each agent does, with its spend and context |
+| **Inbox** | what waits for you: messages, alerts, questions, permission prompts and approvals |
+| **Messages**, **Locks**, **Wakes**, **Jobs** | those, with the actions on them |
+| **Costs** | the spend per agent and day, by kind and by what started the turns |
+| **History**, **Settings**, **Help** | every event; every setting; the manual |
+
+Click a column heading to sort. A filter field finds what you type anywhere in an ID: `lead` finds `kaggle:lead`.
+The [demo](https://myurasov.github.io/Autocode/) has every tab, with invented data.
 
 ## Where to Go Next
 
 | Read | For |
 |---|---|
-| the [demo](https://myurasov.github.io/Autocode/) | the web UI in your browser with invented data: every tab, nothing to install |
 | [`reference.md`](reference.md) | every detail: triggers and checks, messages, locks, jobs, settings, tokens, backups, troubleshooting |
 | the Help page in the web UI | how to use Autocode day by day, beside the data |
 | `autocode --help` | every command and its flags, in groups |

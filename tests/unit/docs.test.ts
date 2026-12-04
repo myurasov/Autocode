@@ -81,33 +81,39 @@ test("every document says what Autocode is: a long-term autonomy support framewo
   )
 })
 
-// Focused: the README's list of what Autocode provides is nine short items,
-// none longer than two lines of 120 columns.
-// A table since 1.1.0-rc2 (the owner, 2026-11-21: "make autocode feature
+// Focused: the README's list of what Autocode provides is seven short items,
+// none longer than two lines of 120 columns, and one line of what else there
+// is. A table since 1.1.0-rc2 (the owner, 2026-11-21: "make autocode feature
 // list in the beginning of readme/help a table"): a feature and what it does.
-test("the README's feature list is a short table: nine features, each in at most two lines' worth", () => {
+// Seven features with the words of the announcements, and the "Also:" line
+// under them, since 2026-12-03 (the owner: "make feature list in reqdme
+// close to message that were posting").
+test("the README's feature list is a short table: seven features, each in at most two lines' worth, and what else", () => {
   const readme = read("README.md")
-  const table = readme
+  const parts = readme
     .slice(readme.indexOf("What Autocode provides:"))
-    .split("\n\n")[1]!
-    .split("\n")
+    .split("\n\n")
+  const table = parts[1]!.split("\n")
   expect(table.slice(0, 2)).toEqual(["| Feature | What It Does |", "|---|---|"])
   const rows = table.slice(2)
   expect(rows.map((r) => /^\| \*\*([^*]+)\*\* \| /.exec(r)?.[1])).toEqual([
     "Wakes",
-    "Long commands",
-    "Messages",
-    "Locks",
-    "Recovery",
-    "Limits",
-    "Your Inbox",
+    "Cost Caps and Tracking",
+    "Messages and Locks",
+    "Flexible Per-Agent Configuration",
+    "Recovery and Compaction",
     "Jobs",
-    "Control",
+    "Inbox",
   ])
   for (const row of rows) {
     expect(row.length, row).toBeLessThanOrEqual(240)
     expect(row, row).toMatch(/[^. ] \|$/)
   }
+  // what else, in one line
+  expect(parts[2]).toBe(
+    "Also: long background commands, wake checks that cost no model call, " +
+      "asks routed to another agent or a job, Stop All.",
+  )
   // no list any more
   expect(readme).not.toContain("- **Wakes:**")
 })
