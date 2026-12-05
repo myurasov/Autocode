@@ -531,6 +531,28 @@ in a loop; message other agents with `autocode_message`. Take lock `<resource>` 
 Ask the owner through the question tool, and ask for an approval before <payments, deploys, trades, deletions>.
 ```
 
+### OpenCode's Automations
+
+OpenCode 2.4 and later gives every session automations of its own: a prompt, a Code Mode program or a shell command
+at a set time, on an interval or on a cron. Autocode neither sees nor holds them: an automation's prompt starts a
+turn in an agent you paused, and in one its daily cap paused. So for a registered agent they are off:
+
+- **Making or resuming one is refused.** In an agent's session, and in its Subagents, OpenCode's `automation_create`
+  and `automation_resume` tools are refused before they run, called directly or from Code Mode. The model is told
+  to set a wake instead. That holds for `/automation` typed into an agent's session too. Listing, pausing and
+  deleting stay.
+- **What the session had is paused when it registers.** The register tool's answer names the automations that
+  were paused.
+- **What comes from outside is paused when the agent is.** An automation that another session, the desktop app or
+  OpenCode's API aims at an agent's session is not the agent's own call, so nothing refuses it. When you pause the
+  agent, when Stop All does, or when its daily cap does, the plugin pauses the automations aimed at its session.
+- **Autocode never resumes an automation.** After you resume an agent, resume the automation in OpenCode if you
+  want it. Unregistering resumes nothing either; the session may then make automations again.
+- History records what was paused (`agent.automations`).
+
+A session that is not registered keeps OpenCode's automations as they are. To switch them off for a whole machine,
+set `"automations": false` in OpenCode's config there.
+
 ## Wakes
 
 A wake is a prompt that Autocode types into an agent's session later. It has four parts:
@@ -1800,6 +1822,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
 | `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
+| `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |

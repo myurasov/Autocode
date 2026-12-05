@@ -7,6 +7,13 @@
 import { parseDuration, writeServiceRecord } from "@autocode/shared"
 import { answeredBy, Said } from "./answered.ts"
 import { carryOut, formEvent, listOf, permissionEvent } from "./asks.ts"
+import {
+  type Paused,
+  pausedText,
+  pauseFor,
+  REFUSAL,
+  refusedTool,
+} from "./automations.ts"
 import { Channel, type Instruction } from "./channel.ts"
 import { runCheck } from "./checks.ts"
 import { request, ServerError } from "./client.ts"
@@ -31,6 +38,7 @@ import {
   agentTitle,
   Background,
   backgroundCount,
+  backgroundRefs,
   lastReply,
   Stopping,
   spawnInput,
@@ -38,11 +46,11 @@ import {
 } from "./jobs.ts"
 import {
   activeSessions,
-  backgroundRefs,
   binDir,
   cancelForm,
   findLocalApi,
   listForms,
+  localCall,
   localGet,
   pathWith,
   replyForm,
@@ -438,6 +446,47 @@ export default {
     // Sessions Stop All stopped together with Subagents (see Stopping).
     const stopping = new Stopping()
     // The server's instructions for this host's sessions.
+    /*
+     * OpenCode's automations are off for an agent (1.4.0; automations.ts):
+     * the session's are paused at its registration and when the agent is
+     * paused. The register tool and the registration's instruction both
+     * come here: one pass serves both (the tool's answer names what was
+     * paused), and the server is told once.
+     */
+    const sweeps = new Map<string, { at: number; pass: Promise<Paused[]> }>()
+    const pauseAutomations = (
+      session: string,
+      why: "registration" | "pause",
+    ): Promise<Paused[]> => {
+      if (!api) return Promise.resolve([])
+      const last = sweeps.get(session)
+      if (why === "registration" && last && Date.now() - last.at < 10_000)
+        return last.pass
+      const local = api
+      const pass = (async () => {
+        const res = await pauseFor(
+          (method, path) => localCall(local, method, path),
+          session,
+        )
+        if (res.failed) log(`automations of ${session}: ${res.failed}`)
+        if (res.paused.length) {
+          log(`paused ${res.paused.length} automations of ${session} (${why})`)
+          channel.report({
+            type: "automations.paused",
+            session,
+            why,
+            automations: res.paused,
+          })
+        }
+        return res.paused
+      })().catch((err: unknown) => {
+        log(`automations of ${session}: ${(err as Error)?.message ?? err}`)
+        return [] as Paused[]
+      })
+      sweeps.set(session, { at: Date.now(), pass })
+      return pass
+    }
+
     const handle = async (instruction: Instruction): Promise<unknown> => {
       const p = instruction.payload ?? {}
       const session = String(p.session ?? "")
@@ -577,8 +626,17 @@ export default {
               .catch((err: unknown) =>
                 log(`title of ${session}: ${(err as Error)?.message ?? err}`),
               )
+          // an agent's session has no working OpenCode automations
+          if (typeof p.agent === "string")
+            await pauseAutomations(session, "registration")
           return { ok: true }
         }
+        case "automations":
+          // the agent was paused (the owner, Stop All, its cap): what is
+          // aimed at its session from outside is paused too
+          return {
+            paused: (await pauseAutomations(session, "pause")).length,
+          }
         case "account": {
           /*
            * The session registered: its earlier steps, and its Subagents',
@@ -650,9 +708,17 @@ export default {
     })
     await ctx.tool.transform((tools: any) => {
       tools.add(
-        asTool(ME_TOOL, (input: MeInput, call) =>
+        asTool(ME_TOOL, (input: MeInput, call, sessionID) =>
           runMe(input, call, {
             guide: (topic) => helpText(guideFacts(), topic),
+            // the session is an agent from here on: its automations are
+            // paused, and the tool hook refuses new ones at once (the
+            // registration's instruction may still be on its way)
+            registered: async (agent) => {
+              const root = await tokens.root(sessionID)
+              if (!registered.has(root)) registered.set(root, agent)
+              return pausedText(await pauseAutomations(root, "registration"))
+            },
           }),
         ),
       )
@@ -709,8 +775,17 @@ export default {
     // OpenCode awaits this before it builds the shell's environment, so the
     // session's values are in place for each shell.
     await ctx.tool.hook("execute.before", async (event: any) => {
-      if (!api || event.tool !== "shell" || typeof event.sessionID !== "string")
-        return
+      if (typeof event.sessionID !== "string") return
+      // OpenCode's automations are off for an agent, its Subagents too:
+      // the throw is what the model reads, and nothing is made
+      if (refusedTool(event.tool)) {
+        const root = await tokens.root(event.sessionID).catch(() => "")
+        if (registered.has(event.sessionID) || registered.has(root)) {
+          log(`refused ${event.tool} in ${event.sessionID}`)
+          throw new Error(REFUSAL)
+        }
+      }
+      if (!api || event.tool !== "shell") return
       try {
         await shellValuesFor(
           event.sessionID,

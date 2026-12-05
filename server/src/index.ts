@@ -665,6 +665,18 @@ export async function startServer(
   }
   hosts.onAccounted = (session, ok, _result, error) =>
     costs.accountingEnded(session, agents.agentOfSession(session), ok, error)
+  // OpenCode's automations are off for an agent (1.4.0): what the plugin
+  // paused of an agent's session, at its registration or its pause
+  hosts.onAutomations = (session, why, automations) => {
+    const agent = agents.agentOfSession(session)
+    if (agent)
+      history.record("agent.automations", {
+        agent,
+        session,
+        data: { why, automations },
+      })
+  }
+  costs.onCapPause = (agent) => agents.automationsOff(agent)
   hosts.onCut = (session) => {
     const agent = agents.agentOfSession(session)
     if (agent) costs.cut(agent)

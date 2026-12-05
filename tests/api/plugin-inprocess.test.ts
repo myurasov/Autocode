@@ -3,7 +3,14 @@
  * shapes OpenCode 2.3.0 uses), against an in-process server: the parts of its
  * wiring that real OpenCode cannot be made to show on demand.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -58,6 +65,10 @@ interface FakeApi {
 // answer (1.1.0-rc7: which model answered).
 const natives = new Map<string, { sessionID: string; messageID: string }>()
 
+// OpenCode's automations, as its local API lists them (2.4 and later); an
+// OpenCode without them (`undefined`: the minimum, 2.3.0) answers 404.
+let automations: any[] | undefined
+
 /*
  * An OpenCode server's local API, as far as the plugin uses it: /api/info
  * (version and process ID, as @opencode/client's discovery reads it), a
@@ -100,6 +111,23 @@ function fakeApi(): FakeApi {
             ? [{ type: "assistant", content: [{ type: "text", native }] }]
             : [],
         })
+      }
+      // OpenCode 2.4's automations: the list (all, or one session's own)
+      // and the pause
+      if (automations && url.pathname === "/api/experimental/automation") {
+        const of = url.searchParams.get("sessionID")
+        return Response.json({
+          data: automations.filter((a) => !of || a.sessionID === of),
+        })
+      }
+      const pause = /^\/api\/experimental\/automation\/([^/]+)\/pause$/.exec(
+        url.pathname,
+      )
+      if (automations && req.method === "POST" && pause) {
+        const found = automations.find((a) => a.id === pause[1])
+        if (!found) return new Response("not found", { status: 404 })
+        found.status = "paused"
+        return Response.json({ data: found })
       }
       return new Response("not found", { status: 404 })
     },
@@ -1391,34 +1419,6 @@ describe("the plugin in-process, tier 0b", () => {
     expect((await ended())[0].data).toEqual({ outcome: "succeeded" })
   })
 
-  test("the agent guide: the autocode skill for every session, the line only for registered ones and their Subagents", async () => {
-    const dir = join(root, "work-0b-guide")
-    const sessions: Session[] = [
-      { id: "ses_guide", directory: dir },
-      { id: "ses_guide_child", directory: dir, parentID: "ses_guide" },
-      { id: "ses_guide_free", directory: dir },
-    ]
-    const fake = await connected(() => startPlugin(dir, sessions))
-    const [skill, ...more] = fake.skills()
-    expect(more).toEqual([])
-    expect(skill).toMatchObject({ id: "autocode", name: "Autocode" })
-    expect(skill.description).toContain("[autocode]")
-    expect(skill.path).toMatch(/^\/.*SKILL\.md$/)
-    expect(skill.content).toContain("`api-test`")
-    for (const name of ["autocode_me", "autocode_wake", "autocode_message"])
-      expect(skill.content).toContain(`\`${name}\``)
-    /*
-     * The system text of a request, after the plugin's hook for its kind: a
-     * turn's (context), a compaction's, and one that leaves no trace in the
-     * conversation (generate: OpenCode's cache warming).
-     */
-    const KINDS = ["context", "compaction", "generate"]
-    const systemOf = async (session: string, kind: string) => {
-      const event = { sessionID: session, system: [] as any[], tools: {} }
-      await fake.hooks[`session.${kind}`]!(event)
-      return event.system
-    }
-    const context = (session: string) => systemOf(session, "context")
   /*
    * OpenCode 2.4 runs more in the background (1.4.0): a Code Mode program
    * and a long tool job such as a video. They count like a Subagent at the
@@ -1540,6 +1540,34 @@ describe("the plugin in-process, tier 0b", () => {
     ])
   })
 
+  test("the agent guide: the autocode skill for every session, the line only for registered ones and their Subagents", async () => {
+    const dir = join(root, "work-0b-guide")
+    const sessions: Session[] = [
+      { id: "ses_guide", directory: dir },
+      { id: "ses_guide_child", directory: dir, parentID: "ses_guide" },
+      { id: "ses_guide_free", directory: dir },
+    ]
+    const fake = await connected(() => startPlugin(dir, sessions))
+    const [skill, ...more] = fake.skills()
+    expect(more).toEqual([])
+    expect(skill).toMatchObject({ id: "autocode", name: "Autocode" })
+    expect(skill.description).toContain("[autocode]")
+    expect(skill.path).toMatch(/^\/.*SKILL\.md$/)
+    expect(skill.content).toContain("`api-test`")
+    for (const name of ["autocode_me", "autocode_wake", "autocode_message"])
+      expect(skill.content).toContain(`\`${name}\``)
+    /*
+     * The system text of a request, after the plugin's hook for its kind: a
+     * turn's (context), a compaction's, and one that leaves no trace in the
+     * conversation (generate: OpenCode's cache warming).
+     */
+    const KINDS = ["context", "compaction", "generate"]
+    const systemOf = async (session: string, kind: string) => {
+      const event = { sessionID: session, system: [] as any[], tools: {} }
+      await fake.hooks[`session.${kind}`]!(event)
+      return event.system
+    }
+    const context = (session: string) => systemOf(session, "context")
     // 1.1.1: every kind of request has the same line, or none
     const all = (session: string) =>
       Promise.all(KINDS.map((kind) => systemOf(session, kind)))
@@ -1809,5 +1837,188 @@ describe("the plugin in-process, tier 0b", () => {
         "ses_tool_a",
       ),
     ).toBe("error: send needs text")
+  })
+
+  /*
+   * OpenCode's automations are off for an agent (1.4.0; the owner,
+   * 2026-12-04): its session may not make or resume one, what it has is
+   * paused when it registers, and what is aimed at it from outside when the
+   * agent is paused. Autocode's pause and daily cap do not hold OpenCode's
+   * automations: one prompts a paused agent.
+   */
+  describe("OpenCode's automations are off for an agent", () => {
+    const REFUSAL =
+      "OpenCode's automations are off for this session: it is an Autocode " +
+      "agent. Use autocode_wake (action=set) for a prompt on a schedule: " +
+      "the owner's pause and the daily cap hold it."
+    const automation = (id: string, more: Record<string, unknown> = {}) => ({
+      id,
+      name: `name of ${id}`,
+      sessionID: "ses_auto",
+      status: "active",
+      action: { type: "prompt", prompt: "tick" },
+      ...more,
+    })
+    const pauses = () =>
+      api.requests
+        .filter((r) => r.method === "POST" && r.path.endsWith("/pause"))
+        .map((r) => r.path.split("/").at(-2))
+    // the server is this file's one: an agent's entries, oldest first
+    const kept = async (agent: string) =>
+      (
+        await call(t.url, t.admin, "GET", "/v1/history?kind=agent.automations")
+      ).body.history
+        .filter((h: any) => h.agent === agent)
+        .map((h: any) => [h.agent, h.data.why, h.data.automations])
+        .reverse()
+    const refused = async (fake: Fake, tool: string, session: string) => {
+      try {
+        await toolCall(fake, tool, session, `call_${tool}_${session}`)
+        return "ran"
+      } catch (err) {
+        return (err as Error).message
+      }
+    }
+    afterEach(() => {
+      automations = undefined
+    })
+
+    test("the session's are paused at its registration; making and resuming one is refused for it and its Subagents, and no other session is touched", async () => {
+      const dir = join(root, "work-auto")
+      automations = [
+        automation("aut_mine"),
+        automation("aut_was_paused", { status: "paused" }),
+        automation("aut_other", { sessionID: "ses_auto_plain" }),
+      ]
+      const fake = await connected(() =>
+        startPlugin(dir, [
+          { id: "ses_auto", directory: dir },
+          { id: "ses_auto_child", parentID: "ses_auto", directory: dir },
+          { id: "ses_auto_plain", directory: dir },
+        ]),
+      )
+      // no agent yet: OpenCode's tools run
+      expect(await refused(fake, "automation_create", "ses_auto")).toBe("ran")
+      const out = await me(fake).execute(
+        { action: "register", id: "inproc:auto" },
+        { sessionID: "ses_auto" },
+      )
+      expect(out.content).toBe(
+        "Registered as inproc:auto (status idle). How Autocode works: " +
+          "autocode_me action=help. OpenCode's automations are off for an " +
+          "agent: 1 automation of this session was paused " +
+          '("name of aut_mine"). Set wakes instead (autocode_wake ' +
+          "action=set).",
+      )
+      expect(automations.map((a) => `${a.id}:${a.status}`)).toEqual([
+        "aut_mine:paused",
+        "aut_was_paused:paused",
+        "aut_other:active",
+      ])
+      // refused from the tool's answer on, the agent's Subagents too
+      for (const session of ["ses_auto", "ses_auto_child"])
+        for (const tool of ["automation_create", "automation_resume"])
+          expect(await refused(fake, tool, session)).toBe(REFUSAL)
+      for (const tool of [
+        "automation_list",
+        "automation_pause",
+        "automation_delete",
+        "read",
+      ])
+        expect(await refused(fake, tool, "ses_auto")).toBe("ran")
+      expect(await refused(fake, "automation_create", "ses_auto_plain")).toBe(
+        "ran",
+      )
+      // the registration's own instruction pauses nothing twice, and
+      // History has it once
+      await until(async () => (await kept("inproc:auto")).length > 0, {
+        what: "the history's entry",
+      })
+      await Bun.sleep(1500)
+      expect(pauses()).toEqual(["aut_mine"])
+      expect(await kept("inproc:auto")).toEqual([
+        [
+          "inproc:auto",
+          "registration",
+          [{ id: "aut_mine", name: "name of aut_mine" }],
+        ],
+      ])
+
+      // one aimed at the agent from outside, after its registration: it
+      // runs until the agent is paused
+      automations.push(
+        automation("aut_outside", {
+          sessionID: "ses_auto_plain",
+          action: {
+            type: "prompt",
+            prompt: "go on",
+            to: { session: "ses_auto" },
+          },
+        }),
+      )
+      expect(
+        (await call(t.url, t.admin, "POST", "/v1/agents/inproc:auto/pause"))
+          .status,
+      ).toBe(200)
+      await until(() => pauses().includes("aut_outside"), {
+        what: "the outside automation's pause",
+      })
+      await until(async () => (await kept("inproc:auto")).length > 1, {
+        what: "the history's second entry",
+      })
+      expect((await kept("inproc:auto"))[1]).toEqual([
+        "inproc:auto",
+        "pause",
+        [{ id: "aut_outside", name: "name of aut_outside" }],
+      ])
+      expect(automations.map((a) => `${a.id}:${a.status}`)).toEqual([
+        "aut_mine:paused",
+        "aut_was_paused:paused",
+        "aut_other:active",
+        "aut_outside:paused",
+      ])
+
+      // unregistered, the session may make automations again; nothing is
+      // resumed
+      await me(fake).execute(
+        { action: "unregister" },
+        { sessionID: "ses_auto" },
+      )
+      await until(
+        async () =>
+          (await refused(fake, "automation_create", "ses_auto")) === "ran",
+        { what: "the session to be no agent's" },
+      )
+      expect(automations.filter((a) => a.status === "active").length).toBe(1)
+    })
+
+    test("an OpenCode without automations (the minimum, 2.3.0): a registration and a pause are as before", async () => {
+      const dir = join(root, "work-auto-old")
+      const before = logCount("automations of")
+      const fake = await connected(() =>
+        startPlugin(dir, [{ id: "ses_auto_old", directory: dir }]),
+      )
+      const out = await me(fake).execute(
+        { action: "register", id: "inproc:auto:old" },
+        { sessionID: "ses_auto_old" },
+      )
+      expect(out.content).toBe(
+        "Registered as inproc:auto:old (status idle). How Autocode works: " +
+          "autocode_me action=help.",
+      )
+      expect(
+        (await call(t.url, t.admin, "POST", "/v1/agents/inproc:auto:old/pause"))
+          .status,
+      ).toBe(200)
+      // the plugin asked, got "no such route", and said nothing of it
+      await until(
+        () =>
+          api.requests.filter((r) => r.path === "/api/experimental/automation")
+            .length >= 2,
+        { what: "the plugin to look for automations at the pause" },
+      )
+      expect(logCount("automations of")).toBe(before)
+      expect(await kept("inproc:auto:old")).toEqual([])
+    })
   })
 })

@@ -182,7 +182,7 @@ export async function activeSessions(
  * .../reply {answer}) and cancel (DELETE, ?message=), as @opencode/client
  * 2.2.0 calls them.
  */
-async function localCall(
+export async function localCall(
   api: LocalApi,
   method: string,
   path: string,
@@ -199,7 +199,12 @@ async function localCall(
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!res.ok)
-    throw new Error(`OpenCode's local API answered ${res.status} to ${path}`)
+    // the status rides along: a route this OpenCode does not have is not
+    // the same as one that failed
+    throw Object.assign(
+      new Error(`OpenCode's local API answered ${res.status} to ${path}`),
+      { status: res.status },
+    )
   if (res.status === 204) return undefined
   const text = await res.text()
   const parsed = text ? JSON.parse(text) : undefined

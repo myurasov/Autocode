@@ -836,6 +836,19 @@ autocode settings set agent.compact_at \
         agent. Unregistering and registering again would remove its wakes
         and start its spend over.
       </li>
+      <li>
+        OpenCode's own automations (OpenCode 2.4 and later) are off for a
+        registered agent, because Autocode's pause and daily cap do not hold
+        them. In an agent's session, and in its Subagents, making or
+        resuming one is refused, and the agent is told to set a wake
+        instead. The automations the session had are paused when it
+        registers. One that another session or OpenCode's own screens aim at
+        the agent's session is paused when you pause the agent, when Stop
+        All does, or when its daily cap does. Autocode never resumes an
+        automation: resume it in OpenCode if you want it. History records
+        what was paused (<code>agent.automations</code>). A session that is
+        not registered keeps its automations.
+      </li>
     </ul>
 
     <h3 id="wakes">

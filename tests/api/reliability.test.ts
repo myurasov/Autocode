@@ -293,7 +293,9 @@ describe("compaction", () => {
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await owner("POST", "/v1/agents/team:a/pause")
     await report(t, HOST, [step(0.01, 120_000)])
-    expect((await sent()).map((i) => i.type)).toEqual([])
+    // the pause tells the machine to pause OpenCode's automations aimed
+    // at the agent (1.4.0); nothing is typed into its session
+    expect((await sent()).map((i) => i.type)).toEqual(["automations"])
     await owner("POST", "/v1/agents/team:a/resume")
     expect((await sent()).map((i) => i.payload?.delivery)).toEqual(["steer"])
   })
@@ -420,7 +422,8 @@ describe("compaction", () => {
     await report(t, HOST, [step(0.01, 120_000)])
     await turnEnds()
     t.clock.advance(MIN)
-    expect((await sent()).map((i) => i.type)).toEqual([])
+    // only the pause's own instruction (OpenCode's automations, 1.4.0)
+    expect((await sent()).map((i) => i.type)).toEqual(["automations"])
     // agent.compact_at off for it: nothing
     await owner("PATCH", "/v1/settings", {
       agents: { "team:a": { "agent.compact_at": "off" } },

@@ -716,6 +716,7 @@ export class Costs {
       .query("UPDATE agents SET paused = 'cap', cap_day = ? WHERE id = ?")
       .run(day, agent)
     this.history.record("cap.reached", { agent, data: { spent, cap } })
+    this.onCapPause(agent)
     this.inbox.open("alert", {
       agent,
       title: `${agent} reached its daily cap (${usd(spent)} of ${usd(cap)})`,
@@ -916,6 +917,10 @@ export class Costs {
       )
       .run(agent)
   }
+
+  // The daily cap paused an agent (set by the server: OpenCode's
+  // automations aimed at its session are paused with it, 1.4.0).
+  onCapPause: (agent: string) => void = () => {}
 
   // How the host answered an instruction (set by the server: hosts).
   instruction: (

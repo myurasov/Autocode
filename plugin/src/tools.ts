@@ -288,6 +288,9 @@ function statusLine(a: any, me?: any, c?: Clock): string {
 export interface MeDeps {
   // The guide, whole or one topic (guide.ts).
   guide?: (topic?: string) => string
+  // After a registration: what the plugin did for it, to add to the
+  // answer (OpenCode's automations of the session paused; "" for nothing).
+  registered?: (agent: string) => Promise<string>
 }
 
 export async function runMe(
@@ -305,9 +308,11 @@ export async function runMe(
           ? {}
           : { description: input.description }),
       })
+      const more = (await deps.registered?.(res.agent.id).catch(() => "")) ?? ""
       return (
         `Registered as ${res.agent.id} (status ${res.agent.status}). ` +
-        "How Autocode works: autocode_me action=help."
+        "How Autocode works: autocode_me action=help." +
+        (more ? ` ${more}` : "")
       )
     }
     case "unregister": {

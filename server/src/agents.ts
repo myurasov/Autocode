@@ -477,9 +477,28 @@ export class Agents {
         session: row.session_id,
         data: { by },
       })
+      this.automationsOff(id)
     }
     this.onPause(id)
     return this.get(id)
+  }
+
+  /*
+   * OpenCode's automations are off for an agent (1.4.0): when it is paused
+   * (the owner, Stop All, its daily cap) the plugin of its machine pauses
+   * the automations aimed at its session, which no pause of Autocode's
+   * holds. A machine that does not fetch this within an hour never does:
+   * nothing is paused late, long after a Resume.
+   */
+  automationsOff(id: string) {
+    const row = this.byId(id)
+    if (row?.host_id && row.session_id)
+      this.hosts.enqueue(
+        row.host_id,
+        "automations",
+        { session: row.session_id },
+        60 * 60_000,
+      )
   }
 
   resume(idInput: string): AgentView {

@@ -158,6 +158,12 @@ export class Hosts {
   ) => void = () => {}
   // A session's turn ended (registered or not; its forms are gone).
   onSessionTurnEnded: (session: string) => void = () => {}
+  // The plugin paused OpenCode automations of an agent's session (1.4.0).
+  onAutomations: (
+    session: string,
+    why: "registration" | "pause",
+    automations: { id: string; name: string }[],
+  ) => void = () => {}
   // A host whose OpenCode is older than the minimum said hello (the owner's
   // alert, once while it is open).
   onTooOld: (host: string, machine: string, version: string) => void = () => {}
@@ -1064,6 +1070,25 @@ export class Hosts {
         Array.isArray(event.sessions)
       ) {
         this.noteActive(id, event.sessions)
+      } else if (
+        event.type === "automations.paused" &&
+        typeof event.session === "string" &&
+        Array.isArray(event.automations)
+      ) {
+        // what is not an automation's ID and name goes; names are short
+        const automations = event.automations
+          .filter((a: any) => a && typeof a.id === "string" && a.id)
+          .slice(0, 100)
+          .map((a: any) => ({
+            id: String(a.id).slice(0, 200),
+            name: String(a.name ?? a.id).slice(0, 200),
+          }))
+        if (automations.length)
+          this.onAutomations(
+            event.session,
+            event.why === "registration" ? "registration" : "pause",
+            automations,
+          )
       } else if (
         event.type === "session.created" &&
         typeof event.session === "string"

@@ -56,6 +56,10 @@ it, and Autocode can wake it later by typing a prompt into it.
 - Unregistering removes your wakes and jobs and releases your locks.
   Your messages to the owner that the owner has not answered or
   closed stay in the owner's Inbox.
+- OpenCode's own automations are off for a registered agent and its
+  Subagents: a call to make or resume one is refused, and the ones
+  your session had are paused when you register. For a prompt on a
+  schedule set a wake; for work in a fresh session, a job.
 
 <!-- topic: delivery -->
 
