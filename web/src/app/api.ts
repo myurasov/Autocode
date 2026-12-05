@@ -179,6 +179,47 @@ export interface CostDay {
   usd: number;
 }
 
+// An end of the messages on the Graph tab (1.4.0): an agent, the owner,
+// or an agent of a linked server (SERVER/AGENT).
+export interface GraphEnd {
+  id: string;
+  kind: 'agent' | 'owner' | 'remote';
+  // registered now; the owner always, a linked server's agent never
+  registered: boolean;
+  // its session's machine, or the linked server; none for the owner and
+  // for an ID that is not registered now
+  machine: string | null;
+  // over the period, all it wrote and got
+  sent: number;
+  received: number;
+  // what it spent in the period; null where no spend is counted here
+  usd: number | null;
+}
+
+// Two ends that wrote to each other, a before b by their IDs: what a sent
+// b, and b sent a.
+export interface GraphLink {
+  a: string;
+  b: string;
+  ab: number;
+  ba: number;
+}
+
+// Who wrote to whom in a period of the server's days.
+export interface GraphView {
+  // the period's first and last day; over all time the first is the day
+  // of the oldest message kept (null with none)
+  from: string | null;
+  to: string;
+  // the last so many days (null: all time)
+  days: number | null;
+  // the first parts of all the IDs known, whatever the period: a group's
+  // place among them is its colour
+  groups: string[];
+  ends: GraphEnd[];
+  links: GraphLink[];
+}
+
 // Every agent's spend, today's date, the zone days are counted in, and the
 // totals of what is listed.
 export interface CostsView {
@@ -779,6 +820,14 @@ export class Api {
         params,
       }),
     );
+  }
+
+  // Who wrote to whom (the Graph tab, 1.4.0); with `days`, in the last so
+  // many days.
+  graph(days?: string): Promise<GraphView> {
+    let params = new HttpParams();
+    if (days?.trim()) params = params.set('days', days.trim());
+    return this.call(this.http.get<GraphView>('/v1/graph', { params }));
   }
 
   async locks(match?: string): Promise<Lock[]> {

@@ -15,7 +15,9 @@ export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
   timeout: 60_000,
-  globalTimeout: 300_000,
+  // the whole run takes about 200 s since the Graph tab's tests (1.4.0;
+  // 140 s before, under a limit of 300 s): the same room to spare
+  globalTimeout: 420_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,

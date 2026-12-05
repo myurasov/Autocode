@@ -82,6 +82,9 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   "agents/agents-page.html #agent-effort": "draft",
   "costs/costs-page.html #cost-match": "filter",
   "costs/costs-page.html #cost-days": "filter",
+  // Graph (1.4.0): its filter and its days, kept in the address
+  "graph/graph-page.html #graph-match": "filter",
+  "graph/graph-page.html #graph-days": "filter",
   "history/history-page.html #history-match": "filter",
   // Inbox: an answer in one's own words, a reason, a note
   "inbox/inbox-page.html #inbox-match": "filter",

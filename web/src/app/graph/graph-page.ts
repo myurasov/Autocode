@@ -1,0 +1,939 @@
+/*
+ * The Graph page (1.4.0; the owner, 2026-12-05: "a tab that will show a
+ * diagram of how agents are \"connected\" to each other through messages.
+ * it should also have filter and unregistered tick and Days field"; of five
+ * mockups: "name it Graph. use 4th variant - gravity, but add an option to
+ * set circle sizes based on cost in x days, outgoinjg messages, incloming
+ * messages, all messages"). Each end of a message is a circle with its ID
+ * under it, and two ends that wrote to each other are joined by one line,
+ * thicker for more messages; layout.ts places them by forces, and this page
+ * draws what it places. The Agent filter, Days, the Unregistered box and
+ * Size are kept in the address. No panel beside the drawing ("just show
+ * them as brief tooltip over agent's circle"): pointing at a circle or a
+ * line shows its numbers at once and dims what is not joined to it. No
+ * frame around the drawing and no text above it but the line that counts
+ * what shows ("no separate frame around graph, no explaining text
+ * before"); the legend is under it ("move legenbd to bottom"). A circle
+ * can be dragged: it stays where it is dropped, and a double click lets it
+ * go. The data is read again every 10 s and every circle keeps its place;
+ * Refresh reads it now and lays all out again.
+ */
+
+import {
+  Component,
+  computed,
+  DestroyRef,
+  type ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
+import {
+  FILTER_DELAY_MS,
+  matchesPattern,
+  REFRESH_MS,
+} from '../agents/agents-page';
+import { Api, errorText, type GraphEnd, type GraphView } from '../api';
+import { contains } from '../filter';
+import { dayText } from '../format';
+import { costText } from '../jobs/jobs-page';
+import { Latest } from '../latest';
+import { Updated } from '../updated';
+import {
+  advance,
+  busy,
+  type Dot,
+  drag,
+  drop,
+  keep,
+  release,
+  SETTLE_MS,
+  settle,
+  TICKS,
+  type Tie,
+  type Web,
+  WIDTH,
+  web,
+} from './layout';
+
+// What a circle's size means.
+export type Size = 'all' | 'sent' | 'received' | 'cost';
+export const SIZES: readonly { value: Size; label: string }[] = [
+  { value: 'all', label: 'All Messages' },
+  { value: 'sent', label: 'Sent' },
+  { value: 'received', label: 'Received' },
+  { value: 'cost', label: 'Cost' },
+];
+
+// The size an address names; All Messages for none and for any other.
+export function sizeOf(text: string | null): Size {
+  return SIZES.find((s) => s.value === text)?.value ?? 'all';
+}
+
+/*
+ * The group of an ID, which gives it its colour: its first part (team:lead
+ * is team's); a remote agent's is its own first part, behind its server.
+ */
+export function groupOf(id: string): string {
+  const own = id.includes('/') ? id.slice(id.indexOf('/') + 1) : id;
+  return own.split(':')[0] ?? own;
+}
+
+// An end as it shows: what it sent and received of the messages on show.
+export interface Node {
+  end: GraphEnd;
+  sent: number;
+  received: number;
+}
+
+// Two ends that wrote to each other: what went each way, and both.
+export interface Line {
+  a: string;
+  b: string;
+  ab: number;
+  ba: number;
+  n: number;
+}
+
+export interface Picture {
+  nodes: Node[];
+  lines: Line[];
+  messages: number;
+}
+
+const byText = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
+/*
+ * What the controls leave of the server's answer. An ID that is not
+ * registered now shows only with the Unregistered box, and its messages
+ * with it; the owner and the agents of linked servers always. A filter
+ * keeps a message when either end fits it (what was typed matches anywhere
+ * in an ID, as on the other tabs), so the ones a team wrote with show
+ * too. A registered agent that wrote nothing that shows stands alone. The
+ * ends are in the order of their groups, then of their IDs.
+ */
+export function shown(
+  view: GraphView,
+  match: string,
+  unregistered: boolean,
+): Picture {
+  const pattern = contains(match);
+  const fits = (id: string) => !pattern || matchesPattern(pattern, id);
+  const visible = (e: GraphEnd) =>
+    e.registered || e.kind === 'remote' || unregistered;
+  const ends = new Map(view.ends.map((e) => [e.id, e]));
+  const nodes = new Map<string, Node>();
+  const node = (end: GraphEnd): Node => {
+    let n = nodes.get(end.id);
+    if (!n) {
+      n = { end, sent: 0, received: 0 };
+      nodes.set(end.id, n);
+    }
+    return n;
+  };
+  const lines: Line[] = [];
+  for (const l of view.links) {
+    const a = ends.get(l.a);
+    const b = ends.get(l.b);
+    if (!a || !b || !visible(a) || !visible(b)) continue;
+    if (!fits(a.id) && !fits(b.id)) continue;
+    const from = node(a);
+    const to = node(b);
+    from.sent += l.ab;
+    from.received += l.ba;
+    to.sent += l.ba;
+    to.received += l.ab;
+    lines.push({ a: l.a, b: l.b, ab: l.ab, ba: l.ba, n: l.ab + l.ba });
+  }
+  for (const e of view.ends)
+    if (e.kind === 'agent' && e.registered && fits(e.id)) node(e);
+  return {
+    nodes: [...nodes.values()].sort(
+      (x, y) =>
+        byText(groupOf(x.end.id), groupOf(y.end.id)) ||
+        byText(x.end.id, y.end.id),
+    ),
+    lines,
+    messages: lines.reduce((sum, l) => sum + l.n, 0),
+  };
+}
+
+// The smallest and the biggest circle by spend.
+export const R_MIN = 6;
+export const R_MAX = 44;
+
+// What an end spent, to the cent; null where no spend is counted here
+// (the owner, an agent of a linked server).
+const spent = (n: Node) =>
+  n.end.usd === null ? null : Math.round(n.end.usd * 100) / 100;
+
+// The biggest spend shown, a dollar at least: its circle is the biggest.
+export function topSpend(nodes: readonly Node[]): number {
+  return Math.max(1, ...nodes.map((n) => spent(n) ?? 0));
+}
+
+/*
+ * A circle's radius. By messages: all it sent and received, or one of the
+ * two, never more than 17. By spend: its area in proportion to its
+ * dollars, the biggest spender shown at 44, and never under the smallest
+ * circle, which can still be pointed at; that one too where no spend is
+ * counted.
+ */
+export function radius(size: Size, node: Node, top: number): number {
+  if (size === 'cost') {
+    const usd = spent(node);
+    return usd === null ? R_MIN : Math.max(R_MIN, R_MAX * Math.sqrt(usd / top));
+  }
+  const n =
+    size === 'sent'
+      ? node.sent
+      : size === 'received'
+        ? node.received
+        : node.sent + node.received;
+  return Math.min(17, 4 + 1.05 * Math.sqrt(n));
+}
+
+// A line's width for so many messages.
+export function lineWidth(n: number): number {
+  return 1 + 1.3 * Math.log2(1 + n);
+}
+
+// A name under a circle: at most 28 characters.
+export function short(id: string, most = 28): string {
+  return id.length > most ? `${id.slice(0, most - 1)}…` : id;
+}
+
+const count = (n: number, thing: string) =>
+  `${n} ${thing}${n === 1 ? '' : 's'}`;
+
+/*
+ * The line under the toolbar: how many agents, connections and messages
+ * show, the period, and with Size Cost what they spent; or why there is
+ * nothing to draw.
+ */
+export function summaryText(
+  view: GraphView,
+  picture: Picture,
+  size: Size,
+  match: string,
+): string {
+  if (!picture.nodes.length) {
+    if (match.trim()) return `No agent matches ${match.trim()}.`;
+    const d = view.days;
+    const when = !d
+      ? 'yet'
+      : d === 1
+        ? 'in the last day'
+        : `in the last ${d} days`;
+    return `No agents and no messages ${when}.`;
+  }
+  const parts = [count(picture.nodes.length, 'agent')];
+  if (picture.lines.length)
+    parts.push(
+      count(picture.lines.length, 'connection'),
+      count(picture.messages, 'message'),
+    );
+  else parts.push('no messages');
+  if (view.from) parts.push(`${dayText(view.from)} to ${dayText(view.to)}`);
+  const paid = picture.nodes.filter((n) => spent(n) !== null);
+  if (size === 'cost' && paid.length) {
+    const sum = paid.reduce((usd, n) => usd + (spent(n) ?? 0), 0);
+    parts.push(`${costText(sum)} spent by ${paid.length} of them`);
+  }
+  return parts.join(' · ');
+}
+
+// Dollars as the legend says them: with cents under $10, whole above.
+function dollars(usd: number): string {
+  return usd < 10
+    ? costText(usd)
+    : `$${Math.floor(usd).toLocaleString('en-US')}`;
+}
+
+// A circle of the legend: its radius and what stands beside it.
+export interface ScaleMark {
+  r: number;
+  text: string;
+}
+
+/*
+ * What the sizes are in dollars, for the legend with Size Cost: up to
+ * three round amounts under the biggest spend, each with its circle, and
+ * the smallest circle with the amount under which all are that small.
+ */
+export function costScale(top: number): ScaleMark[] {
+  const nice = (usd: number) => {
+    const p = 10 ** Math.floor(Math.log10(usd));
+    // to a millionth: 0.05 / 0.01 is a hair under 5
+    const lead = Math.round((usd / p) * 1e6) / 1e6;
+    return (lead >= 5 ? 5 : lead >= 2 ? 2 : 1) * p;
+  };
+  const r = (usd: number) => R_MAX * Math.sqrt(usd / top);
+  const marks: ScaleMark[] = [];
+  for (const usd of new Set([nice(top), nice(top / 4.5), nice(top / 20)]))
+    if (r(usd) >= R_MIN + 1) marks.push({ r: r(usd), text: dollars(usd) });
+  const least = top * (R_MIN / R_MAX) ** 2;
+  marks.push({ r: R_MIN, text: `${dollars(least)} or less` });
+  return marks;
+}
+
+// A circle as it is drawn: what does not change as it moves.
+interface NodePart {
+  id: string;
+  square: boolean;
+  r: number;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+  dash: string | null;
+  fillOpacity: number | null;
+  // not registered now
+  gone: boolean;
+  // with Size Cost: no spend is counted for it
+  hollow: boolean;
+  // what stands under it, and what its tooltip says
+  lines: string[];
+  tip: string[];
+}
+
+interface LinePart {
+  key: string;
+  a: string;
+  b: string;
+  width: number;
+  hit: number;
+  stroke: string;
+  // between two groups: from the one colour to the other
+  grad: { id: string; from: string; to: string } | null;
+  tip: string[];
+}
+
+interface Drawn {
+  width: number;
+  height: number;
+  settled: boolean;
+  nodes: (NodePart & { x: number; y: number; at: string; pin: boolean })[];
+  lines: (LinePart & {
+    d: string;
+    x1: string;
+    y1: string;
+    x2: string;
+    y2: string;
+  })[];
+}
+
+// A tooltip: where it stands in the drawing (percent of its box), which
+// way it opens, and its lines.
+interface Tip {
+  left: number;
+  top: number;
+  below: boolean;
+  side: 'start' | 'middle' | 'end';
+  // a circle's: its first line is its ID
+  named: boolean;
+  lines: string[];
+}
+
+// An entry of the legend: its mark and what it means.
+interface Mark {
+  kind: 'dot' | 'square' | 'box' | 'dashed' | 'hollow';
+  color: string | null;
+  text: string;
+}
+
+@Component({
+  selector: 'app-graph-page',
+  imports: [Updated],
+  templateUrl: './graph-page.html',
+})
+export class GraphPage {
+  private readonly api = inject(Api);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+
+  // The filter and the days in the address, and as typed.
+  protected readonly match = signal('');
+  protected readonly pattern = signal('');
+  protected readonly days = signal('');
+  protected readonly daysTyped = signal('');
+  // The IDs that are not registered now too (off by default).
+  protected readonly unregistered = signal(false);
+  protected readonly size = signal<Size>('all');
+  protected readonly sizes = SIZES;
+
+  protected readonly view = signal<GraphView | null>(null);
+  protected readonly error = signal('');
+  protected readonly updatedAt = signal<number | null>(null);
+
+  protected readonly picture = computed(() => {
+    const view = this.view();
+    return view ? shown(view, this.match(), this.unregistered()) : null;
+  });
+  protected readonly summary = computed(() => {
+    const view = this.view();
+    const picture = this.picture();
+    if (!view || !picture) return this.error() ? '' : 'Loading...';
+    return summaryText(view, picture, this.size(), this.match());
+  });
+
+  /*
+   * Every group known, in the server's order: a group's place among them
+   * is its colour, so it keeps it whatever the filter, the box and the
+   * days leave on show. One the server did not list comes after them.
+   */
+  private readonly groups = computed(() => {
+    const view = this.view();
+    if (!view) return [];
+    const more = view.ends
+      .filter((e) => e.kind !== 'owner')
+      .map((e) => groupOf(e.id))
+      .filter((g) => !view.groups.includes(g))
+      .sort(byText);
+    return [...new Set([...view.groups, ...more])];
+  });
+
+  // What is drawn now: the circles and lines where the layout has them.
+  protected readonly drawn = signal<Drawn | null>(null);
+  // The circle pointed at, the line pointed at and where, and the circle
+  // that is being dragged.
+  protected readonly focus = signal<string | null>(null);
+  protected readonly lit = signal<string | null>(null);
+  private readonly pointer = signal<[number, number]>([0, 0]);
+  protected readonly held = signal<string | null>(null);
+
+  // The circles joined to the one pointed at, itself among them.
+  protected readonly near = computed(() => {
+    const id = this.focus();
+    const near = new Set<string>();
+    if (!id) return near;
+    near.add(id);
+    for (const l of this.drawn()?.lines ?? [])
+      if (l.a === id || l.b === id) near.add(l.a).add(l.b);
+    return near;
+  });
+
+  /*
+   * The tooltip, in place of a panel beside the drawing: over a circle its
+   * ID, where it runs, what it sent and received and what it spent; over a
+   * line what went each way. It stands above the circle and goes with it,
+   * under it at the drawing's top, and opens inwards at the sides; over a
+   * line it stands at the pointer. None while a circle is dragged.
+   */
+  protected readonly tip = computed((): Tip | null => {
+    const d = this.drawn();
+    if (!d || this.held()) return null;
+    const side = (x: number) =>
+      x < d.width * 0.2 ? 'start' : x > d.width * 0.8 ? 'end' : 'middle';
+    const id = this.focus();
+    const n = id ? d.nodes.find((x) => x.id === id) : undefined;
+    if (n) {
+      const below = n.y - n.r < 40;
+      const y = below ? n.y + n.r + 2 + 14 * n.lines.length : n.y - n.r;
+      return {
+        left: (n.x / d.width) * 100,
+        top: (y / d.height) * 100,
+        below,
+        side: side(n.x),
+        named: true,
+        lines: n.tip,
+      };
+    }
+    const key = this.lit();
+    const l = key ? d.lines.find((x) => x.key === key) : undefined;
+    if (!l) return null;
+    const [x, y] = this.pointer();
+    return {
+      left: (x / d.width) * 100,
+      top: (y / d.height) * 100,
+      below: y < 40,
+      side: side(x),
+      named: false,
+      lines: l.tip,
+    };
+  });
+
+  // The legend: a colour for each group on show, then what the other
+  // marks on show mean.
+  protected readonly legend = computed((): Mark[] => {
+    const nodes = this.picture()?.nodes ?? [];
+    const cost = this.size() === 'cost';
+    const marks: Mark[] = [...new Set(nodes.map((n) => groupOf(n.end.id)))].map(
+      (g) => ({ kind: 'dot', color: this.groupColor(g), text: g }),
+    );
+    if (nodes.some((n) => n.end.kind === 'remote'))
+      marks.push({
+        // with Size Cost its square is empty in the drawing too
+        kind: cost ? 'box' : 'square',
+        color: null,
+        text: 'agent of a linked server',
+      });
+    if (nodes.some((n) => n.end.kind === 'agent' && !n.end.registered))
+      marks.push({ kind: 'dashed', color: null, text: 'not registered now' });
+    if (cost && nodes.some((n) => n.end.usd === null))
+      marks.push({
+        kind: 'hollow',
+        color: null,
+        text: 'no spend counted: you, agents of linked servers',
+      });
+    return marks;
+  });
+
+  /*
+   * With Size Cost, what the sizes are in dollars: a strip of the legend
+   * as wide as the drawing and on its scale, so its circles are the
+   * drawing's.
+   */
+  protected readonly scale = computed(() => {
+    const nodes = this.picture()?.nodes ?? [];
+    if (this.size() !== 'cost' || !nodes.some((n) => n.end.usd !== null))
+      return null;
+    const marks = costScale(topSpend(nodes));
+    const height = Math.max(24, 2 * Math.max(...marks.map((m) => m.r)) + 8);
+    // a character of the strip's text is this wide (11 px, monospace)
+    const wide = (s: string) => s.length * 6.7 + 20;
+    const title = 'Circle area is spend:';
+    let x = wide(title) - 8;
+    const dots = marks.map((m) => {
+      const dot = { r: m.r, cx: x + m.r, tx: x + 2 * m.r + 6, text: m.text };
+      x = dot.tx + wide(m.text);
+      return dot;
+    });
+    return {
+      width: WIDTH,
+      height,
+      title,
+      dots,
+      label: `${title} ${marks.map((m) => m.text).join(', ')}`,
+    };
+  });
+
+  private readonly svg = viewChild<ElementRef<SVGSVGElement>>('drawing');
+
+  // The layout, what it was laid out for and from, and the parts of the
+  // drawing that do not move.
+  private sim: Web | null = null;
+  private laidFor = '';
+  private made = '';
+  private nodeParts = new Map<string, NodePart>();
+  private lineParts: LinePart[] = [];
+  // Refresh was clicked so many times: each lays all out again.
+  private fresh = 0;
+  // How to take back the frame that is asked for (none: no frame is),
+  // and when the last one came.
+  private unframe: (() => void) | null = null;
+  private last: number | null = null;
+  // The circle the pointer went down on: where, and whether it moved.
+  private grip: {
+    id: string;
+    dx: number;
+    dy: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null = null;
+
+  private inFlight = 0;
+  private typing?: ReturnType<typeof setTimeout>;
+  private loaded = false;
+  private readonly latest = new Latest();
+
+  constructor() {
+    // The address sets the controls (a link, Back, or the toolbar's own).
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const match = params.get('match') ?? '';
+      const days = params.get('days') ?? '';
+      this.pattern.set(match);
+      this.daysTyped.set(days);
+      const period = days !== this.days();
+      this.match.set(match);
+      this.days.set(days);
+      this.unregistered.set(params.get('unregistered') === '1');
+      this.size.set(sizeOf(params.get('size')));
+      // only the days are the server's: the others are applied here
+      if (!this.loaded || period) void this.refresh();
+      else this.lay();
+    });
+    // A tick is skipped while the last refresh is still out.
+    const timer = setInterval(() => {
+      if (this.inFlight === 0) void this.refresh();
+    }, REFRESH_MS);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      clearTimeout(this.typing);
+      this.stop();
+    });
+  }
+
+  protected async refresh(): Promise<void> {
+    const days = this.days();
+    // the period's own answer, and not one older than the one on show
+    const sent = this.latest.next();
+    const mine = () => days === this.days() && this.latest.take(sent);
+    this.inFlight++;
+    this.loaded = true;
+    try {
+      const view = await this.api.graph(days);
+      if (!mine()) return;
+      this.view.set(view);
+      this.error.set('');
+      this.updatedAt.set(Date.now());
+      this.lay();
+    } catch (err) {
+      if (mine()) this.error.set(errorText(err));
+    } finally {
+      this.inFlight--;
+    }
+  }
+
+  // Refresh: the data now, and all laid out again, what was dragged too.
+  protected again(): void {
+    this.fresh++;
+    const period = this.daysTyped().trim() !== this.days();
+    this.apply();
+    // a new period is read once the address has it
+    if (!period) void this.refresh();
+  }
+
+  // The pattern or the days as typed apply a second after the last key.
+  protected typed(value: string): void {
+    this.pattern.set(value);
+    this.later();
+  }
+
+  protected typedDays(value: string): void {
+    this.daysTyped.set(value);
+    this.later();
+  }
+
+  private later(): void {
+    clearTimeout(this.typing);
+    this.typing = setTimeout(() => this.apply(), FILTER_DELAY_MS);
+  }
+
+  // What was typed goes into the address, which sets it (and keeps it for
+  // Back).
+  protected apply(): void {
+    clearTimeout(this.typing);
+    const match = this.pattern().trim();
+    const days = this.daysTyped().trim();
+    if (match === this.match() && days === this.days()) return;
+    this.go({ match: match || null, days: days || null });
+  }
+
+  protected setUnregistered(on: boolean): void {
+    this.go({ unregistered: on ? 1 : null });
+  }
+
+  protected setSize(value: string): void {
+    const size = sizeOf(value);
+    this.go({ size: size === 'all' ? null : size });
+  }
+
+  private go(queryParams: Record<string, string | number | null>): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams,
+      queryParamsHandling: 'merge',
+    });
+  }
+
+  // A group's colour: one of ten by its place among the groups; the owner
+  // has the logo's.
+  private groupColor(group: string): string {
+    if (group === 'owner') return 'var(--tint)';
+    return `var(--g${Math.max(0, this.groups().indexOf(group)) % 10})`;
+  }
+
+  private period(): string {
+    const d = this.view()?.days;
+    return !d
+      ? 'in total'
+      : d === 1
+        ? 'in the last day'
+        : `in the last ${d} days`;
+  }
+
+  // What a circle's tooltip says, a line each.
+  private nodeTip(n: Node): string[] {
+    const e = n.end;
+    const usd = spent(n);
+    const cost = this.size() === 'cost';
+    return [
+      e.id,
+      e.kind === 'owner'
+        ? 'you'
+        : e.kind === 'remote'
+          ? `an agent of the linked server ${e.machine ?? ''}`.trim()
+          : !e.registered
+            ? 'not registered now'
+            : e.machine
+              ? `on ${e.machine}`
+              : 'registered',
+      `sent ${n.sent}, received ${n.received}`,
+      ...(usd !== null
+        ? [`spent ${costText(usd)} ${this.period()}`]
+        : !cost
+          ? []
+          : e.kind === 'owner'
+            ? ['no spend is counted for you']
+            : ['its spend is counted on its server']),
+    ];
+  }
+
+  // How a circle looks: solid for a registered agent, the owner and a
+  // linked server's agent; dashed and empty for an ID that is gone. With
+  // Size Cost empty means that no spend is counted, and a gone one is pale.
+  private nodePart(n: Node, r: number): NodePart {
+    const e = n.end;
+    const color = this.groupColor(groupOf(e.id));
+    const cost = this.size() === 'cost';
+    const usd = spent(n);
+    const gone = e.kind === 'agent' && !e.registered;
+    const hollow = cost && usd === null;
+    const solid = !gone && !hollow;
+    return {
+      id: e.id,
+      square: e.kind === 'remote',
+      r,
+      fill: solid || (cost && gone) ? color : 'var(--panel)',
+      stroke: solid ? 'var(--panel)' : color,
+      strokeWidth: solid ? 1.5 : 2,
+      dash: !gone ? null : cost ? '4 3' : '3 2',
+      fillOpacity: cost && gone ? 0.3 : null,
+      gone,
+      hollow,
+      lines: [short(e.id), ...(cost && usd !== null ? [costText(usd)] : [])],
+      tip: this.nodeTip(n),
+    };
+  }
+
+  /*
+   * Lays the picture out. Under the same controls (a refresh) every circle
+   * keeps its place, and the forces run again only when an end or a line
+   * came or went; a change of a control, and Refresh, start anew, so that
+   * the same data under the same controls gives the same picture.
+   */
+  private lay(): void {
+    const view = this.view();
+    const picture = this.picture();
+    if (!view || !picture || !picture.nodes.length) {
+      this.sim = null;
+      this.laidFor = '';
+      this.drawn.set(null);
+      this.focus.set(null);
+      this.lit.set(null);
+      return;
+    }
+    const size = this.size();
+    const top = topSpend(picture.nodes);
+    this.nodeParts = new Map(
+      picture.nodes.map((n) => [
+        n.end.id,
+        this.nodePart(n, radius(size, n, top)),
+      ]),
+    );
+    // the thin lines first: a thick one lies over them
+    const lines = [...picture.lines].sort((x, y) => x.n - y.n);
+    this.lineParts = lines.map((l, i) => {
+      const from = this.groupColor(groupOf(l.a));
+      const to = this.groupColor(groupOf(l.b));
+      const grad = from === to ? null : { id: `graph-line-${i}`, from, to };
+      const width = lineWidth(l.n);
+      return {
+        key: `${l.a} ${l.b}`,
+        a: l.a,
+        b: l.b,
+        width,
+        // a thin line is hard to point at: a wide one nobody sees takes
+        // the pointer
+        hit: Math.max(10, width),
+        stroke: grad ? `url(#${grad.id})` : from,
+        grad,
+        tip: [`${l.a} → ${l.b}: ${l.ab}`, `${l.b} → ${l.a}: ${l.ba}`],
+      };
+    });
+    const dots: Dot[] = picture.nodes.map((n) => {
+      const part = this.nodeParts.get(n.end.id)!;
+      return {
+        id: n.end.id,
+        group: groupOf(n.end.id),
+        r: part.r,
+        lines: part.lines,
+      };
+    });
+    const ties: Tie[] = lines.map((l) => ({ a: l.a, b: l.b, n: l.n }));
+    const controls = JSON.stringify([
+      view.days,
+      this.match(),
+      this.unregistered(),
+      size,
+      this.fresh,
+    ]);
+    const made = JSON.stringify([dots, ties]);
+    const same = !!this.sim && controls === this.laidFor;
+    // nothing to place anew: what moves goes on moving
+    if (!same || made !== this.made) {
+      this.sim = web(dots, ties, same ? keep(this.sim!) : undefined);
+      this.laidFor = controls;
+      this.made = made;
+      // no frames between where the browser asks for less motion
+      if (busy(this.sim) && this.sim.target === 0 && this.still())
+        settle(this.sim);
+    }
+    this.paint();
+    if (busy(this.sim!)) this.run();
+  }
+
+  // Whether to come to rest at once: the browser asks for less motion, or
+  // cannot say.
+  private still(): boolean {
+    return (
+      typeof matchMedia !== 'function' ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+
+  // What is drawn: the parts where the layout has them now.
+  private paint(): void {
+    const sim = this.sim;
+    if (!sim) return;
+    const f = (x: number) => x.toFixed(1);
+    const at = new Map(sim.bodies.map((b) => [b.id, b]));
+    this.drawn.set({
+      width: sim.width,
+      height: sim.height,
+      settled: !busy(sim),
+      nodes: sim.bodies.map((b) => ({
+        ...this.nodeParts.get(b.id)!,
+        x: b.x,
+        y: b.y,
+        at: `translate(${f(b.x)} ${f(b.y)})`,
+        pin: b.pin,
+      })),
+      lines: this.lineParts.map((l) => {
+        const a = at.get(l.a)!;
+        const b = at.get(l.b)!;
+        const [x1, y1, x2, y2] = [f(a.x), f(a.y), f(b.x), f(b.y)];
+        return { ...l, d: `M${x1},${y1} L${x2},${y2}`, x1, y1, x2, y2 };
+      }),
+    });
+  }
+
+  // It moves until it has cooled: a frame at a time, as many steps each
+  // as the time that went by asks for.
+  private run(): void {
+    if (this.unframe) return;
+    this.last = null;
+    this.next();
+  }
+
+  private next(): void {
+    const step = (now: number) => {
+      this.unframe = null;
+      const sim = this.sim;
+      if (!sim) return;
+      // the first frame owes one step
+      const ms = this.last === null ? SETTLE_MS / TICKS : now - this.last;
+      this.last = now;
+      const moving = advance(sim, Math.max(0, ms));
+      this.paint();
+      if (moving) this.next();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const frame = requestAnimationFrame(step);
+      this.unframe = () => cancelAnimationFrame(frame);
+    } else {
+      // no frames to ask for: a timer at their pace
+      const timer = setTimeout(() => step(Date.now()), 16);
+      this.unframe = () => clearTimeout(timer);
+    }
+  }
+
+  private stop(): void {
+    this.unframe?.();
+    this.unframe = null;
+  }
+
+  // Where the pointer is in the drawing's own measure.
+  private where(event: MouseEvent): [number, number] {
+    const box = this.svg()?.nativeElement.getBoundingClientRect();
+    const sim = this.sim;
+    // a drawing with no size on the page counts one to one
+    const k = box && sim && box.width > 0 ? sim.width / box.width : 1;
+    return [
+      (event.clientX - (box?.left ?? 0)) * k,
+      (event.clientY - (box?.top ?? 0)) * k,
+    ];
+  }
+
+  protected enter(id: string): void {
+    if (this.grip) return;
+    this.focus.set(id);
+  }
+
+  protected leave(): void {
+    // what is held stays lit until it is let go
+    if (this.grip) return;
+    this.focus.set(null);
+  }
+
+  protected overLine(key: string, event: MouseEvent): void {
+    if (this.grip) return;
+    this.pointer.set(this.where(event));
+    this.lit.set(key);
+  }
+
+  protected offLine(): void {
+    this.lit.set(null);
+  }
+
+  /*
+   * A circle can be dragged: it goes with the pointer and stays where it
+   * is dropped, and the others give way. A touch that moves less than 4
+   * is no drag.
+   */
+  protected down(event: PointerEvent, id: string): void {
+    const body = this.sim?.bodies.find((b) => b.id === id);
+    if (event.button || !body) return;
+    const [x, y] = this.where(event);
+    this.grip = { id, dx: body.x - x, dy: body.y - y, x, y, moved: false };
+    this.focus.set(id);
+    // the pointer stays the circle's own, also outside the drawing
+    try {
+      (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    } catch {
+      // no such pointer (it was let go already): the drag ends at its up
+    }
+  }
+
+  protected move(event: PointerEvent, id: string): void {
+    const grip = this.grip;
+    if (grip?.id !== id || !this.sim) return;
+    const [x, y] = this.where(event);
+    if (!grip.moved && Math.hypot(x - grip.x, y - grip.y) < 4) return;
+    grip.moved = true;
+    this.held.set(id);
+    drag(this.sim, id, x + grip.dx, y + grip.dy);
+    this.run();
+  }
+
+  protected up(id: string): void {
+    const grip = this.grip;
+    if (grip?.id !== id) return;
+    this.grip = null;
+    this.held.set(null);
+    if (!grip.moved || !this.sim) return;
+    drop(this.sim);
+    this.run();
+  }
+
+  // A double click lets a circle that was dropped go again.
+  protected letGo(id: string): void {
+    const body = this.sim?.bodies.find((b) => b.id === id);
+    if (!this.sim || !body?.pin) return;
+    release(this.sim, id);
+    this.run();
+  }
+}

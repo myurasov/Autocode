@@ -1612,8 +1612,8 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         Dates read like 05-Nov-26, times like 05-Nov-26 14:22:03 PT, in your
-        browser's time zone. Only the Costs tab uses the server's days and
-        time.
+        browser's time zone. The Costs and Graph tabs count the server's
+        days, and the Costs tab shows the server's time.
       </li>
       <li>
         A table shows 25 rows at first; the "..." row at its end shows 25
@@ -1794,6 +1794,73 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         A link to an agent clears a filter that would hide its row.
+      </li>
+    </ul>
+
+    <h3 id="web-graph">
+      <span class="n">{{ sec['web-graph'].n }}</span>
+      {{ sec['web-graph'].label }}
+    </h3>
+    <ul>
+      <li>
+        Who wrote to whom, as a drawing. Each end of a message is a circle
+        with its ID under it: the registered agents, you (<code>owner</code>),
+        and agents of linked servers, which are squares. Autocode's own
+        notices are not counted.
+      </li>
+      <li>
+        One line joins two that wrote to each other, for both directions. It
+        is thicker for more messages.
+      </li>
+      <li>
+        The messages place the circles: two that write a lot stand close, so
+        a team shows as a cluster. The same messages give the same picture.
+        A registered agent that wrote nothing in the period stands alone.
+      </li>
+      <li>
+        Point at a circle to see its ID, its machine, what it sent and
+        received, and what it spent in the period. What is not joined to it
+        is dimmed. Point at a line to see the count each way.
+      </li>
+      <li>
+        Drag a circle to move it. It stays where you drop it, and the others
+        give way. A double click lets it go.
+      </li>
+      <li>
+        The tab loads again every 10 seconds, and every circle keeps its
+        place. The picture moves again only when an agent or a line came or
+        went. Refresh loads now and lays all out again, the circles that you
+        dropped too.
+      </li>
+      <li>
+        Size says what a circle's size means: All Messages (sent plus
+        received), Sent, Received or Cost. With Cost a circle's area is in
+        proportion to what the agent spent in the period, the runs it paid
+        for among it; the amount stands under its name, and the legend says
+        what the sizes are in dollars. No spend is counted here for you and
+        for agents of linked servers: their marks are empty.
+      </li>
+      <li>
+        Agent filters by agent ID. A message shows when either of its ends
+        fits, so the ones a team wrote with show too.
+      </li>
+      <li>
+        Enter a number in the Days field to see only that many last days,
+        today included, by the server's days. Empty is all the messages
+        kept.
+      </li>
+      <li>
+        The Unregistered box, off by default, adds the IDs that are not
+        registered now, with a dashed outline: an agent that unregistered, or
+        the old ID of one that was renamed.
+      </li>
+      <li>
+        The filter, the days, the box and the size are kept in the page's
+        address.
+      </li>
+      <li>
+        The colours go by the first part of an ID: team:lead and team:worker
+        share one, whatever else shows. The legend is under the drawing.
       </li>
     </ul>
 

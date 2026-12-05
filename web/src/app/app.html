@@ -2,8 +2,8 @@
   The app shell: a header with the favicon's triangle, the Autocode version,
   Sign Out and the light/dark switch; a line under it while the page waits to
   reload for another version of the server (1.3.2); then the sign-in form or,
-  once signed in, the Hosts, Agents, Inbox, Messages, Locks, Wakes, Jobs,
-  History, Settings and Help tabs with the page they open.
+  once signed in, the Hosts, Agents, Graph, Inbox, Messages, Locks, Wakes,
+  Jobs, Costs, History, Settings and Help tabs with the page they open.
 -->
 
 <header class="top">
@@ -82,6 +82,8 @@
     <nav>
       <a routerLink="/hosts" routerLinkActive="on">Hosts</a>
       <a routerLink="/agents" routerLinkActive="on">Agents</a>
+      <!-- the third, after Agents (the owner, 2026-12-05) -->
+      <a routerLink="/graph" routerLinkActive="on">Graph</a>
       <!-- its top edge is red-pink while something waits for the owner
            (the owner, 2026-11-20) -->
       <a

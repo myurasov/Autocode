@@ -1,0 +1,231 @@
+<!--
+  The Graph page (1.4.0): Refresh (a failed load's message beside it), the
+  Agent filter, Days, the Unregistered box and Size, all kept in the
+  address; one line that counts what shows; the drawing, with no frame of
+  its own and no text that explains it (the owner, 2026-12-05: "no separate
+  frame around graph, no explaining text before"): a line for two ends that
+  wrote to each other, a circle for each end (a square for an agent of a
+  linked server) with its ID under it, and the tooltip of the circle or
+  line pointed at ("just show them as brief tooltip over agent's circle");
+  the legend under it ("move legenbd to bottom"); and when the data last
+  loaded.
+-->
+
+<div class="toolbar">
+  <button type="button" (click)="again()">Refresh</button>
+  <span class="result">
+    @if (error()) {
+      <span class="errmsg" role="alert">{{ error() }}</span>
+    }
+  </span>
+  <label for="graph-match">Agent</label>
+  <input
+    id="graph-match"
+    type="text"
+    spellcheck="false"
+    placeholder="for example team:* or a,b:*"
+    [value]="pattern()"
+    (input)="typed($any($event.target).value)"
+    (keydown.enter)="apply()"
+  />
+  <!-- The last X days, today included (empty: all the messages kept). -->
+  <label for="graph-days">Days</label>
+  <input
+    id="graph-days"
+    class="days-field"
+    type="number"
+    min="1"
+    step="1"
+    placeholder="all"
+    title="The messages of the last so many days (empty: all time)"
+    [value]="daysTyped()"
+    (input)="typedDays($any($event.target).value)"
+    (keydown.enter)="apply()"
+  />
+  <!-- The IDs that are not registered now too: off by default. -->
+  <label class="check" for="graph-unregistered">
+    <input
+      id="graph-unregistered"
+      type="checkbox"
+      [checked]="unregistered()"
+      (change)="setUnregistered($any($event.target).checked)"
+    />
+    Unregistered
+  </label>
+  <!-- What a circle's size means (the owner, 2026-12-05). -->
+  <label for="graph-size">Size</label>
+  <select
+    id="graph-size"
+    title="What a circle's size means"
+    (change)="setSize($any($event.target).value)"
+  >
+    @for (s of sizes; track s.value) {
+      <option [value]="s.value" [selected]="s.value === size()">
+        {{ s.label }}
+      </option>
+    }
+  </select>
+</div>
+
+<!-- How much shows, or why nothing does: it counts, it does not explain. -->
+<p class="graph-summary muted">{{ summary() }}</p>
+
+@if (drawn(); as d) {
+  <div class="graph-web">
+    <svg
+      #drawing
+      class="graph-drawing"
+      role="img"
+      [attr.aria-label]="'Who wrote to whom: ' + summary()"
+      [attr.viewBox]="'0 0 ' + d.width + ' ' + d.height"
+      [attr.data-settled]="d.settled ? '1' : null"
+    >
+      <defs>
+        @for (l of d.lines; track l.key) {
+          @if (l.grad; as g) {
+            <linearGradient
+              [attr.id]="g.id"
+              gradientUnits="userSpaceOnUse"
+              [attr.x1]="l.x1"
+              [attr.y1]="l.y1"
+              [attr.x2]="l.x2"
+              [attr.y2]="l.y2"
+            >
+              <stop
+                offset="0.15"
+                [attr.style]="'stop-color: ' + g.from + ';'"
+              />
+              <stop offset="0.85" [attr.style]="'stop-color: ' + g.to + ';'" />
+            </linearGradient>
+          }
+        }
+      </defs>
+      <g class="lines">
+        @for (l of d.lines; track l.key) {
+          <g
+            class="line"
+            [attr.data-a]="l.a"
+            [attr.data-b]="l.b"
+            [class.lit]="
+              lit() === l.key || focus() === l.a || focus() === l.b
+            "
+            [class.dimmed]="!!focus() && focus() !== l.a && focus() !== l.b"
+            (pointerenter)="overLine(l.key, $event)"
+            (pointermove)="overLine(l.key, $event)"
+            (pointerleave)="offLine()"
+          >
+            <path
+              class="link"
+              [attr.d]="l.d"
+              [attr.stroke]="l.stroke"
+              [attr.stroke-width]="l.width"
+            />
+            <path
+              class="hit"
+              [attr.d]="l.d"
+              stroke="transparent"
+              [attr.stroke-width]="l.hit"
+            />
+          </g>
+        }
+      </g>
+      <g class="nodes">
+        @for (n of d.nodes; track n.id) {
+          <g
+            class="node"
+            [attr.data-id]="n.id"
+            [attr.data-pinned]="n.pin ? '1' : null"
+            [attr.transform]="n.at"
+            [class.gone]="n.gone"
+            [class.hollow]="n.hollow"
+            [class.held]="held() === n.id"
+            [class.dimmed]="!!focus() && !near().has(n.id)"
+            (pointerenter)="enter(n.id)"
+            (pointerleave)="leave()"
+            (pointerdown)="down($event, n.id)"
+            (pointermove)="move($event, n.id)"
+            (pointerup)="up(n.id)"
+            (pointercancel)="up(n.id)"
+            (dblclick)="letGo(n.id)"
+          >
+            @if (n.square) {
+              <rect
+                [attr.x]="-0.85 * n.r"
+                [attr.y]="-0.85 * n.r"
+                [attr.width]="1.7 * n.r"
+                [attr.height]="1.7 * n.r"
+                [attr.fill]="n.fill"
+                [attr.stroke]="n.stroke"
+                [attr.stroke-width]="n.strokeWidth"
+                [attr.stroke-dasharray]="n.dash"
+                [attr.fill-opacity]="n.fillOpacity"
+              />
+            } @else {
+              <circle
+                [attr.r]="n.r"
+                [attr.fill]="n.fill"
+                [attr.stroke]="n.stroke"
+                [attr.stroke-width]="n.strokeWidth"
+                [attr.stroke-dasharray]="n.dash"
+                [attr.fill-opacity]="n.fillOpacity"
+              />
+            }
+            @for (s of n.lines; track $index) {
+              <text
+                class="lab"
+                [class.more]="$index > 0"
+                x="0"
+                [attr.y]="n.r + 13 + $index * 14"
+                text-anchor="middle"
+                >{{ s }}</text
+              >
+            }
+          </g>
+        }
+      </g>
+    </svg>
+    @if (tip(); as t) {
+      <div
+        class="graph-tip"
+        role="tooltip"
+        [class.below]="t.below"
+        [class.start]="t.side === 'start'"
+        [class.end]="t.side === 'end'"
+        [style.left.%]="t.left"
+        [style.top.%]="t.top"
+      >
+        @for (s of t.lines; track $index) {
+          <span [class.id]="t.named && $index === 0">{{ s }}</span>
+        }
+      </div>
+    }
+  </div>
+
+  <!-- Under the drawing (the owner, 2026-12-05). -->
+  <div class="graph-legend">
+    @if (scale(); as k) {
+      <svg
+        class="graph-scale"
+        role="img"
+        [attr.aria-label]="k.label"
+        [attr.viewBox]="'0 0 ' + k.width + ' ' + k.height"
+      >
+        <text class="axis" x="0" [attr.y]="k.height / 2">{{ k.title }}</text>
+        @for (m of k.dots; track $index) {
+          <circle [attr.cx]="m.cx" [attr.cy]="k.height / 2" [attr.r]="m.r" />
+          <text class="axis" [attr.x]="m.tx" [attr.y]="k.height / 2"
+            >{{ m.text }}</text
+          >
+        }
+      </svg>
+    }
+    @for (m of legend(); track m.text) {
+      <span
+        ><i [class]="'mark ' + m.kind" [style.background]="m.color"></i
+        >{{ m.text }}</span
+      >
+    }
+  </div>
+}
+
+<footer class="muted"><app-updated [at]="updatedAt()" /></footer>

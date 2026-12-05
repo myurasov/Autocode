@@ -37,6 +37,23 @@
      2026-11-28; a pastel yellow before), a little deeper on the light
      theme, where it lies on white. */
   --pastel-orange: #f7b87a;
+  /*
+   * The Graph tab's group colours (1.4.0): the agents of a group (the first
+   * part of their IDs) share one, by the group's place among the groups.
+   * Ten that can be told apart, each in a shade for white and one for the
+   * dark panel: the first four are the status colours, as the mockup the
+   * owner chose had them.
+   */
+  --g0: #18c;
+  --g1: #2a7;
+  --g2: #b80;
+  --g3: #a05bd0;
+  --g4: #777;
+  --g5: #c49;
+  --g6: #7a8a1a;
+  --g7: #d0603a;
+  --g8: #4a62d8;
+  --g9: #1a9c94;
   /* The weight of every bold text (the owner, 2026-11-02). */
   --bold: 500;
   /* The dropdowns' arrow. */
@@ -67,6 +84,16 @@ html.dark {
   --pastel-orange: #fbc890;
   --err: #e77;
   --accent-soft: #22301a;
+  --g0: #6cf;
+  --g1: #4c9;
+  --g2: #d9a03c;
+  --g3: #c39af0;
+  --g4: #9aa4ae;
+  --g5: #f08fc8;
+  --g6: #b5c24a;
+  --g7: #f08a66;
+  --g8: #7f9bff;
+  --g9: #5cc8c0;
   --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%239aa4ae' stroke-width='1.5'/></svg>");
   color-scheme: dark;
 }
@@ -1447,6 +1474,166 @@ tr.highlight {
 .pair {
   display: inline-block;
   margin-right: 0.9rem;
+}
+
+/*
+ * The Graph tab (1.4.0; the owner, 2026-12-05). The drawing has no frame
+ * and no ground of its own ("no separate frame around graph"): it lies on
+ * the page's panel, and what must look empty (an ID that is gone, the halo
+ * of a name) is the panel's colour. It grows with the window up to 1280 px,
+ * where a name is about as large as the page's text, and stands in the
+ * middle of a wider page; the legend under it is as wide, so the circles
+ * of its scale are the drawing's.
+ */
+.graph-web {
+  position: relative;
+  max-width: 1280px;
+  margin: 0.4rem auto 0;
+}
+svg.graph-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+/* Names in a font of one width: the layout counts their characters. */
+svg.graph-drawing text,
+svg.graph-scale text {
+  fill: var(--fg);
+  font:
+    12px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+/* A name stays readable where a line runs under it. */
+svg.graph-drawing text.lab {
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+/* With Size Cost: the dollars under the name. */
+svg.graph-drawing text.more {
+  fill: var(--fg-strong);
+  font-weight: var(--bold);
+}
+/* A circle can be dragged; a touch drags it too, and does not scroll. */
+svg.graph-drawing .node {
+  cursor: grab;
+  touch-action: none;
+}
+svg.graph-drawing .node.held {
+  cursor: grabbing;
+}
+svg.graph-drawing .link,
+svg.graph-drawing .hit {
+  fill: none;
+  stroke-linecap: round;
+}
+/*
+ * Lines let what is under them show; the one pointed at, and those of the
+ * circle pointed at, are whole, and what is not joined to it is dimmed.
+ */
+svg.graph-drawing .line {
+  opacity: 0.62;
+}
+svg.graph-drawing .line.lit {
+  opacity: 0.95;
+}
+svg.graph-drawing .line.dimmed {
+  opacity: 0.05;
+}
+svg.graph-drawing .node.dimmed {
+  opacity: 0.08;
+}
+/*
+ * The tooltip of the circle or line pointed at ("just show them as brief
+ * tooltip over agent's circle"): at once, as the Costs tab's, above its
+ * circle; under it at the drawing's top, and opening inwards at the sides,
+ * so the frame never cuts it.
+ */
+.graph-tip {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -100%);
+  margin-top: -6px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  color: var(--fg-strong);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+.graph-tip.start {
+  transform: translate(-12px, -100%);
+}
+.graph-tip.end {
+  transform: translate(calc(-100% + 12px), -100%);
+}
+.graph-tip.below {
+  transform: translate(-50%, 0);
+  margin-top: 6px;
+}
+.graph-tip.below.start {
+  transform: translate(-12px, 0);
+}
+.graph-tip.below.end {
+  transform: translate(calc(-100% + 12px), 0);
+}
+.graph-tip > span {
+  display: block;
+}
+.graph-tip > span.id {
+  font-weight: var(--bold);
+}
+/* The legend, under the drawing ("move legenbd to bottom"). */
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  max-width: 1280px;
+  margin: 0.6rem auto 0;
+  color: var(--fg-dim);
+}
+.graph-legend .mark {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.graph-legend .mark.square {
+  border-radius: 0;
+  background: var(--fg-dim);
+}
+.graph-legend .mark.box {
+  border-radius: 0;
+  border: 2px solid var(--fg-dim);
+}
+.graph-legend .mark.dashed {
+  border: 2px dashed var(--fg-dim);
+}
+.graph-legend .mark.hollow {
+  border: 2px solid var(--fg-dim);
+}
+/* With Size Cost: what the sizes are in dollars, a row of its own. */
+svg.graph-scale {
+  display: block;
+  flex: 0 0 100%;
+  width: 100%;
+  height: auto;
+}
+svg.graph-scale circle {
+  fill: var(--fg-faint);
+}
+svg.graph-scale text.axis {
+  fill: var(--fg-dim);
+  font-size: 11px;
+  dominant-baseline: middle;
 }
 
 /* forms */

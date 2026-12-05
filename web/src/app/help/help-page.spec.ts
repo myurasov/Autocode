@@ -48,14 +48,17 @@ const CONTENTS = [
   ['4', 'The Web UI'],
   ['4.1', 'Hosts Tab'],
   ['4.2', 'Agents Tab'],
-  ['4.3', 'Inbox Tab'],
-  ['4.4', 'Messages Tab'],
-  ['4.5', 'Locks Tab'],
-  ['4.6', 'Wakes Tab'],
-  ['4.7', 'Jobs Tab'],
-  ['4.8', 'Costs Tab'],
-  ['4.9', 'History Tab'],
-  ['4.10', 'Settings Tab'],
+  // the third tab (1.4.0; the owner, 2026-12-05: "make Graph tab third
+  // (after agents)"): the parts are in the order of the tabs
+  ['4.3', 'Graph Tab'],
+  ['4.4', 'Inbox Tab'],
+  ['4.5', 'Messages Tab'],
+  ['4.6', 'Locks Tab'],
+  ['4.7', 'Wakes Tab'],
+  ['4.8', 'Jobs Tab'],
+  ['4.9', 'Costs Tab'],
+  ['4.10', 'History Tab'],
+  ['4.11', 'Settings Tab'],
   ['5', 'Settings'],
   ['6', 'Troubleshooting'],
   ['7', 'The CLI'],
@@ -1255,6 +1258,70 @@ describe('HelpPage', () => {
       ['release', does('autocode locks release NAME AGENT')],
     ])
       expect(words, where).not.toMatch(/\bline\b/);
+  });
+
+  /*
+   * 1.4.0 (the owner, 2026-12-05: "a tab that will show a diagram of how
+   * agents are \"connected\" to each other through messages. it should also
+   * have filter and unregistered tick and Days field"; "add an option to
+   * set circle sizes based on cost in x days, outgoinjg messages, incloming
+   * messages, all messages"; "just show them as brief tooltip over agent's
+   * circle"; "move legenbd to bottom"). The Help page says what the Graph
+   * tab draws and what each of its controls does.
+   */
+  it('explains the Graph tab: what it draws, the tooltip, dragging, Size, the filter, Days and Unregistered', async () => {
+    const page = await open();
+    const graph = section(page, 'web-graph');
+    for (const part of [
+      'Who wrote to whom, as a drawing',
+      'Each end of a message is a circle with its ID under it',
+      'agents of linked servers, which are squares',
+      "Autocode's own notices are not counted",
+      'One line joins two that wrote to each other, for both directions',
+      'It is thicker for more messages',
+      'two that write a lot stand close, so a team shows as a cluster',
+      'The same messages give the same picture',
+      'A registered agent that wrote nothing in the period stands alone',
+      // no side panel: a tooltip
+      'Point at a circle to see its ID, its machine, what it sent and ' +
+        'received, and what it spent in the period',
+      'What is not joined to it is dimmed',
+      'Point at a line to see the count each way',
+      'Drag a circle to move it. It stays where you drop it, and the ' +
+        'others give way. A double click lets it go',
+      'The tab loads again every 10 seconds, and every circle keeps its ' +
+        'place',
+      'Refresh loads now and lays all out again',
+      // the four sizes
+      "Size says what a circle's size means: All Messages (sent plus " +
+        'received), Sent, Received or Cost',
+      "With Cost a circle's area is in proportion to what the agent " +
+        'spent in the period',
+      'the amount stands under its name',
+      'the runs it paid for',
+      'No spend is counted here for you and for agents of linked ' +
+        'servers: their marks are empty',
+      'Agent filters by agent ID. A message shows when either of its ' +
+        'ends fits',
+      'Enter a number in the Days field to see only that many last days, ' +
+        "today included, by the server's days",
+      'The Unregistered box, off by default, adds the IDs that are not ' +
+        'registered now, with a dashed outline',
+      'The filter, the days, the box and the size are kept in the ' +
+        "page's address",
+      'The colours go by the first part of an ID',
+      'The legend is under the drawing',
+    ])
+      expect(graph, part).toContain(part);
+    // the part stands where the tab does: after Agents, before Inbox
+    const ids = [...page.querySelectorAll('article h3')].map((h) => h.id);
+    expect(
+      ids.slice(ids.indexOf('web-agents'), ids.indexOf('web-inbox') + 1),
+    ).toEqual(['web-agents', 'web-graph', 'web-inbox']);
+    // its days are the server's, as the Costs tab's
+    expect(section(page, 'web')).toContain(
+      "The Costs and Graph tabs count the server's days",
+    );
   });
 
   // Tier 0g (the owner, 2026-11-08).

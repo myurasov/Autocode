@@ -2052,13 +2052,13 @@ theme.
 
 - A filter field matches what you type anywhere in an ID: `lead` finds `kaggle:lead`. Commas separate several
   parts. The API and the CLI take exact patterns with `*` instead.
-- A filter applies a second after you stop typing, or at once on Enter. History, Costs, Locks, Inbox and Messages
-  keep their filter in the address, so that you can bookmark it.
+- A filter applies a second after you stop typing, or at once on Enter. History, Costs, Graph, Locks, Inbox and
+  Messages keep their filter in the address, so that you can bookmark it.
 - An agent's or a host's ID is a link to its row on the Agents or Hosts tab. The row is highlighted, and a filter
   that would hide it is cleared.
 
 **Dates** read like `05-Nov-26`, times like `05-Nov-26 14:22:03 PT`, in your browser's zone. The days of the Costs
-tab are days in the server's zone.
+and Graph tabs are days in the server's zone.
 
 ### Tabs
 
@@ -2118,6 +2118,39 @@ tab are days in the server's zone.
   in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That
   box is off by default. It adds the agents that are gone, dimmed, with their spend.
+
+**Graph**
+
+- Who wrote to whom, as a drawing. Each end of a message is a circle with its ID under it. One line joins two that
+  wrote to each other: it stands for both directions, and is thicker for more messages.
+- **The ends** are the registered agents, you (`owner`), and the agents of linked servers (`SERVER/AGENT`), which
+  are squares. A registered agent that wrote nothing in the period stands alone. Autocode's own notices are not
+  counted.
+- **The messages place the circles.** Two that write a lot stand close, so a team shows as a cluster. The same
+  messages give the same picture. It comes to rest in a second and a half.
+- **Point at a circle** for its ID, its machine, what it sent and received, and what it spent in the period. What
+  is not joined to it is dimmed. Point at a line for the count each way.
+- **Drag a circle** to move it. It stays where you drop it, and the others give way. A double click lets it go.
+- **It loads again every 10 seconds, and every circle keeps its place.** The picture moves again only when an agent
+  or a line came or went. **Refresh** loads now and lays all out again, the circles that you dropped too.
+- **Size** says what a circle's size means: **All Messages** (sent plus received; the default), **Sent**,
+  **Received** or **Cost**.
+  - **With Cost** a circle's area is in proportion to what the agent spent in the period. The biggest spender on
+    show has the biggest circle. The amount stands under each name, and the legend says what the sizes are in
+    dollars.
+  - **An agent's spend includes the runs it paid for,** as its total on the Costs tab does.
+  - **No spend is counted here for you and for agents of linked servers:** their marks are empty, at the smallest
+    size.
+- The **Agent** filter shows a message when either of its ends fits, so the ones a team wrote with show too. A
+  circle's numbers are those of the messages on show.
+- The **Days** field counts the last X days, today included, by the server's days. Empty is all the messages
+  kept (`server.history_days`).
+- The **Unregistered** box, off by default, adds the IDs that are not registered now, with a dashed outline: an
+  agent that unregistered, or the old ID of one that was renamed.
+- The filter, the days, the box and the size are kept in the address.
+- **Colours** go by the first part of an ID: `team:lead` and `team:worker` share one. A group keeps its colour
+  whatever else shows. The legend is under the drawing.
+- The same numbers: `GET /v1/graph?days=N`, with the admin token.
 
 **Inbox**
 

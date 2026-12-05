@@ -346,6 +346,7 @@ At `http://machine-a:4848/`, each tab is one view:
 | Tab | Shows |
 |---|---|
 | **Hosts**, **Agents** | what is connected and what each agent does, with its spend and context |
+| **Graph** | who writes to whom: a drawing of the agents and the messages between them |
 | **Inbox** | what waits for you: messages, alerts, questions, permission prompts and approvals |
 | **Messages**, **Locks**, **Wakes**, **Jobs** | those, with the actions on them |
 | **Costs** | the spend per agent and day, by kind and by what started the turns |

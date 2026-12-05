@@ -130,6 +130,9 @@ describe('App (shell)', () => {
     expect([...page.querySelectorAll('nav a')].map((a) => text(a))).toEqual([
       'Hosts',
       'Agents',
+      // the third, after Agents (1.4.0; the owner, 2026-12-05: "make Graph
+      // tab third (after agents)")
+      'Graph',
       'Inbox',
       'Messages',
       'Locks',
@@ -145,6 +148,7 @@ describe('App (shell)', () => {
     ).toEqual([
       '/hosts',
       '/agents',
+      '/graph',
       '/inbox',
       '/messages',
       '/locks',

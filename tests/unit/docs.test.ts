@@ -1182,3 +1182,56 @@ test("DEVELOPMENT.md says how a release's assets are made and checked", () => {
   ])
     expect(dev, part).toContain(part)
 })
+
+/*
+ * 1.4.0 (the owner, 2026-12-05: "a tab that will show a diagram of how agents
+ * are \"connected\" to each other through messages. it should also have
+ * filter and unregistered tick and Days field"; "make Graph tab third (after
+ * agents)"; "add an option to set circle sizes based on cost in x days,
+ * outgoinjg messages, incloming messages, all messages"). The reference
+ * describes the Graph tab where the tab stands, between Agents and Inbox,
+ * with each of its controls, and the README's table of tabs has it.
+ */
+test("the reference describes the Graph tab, third among the tabs, and the README lists it", () => {
+  const ref = flat("reference.md")
+  const tabs = ref.slice(ref.indexOf("### Tabs"))
+  const at = (title: string) => tabs.indexOf(`**${title}** - `)
+  expect(at("Agents")).toBeGreaterThan(0)
+  expect(at("Graph")).toBeGreaterThan(at("Agents"))
+  expect(at("Inbox")).toBeGreaterThan(at("Graph"))
+  const graph = tabs.slice(at("Graph"), at("Inbox"))
+  for (const part of [
+    "Who wrote to whom, as a drawing.",
+    "Each end of a message is a circle with its ID under it.",
+    "it stands for both directions, and is thicker for more messages",
+    "the agents of linked servers (`SERVER/AGENT`), which are squares",
+    "Autocode's own notices are not counted.",
+    "The same messages give the same picture.",
+    "**Point at a circle** for its ID, its machine, what it sent and " +
+      "received, and what it spent in the period.",
+    "**Drag a circle** to move it. It stays where you drop it, and the " +
+      "others give way. A double click lets it go.",
+    "**It loads again every 10 seconds, and every circle keeps its place.**",
+    "**Refresh** loads now and lays all out again",
+    "**Size** says what a circle's size means: **All Messages** (sent plus " +
+      "received; the default), **Sent**, **Received** or **Cost**.",
+    "**An agent's spend includes the runs it paid for,**",
+    "**No spend is counted here for you and for agents of linked servers:**",
+    "The **Agent** filter shows a message when either of its ends fits",
+    "The **Days** field counts the last X days, today included, by the " +
+      "server's days.",
+    "The **Unregistered** box, off by default, adds the IDs that are not " +
+      "registered now, with a dashed outline",
+    "The filter, the days, the box and the size are kept in the address.",
+    "The legend is under the drawing.",
+    "`GET /v1/graph?days=N`, with the admin token.",
+  ])
+    expect(graph, part).toContain(part)
+  expect(ref).toContain(
+    "The days of the Costs and Graph tabs are days in the server's zone.",
+  )
+  expect(flat("README.md")).toContain(
+    "| **Graph** | who writes to whom: a drawing of the agents and the " +
+      "messages between them |",
+  )
+})

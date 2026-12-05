@@ -2,7 +2,7 @@
  * The web UI in a real browser against a real server: sign-in, the Hosts,
  * Agents, Inbox, Messages, Locks and Wakes pages (Pause and Resume, an answer,
  * a message sent, a hold released, a wake set, fired and cancelled), History,
- * a settings change, refused
+ * the Graph tab's drawing (1.4.0, at the end), a settings change, refused
  * tokens, and the layout (the pages fit their frame, the frame's padding, the
  * header's items are centered, the main text is 15 px, a page's first item has
  * no top margin, buttons are as tall as text fields, headings are in Title
@@ -223,6 +223,8 @@ async function signIn(page: Page, token: string) {
 const LOADED: Record<string, string> = {
   Hosts: "table.hosts tr[data-host]",
   Agents: "table.agents tr[data-agent]",
+  // a drawing, no table: its circles
+  Graph: "svg.graph-drawing g.node",
   Inbox: "table.inbox tr[data-item]",
   Messages: "table.messages tr[data-message]",
   Locks: "table.locks tr[data-lock]",
@@ -234,6 +236,8 @@ const LOADED: Record<string, string> = {
   Help: "article h2",
 }
 const TABS = Object.keys(LOADED)
+// The tabs with a table: all but Graph, which is a drawing (1.4.0).
+const TABLE_TABS = TABS.filter((tab) => tab !== "Graph")
 // The tab itself: Help's contents link to sections with the same names.
 async function openTab(page: Page, tab: string) {
   await page.getByRole("link", { name: tab, exact: true }).click()
@@ -263,6 +267,9 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
     "Agents",
+    // the third (1.4.0; the owner, 2026-12-05: "make Graph tab third (after
+    // agents)")
+    "Graph",
     "Inbox",
     "Messages",
     "Locks",
@@ -4835,6 +4842,7 @@ for (const width of [1280]) {
     await expect(host.locator("td.folder")).toHaveText(LONG.directory)
     expect(await overflow(page), "Hosts").toEqual({ frame: 0, page: 0 })
     for (const tab of [
+      "Graph",
       "Inbox",
       "Messages",
       "Locks",
@@ -4952,6 +4960,7 @@ test("layout: at 1024 px a wide page scrolls inside the frame", async ({
   for (const tab of [
     "Agents",
     "Hosts",
+    "Graph",
     "Inbox",
     "Messages",
     "Locks",
@@ -5636,7 +5645,7 @@ test("the favicon is lit while something waits for the owner: filled, lighter to
 // 2026-11-02; it was 0.8rem).
 test("layout: tables have room above them", async ({ page }) => {
   await signIn(page, admin)
-  for (const tab of TABS) {
+  for (const tab of TABLE_TABS) {
     await openTab(page, tab)
     const gaps = await page.locator("#frame table").evaluateAll((tables) =>
       tables.flatMap((table) => {
@@ -5656,7 +5665,7 @@ test("layout: tables have room above them", async ({ page }) => {
 // Table cells: 0.5rem (8 px) on all four sides (the owner's choice).
 test("layout: table cells have their padding", async ({ page }) => {
   await signIn(page, admin)
-  for (const tab of TABS) {
+  for (const tab of TABLE_TABS) {
     await openTab(page, tab)
     // the cells with another padding, each said by its place and text, so
     // that a failure names the cell
@@ -6988,4 +6997,705 @@ test("Linked Servers: Settings lists a link with its state, what waits for it an
     await api.delete(`/v1/links/${far}`, { headers: bearer(admin) })
     await api.dispose()
   }
+})
+
+/*
+ * The Graph tab (1.4.0; the owner, 2026-12-05: "a tab that will show a
+ * diagram of how agents are \"connected\" to each other through messages.
+ * it should also have filter and unregistered tick and Days field"; of five
+ * mockups: "name it Graph. use 4th variant - gravity, but add an option to
+ * set circle sizes based on cost in x days, outgoinjg messages, incloming
+ * messages, all messages"; "no need for side bar with details, just show
+ * them as brief tooltip over agent's circle"; "make Graph tab third (after
+ * agents)"; "no separate frame around graph, no explaining text before";
+ * "move legenbd to bottom"). In a real browser, with real fonts and a real
+ * pointer: the circles and lines of the messages, the sizes, the controls
+ * in the address, the tooltip, a drag that lasts over a refresh, both
+ * themes, and a page that fits its window.
+ *
+ * Its fixture is its own, made here at the end so that no other test's
+ * lists get its messages: a lead that writes with a worker, with the owner
+ * and with an agent of a linked server, and an agent that wrote to the lead
+ * and unregistered. The filter "graph:" shows these alone.
+ */
+test.describe("Graph", () => {
+  const far = "graph-far"
+  const ONLY = "?match=graph:"
+  // what the browser's console complained of, in the test that runs
+  let errors: string[] = []
+
+  test.beforeAll(async () => {
+    const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+    try {
+      // made already: after a failed test this runs again, and a second
+      // set of messages would double every count
+      const seen = await api.get("/v1/graph", { headers: bearer(admin) })
+      expect(seen.ok(), await seen.text()).toBe(true)
+      const ends = (await seen.json()).ends as { id: string }[]
+      if (ends.some((e) => e.id === "graph:lead")) return
+      const lead = await ownAgent(api, "graph:lead")
+      const worker = await ownAgent(api, "graph:worker")
+      const gone = await ownAgent(api, "graph:gone")
+      const send = async (token: string, to: string, times: number) => {
+        for (let i = 0; i < times; i++) {
+          const sent = await api.post("/v1/messages", {
+            headers: bearer(token),
+            data: { to, subject: "Graph", text: `Message ${i + 1}.` },
+          })
+          expect(sent.status(), await sent.text()).toBe(201)
+        }
+      }
+      await send(lead, "graph:worker", 5)
+      await send(worker, "graph:lead", 3)
+      await send(lead, "owner", 2)
+      await send(admin, "graph:lead", 1)
+      await send(gone, "graph:lead", 2)
+      const left = await api.delete("/v1/me", { headers: bearer(gone) })
+      expect(left.ok(), await left.text()).toBe(true)
+      // an agent of a linked server writes to the lead: its server hands
+      // the message over with the link's token; the link goes again, the
+      // message stays
+      const token = `acl_${"G".repeat(43)}`
+      const hex = () => crypto.randomUUID().replaceAll("-", "").slice(0, 20)
+      const info = await (await api.get("/v1/info")).json()
+      const added = await api.post("/v1/links", {
+        headers: bearer(admin),
+        data: { server: far, url: "http://127.0.0.1:9", token },
+      })
+      expect(added.status(), await added.text()).toBe(201)
+      const taken = await api.post("/v1/links/messages", {
+        headers: bearer(token),
+        data: {
+          from_server: far,
+          to_server: info.id,
+          message: {
+            id: `m_${hex()}`,
+            send_id: `s_${hex()}`,
+            from: "far:helper",
+            to: "graph:lead",
+            subject: "From afar",
+            text: "Hello from another server.",
+            reply_to: null,
+          },
+        },
+      })
+      expect(taken.status(), await taken.text()).toBe(201)
+      await api.delete(`/v1/links/${far}`, { headers: bearer(admin) })
+      // what they spent, for Size Cost: the lead four times the worker
+      for (const [id, usd] of [
+        ["graph:lead", 4],
+        ["graph:worker", 1],
+      ] as const) {
+        const step = await api.post(`/v1/hosts/${id}:host:1/events`, {
+          headers: bearer(consumer),
+          data: {
+            instance: "i1",
+            events: [
+              {
+                type: "cost",
+                session: `ses_${id.replace(/[^a-z0-9]/gi, "")}`,
+                usd,
+              },
+            ],
+          },
+        })
+        expect(step.ok(), await step.text()).toBe(true)
+      }
+    } finally {
+      await api.dispose()
+    }
+  })
+
+  test.beforeEach(({ page }) => {
+    errors = []
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text())
+    })
+    page.on("pageerror", (e) => errors.push(String(e)))
+  })
+  // no error in the browser's console, whatever the test did
+  test.afterEach(() => {
+    expect(errors, "the browser's console").toEqual([])
+  })
+
+  const drawing = (page: Page) => page.locator("#frame svg.graph-drawing")
+  const node = (page: Page, id: string) =>
+    drawing(page).locator(`g.node[data-id="${id}"]`)
+  const line = (page: Page, a: string, b: string) =>
+    drawing(page).locator(`g.line[data-a="${a}"][data-b="${b}"]`)
+  const radius = async (page: Page, id: string) =>
+    Number(await node(page, id).locator("circle").getAttribute("r"))
+  // The Graph tab at an address of its own, once the drawing lies still.
+  async function openGraph(page: Page, query = "") {
+    await signIn(page, admin)
+    await page.goto(`/graph${query}`)
+    await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+  }
+  // Where every circle lies, by its ID.
+  const places = (page: Page) =>
+    drawing(page)
+      .locator("g.node")
+      .evaluateAll((all) =>
+        all.map((g) => [
+          g.getAttribute("data-id"),
+          g.getAttribute("transform"),
+        ]),
+      )
+  const summary = (page: Page) => page.locator("#frame p.graph-summary")
+  const DAY = String.raw`\d\d-[A-Z][a-z]{2}-\d\d`
+  // A picture for the review, kept with the run's output.
+  async function shot(page: Page, name: string) {
+    const out = process.env.OUT_DIR
+    if (!out) return
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: `${out}/graph/${name}.png`, fullPage: true })
+  }
+
+  test("the third tab, after Agents: the circles and lines of the messages, with no frame, no text above and the legend under the drawing", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, admin)
+    const tabs = page.locator("nav").first().locator("a")
+    await expect(tabs.nth(1)).toHaveText("Agents")
+    await expect(tabs.nth(2)).toHaveText("Graph")
+    await tabs.nth(2).click()
+    await expect(page).toHaveURL(/\/graph$/)
+    await expect(tabs.nth(2)).toHaveClass(/\bon\b/)
+    // the toolbar, as on the other tabs, with Size
+    await expect(page.locator("#frame .toolbar label")).toHaveText([
+      "Agent",
+      "Days",
+      "Unregistered",
+      "Size",
+    ])
+    await expect(page.locator("#graph-size option")).toHaveText([
+      "All Messages",
+      "Sent",
+      "Received",
+      "Cost",
+    ])
+    await expect(page.locator("#graph-unregistered")).not.toBeChecked()
+    await expect(page.locator("#frame footer")).toHaveText(
+      /^Updated \d+s ago\.$/,
+    )
+    // the fixture's own: the lead, the ones it wrote with, and not the
+    // one that unregistered
+    await page.locator("#graph-match").fill("graph:")
+    await page.locator("#graph-match").press("Enter")
+    await expect(page).toHaveURL(/\/graph\?match=graph:$/)
+    const svg = drawing(page)
+    await expect(svg.locator("g.node")).toHaveCount(4)
+    await expect(svg).toHaveAttribute("data-settled", "1")
+    expect((await places(page)).map((p) => p[0])).toEqual([
+      `${far}/far:helper`,
+      "graph:lead",
+      "graph:worker",
+      "owner",
+    ])
+    await expect(summary(page)).toHaveText(
+      new RegExp(`^4 agents · 3 connections · 12 messages · ${DAY} to ${DAY}$`),
+    )
+    // a circle with its ID under it; a square for the linked server's
+    await expect(node(page, "graph:lead").locator("circle")).toHaveCount(1)
+    await expect(node(page, "graph:lead").locator("text")).toHaveText([
+      "graph:lead",
+    ])
+    await expect(node(page, `${far}/far:helper`).locator("rect")).toHaveCount(1)
+    await expect(node(page, `${far}/far:helper`).locator("circle")).toHaveCount(
+      0,
+    )
+    // as big as what it sent and received: 12 and 8 messages
+    expect(await radius(page, "graph:lead")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(12),
+      2,
+    )
+    expect(await radius(page, "graph:worker")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(8),
+      2,
+    )
+    // one line for two, thicker for more messages
+    await expect(svg.locator("g.line")).toHaveCount(3)
+    const width = async (a: string, b: string) =>
+      Number(
+        await line(page, a, b)
+          .locator("path.link")
+          .getAttribute("stroke-width"),
+      )
+    expect(await width("graph:lead", "graph:worker")).toBeCloseTo(
+      1 + 1.3 * Math.log2(9),
+      2,
+    )
+    expect(await width("graph:lead", "owner")).toBeCloseTo(
+      1 + 1.3 * Math.log2(4),
+      2,
+    )
+    // with real fonts: every circle and name inside the drawing, no name
+    // on another, and no name wider than the layout counted
+    const boxes = await svg.evaluate((el) => {
+      const box = (e: Element) => {
+        const r = e.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }
+      const scale = el.getBoundingClientRect().width / 980
+      return {
+        svg: box(el),
+        nodes: [...el.querySelectorAll("g.node")].map((g) => box(g)),
+        names: [...el.querySelectorAll("text.lab")].map((t) => ({
+          ...box(t),
+          room: ((t.textContent ?? "").trim().length * 7.3 + 4) * scale,
+        })),
+      }
+    })
+    for (const b of boxes.nodes) {
+      expect(b.left).toBeGreaterThanOrEqual(boxes.svg.left)
+      expect(b.right).toBeLessThanOrEqual(boxes.svg.right)
+      expect(b.top).toBeGreaterThanOrEqual(boxes.svg.top)
+      expect(b.bottom).toBeLessThanOrEqual(boxes.svg.bottom)
+    }
+    boxes.names.forEach((a, i) => {
+      expect(a.right - a.left, `name ${i}`).toBeLessThanOrEqual(a.room + 6)
+      for (const b of boxes.names.slice(i + 1))
+        expect(
+          a.left < b.right &&
+            b.left < a.right &&
+            a.top < b.bottom &&
+            b.top < a.bottom,
+          `names ${i}`,
+        ).toBe(false)
+    })
+    // no frame of its own and no ground: the page's panel shows through
+    const look = await page.evaluate(() =>
+      [".graph-web", "svg.graph-drawing"].map((q) => {
+        const c = getComputedStyle(document.querySelector(q)!)
+        return [
+          c.borderTopWidth,
+          c.borderLeftWidth,
+          c.outlineStyle,
+          c.boxShadow,
+          c.backgroundColor,
+        ].join(" ")
+      }),
+    )
+    expect(look).toEqual([
+      "0px 0px none none rgba(0, 0, 0, 0)",
+      "0px 0px none none rgba(0, 0, 0, 0)",
+    ])
+    // nothing above it but the toolbar and the line that counts, nothing
+    // beside it, and the legend under it
+    const order = await page.evaluate(() => {
+      const routed = document.querySelector("#frame > router-outlet + *")!
+      const frame = document.getElementById("frame")!.getBoundingClientRect()
+      const web = routed.querySelector(".graph-web")!.getBoundingClientRect()
+      const legend = routed
+        .querySelector(".graph-legend")!
+        .getBoundingClientRect()
+      return {
+        parts: [...routed.children].map((c) => c.className.split(" ")[0]),
+        // the frame's padding is 20 px
+        left: web.left - frame.left,
+        right: frame.right - web.right,
+        under: legend.top - web.bottom,
+      }
+    })
+    expect(order.parts).toEqual([
+      "toolbar",
+      "graph-summary",
+      "graph-web",
+      "graph-legend",
+      "muted",
+    ])
+    expect(order.left).toBeCloseTo(21, 0)
+    expect(order.right).toBeCloseTo(21, 0)
+    expect(order.under).toBeGreaterThanOrEqual(0)
+    await expect(page.locator("#frame .graph-legend > span")).toHaveText([
+      "far",
+      "graph",
+      "owner",
+      "agent of a linked server",
+    ])
+    await expect(page.locator("#frame aside, #frame h2")).toHaveCount(0)
+  })
+
+  test("pointing at a circle shows its tooltip at once and dims what is not joined to it; a line says what went each way", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openGraph(page, ONLY)
+    const tip = page.locator("#frame .graph-tip")
+    await expect(tip).toHaveCount(0)
+    // the browser's own tooltip would come late: there is none
+    await expect(drawing(page).locator("title")).toHaveCount(0)
+    await node(page, "graph:worker").locator("circle").hover()
+    await expect(tip.locator("span")).toHaveText([
+      "graph:worker",
+      "on smoke",
+      "sent 3, received 5",
+      "spent $1.00 in total",
+    ])
+    await expect(tip).toHaveAttribute("role", "tooltip")
+    // the owner and the far agent did not write with the worker
+    await expect(node(page, "owner")).toHaveCSS("opacity", "0.08")
+    await expect(node(page, `${far}/far:helper`)).toHaveCSS("opacity", "0.08")
+    await expect(node(page, "graph:lead")).toHaveCSS("opacity", "1")
+    await expect(line(page, "graph:lead", "owner")).toHaveCSS("opacity", "0.05")
+    await expect(line(page, "graph:lead", "graph:worker")).toHaveCSS(
+      "opacity",
+      "0.95",
+    )
+    // whole inside the frame, above its circle
+    const inside = async () => {
+      const frame = (await page.locator("#frame").boundingBox())!
+      const box = (await tip.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(frame.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width)
+      expect(box.y).toBeGreaterThanOrEqual(frame.y)
+      return box
+    }
+    const over = await inside()
+    const circle = (await node(page, "graph:worker")
+      .locator("circle")
+      .boundingBox())!
+    expect(over.y + over.height).toBeLessThanOrEqual(circle.y)
+    await page.mouse.move(0, 0)
+    await expect(tip).toHaveCount(0)
+    await expect(node(page, "owner")).toHaveCSS("opacity", "1")
+    await node(page, "owner").locator("circle").hover()
+    await expect(tip.locator("span")).toHaveText([
+      "owner",
+      "you",
+      "sent 1, received 2",
+    ])
+    await node(page, `${far}/far:helper`).locator("rect").hover()
+    await expect(tip.locator("span")).toHaveText([
+      `${far}/far:helper`,
+      `an agent of the linked server ${far}`,
+      "sent 1, received 0",
+    ])
+    await inside()
+    // a line: both directions
+    await line(page, "graph:lead", "graph:worker").locator("path.hit").hover()
+    await expect(tip.locator("span")).toHaveText([
+      "graph:lead → graph:worker: 5",
+      "graph:worker → graph:lead: 3",
+    ])
+    await inside()
+    expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+  })
+
+  test("Size makes a circle as big as what was sent, received or spent, and stays in the address", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openGraph(page, ONLY)
+    const size = page.locator("#graph-size")
+    await expect(size).toHaveValue("all")
+    const all = await radius(page, "graph:lead")
+    await size.selectOption("sent")
+    await expect(page).toHaveURL(/[?&]size=sent$/)
+    await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+    // the lead sent 7 of what shows and received 5; the worker 3 and 5
+    expect(await radius(page, "graph:lead")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(7),
+      2,
+    )
+    expect(await radius(page, "graph:lead")).toBeLessThan(all)
+    expect(await radius(page, "graph:worker")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(3),
+      2,
+    )
+    await size.selectOption("received")
+    await expect(page).toHaveURL(/[?&]size=received$/)
+    expect(await radius(page, "graph:lead")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(5),
+      2,
+    )
+    expect(await radius(page, "graph:worker")).toBeCloseTo(
+      4 + 1.05 * Math.sqrt(5),
+      2,
+    )
+    await size.selectOption("cost")
+    await expect(page).toHaveURL(/[?&]size=cost$/)
+    await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+    // the lead spent $4 and the worker $1: a quarter of the area
+    expect(await radius(page, "graph:lead")).toBe(44)
+    expect(await radius(page, "graph:worker")).toBeCloseTo(22, 2)
+    await expect(node(page, "graph:lead").locator("text")).toHaveText([
+      "graph:lead",
+      "$4.00",
+    ])
+    // on the page it is that big: 88 of the drawing's 980
+    const scale = (await drawing(page).boundingBox())!.width / 980
+    const lead = (await node(page, "graph:lead")
+      .locator("circle")
+      .boundingBox())!
+    expect(Math.abs(lead.width - 88 * scale)).toBeLessThan(3)
+    // no spend is counted for the owner and the far agent: empty marks
+    expect(await radius(page, "owner")).toBe(6)
+    await expect(node(page, "owner")).toHaveClass(/\bhollow\b/)
+    await expect(node(page, `${far}/far:helper`)).toHaveClass(/\bhollow\b/)
+    await expect(node(page, "graph:lead")).not.toHaveClass(/\bhollow\b/)
+    await expect(summary(page)).toHaveText(/ · \$5\.00 spent by 2 of them$/)
+    // the legend: what the sizes are in dollars, and the empty marks
+    await expect(page.locator("#frame svg.graph-scale text")).toHaveText([
+      "Circle area is spend:",
+      "$2.00",
+      "$0.50",
+      "$0.20",
+      "$0.07 or less",
+    ])
+    await expect(page.locator("#frame .graph-legend > span")).toHaveText([
+      "far",
+      "graph",
+      "owner",
+      "agent of a linked server",
+      "no spend counted: you, agents of linked servers",
+    ])
+    // its circles are on the drawing's scale
+    const strip = (await page.locator("svg.graph-scale").boundingBox())!
+    expect(strip.width).toBeCloseTo(980 * scale, 0)
+    await node(page, "graph:lead").locator("circle").hover()
+    await expect(page.locator(".graph-tip span")).toHaveText([
+      "graph:lead",
+      "on smoke",
+      "sent 7, received 5",
+      "spent $4.00 in total",
+    ])
+    expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+    // a reload keeps it: it is in the address
+    await page.reload()
+    await expect(page.locator("#graph-size")).toHaveValue("cost")
+    await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+    expect(await radius(page, "graph:lead")).toBe(44)
+  })
+
+  test("the Agent filter, Days and the Unregistered box choose what shows, and stay in the address", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openGraph(page)
+    // everything: the fixture's agents among all the others
+    const everyone = await drawing(page).locator("g.node").count()
+    expect(everyone).toBeGreaterThan(4)
+    await expect(node(page, "smoke:agent")).toHaveCount(1)
+    await expect(node(page, "graph:gone")).toHaveCount(0)
+    // typed: it applies a second after the last key
+    await page.locator("#graph-match").fill("graph:")
+    await expect(page).toHaveURL(/\/graph\?match=graph:$/)
+    await expect(drawing(page).locator("g.node")).toHaveCount(4)
+    await expect(node(page, "smoke:agent")).toHaveCount(0)
+    // a group keeps its colour whatever else shows
+    const fill = () => node(page, "graph:lead").locator("circle")
+    const colour = await fill().getAttribute("fill")
+    expect(colour).toMatch(/^var\(--g\d\)$/)
+    // the ones that are not registered now, dashed
+    await page.getByRole("checkbox", { name: "Unregistered" }).check()
+    await expect(page).toHaveURL(/[?&]unregistered=1$/)
+    await expect(node(page, "graph:gone")).toHaveCount(1)
+    await expect(node(page, "graph:gone")).toHaveClass(/\bgone\b/)
+    await expect(node(page, "graph:gone").locator("circle")).toHaveAttribute(
+      "stroke-dasharray",
+      "3 2",
+    )
+    await expect(line(page, "graph:gone", "graph:lead")).toHaveCount(1)
+    await expect(summary(page)).toHaveText(
+      /^5 agents · 4 connections · 14 messages · /,
+    )
+    await expect(page.locator("#frame .graph-legend > span")).toHaveText([
+      "far",
+      "graph",
+      "owner",
+      "agent of a linked server",
+      "not registered now",
+    ])
+    expect(await fill().getAttribute("fill")).toBe(colour)
+    // the last day: the server is asked for it, and the line says the
+    // period; all of the fixture's messages are today's
+    const asked = page.waitForRequest((r) =>
+      /\/v1\/graph\?days=1$/.test(r.url()),
+    )
+    await page.locator("#graph-days").fill("1")
+    await page.locator("#graph-days").press("Enter")
+    await asked
+    await expect(page).toHaveURL(/[?&]days=1(&|$)/)
+    await expect(summary(page)).toHaveText(
+      new RegExp(`^5 agents · 4 connections · 14 messages · (${DAY}) to \\1$`),
+    )
+    await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+    // a saved link opens the same picture
+    const address = page.url()
+    await page.goto("/agents")
+    await page.goto(address)
+    await expect(page.locator("#graph-match")).toHaveValue("graph:")
+    await expect(page.locator("#graph-days")).toHaveValue("1")
+    await expect(page.locator("#graph-unregistered")).toBeChecked()
+    await expect(drawing(page).locator("g.node")).toHaveCount(5)
+    // the box off again: the gone one and its line go
+    await page.getByRole("checkbox", { name: "Unregistered" }).uncheck()
+    await expect(page).not.toHaveURL(/unregistered/)
+    await expect(node(page, "graph:gone")).toHaveCount(0)
+    await expect(drawing(page).locator("g.node")).toHaveCount(4)
+  })
+
+  test("a dragged circle stays where it is dropped, over a refresh too; a double click lets it go", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await openGraph(page, ONLY)
+    const svg = drawing(page)
+    const worker = node(page, "graph:worker")
+    const before = await places(page)
+    const centre = async () => {
+      const box = (await worker.locator("circle").boundingBox())!
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const from = await centre()
+    // towards the middle: the drawing's edge would stop it
+    const area = (await svg.boundingBox())!
+    const to = {
+      x: from.x + (from.x > area.x + area.width / 2 ? -150 : 150),
+      y: from.y + (from.y > area.y + area.height / 2 ? -80 : 80),
+    }
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, {
+      steps: 5,
+    })
+    await page.mouse.move(to.x, to.y, { steps: 5 })
+    await expect(worker).toHaveClass(/\bheld\b/)
+    // no tooltip in the way while it is dragged
+    await expect(page.locator(".graph-tip")).toHaveCount(0)
+    await page.mouse.up()
+    await expect(worker).not.toHaveClass(/\bheld\b/)
+    await expect(svg).toHaveAttribute("data-settled", "1")
+    await expect(worker).toHaveAttribute("data-pinned", "1")
+    // under the pointer, where it was dropped
+    const at = await centre()
+    expect(Math.abs(at.x - to.x)).toBeLessThan(2)
+    expect(Math.abs(at.y - to.y)).toBeLessThan(2)
+    const dropped = await places(page)
+    expect(dropped).not.toEqual(before)
+    // the next refresh (every 10 seconds) moves nothing
+    await page.waitForResponse((r) => r.url().includes("/v1/graph") && r.ok(), {
+      timeout: 20_000,
+    })
+    await expect(page.locator("#frame footer")).toHaveText(
+      /^Updated [0-3]s ago\.$/,
+    )
+    expect(await places(page)).toEqual(dropped)
+    await expect(worker).toHaveAttribute("data-pinned", "1")
+    await expect(svg).toHaveAttribute("data-settled", "1")
+    // a double click lets it go: the forces take it again
+    await worker.locator("circle").dblclick()
+    await expect(svg.locator("g.node[data-pinned]")).toHaveCount(0)
+    await expect(svg).toHaveAttribute("data-settled", "1")
+    expect(await places(page)).not.toEqual(dropped)
+    // Refresh lays all out again: the same picture as at first
+    await page.getByRole("button", { name: "Refresh" }).click()
+    await expect.poll(() => places(page), { timeout: 15_000 }).toEqual(before)
+  })
+
+  test("it fits the window at 1280 and 1024 px with everything on show, and every tooltip stays inside the frame", async ({
+    page,
+  }) => {
+    await signIn(page, admin)
+    for (const width of [1280, 1024]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto("/graph?unregistered=1")
+      await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+      expect(await overflow(page), `${width} px`).toEqual({ frame: 0, page: 0 })
+      const tip = page.locator(".graph-tip")
+      const ids = (await places(page)).map((p) => p[0] as string)
+      expect(ids.length).toBeGreaterThan(5)
+      for (const id of ids) {
+        await node(page, id).locator("circle, rect").hover()
+        await expect(tip.locator("span").first(), id).toHaveText(id)
+        // where the frame is now: pointing at a circle may scroll the page
+        const frame = (await page.locator("#frame").boundingBox())!
+        const box = (await tip.boundingBox())!
+        expect(box.x, id).toBeGreaterThanOrEqual(frame.x)
+        expect(box.x + box.width, id).toBeLessThanOrEqual(frame.x + frame.width)
+        expect(box.y, id).toBeGreaterThanOrEqual(frame.y)
+        expect(await overflow(page), id).toEqual({ frame: 0, page: 0 })
+      }
+    }
+  })
+
+  test("the drawing reads in the dark and in the light theme: names in the text's colour on the panel, a colour for each group", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, admin)
+    const seen: Record<string, string> = {}
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(
+        (t) => localStorage.setItem("autocode.theme", t),
+        theme,
+      )
+      await page.goto("/graph?unregistered=1")
+      await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+      await expect(page.locator("html")).toHaveClass(
+        theme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/,
+      )
+      const look = await page.evaluate(() => {
+        // a colour as the browser resolves it
+        const probe = document.createElement("i")
+        document.body.append(probe)
+        const of = (value: string) => {
+          probe.style.color = value
+          return getComputedStyle(probe).color
+        }
+        const lead = document.querySelector(
+          'g.node[data-id="graph:lead"] circle',
+        )!
+        const name = getComputedStyle(
+          document.querySelector('g.node[data-id="graph:lead"] text.lab')!,
+        )
+        const out = {
+          name: name.fill,
+          halo: name.stroke,
+          lead: getComputedStyle(lead).fill,
+          fg: of("var(--fg)"),
+          panel: of("var(--panel)"),
+          group: of(lead.getAttribute("fill")!),
+          owner: getComputedStyle(
+            document.querySelector('g.node[data-id="owner"] circle')!,
+          ).fill,
+          tint: of("var(--tint)"),
+          frame: getComputedStyle(document.getElementById("frame")!)
+            .backgroundColor,
+        }
+        probe.remove()
+        return out
+      })
+      expect(look.name, theme).toBe(look.fg)
+      // a name's halo is the ground it lies on
+      expect(look.halo, theme).toBe(look.panel)
+      expect(look.frame, theme).toBe(look.panel)
+      expect(look.lead, theme).toBe(look.group)
+      expect(look.owner, theme).toBe(look.tint)
+      seen[theme] = `${look.name} ${look.lead} ${look.panel}`
+      // pictures for the review: all, the fixture's own, by cost, a tooltip
+      await shot(page, `graph-all-${theme}`)
+      await page.goto("/graph?match=graph:&unregistered=1")
+      await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+      await shot(page, `graph-filter-${theme}`)
+      await page.goto("/graph?unregistered=1&size=cost")
+      await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+      await shot(page, `graph-cost-${theme}`)
+      await page.goto("/graph?match=graph:&size=cost")
+      await expect(drawing(page)).toHaveAttribute("data-settled", "1")
+      await node(page, "graph:lead").locator("circle").hover()
+      await expect(page.locator(".graph-tip")).toBeVisible()
+      const out = process.env.OUT_DIR
+      if (out)
+        await page.screenshot({
+          path: `${out}/graph/graph-tooltip-${theme}.png`,
+          fullPage: true,
+        })
+    }
+    // each theme has its own shades
+    expect(seen.dark).not.toBe(seen.light)
+    await page.evaluate(() => localStorage.removeItem("autocode.theme"))
+  })
 })

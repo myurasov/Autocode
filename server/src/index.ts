@@ -32,6 +32,7 @@ import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
 import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
 import { Costs } from "./costs.ts"
 import { Delivery } from "./delivery.ts"
+import { graphView } from "./graph.ts"
 import { History } from "./history.ts"
 import { Hosts } from "./hosts.ts"
 import { json, openapi, type Route, router } from "./http.ts"
@@ -1632,6 +1633,31 @@ export async function startServer(
           split: costParts.split(id, days),
           causes: costParts.causes(id, days),
         }
+      },
+    },
+    // The Graph tab (1.4.0): who wrote to whom in a period.
+    {
+      method: "GET",
+      path: "/v1/graph",
+      access: ["admin"],
+      summary:
+        "who wrote to whom: the ends of the messages (agents, the owner, " +
+        "agents of linked servers, IDs not registered now; the registered " +
+        "agents that wrote nothing too) with what each sent, received and " +
+        "spent, and one link for two ends with the count each way; " +
+        "?days= the last days by the server's days (none: all the " +
+        "messages kept); Autocode's own notices are not counted",
+      handler: ({ url }) => {
+        const days = daysParam(url)
+        return graphView(db, {
+          days,
+          timezone: tz(),
+          day: (at) => costs.day(at),
+          now: now(),
+          // as the Costs tab's total: all time is kept past the trims
+          spend: (agent) =>
+            days === null ? costs.total(agent) : costs.totalOver(agent, days),
+        })
       },
     },
     {
