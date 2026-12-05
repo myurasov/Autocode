@@ -153,7 +153,8 @@ describe("an effort that is no longer offered", () => {
         "models no longer has that effort for the model. The model " +
         "offers none to take its place, so Autocode set it to run with " +
         "its default effort and retried the turn. To give it another " +
-        "model or effort, choose it in the agent's OpenCode session.",
+        "model or effort: Model... in its row of the Agents tab, or " +
+        "`autocode model team:a MODEL --effort EFFORT`.",
     )
     // the retry's turn works: the agent is well; what the owner was told of
     // its model stays in the Inbox
@@ -183,8 +184,8 @@ describe("an effort that is no longer offered", () => {
       "A turn could not start (provider.no-route): OpenCode's list of " +
         "models no longer has that effort for the model. Autocode set " +
         "the nearest one the model still offers and retried the turn. To " +
-        "give it another model or effort, choose it in the agent's " +
-        "OpenCode session.",
+        "give it another model or effort: Model... in its row of the " +
+        "Agents tab, or `autocode model team:a MODEL --effort EFFORT`.",
     )
   })
 

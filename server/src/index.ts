@@ -46,6 +46,7 @@ import {
 } from "./loader.ts"
 import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
+import { ownerSetsModel } from "./owner-model.ts"
 import { trimAliases } from "./rename.ts"
 import { Retries } from "./retries.ts"
 import { SETTINGS_SUBJECT, SettingsNotices } from "./settings-notice.ts"
@@ -955,6 +956,8 @@ export async function startServer(
     if (agent) locks.unregistered(agent)
   }
 
+  // The server stops: a call that waits for a plugin's answer ends.
+  let closing = false
   const routes: Route[] = [
     {
       method: "GET",
@@ -2161,6 +2164,33 @@ export async function startServer(
     },
     {
       method: "POST",
+      path: "/v1/agents/:id/model",
+      access: ["admin"],
+      summary:
+        "set an agent's model and effort {model: provider/model, effort: " +
+        'its variant, "" for none}, at least one; answers once the plugin ' +
+        "of the agent's machine has set it in OpenCode (409 model_refused " +
+        "with the reason, 409 host_offline, 504 no_answer after 15 s)",
+      handler: async ({ params, body, req }) => {
+        const id = agents.get(String(params.id)).id
+        await ownerSetsModel(
+          {
+            db,
+            hosts,
+            now,
+            set: (agent, model, effort) =>
+              costs.modelSet(agent, model, effort, { by: "owner" }),
+            closing: () => closing,
+          },
+          id,
+          await body(),
+          req.signal,
+        )
+        return { agent: agents.get(id) }
+      },
+    },
+    {
+      method: "POST",
       path: "/v1/agents/:id/account",
       access: ["admin"],
       summary:
@@ -2449,6 +2479,7 @@ export async function startServer(
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
     },
     stop: async () => {
+      closing = true
       if (timer) clearInterval(timer)
       if (ticker) clearInterval(ticker)
       if (rebind) clearInterval(rebind)

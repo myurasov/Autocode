@@ -2,8 +2,8 @@
  * The CLI's tier 0b commands: me, fire and send (a script in an agent's shell
  * acts as its agent with these only: the owner, 2026-11-07; the owner names
  * any agent), and the owner's wakes, wake, messages, inbox, answer, pause,
- * resume, stop-all and resume-all; retry (tier 0b3); locks (tier 0c); and
- * jobs (tier 0f).
+ * resume, stop-all and resume-all; retry (tier 0b3); locks (tier 0c);
+ * jobs (tier 0f); and model (1.4.0).
  */
 
 import { CliError, type Parsed } from "./args.ts"
@@ -387,6 +387,41 @@ export async function retry(args: Parsed): Promise<number> {
   if (!agent) usage("retry AGENT")
   const res = await connect(args).call("POST", `/v1/agents/${enc(agent)}/retry`)
   print(args, res, () => `${agent}: a retry comes now`)
+  return 0
+}
+
+/*
+ * The owner sets an agent's model and effort (1.4.0), or reads them (with
+ * neither given). The server answers a change only when the plugin of the
+ * agent's machine has made it, or after 15 seconds without its answer: the
+ * call is given longer than that, so that the server's own words for it
+ * come through.
+ */
+export async function model(args: Parsed): Promise<number> {
+  const [agent, to, ...more] = args.words
+  if (!agent || more.length) usage("model AGENT [MODEL] [--effort EFFORT]")
+  // --effort "" is an effort: none
+  const effort = args.flags.effort
+  const c = connect(args)
+  const res =
+    to === undefined && effort === undefined
+      ? await c.call("GET", `/v1/agents/${enc(agent)}`)
+      : await c.call(
+          "POST",
+          `/v1/agents/${enc(agent)}/model`,
+          {
+            ...(to === undefined ? {} : { model: to }),
+            ...(effort === undefined ? {} : { effort }),
+          },
+          25_000,
+        )
+  print(args, res, () => {
+    const a = res.agent
+    return a.model
+      ? `${a.id}: model ${a.model}, ` +
+          (a.effort ? `effort ${a.effort}` : "no effort")
+      : `${a.id}: model not known yet (the agent has run no step)`
+  })
   return 0
 }
 

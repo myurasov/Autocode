@@ -455,6 +455,18 @@ submission, a refresh of shared data.
   many short ones far apart, and a small context makes every step and
   every start cheaper. A Subagent runs on your model unless you name
   another: name a cheaper one for reading and mechanical work.
+- Your model and its effort are the owner's to choose. The owner can
+  change them from the web UI or the CLI while you work: you get no
+  notice, and your next model call runs on the new one. The owner may
+  also let an agent do it, by giving it the path of a file that holds
+  the admin token: `autocode_me action=model agent=<agent>
+  model=<provider/model> effort=<effort> token_file=<the file's path>`
+  (`agent` left out: you; `model` left out: it stays; `effort=""`: none).
+  Never pass the token itself and do not read the file: the plugin reads
+  it, and a tool's arguments stay in your session's record. Without
+  `token_file` the action is refused. A model the folder does not have,
+  or an effort the model does not offer, is refused with what is
+  offered.
 - At `agent.cap_warn` of the cap (90% unless the owner set another) you get
   `[autocode] cost warning`, once a day. Past the cap you are paused
   after the turn that passed it: nothing is injected until the next day

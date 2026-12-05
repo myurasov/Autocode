@@ -565,6 +565,45 @@ test("the reference has renaming in place, and what unregistering keeps", () => 
   expect(ref).not.toContain("closes its open asks and its\nopen Inbox items")
 })
 
+/*
+ * 1.4.0 (the owner, 2026-12-05: "make it possible to changer model/effort
+ * of the agent from web ui, cli and plugin with admin token"). Before, the
+ * reference said that a model and its effort are set in OpenCode, not in
+ * Autocode.
+ */
+test("the reference has the owner's change of an agent's model: its section, the command, the tool with the token's file, the tab's form, History and the errors", () => {
+  const ref = read("reference.md")
+  for (const part of [
+    "### Changing an Agent's Model",
+    "| `autocode model AGENT [MODEL] [--effort EFFORT]` |",
+    "`model` (`agent`, `model`, `effort`, `token_file`)",
+    "**Model...**",
+    "autocode_me  action=model  agent=kaggle:worker-1",
+    "token_file=~/.autocode/admin.token",
+    "`by` (`owner`",
+    "| `model_refused` |",
+    "| `model_unknown` |",
+    "| `host_offline` |",
+    "| `no_answer` |",
+  ])
+    expect(ref, part).toContain(part)
+  const text = flat("reference.md")
+  for (const part of [
+    "The token itself is never an argument",
+    "An error names the file, never what it holds",
+    "A model that is not in that list is refused",
+    "The agent gets no notice",
+    "the change is taken back",
+  ])
+    expect(text, part).toContain(part)
+  // the effort is no longer OpenCode's alone to set
+  expect(text).not.toContain("You set it in OpenCode, not in Autocode")
+  // the agents' guide says it too, and never asks for the token itself
+  const guide = flat("autocode.consumer.agent.md")
+  expect(guide).toContain("autocode_me action=model")
+  expect(guide).toContain("Never pass the token itself")
+})
+
 // 7: a "report" mark for messages to the owner.
 test("the reference has reports: the mark, the Inbox's box, the setting, the command", () => {
   const ref = read("reference.md")

@@ -771,8 +771,8 @@ autocode settings set agent.compact_at \
         with its default when it has none, and retries the turn at once.
         The agent shows the new effort ("default" when none is chosen), and
         an alert in your Inbox says what changed. A model that
-        is gone from the list is not replaced: choose another in the
-        agent's OpenCode session.
+        is gone from the list is not replaced: choose another with
+        Model... in the agent's row, or in its OpenCode session.
       </li>
       <li>
         A turn that was cut because OpenCode restarted is resumed: once
@@ -1564,6 +1564,15 @@ autocode job set daily-report --host HOST --model MODEL \
         <code>autocode_approval</code>.
       </li>
       <li>
+        One of the tools' actions is yours:
+        <code>autocode_me action=model</code> sets an agent's model and
+        effort, as Model... on the Agents tab does. It needs
+        <code>token_file</code>: the path of a file that holds the admin
+        token, never the token itself, because a tool's arguments stay in
+        the session's record. Without it the action is refused. Name the
+        file only to an agent that may act as you.
+      </li>
+      <li>
         <code>autocode_me action=help</code> gives the guide to agents that do
         not load skills.
       </li>
@@ -1705,7 +1714,7 @@ autocode job set daily-report --host HOST --model MODEL \
         to think, like claude-agent/fable@high. OpenCode calls it the
         model's variant; it is the Variant of a job and
         <code>--variant</code> in the CLI. A model without an @ runs with
-        its default. You set it in OpenCode, not here.
+        its default. You set both with Model... (below), or in OpenCode.
       </li>
       <li>
         Spend: today and in total. A click shows the agent's row on the Costs
@@ -1737,6 +1746,32 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         Pause and Resume, and Stop All and Resume All above the table: see
         <a routerLink="/help" fragment="pause">{{ sec.pause.label }}</a>.
+      </li>
+      <li>
+        Model... opens a small form under the row, with the agent's model
+        and effort as they are. Set sends them, and the row shows the new
+        ones once the agent's machine has set them in its OpenCode session.
+        The Model field suggests the models that the page already has. An
+        empty Effort is none: the model's default. An empty Model leaves the
+        model as it is.
+        <ul>
+          <li>
+            A model that OpenCode does not list in the agent's folder is
+            refused, and so is an effort that the model does not offer. Then
+            the refusal's words show in the form, which stays open: they
+            name the efforts that the model does offer. An agent whose host
+            is not connected is refused at once.
+          </li>
+          <li>
+            A turn that runs goes on: its next model call uses the new
+            model. The agent gets no notice. History gets
+            <code>agent.model</code>, by the owner.
+          </li>
+          <li>
+            The command is
+            <code>autocode model AGENT [MODEL] [--effort EFFORT]</code>.
+          </li>
+        </ul>
       </li>
       <li>
         New Token replaces the agent's session token; see
@@ -2888,6 +2923,19 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
         <tr>
           <td><code>autocode retry AGENT</code></td>
           <td>retry an agent's failed turn now</td>
+        </tr>
+        <tr>
+          <td>
+            <code>autocode model AGENT [MODEL] [--effort EFFORT]</code>
+          </td>
+          <td>
+            set an agent's model, its effort, or both, in its OpenCode
+            session. MODEL is provider/model; a new model without
+            <code>--effort</code> gets none, and an effort alone keeps the
+            model; <code>--effort ""</code> for none; with neither, it
+            prints them as they are. A model or an effort that OpenCode does
+            not offer there is refused, with what is offered
+          </td>
         </tr>
         <tr>
           <td><code>autocode inbox [--all] [--match PATTERN]</code></td>

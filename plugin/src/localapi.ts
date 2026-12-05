@@ -177,6 +177,27 @@ export async function activeSessions(
 }
 
 /*
+ * What a refusal of OpenCode's says: the message of its JSON error, else
+ * its text, as one short line.
+ */
+export function wordsOf(body: string): string {
+  let said: unknown = body
+  try {
+    const parsed = JSON.parse(body)
+    said =
+      parsed?.message ??
+      parsed?.error?.message ??
+      parsed?.data?.message ??
+      parsed?.error ??
+      body
+  } catch {}
+  return (typeof said === "string" ? said : body)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300)
+}
+
+/*
  * The forms of a session (tier 0d: the question tool), through the local
  * API, since the plugin context has no forms: list (GET), reply (POST
  * .../reply {answer}) and cancel (DELETE, ?message=), as @opencode/client
@@ -200,10 +221,11 @@ export async function localCall(
   })
   if (!res.ok)
     // the status rides along: a route this OpenCode does not have is not
-    // the same as one that failed
+    // the same as one that failed; and OpenCode's own words for it (1.4.0:
+    // why it refused a model)
     throw Object.assign(
       new Error(`OpenCode's local API answered ${res.status} to ${path}`),
-      { status: res.status },
+      { status: res.status, words: wordsOf(await res.text().catch(() => "")) },
     )
   if (res.status === 204) return undefined
   const text = await res.text()

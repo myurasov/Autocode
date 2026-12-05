@@ -387,8 +387,9 @@ export class Retries {
         title: `Agent ${agent}: ${gone} ${model}; it now runs ${now}`,
         body:
           how +
-          "To give it another model or effort, choose it in the agent's " +
-          "OpenCode session.",
+          "To give it another model or effort: Model... in its row of " +
+          `the Agents tab, or \`autocode model ${agent} MODEL --effort ` +
+          "EFFORT`.",
       })
       return
     }

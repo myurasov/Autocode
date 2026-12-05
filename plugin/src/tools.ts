@@ -1,6 +1,8 @@
 /*
  * The agent tools: autocode_me (register, unregister, status, discover,
- * help; compact: tier 0e; jobs, run, finish: tier 0f), autocode_wake (set,
+ * help; compact: tier 0e; jobs, run, finish: tier 0f; model: 1.4.0, the
+ * owner's change of an agent's model, with the admin token's file),
+ * autocode_wake (set,
  * list, show, cancel, fire), autocode_message (send, text only; answer,
  * escalate: tier 0d; messages come whole in prompts: Phase 1),
  * autocode_lock (acquire, renew, release, list: tier 0c) and
@@ -26,6 +28,7 @@ export interface MeInput {
     | "job_set"
     | "job_delete"
     | "rename"
+    | "model"
   job?: string
   text?: string
   // job_set (the owner, 2026-11-09: agents set jobs of their own)
@@ -44,6 +47,10 @@ export interface MeInput {
   description?: string
   pattern?: string
   topic?: string
+  // model (1.4.0: the owner's change of an agent's model and effort)
+  agent?: string
+  effort?: string
+  token_file?: string
 }
 
 export const ME_TOOL = {
@@ -67,7 +74,9 @@ export const ME_TOOL = {
     "description: set a job of your own, <your ID>:<job>; the owner may " +
     "approve it first; its runs' cost counts for you), job_delete (job: " +
     "one of yours), rename (id: a new ID for you; everything of yours " +
-    "comes along).",
+    "comes along), model (agent, model, effort, token_file: the owner's " +
+    "change of an agent's model and effort; needs the path of a file " +
+    "that holds the admin token).",
   input: {
     type: "object",
     properties: {
@@ -86,6 +95,7 @@ export const ME_TOOL = {
           "job_set",
           "job_delete",
           "rename",
+          "model",
         ],
       },
       job: {
@@ -96,7 +106,9 @@ export const ME_TOOL = {
       },
       model: {
         type: "string",
-        description: "job_set: provider/model for its runs",
+        description:
+          "job_set: provider/model for its runs; model: the agent's new " +
+          "provider/model (left out: its model stays)",
       },
       prompt: {
         type: "string",
@@ -162,6 +174,23 @@ export const ME_TOOL = {
           "help: overview, delivery, wakes, checks, recipes, messages, " +
           "owner, locks, asks, costs, jobs, prompts, scripts, trouble, or " +
           "all (the default)",
+      },
+      agent: {
+        type: "string",
+        description: "model: whose model to set (default: you)",
+      },
+      effort: {
+        type: "string",
+        description:
+          'model: the model\'s effort (its variant), like high; "" for ' +
+          "none (a new model without it gets none)",
+      },
+      token_file: {
+        type: "string",
+        description:
+          "model: the path of a file that holds the admin token (the " +
+          "owner gives it); never the token itself: a tool's arguments " +
+          "stay in the session's record",
       },
     },
     required: ["action"],
@@ -291,6 +320,17 @@ export interface MeDeps {
   // After a registration: what the plugin did for it, to add to the
   // answer (OpenCode's automations of the session paused; "" for nothing).
   registered?: (agent: string) => Promise<string>
+  /*
+   * A call as the owner (1.4.0: action=model), with the admin token that
+   * a file holds. The plugin reads the file: the token is never the
+   * tool's to see.
+   */
+  asOwner?: (
+    tokenFile: string,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) => Promise<any>
 }
 
 export async function runMe(
@@ -558,10 +598,50 @@ export async function runMe(
       return deps.guide
         ? deps.guide(input.topic)
         : "error: the guide is not available here"
+    /*
+     * The owner's change of an agent's model and effort (1.4.0), the one
+     * owner operation among the tools: the admin token comes from a file
+     * the owner named, never as an argument.
+     */
+    case "model": {
+      if (!input.token_file?.trim())
+        return (
+          "error: model is the owner's operation: it needs token_file, the " +
+          "path of a file that holds the admin token. The token itself is " +
+          "never an argument: a tool's arguments stay in the session's " +
+          "record and in the model's context."
+        )
+      if (input.model === undefined && input.effort === undefined)
+        return "error: model needs a model (provider/model), an effort, or both"
+      if (!deps.asOwner) return "error: the owner's call is not available here"
+      const agent =
+        input.agent?.trim() || (await call("GET", "/v1/me"))?.agent?.id
+      if (!agent)
+        return (
+          "error: this session is not registered as an agent: name the " +
+          "agent whose model is to be set"
+        )
+      const res = await deps.asOwner(
+        input.token_file.trim(),
+        "POST",
+        `/v1/agents/${encodeURIComponent(agent)}/model`,
+        {
+          ...(input.model === undefined ? {} : { model: input.model }),
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+        },
+      )
+      const a = res.agent
+      return (
+        `${a.id} now runs on ${a.model}, ` +
+        (a.effort ? `effort ${a.effort}` : "with no effort set") +
+        "; its next model call uses it."
+      )
+    }
     default:
       return (
         "error: action must be register, unregister, status, discover, " +
-        "help, compact, jobs, run, finish, job_set or job_delete"
+        "help, compact, jobs, run, finish, job_set, job_delete, rename or " +
+        "model"
       )
   }
 }

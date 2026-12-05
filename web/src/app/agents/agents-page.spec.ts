@@ -8,7 +8,8 @@
  * to the Hosts page; the agent a link led to (?agent=): highlighted,
  * scrolled into view once, kept across the refresh, a filter that would hide
  * it cleared, or a line that says it is not there; and an agent in the error
- * state: its status, what is going on with its retries, and Retry.
+ * state: its status, what is going on with its retries, and Retry; and
+ * Model..., the small form that sets an agent's model and effort (1.4.0).
  */
 
 import type { HttpTestingController } from '@angular/common/http/testing';
@@ -1340,6 +1341,268 @@ describe('AgentsPage', () => {
         'kaggle:failing is not in the error state',
       );
       http.expectNone((r) => r.url === '/v1/agents');
+    });
+  });
+
+  /*
+   * The owner changes an agent's model and effort (1.4.0; the owner,
+   * 2026-12-05: "make it possible to changer model/effort of the agent from
+   * web ui, cli and plugin with admin token"). Before, the Agents tab only
+   * showed an agent's model: it was changed in the agent's OpenCode
+   * session. Now a row has Model...: a small form with Model and Effort,
+   * filled with what the agent has; Set sends it, and the row shows the
+   * new values, or the form the refusal's words.
+   */
+  describe("Model..., the form that sets an agent's model and effort", () => {
+    const OTHER: Agent = {
+      ...AGENTS[0]!,
+      id: 'kaggle:second',
+      session: 'ses_second',
+      model: 'claude-agent/fable',
+      effort: null,
+    };
+    const row = (page: HTMLElement, id: string) =>
+      page.querySelector(`tr[data-agent="${id}"]`)!;
+    const form = (page: HTMLElement, id?: string) =>
+      page.querySelector(
+        id ? `tr.model-form[data-model-form="${id}"]` : 'tr.model-form',
+      );
+    const field = (page: HTMLElement, name: 'model' | 'effort') =>
+      page.querySelector(`tr.model-form #agent-${name}`) as HTMLInputElement;
+    const openForm = async (page: HTMLElement, id: string) => {
+      button(row(page, id), 'Model...')!.click();
+      await settle(fixture);
+    };
+
+    it('a click on Model... opens the form under the row, filled with what the agent has; the suggestions are the models of the agents on the page', async () => {
+      const gone: Agent = {
+        ...AGENTS[1]!,
+        id: 'kaggle:gone',
+        registered: false,
+      };
+      const page = await open([...AGENTS, OTHER, gone]);
+      expect(form(page)).toBeNull();
+      const open_ = button(row(page, 'kaggle:lead'), 'Model...')!;
+      expect(open_.closest('td.actions')).not.toBeNull();
+      expect(open_.getAttribute('title')).toBe(
+        "Set the agent's model and effort",
+      );
+      // a gone agent has nothing to do on it
+      expect(button(row(page, 'kaggle:gone'), 'Model...')).toBeUndefined();
+      await openForm(page, 'kaggle:lead');
+      const opened = form(page, 'kaggle:lead')!;
+      // right under its agent's row
+      expect(row(page, 'kaggle:lead').nextElementSibling).toBe(opened);
+      expect(
+        [...opened.querySelectorAll('label')].map((l) => [
+          text(l),
+          l.getAttribute('for'),
+        ]),
+      ).toEqual([
+        ['Model', 'agent-model'],
+        ['Effort', 'agent-effort'],
+      ]);
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'model').getAttribute('placeholder')).toBe(
+        'provider/model',
+      );
+      expect(field(page, 'effort').value).toBe('high');
+      expect(field(page, 'effort').getAttribute('placeholder')).toBe('none');
+      // the field to change first has the focus
+      expect(document.activeElement).toBe(field(page, 'model'));
+      expect(button(opened, 'Set')).toBeDefined();
+      expect(button(opened, 'Cancel')).toBeDefined();
+      // the models the page already has, each once, by name
+      const list = field(page, 'model').getAttribute('list')!;
+      expect(
+        [...page.querySelectorAll(`datalist#${list} option`)].map((o) =>
+          o.getAttribute('value'),
+        ),
+      ).toEqual(['claude-agent/fable', 'prov/claude-opus-5-5']);
+      // one form at a time: another agent's takes its place; one whose
+      // model and effort are not known opens empty
+      await openForm(page, 'kaggle:worker');
+      expect(form(page, 'kaggle:lead')).toBeNull();
+      expect(page.querySelectorAll('tr.model-form').length).toBe(1);
+      expect(field(page, 'model').value).toBe('');
+      expect(field(page, 'effort').value).toBe('');
+      // Model... again closes it; so do Cancel and Escape
+      await openForm(page, 'kaggle:worker');
+      expect(form(page)).toBeNull();
+      await openForm(page, 'kaggle:second');
+      expect(field(page, 'effort').value).toBe('');
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      await openForm(page, 'kaggle:second');
+      press(field(page, 'effort'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      http.expectNone((r) => r.url.endsWith('/model'));
+    });
+
+    it('Set sends the model and effort; the row then shows the new values, the form closes and the toolbar says what was set', async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      type(field(page, 'model'), ' prov/sonnet ');
+      type(field(page, 'effort'), ' low ');
+      const set = button(form(page)!, 'Set')!;
+      set.click();
+      await settle(fixture);
+      // while the agent's machine sets it: nothing is sent twice
+      expect(set.disabled).toBe(true);
+      const req = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({ model: 'prov/sonnet', effort: 'low' });
+      req.flush({
+        agent: { ...AGENTS[0], model: 'prov/sonnet', effort: 'low' },
+      });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
+        'prov/sonnet@low',
+      );
+      expect(text(page.querySelector('.toolbar .notice'))).toBe(
+        'Set the model of kaggle:lead to prov/sonnet@low.',
+      );
+      expect(page.querySelector('.toolbar .errmsg')).toBeNull();
+    });
+
+    it('Enter in a field sends too; an empty Effort is none, and an empty Model leaves the model as it is', async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      type(field(page, 'effort'), '');
+      press(field(page, 'effort'), 'Enter');
+      const none = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(none.request.body).toEqual({
+        model: 'prov/claude-opus-5-5',
+        effort: '',
+      });
+      none.flush({ agent: { ...AGENTS[0], effort: null } });
+      await settle(fixture);
+      expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
+        'prov/claude-opus-5-5',
+      );
+      expect(text(page.querySelector('.toolbar .notice'))).toBe(
+        'Set the model of kaggle:lead to prov/claude-opus-5-5.',
+      );
+      // the form opens with what the agent has now
+      await openForm(page, 'kaggle:lead');
+      expect(field(page, 'effort').value).toBe('');
+      type(field(page, 'model'), '');
+      type(field(page, 'effort'), 'max');
+      press(field(page, 'model'), 'Enter');
+      const kept = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(kept.request.body).toEqual({ effort: 'max' });
+      kept.flush({ agent: { ...AGENTS[0], effort: 'max' } });
+      await settle(fixture);
+      expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
+        'prov/claude-opus-5-5@max',
+      );
+    });
+
+    it("a refusal's words show in the form, which stays open with what was typed; the row is as it was, and a corrected Set goes through", async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      type(field(page, 'effort'), 'turbo');
+      button(form(page)!, 'Set')!.click();
+      const why =
+        'the model prov/claude-opus-5-5 does not offer the effort turbo; ' +
+        'it offers: low, high';
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Alead/model'),
+        409,
+        'model_refused',
+        why,
+      );
+      await settle(fixture);
+      const alert = form(page, 'kaggle:lead')!.querySelector('.errmsg')!;
+      expect(text(alert)).toBe(why);
+      expect(alert.getAttribute('role')).toBe('alert');
+      // not in the toolbar too: the words are where the fields are
+      expect(page.querySelector('.toolbar .errmsg')).toBeNull();
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'effort').value).toBe('turbo');
+      expect(button(form(page)!, 'Set')!.disabled).toBe(false);
+      expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
+        'prov/claude-opus-5-5@high',
+      );
+      type(field(page, 'effort'), 'low');
+      button(form(page)!, 'Set')!.click();
+      await settle(fixture);
+      // the old words go as the next try starts
+      expect(form(page)!.querySelector('.errmsg')).toBeNull();
+      http
+        .expectOne('/v1/agents/kaggle%3Alead/model')
+        .flush({ agent: { ...AGENTS[0], effort: 'low' } });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // a host that is not connected: the server's words, at once
+      await openForm(page, 'kaggle:worker');
+      type(field(page, 'model'), 'prov/sonnet');
+      button(form(page)!, 'Set')!.click();
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Aworker/model'),
+        409,
+        'host_offline',
+        'the host of kaggle:worker (laptop:1) is not connected',
+      );
+      await settle(fixture);
+      expect(text(form(page)!.querySelector('.errmsg'))).toBe(
+        'the host of kaggle:worker (laptop:1) is not connected',
+      );
+      // closed and opened again, the form says nothing of the last try
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      await openForm(page, 'kaggle:worker');
+      expect(form(page)!.querySelector('.errmsg')).toBeNull();
+      expect(field(page, 'model').value).toBe('');
+    });
+
+    it('keeps the rows where they are while the form is open: a refresh neither moves it nor loses what was typed', async () => {
+      const one = {
+        ...AGENTS[0]!,
+        id: 'a:one',
+        last_active: '2026-10-28T11:00:00.000Z',
+      };
+      const two = {
+        ...AGENTS[0]!,
+        id: 'a:two',
+        last_active: '2026-10-28T10:00:00.000Z',
+      };
+      const page = await open([one, two]);
+      const order = () =>
+        [...page.querySelectorAll('tr[data-agent]')].map((r) =>
+          r.getAttribute('data-agent'),
+        );
+      expect(order()).toEqual(['a:one', 'a:two']);
+      await openForm(page, 'a:two');
+      const model = field(page, 'model');
+      type(model, 'prov/half-typed');
+      // a:two worked since: by Last Active it is now the first
+      button(page, 'Refresh')!.click();
+      load([one, { ...two, last_active: '2026-10-28T12:00:00.000Z' }]);
+      await settle(fixture);
+      expect(order()).toEqual(['a:one', 'a:two']);
+      expect(row(page, 'a:two').nextElementSibling).toBe(form(page, 'a:two'));
+      expect(document.activeElement).toBe(model);
+      expect(field(page, 'model').value).toBe('prov/half-typed');
+      // closed: the table's order again
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      expect(order()).toEqual(['a:two', 'a:one']);
+    });
+
+    it('an agent that unregisters while its form is open takes the form with it', async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      button(page, 'Refresh')!.click();
+      load([AGENTS[1]!]);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // and the order is no longer held for it
+      await openForm(page, 'kaggle:worker');
+      expect(form(page, 'kaggle:worker')).not.toBeNull();
     });
   });
 });

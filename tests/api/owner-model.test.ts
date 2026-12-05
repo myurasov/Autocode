@@ -1,0 +1,556 @@
+/*
+ * The owner changes an agent's model and effort (1.4.0; the owner,
+ * 2026-12-05: "make it possible to changer model/effort of the agent from
+ * web ui, cli and plugin with admin token"). Before, an agent's model was
+ * whatever its session last ran on, and the owner changed it in OpenCode.
+ * Now POST /v1/agents/{id}/model sends the agent's machine a `model`
+ * instruction and answers when its plugin has: the agent's view with the
+ * new model and effort, or the refusal's words. Nothing is changed late: an
+ * instruction the plugin did not take in 15 seconds is taken back. Here the
+ * server's part, with the plugin played over its channel.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import {
+  ack,
+  call,
+  hello,
+  instructions,
+  type Reply,
+  registered,
+  report,
+  type TestServer,
+  testServer,
+} from "../helpers/server.ts"
+import { until } from "../helpers/wait.ts"
+
+let t: TestServer
+let session: string
+const HOST = "m:1"
+const PATH = "/v1/agents/team:a/model"
+
+const owner = (method: string, path: string, body?: unknown) =>
+  call(t.url, t.admin, method, path, body)
+const agent = async (id = "team:a") =>
+  (await owner("GET", `/v1/agents/${id}`)).body.agent
+const changes = async () =>
+  (await owner("GET", "/v1/history?kind=agent.model")).body.history
+    .map((h: any) => [h.agent, h.data])
+    .reverse()
+
+// The `model` instruction the machine has waiting, once it is there.
+const asked = () =>
+  until(
+    async () =>
+      (await instructions(t, HOST)).find((i: any) => i.type === "model"),
+    { what: "the model instruction", intervalMs: 20 },
+  ) as Promise<any>
+
+/*
+ * The owner's call with the plugin played: the route answers only when the
+ * plugin has, so the call is left open while the instruction is fetched
+ * and answered (`result`: the plugin's answer; `ok` false: it failed).
+ */
+async function change(
+  body: unknown,
+  result: unknown,
+  ok = true,
+  path = PATH,
+): Promise<{ reply: Reply; payload: any }> {
+  const open = owner("POST", path, body)
+  const instruction = await asked()
+  if (ok) await ack(t, HOST, instruction.id, result)
+  // as the plugin says a failure: its error's words
+  else
+    await report(t, HOST, [
+      { type: "ack", id: instruction.id, ok: false, error: result },
+    ])
+  return { reply: await open, payload: instruction.payload }
+}
+const SET = (model: string, effort: string | null) => ({
+  changed: true,
+  model,
+  effort,
+})
+
+// The agent's session runs a step on a model with an effort.
+const step = (more: Record<string, unknown> = {}) => ({
+  type: "cost",
+  session: "ses_a",
+  usd: 0.01,
+  context: 1000,
+  limit: 200_000,
+  model: "hub/opus",
+  model_name: "Opus 5.5",
+  effort: "high",
+  step: `st_${Math.random()}`,
+  ...more,
+})
+
+beforeEach(async () => {
+  t = await testServer()
+  await hello(t, HOST)
+  session = await registered(t, HOST, "ses_a", "team:a")
+  for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+  await report(t, HOST, [
+    { type: "turn.started", session: "ses_a" },
+    step(),
+    { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+  ])
+  expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+})
+afterEach(() => t.stop())
+
+describe("the owner changes an agent's model and effort", () => {
+  test("a model and an effort: the agent's machine is told, the route answers the agent's view once its plugin has, and History says who did it", async () => {
+    const { reply, payload } = await change(
+      { model: "claude-agent/fable", effort: "xhigh" },
+      SET("claude-agent/fable", "xhigh"),
+    )
+    expect(payload).toEqual({
+      session: "ses_a",
+      model: "claude-agent/fable",
+      effort: "xhigh",
+    })
+    expect(reply.status).toBe(200)
+    expect(reply.body.agent).toMatchObject({
+      id: "team:a",
+      model: "claude-agent/fable",
+      effort: "xhigh",
+      // another model: the last one's name is not its name
+      model_name: null,
+    })
+    expect(await agent()).toMatchObject({
+      model: "claude-agent/fable",
+      effort: "xhigh",
+    })
+    expect(await changes()).toEqual([
+      [
+        "team:a",
+        {
+          model: "claude-agent/fable",
+          effort: "xhigh",
+          was_model: "hub/opus",
+          was_effort: "high",
+          by: "owner",
+        },
+      ],
+    ])
+  })
+
+  test("the agent gets no notice: nothing is queued for it and no prompt goes out", async () => {
+    await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+    t.server.tick()
+    expect(await instructions(t, HOST)).toEqual([])
+    expect(
+      (await call(t.url, session, "GET", "/v1/me/messages")).body.messages,
+    ).toEqual([])
+    expect((await owner("GET", "/v1/inbox")).body.items).toEqual([])
+  })
+
+  test("the model and effort recorded are the ones the plugin answered: OpenCode's own words for them", async () => {
+    // OpenCode 2.3.0 says "default" of a model set without an effort
+    const { reply } = await change(
+      { model: "hub/sonnet", effort: "" },
+      SET("hub/sonnet", "default"),
+    )
+    expect(reply.body.agent).toMatchObject({
+      model: "hub/sonnet",
+      effort: "default",
+    })
+    expect((await changes())[0][1]).toMatchObject({
+      model: "hub/sonnet",
+      effort: "default",
+      by: "owner",
+    })
+    // an answer that says a change and no more: what was asked is recorded
+    const bare = await change(
+      { model: "hub/haiku", effort: "low" },
+      { changed: true },
+    )
+    expect(bare.reply.body.agent).toMatchObject({
+      model: "hub/haiku",
+      effort: "low",
+    })
+  })
+
+  test("the agent's next step confirms the change: History says nothing more", async () => {
+    await change(
+      { model: "hub/sonnet", effort: "low" },
+      SET("hub/sonnet", "low"),
+    )
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step({ model: "hub/sonnet", model_name: "Sonnet 5.5", effort: "low" }),
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect((await changes()).length).toBe(1)
+    expect(await agent()).toMatchObject({
+      model: "hub/sonnet",
+      model_name: "Sonnet 5.5",
+      effort: "low",
+    })
+  })
+})
+
+describe("a model alone, an effort alone, neither", () => {
+  test("a model without an effort gets none: the model's default", async () => {
+    const { reply, payload } = await change(
+      { model: "hub/sonnet" },
+      SET("hub/sonnet", null),
+    )
+    expect(payload).toEqual({
+      session: "ses_a",
+      model: "hub/sonnet",
+      effort: null,
+    })
+    expect(reply.body.agent).toMatchObject({
+      model: "hub/sonnet",
+      effort: null,
+    })
+    expect((await changes())[0][1]).toMatchObject({
+      effort: null,
+      was_effort: "high",
+    })
+  })
+
+  test("an effort alone keeps the agent's model", async () => {
+    const { reply, payload } = await change(
+      { effort: "max" },
+      SET("hub/opus", "max"),
+    )
+    expect(payload).toEqual({
+      session: "ses_a",
+      model: "hub/opus",
+      effort: "max",
+    })
+    expect(reply.body.agent).toMatchObject({
+      model: "hub/opus",
+      // the same model keeps its name
+      model_name: "Opus 5.5",
+      effort: "max",
+    })
+  })
+
+  test('an effort of "" or null is none, with the agent\'s model or a new one', async () => {
+    for (const none of ["", null]) {
+      const { payload } = await change({ effort: none }, SET("hub/opus", null))
+      expect(payload).toEqual({
+        session: "ses_a",
+        model: "hub/opus",
+        effort: null,
+      })
+      expect((await agent()).effort).toBeNull()
+      const both = await change(
+        { model: "hub/opus", effort: none },
+        SET("hub/opus", null),
+      )
+      expect(both.payload.effort).toBeNull()
+    }
+  })
+
+  test("an effort alone for an agent whose model the server does not know yet is refused: 409 model_unknown, and nothing is sent", async () => {
+    await registered(t, HOST, "ses_new", "team:new")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    const res = await owner("POST", "/v1/agents/team:new/model", {
+      effort: "high",
+    })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "model_unknown",
+      message:
+        "the server does not know the model of team:new yet (it has run " +
+        "no step): give the model too",
+    })
+    expect(await instructions(t, HOST)).toEqual([])
+    // with a model it is set
+    const { reply } = await change(
+      { model: "hub/opus", effort: "high" },
+      SET("hub/opus", "high"),
+      true,
+      "/v1/agents/team:new/model",
+    )
+    expect(reply.status).toBe(200)
+    // its first model: History has it, as the owner's
+    expect((await changes()).at(-1)).toEqual([
+      "team:new",
+      {
+        model: "hub/opus",
+        effort: "high",
+        was_model: null,
+        was_effort: null,
+        by: "owner",
+      },
+    ])
+  })
+
+  test("neither a model nor an effort, or what is not one: 400, and nothing is sent", async () => {
+    const bad = async (body: unknown) => {
+      const res = await owner("POST", PATH, body)
+      expect(res.status).toBe(400)
+      return res.body.error
+    }
+    expect(await bad({})).toEqual({
+      code: "bad_request",
+      message: "give a model, an effort, or both",
+    })
+    expect(await bad(undefined)).toMatchObject({ code: "bad_request" })
+    // no model given, and no effort either: null and "" say nothing of a
+    // model
+    expect(await bad({ model: "" })).toMatchObject({ code: "bad_request" })
+    expect(await bad({ model: null })).toMatchObject({ code: "bad_request" })
+    expect(await bad({ model: "opus" })).toEqual({
+      code: "bad_request",
+      message: "the model is provider/model, like openai/gpt-5",
+    })
+    expect(await bad({ model: "hub/a b" })).toMatchObject({
+      code: "bad_request",
+    })
+    expect(await bad({ model: 7 })).toMatchObject({ code: "bad_request" })
+    expect(await bad({ model: `hub/${"x".repeat(200)}` })).toMatchObject({
+      code: "bad_request",
+    })
+    expect(await bad({ effort: 3 })).toEqual({
+      code: "bad_request",
+      message: "the effort is a name of at most 100 characters, like high",
+    })
+    expect(await bad({ effort: "very high" })).toMatchObject({
+      code: "bad_request",
+    })
+    expect(await bad({ effort: "x".repeat(101) })).toMatchObject({
+      code: "bad_request",
+    })
+    expect(await bad({ model: "hub/opus", variant: "high" })).toEqual({
+      code: "bad_request",
+      message: "unknown field variant",
+    })
+    expect(await bad([])).toMatchObject({ code: "bad_request" })
+    expect(await instructions(t, HOST)).toEqual([])
+    expect(await changes()).toEqual([])
+  })
+})
+
+describe("a change that is not made", () => {
+  test("the plugin refuses (a model the folder does not list, an effort the model does not offer): 409 model_refused with its reason; the agent and History are as they were", async () => {
+    const why = "OpenCode does not list the model hub/gone in this folder"
+    const { reply } = await change(
+      { model: "hub/gone", effort: "high" },
+      { changed: false, why },
+    )
+    expect(reply.status).toBe(409)
+    expect(reply.body.error).toEqual({ code: "model_refused", message: why })
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+    expect(await changes()).toEqual([])
+    // a refusal without words still says that it is one
+    const bare = await change({ effort: "max" }, { changed: false })
+    expect(bare.reply.status).toBe(409)
+    expect(bare.reply.body.error).toEqual({
+      code: "model_refused",
+      message: "the plugin of the agent's machine did not say why",
+    })
+  })
+
+  test("the plugin failed at it: 409 model_refused with its error", async () => {
+    const { reply } = await change(
+      { effort: "max" },
+      "OpenCode has no session ses_a",
+      false,
+    )
+    expect(reply.status).toBe(409)
+    expect(reply.body.error).toEqual({
+      code: "model_refused",
+      message: "OpenCode has no session ses_a",
+    })
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+  })
+
+  test("a plugin older than 1.4.0 does not know the change: the refusal says to update it", async () => {
+    for (const old of [
+      "unknown instruction model",
+      "model: nothing to do but recover",
+    ]) {
+      const { reply } = await change({ effort: "max" }, old, false)
+      expect(reply.status).toBe(409)
+      expect(reply.body.error).toEqual({
+        code: "model_refused",
+        message:
+          "the Autocode plugin of the agent's machine is older than 1.4.0 " +
+          "and cannot set a model: update it there (autocode plugin install)",
+      })
+    }
+  })
+
+  test("the agent's host is not connected: 409 host_offline at once, and nothing is left for it to do later", async () => {
+    await t.stop()
+    t = await testServer({ offlineAfter: 3 })
+    await hello(t, HOST)
+    await registered(t, HOST, "ses_a", "team:a")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    t.clock.advance(5000)
+    t.server.maintenance()
+    expect((await agent()).status).toBe("offline")
+    const before = Date.now()
+    const res = await owner("POST", PATH, { model: "hub/sonnet" })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "host_offline",
+      message:
+        "the host of team:a (m:1) is not connected: its OpenCode does not " +
+        "run, or the agent's folder is not open in it",
+    })
+    expect(Date.now() - before).toBeLessThan(2000)
+    // the machine comes back: nothing waits for it
+    await hello(t, HOST)
+    expect(
+      (await instructions(t, HOST)).filter((i: any) => i.type === "model"),
+    ).toEqual([])
+  })
+
+  test("an agent whose session was deleted in OpenCode: 409 session_gone, and nothing is sent", async () => {
+    await report(t, HOST, [{ type: "session.deleted", session: "ses_a" }])
+    const res = await owner("POST", PATH, { model: "hub/sonnet" })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "session_gone",
+      message: "the session of team:a (ses_a) was deleted in OpenCode",
+    })
+    expect(await instructions(t, HOST)).toEqual([])
+  })
+
+  test("no answer in 15 seconds: 504 no_answer, and the instruction is taken back, so the plugin never gets it", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet", effort: "low" })
+    // the instruction is there, and the plugin does not fetch it
+    await until(
+      () =>
+        t.server.db
+          .query("SELECT 1 FROM instructions WHERE type = 'model'")
+          .get(),
+      { what: "the instruction", intervalMs: 20 },
+    )
+    t.clock.advance(14_000)
+    await Bun.sleep(200)
+    // not yet: the route still waits
+    expect(
+      t.server.db
+        .query("SELECT COUNT(*) AS n FROM instructions WHERE type = 'model'")
+        .get(),
+    ).toEqual({ n: 1 })
+    t.clock.advance(1000)
+    const res = await open
+    expect(res.status).toBe(504)
+    expect(res.body.error).toEqual({
+      code: "no_answer",
+      message:
+        "the plugin of the agent's machine did not answer in 15 seconds: " +
+        "the change was taken back, nothing is changed",
+    })
+    expect(
+      (await instructions(t, HOST)).filter((i: any) => i.type === "model"),
+    ).toEqual([])
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+    expect(await changes()).toEqual([])
+  })
+
+  test("the plugin took the change and did not answer in 15 seconds: 504 no_answer says that it may still be made; the agent's next step shows it", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet", effort: "low" })
+    const instruction = await asked()
+    t.clock.advance(15_000)
+    const res = await open
+    expect(res.status).toBe(504)
+    expect(res.body.error).toEqual({
+      code: "no_answer",
+      message:
+        "the plugin of the agent's machine took the change and did not " +
+        "answer in 15 seconds: it may still be made; the agent's next " +
+        "step shows its model",
+    })
+    // its late answer changes nothing here; the step that follows does
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", "low"))
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step({ model: "hub/sonnet", effort: "low" }),
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(await agent()).toMatchObject({ model: "hub/sonnet", effort: "low" })
+  })
+})
+
+describe("who may, and for whom", () => {
+  test("an agent that is not registered: 404", async () => {
+    const res = await owner("POST", "/v1/agents/team:nobody/model", {
+      model: "hub/sonnet",
+    })
+    expect(res.status).toBe(404)
+    expect(res.body.error.code).toBe("not_registered")
+  })
+
+  test("a job's run is changed too, for the rest of that run; the job keeps its own model", async () => {
+    await owner("PUT", "/v1/jobs/mail", {
+      host: HOST,
+      model: "fake/main",
+      variant: "high",
+      prompt: "Summarize the mail.",
+      trigger: "fire-only",
+    })
+    const run = (await owner("POST", "/v1/jobs/mail/run", {})).body.run
+    // its session is made, then prompted, as the plugin does
+    for (const _ of [1, 2]) {
+      t.server.tick()
+      for (const i of await instructions(t, HOST))
+        await ack(
+          t,
+          HOST,
+          i.id,
+          i.type === "spawn" ? { session: "ses_run" } : { ok: true },
+        )
+    }
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run" },
+      step({ session: "ses_run", model: "fake/main", effort: "high" }),
+    ])
+    const { reply, payload } = await change(
+      { effort: "low" },
+      SET("fake/main", "low"),
+      true,
+      `/v1/agents/${run.id}/model`,
+    )
+    expect(payload).toEqual({
+      session: "ses_run",
+      model: "fake/main",
+      effort: "low",
+    })
+    expect(reply.status).toBe(200)
+    expect(reply.body.agent).toMatchObject({
+      id: run.id,
+      model: "fake/main",
+      effort: "low",
+    })
+    expect((await owner("GET", "/v1/jobs")).body.jobs[0]).toMatchObject({
+      model: "fake/main",
+      variant: "high",
+    })
+  })
+
+  test("only the owner: a session's token and the consumer token get 403, no token 401; nothing is sent", async () => {
+    const body = { model: "hub/sonnet" }
+    for (const token of [session, t.consumer]) {
+      const res = await call(t.url, token, "POST", PATH, body)
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe("forbidden")
+    }
+    expect((await call(t.url, undefined, "POST", PATH, body)).status).toBe(401)
+    expect(await instructions(t, HOST)).toEqual([])
+  })
+
+  test("the API's description lists the route, for the admin token", async () => {
+    const api = (await call(t.url, undefined, "GET", "/openapi.json")).body
+    const route = api.paths["/v1/agents/{id}/model"].post
+    expect(route["x-tokens"]).toEqual(["admin"])
+    expect(route.summary).toBe(
+      "set an agent's model and effort {model: provider/model, effort: " +
+        'its variant, "" for none}, at least one; answers once the plugin ' +
+        "of the agent's machine has set it in OpenCode (409 model_refused " +
+        "with the reason, 409 host_offline, 504 no_answer after 15 s)",
+    )
+  })
+})

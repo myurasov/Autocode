@@ -78,6 +78,8 @@ let automations: any[] | undefined
 let listed: any[] | undefined
 const modelsSet = new Map<string, any>()
 const modelRefused = new Set<string>()
+// the plugin's own list of models (ctx.model.list) cannot be read either
+let ownListFails = false
 
 /*
  * An OpenCode server's local API, as far as the plugin uses it: /api/info
@@ -148,7 +150,11 @@ function fakeApi(): FakeApi {
       const model = /^\/api\/session\/([^/]+)\/model$/.exec(url.pathname)
       if (req.method === "POST" && model) {
         const id = decodeURIComponent(model[1]!)
-        if (modelRefused.has(id)) return new Response("no", { status: 400 })
+        if (modelRefused.has(id))
+          return Response.json(
+            { name: "ModelError", message: "no such model here" },
+            { status: 400 },
+          )
         // as OpenCode 2.3.0 keeps it: a model set without a variant reads
         // back with the variant "default"
         modelsSet.set(id, { variant: "default", ...JSON.parse(text).model })
@@ -332,7 +338,10 @@ async function startPlugin(
     },
     // OpenCode's models: the default one, and the one a session may have
     model: {
-      list: async () => MODELS,
+      list: async () => {
+        if (ownListFails) throw new Error("no models")
+        return MODELS
+      },
       default: async () => MODELS[1],
     },
     session: {
@@ -2273,6 +2282,454 @@ describe("the plugin in-process, tier 0b", () => {
       ])
       expect(await kept("agent.model", "inproc:rec:refused")).toEqual([])
       expect((await agentOf("inproc:rec:refused")).effort).toBe("xhigh")
+    })
+  })
+
+  /*
+   * The owner changes an agent's model and effort (1.4.0; the owner,
+   * 2026-12-05: "make it possible to changer model/effort of the agent from
+   * web ui, cli and plugin with admin token"). Before, an agent ran on
+   * whatever its session last ran on, and the owner changed it in OpenCode.
+   * Here the plugin's part: the server's `model` instruction with a model
+   * and an effort becomes OpenCode's own call for it, after a look at what
+   * the session's folder offers; what would only fail the agent's next turn
+   * is refused with words that say what is offered.
+   */
+  describe("the owner changes an agent's model and effort", () => {
+    const FABLE = { providerID: "claude-agent", id: "fable", name: "Fable 5.2" }
+    const fable = (...efforts: string[]) => ({
+      ...FABLE,
+      variants: efforts.map((id) => ({ id })),
+    })
+    const NEW = {
+      providerID: "claude-agent",
+      id: "claude-fable-5-2[1m]",
+      variants: ["low", "medium", "high"].map((id) => ({ id })),
+    }
+    const session = (id: string, dir: string): Session => ({
+      id,
+      directory: dir,
+      model: { providerID: "claude-agent", id: "fable", variant: "low" },
+    })
+    const sets = (id: string) =>
+      api.requests
+        .filter(
+          (r) => r.method === "POST" && r.path === `/api/session/${id}/model`,
+        )
+        .map((r) => r.body)
+    // the owner's form of the instruction, and the plugin's answer to it
+    const change = async (
+      dir: string,
+      id: string,
+      model: string,
+      effort: unknown,
+    ) => {
+      const state = await instruct(await hostOf(dir), "model", {
+        session: id,
+        model,
+        effort,
+      })
+      return state.ok ? state.result : { error: state.error }
+    }
+    afterEach(() => {
+      listed = undefined
+      modelsSet.clear()
+      modelRefused.clear()
+      ownListFails = false
+    })
+
+    test("a change: the plugin looks at what the session's folder offers, sets the model and effort in OpenCode, and answers what OpenCode says of the session", async () => {
+      const dir = join(root, "work-own-change")
+      listed = [fable("low"), NEW]
+      await connected(() => startPlugin(dir, [session("ses_own", dir)]))
+      const lists = () =>
+        api.requests.filter(
+          (r) =>
+            r.method === "GET" &&
+            r.path === "/api/model" &&
+            r.query ===
+              `?${new URLSearchParams({ "location[directory]": dir })}`,
+        ).length
+      expect(lists()).toBe(0)
+      expect(
+        await change(
+          dir,
+          "ses_own",
+          "claude-agent/claude-fable-5-2[1m]",
+          "high",
+        ),
+      ).toEqual({
+        changed: true,
+        model: "claude-agent/claude-fable-5-2[1m]",
+        effort: "high",
+      })
+      expect(sets("ses_own")).toEqual([
+        {
+          model: {
+            providerID: "claude-agent",
+            id: "claude-fable-5-2[1m]",
+            variant: "high",
+          },
+        },
+      ])
+      // the list asked for is the session's folder's
+      expect(lists()).toBe(1)
+    })
+
+    test("effort alone, as the server sends it (with the agent's model): the same model with the other effort", async () => {
+      const dir = join(root, "work-own-effort")
+      listed = [fable("low", "high")]
+      await connected(() => startPlugin(dir, [session("ses_own_e", dir)]))
+      expect(
+        await change(dir, "ses_own_e", "claude-agent/fable", "high"),
+      ).toEqual({
+        changed: true,
+        model: "claude-agent/fable",
+        effort: "high",
+      })
+      expect(sets("ses_own_e")).toEqual([
+        { model: { providerID: "claude-agent", id: "fable", variant: "high" } },
+      ])
+    })
+
+    test('no effort ("", null, or OpenCode\'s own "default"): the model alone is set; the answer is the effort as OpenCode says it', async () => {
+      const dir = join(root, "work-own-none")
+      listed = [fable("low", "high")]
+      await connected(() => startPlugin(dir, [session("ses_own_n", dir)]))
+      // 2.3.0 reads a model set without an effort back as "default":
+      // the session's next step says the same
+      for (const none of ["", null, "default"])
+        expect(
+          await change(dir, "ses_own_n", "claude-agent/fable", none),
+        ).toEqual({
+          changed: true,
+          model: "claude-agent/fable",
+          effort: "default",
+        })
+      expect(sets("ses_own_n")).toEqual(
+        Array(3).fill({
+          model: { providerID: "claude-agent", id: "fable" },
+        }),
+      )
+    })
+
+    test("a model the folder does not list, and an effort the model does not offer, are refused with what is offered; nothing is set", async () => {
+      const dir = join(root, "work-own-refused")
+      listed = [fable("low", "high"), { ...NEW, variants: [] }]
+      await connected(() => startPlugin(dir, [session("ses_own_r", dir)]))
+      expect(
+        await change(dir, "ses_own_r", "claude-agent/gone", "high"),
+      ).toEqual({
+        changed: false,
+        why:
+          "OpenCode does not list the model claude-agent/gone in this " +
+          "folder",
+      })
+      expect(
+        await change(dir, "ses_own_r", "claude-agent/fable", "xhigh"),
+      ).toEqual({
+        changed: false,
+        why:
+          "the model claude-agent/fable does not offer the effort xhigh; " +
+          "it offers: low, high",
+      })
+      expect(
+        await change(
+          dir,
+          "ses_own_r",
+          "claude-agent/claude-fable-5-2[1m]",
+          "high",
+        ),
+      ).toEqual({
+        changed: false,
+        why:
+          "the model claude-agent/claude-fable-5-2[1m] does not offer the " +
+          "effort high; it offers none",
+      })
+      expect(await change(dir, "ses_own_r", "fable", "")).toEqual({
+        changed: false,
+        why: "a model is written provider/model",
+      })
+      expect(sets("ses_own_r")).toEqual([])
+      // the session is as it was
+      expect(modelsSet.has("ses_own_r")).toBe(false)
+    })
+
+    test("with OpenCode's API silent on models the plugin's own list serves; with no list at all, what was asked is set", async () => {
+      const dir = join(root, "work-own-lists")
+      await connected(() => startPlugin(dir, [session("ses_own_l", dir)]))
+      // the plugin's own list has big/one, and no claude-agent/gone
+      expect(await change(dir, "ses_own_l", "claude-agent/gone", "")).toEqual({
+        changed: false,
+        why:
+          "OpenCode does not list the model claude-agent/gone in this " +
+          "folder",
+      })
+      expect(await change(dir, "ses_own_l", "big/one", "")).toMatchObject({
+        changed: true,
+        model: "big/one",
+      })
+      // neither list can be read: nothing is known, nothing is refused
+      ownListFails = true
+      expect(
+        await change(dir, "ses_own_l", "claude-agent/gone", "max"),
+      ).toEqual({
+        changed: true,
+        model: "claude-agent/gone",
+        effort: "max",
+      })
+      expect(sets("ses_own_l")).toEqual([
+        { model: { providerID: "big", id: "one" } },
+        { model: { providerID: "claude-agent", id: "gone", variant: "max" } },
+      ])
+    })
+
+    test("a change OpenCode itself refuses is a refusal with OpenCode's words; one for a session OpenCode does not have fails", async () => {
+      const dir = join(root, "work-own-opencode")
+      listed = [fable("low", "high")]
+      modelRefused.add("ses_own_o")
+      await connected(() => startPlugin(dir, [session("ses_own_o", dir)]))
+      expect(
+        await change(dir, "ses_own_o", "claude-agent/fable", "high"),
+      ).toEqual({
+        changed: false,
+        why: "OpenCode refused it (400): no such model here",
+      })
+      expect(modelsSet.has("ses_own_o")).toBe(false)
+      expect(
+        await change(dir, "ses_own_gone", "claude-agent/fable", "high"),
+      ).toEqual({ error: "OpenCode has no session ses_own_gone" })
+    })
+
+    test("an OpenCode whose local API is not open to its plugin: refused with the reason", async () => {
+      const dir = join(root, "work-own-closed")
+      await connected(() =>
+        startPlugin(dir, [session("ses_own_c", dir)], "standalone"),
+      )
+      expect(
+        await change(dir, "ses_own_c", "claude-agent/fable", "high"),
+      ).toEqual({
+        changed: false,
+        why:
+          "this OpenCode's local API is not open to its plugin, so the " +
+          "session's model cannot be set",
+      })
+    })
+
+    /*
+     * The tool (autocode_me action=model): the one owner operation among
+     * the tools, by the owner's word. It takes the path of a file that
+     * holds the admin token, never the token: a tool's arguments stay in
+     * the session's record and in the model's context.
+     */
+    describe("the tool, with the admin token in a file", () => {
+      const history = async (agent: string) =>
+        (
+          await call(t.url, t.admin, "GET", "/v1/history?kind=agent.model")
+        ).body.history
+          .filter((h: any) => h.agent === agent)
+          .map((h: any) => h.data)
+          .reverse()
+      const tokenFile = (name: string, content: string) => {
+        const file = join(root, name)
+        writeFileSync(file, content, { mode: 0o600 })
+        return file
+      }
+      const run = async (fake: Fake, input: any, sessionID: string) =>
+        (await me(fake).execute({ action: "model", ...input }, { sessionID }))
+          .content as string
+
+      test("with token_file an agent sets another agent's model and effort, the whole way: the tool, the server, the plugin, OpenCode; then its own effort alone", async () => {
+        const dir = join(root, "work-own-tool")
+        listed = [fable("low", "high"), NEW]
+        const fake = await connected(() =>
+          startPlugin(dir, [
+            session("ses_tool_lead", dir),
+            session("ses_tool_work", dir),
+          ]),
+        )
+        await register(fake, "ses_tool_lead", "inproc:own:lead")
+        await register(fake, "ses_tool_work", "inproc:own:work")
+        const file = tokenFile("admin.token", `${t.admin}\n`)
+        const out = await run(
+          fake,
+          {
+            agent: "inproc:own:work",
+            model: "claude-agent/claude-fable-5-2[1m]",
+            effort: "high",
+            token_file: file,
+          },
+          "ses_tool_lead",
+        )
+        expect(out).toBe(
+          "inproc:own:work now runs on claude-agent/claude-fable-5-2[1m], " +
+            "effort high; its next model call uses it.",
+        )
+        expect(sets("ses_tool_work")).toEqual([
+          {
+            model: {
+              providerID: "claude-agent",
+              id: "claude-fable-5-2[1m]",
+              variant: "high",
+            },
+          },
+        ])
+        expect(sets("ses_tool_lead")).toEqual([])
+        expect(await agentOf("inproc:own:work")).toMatchObject({
+          model: "claude-agent/claude-fable-5-2[1m]",
+          effort: "high",
+        })
+        expect(await history("inproc:own:work")).toEqual([
+          {
+            model: "claude-agent/claude-fable-5-2[1m]",
+            effort: "high",
+            was_model: null,
+            was_effort: null,
+            by: "owner",
+          },
+        ])
+        // no agent named: the caller; an effort alone keeps its model
+        expect(
+          await run(
+            fake,
+            { model: "claude-agent/fable", token_file: file },
+            "ses_tool_lead",
+          ),
+        ).toBe(
+          "inproc:own:lead now runs on claude-agent/fable, effort default; " +
+            "its next model call uses it.",
+        )
+        expect(
+          await run(
+            fake,
+            { effort: "high", token_file: file },
+            "ses_tool_lead",
+          ),
+        ).toBe(
+          "inproc:own:lead now runs on claude-agent/fable, effort high; " +
+            "its next model call uses it.",
+        )
+        expect(sets("ses_tool_lead")).toEqual([
+          { model: { providerID: "claude-agent", id: "fable" } },
+          {
+            model: { providerID: "claude-agent", id: "fable", variant: "high" },
+          },
+        ])
+        // a refusal comes with its code and its reason
+        expect(
+          await run(fake, { effort: "max", token_file: file }, "ses_tool_lead"),
+        ).toBe(
+          "error (model_refused): the model claude-agent/fable does not " +
+            "offer the effort max; it offers: low, high",
+        )
+        // the token never shows in what the tool answers
+        expect(out).not.toContain(t.admin)
+      })
+
+      test("without token_file the action is refused with words that say why; nothing is sent", async () => {
+        const dir = join(root, "work-own-tool-none")
+        listed = [fable("low", "high")]
+        const fake = await connected(() =>
+          startPlugin(dir, [session("ses_tool_none", dir)]),
+        )
+        await register(fake, "ses_tool_none", "inproc:own:none")
+        const before = api.requests.length
+        const refusal =
+          "error: model is the owner's operation: it needs token_file, the " +
+          "path of a file that holds the admin token. The token itself is " +
+          "never an argument: a tool's arguments stay in the session's " +
+          "record and in the model's context."
+        for (const input of [
+          { effort: "high" },
+          { model: "claude-agent/fable", effort: "high", token_file: "" },
+          // a token given in place of a file is not looked at
+          { effort: "high", token: t.admin },
+        ])
+          expect(await run(fake, input, "ses_tool_none")).toBe(refusal)
+        expect(sets("ses_tool_none")).toEqual([])
+        expect(api.requests.length).toBe(before)
+        // and with the file, what is to be set
+        const file = tokenFile("admin-none.token", t.admin)
+        expect(await run(fake, { token_file: file }, "ses_tool_none")).toBe(
+          "error: model needs a model (provider/model), an effort, or both",
+        )
+        // a session that is no agent names the agent
+        const plain = await connected(() =>
+          startPlugin(join(root, "work-own-tool-plain"), [
+            session("ses_tool_plain", join(root, "work-own-tool-plain")),
+          ]),
+        )
+        expect(
+          await run(
+            plain,
+            { effort: "high", token_file: file },
+            "ses_tool_plain",
+          ),
+        ).toBe(
+          "error: this session is not registered as an agent: name the " +
+            "agent whose model is to be set",
+        )
+      })
+
+      test("a token file that cannot be read, or holds no admin token: the error names the file, never what is in it", async () => {
+        const dir = join(root, "work-own-tool-bad")
+        listed = [fable("low", "high")]
+        const fake = await connected(() =>
+          startPlugin(dir, [session("ses_tool_bad", dir)]),
+        )
+        await register(fake, "ses_tool_bad", "inproc:own:bad")
+        const ask = (file: string) =>
+          run(fake, { effort: "high", token_file: file }, "ses_tool_bad")
+        const missing = join(root, "no-such.token")
+        expect(await ask(missing)).toBe(
+          `error: cannot read the token file ${missing}: no such file`,
+        )
+        expect(await ask(root)).toBe(
+          `error: cannot read the token file ${root}: it is a folder`,
+        )
+        const two = tokenFile("two.token", `${t.admin}\nsecret-second-line\n`)
+        const said = await ask(two)
+        expect(said).toBe(
+          `error: the token file ${two} must hold one token and nothing else`,
+        )
+        expect(said).not.toContain("secret")
+        const empty = tokenFile("empty.token", "\n")
+        expect(await ask(empty)).toBe(`error: the token file ${empty} is empty`)
+        const large = tokenFile("large.token", "x".repeat(5000))
+        expect(await ask(large)).toBe(
+          `error: cannot read the token file ${large}: it is too large to ` +
+            "be a token",
+        )
+        // a token that is not the admin's: the server's refusal, and the
+        // token is not in it
+        const consumer = tokenFile("consumer.token", PRESET_CONSUMER)
+        const refused = await ask(consumer)
+        expect(refused).toBe(
+          "error (forbidden): this route is not open to a consumer token",
+        )
+        const wrong = tokenFile("wrong.token", "aca_not_a_token_of_this_server")
+        expect(await ask(wrong)).toBe(
+          "error (unauthorized): a valid token is required",
+        )
+        expect(sets("ses_tool_bad")).toEqual([])
+        // a path from the home folder, as an agent would write it
+        setEnv("HOME", root)
+        tokenFile("home.token", t.admin)
+        expect(
+          await run(
+            fake,
+            {
+              model: "claude-agent/fable",
+              effort: "high",
+              token_file: "~/home.token",
+            },
+            "ses_tool_bad",
+          ),
+        ).toBe(
+          "inproc:own:bad now runs on claude-agent/fable, effort high; its " +
+            "next model call uses it.",
+        )
+      })
     })
   })
 })

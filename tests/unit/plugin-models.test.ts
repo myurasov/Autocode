@@ -9,9 +9,23 @@
  * now and says what the session is to run with: the same model with the
  * nearest effort it still has, or with none. A model that is gone is not
  * replaced. Here: the choice, against OpenCode's list as plain data.
+ *
+ * And the owner's change of an agent's model and effort (1.4.0; the owner,
+ * 2026-12-05: "make it possible to changer model/effort of the agent from
+ * web ui, cli and plugin with admin token"). The plugin sets what the owner
+ * asked for, after a look at the same list: a model the folder does not
+ * have, or an effort the model does not offer, would only fail the agent's
+ * next turn, so it is refused with words that say what is offered. Here:
+ * what is set, or why not, and what OpenCode says of the session after.
  */
 import { describe, expect, test } from "bun:test"
-import { modelRef, nearestEffort, recovery } from "../../plugin/src/models.ts"
+import {
+  modelRef,
+  nearestEffort,
+  recovery,
+  sessionModel,
+  setting,
+} from "../../plugin/src/models.ts"
 
 // OpenCode's list of models (the fields the plugin reads).
 const model = (id: string, variants: unknown[] = [], providerID = "ca") => ({
@@ -140,5 +154,122 @@ describe("a model as provider/model", () => {
     })
     for (const bad of ["", "fable", "/fable", "ca/", undefined, 7])
       expect(modelRef(bad)).toBeUndefined()
+  })
+})
+
+describe("what the owner's change sets, or why it is refused", () => {
+  const list = [
+    model("fable", ids("low", "high")),
+    model("plain"),
+    model("aws/anthropic/opus", ["medium", "max"], "hub"),
+  ]
+
+  test("a listed model with an effort it offers: both are set", () => {
+    expect(setting("ca/fable", "high", list)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable", variant: "high" },
+      effort: "high",
+    })
+    // a model's own ID may have slashes; a variant listed as its name
+    expect(setting("hub/aws/anthropic/opus", "max", list)).toEqual({
+      set: true,
+      model: { providerID: "hub", id: "aws/anthropic/opus", variant: "max" },
+      effort: "max",
+    })
+  })
+
+  test('no effort ("", null, none given, or OpenCode\'s "default"): the model alone', () => {
+    for (const none of ["", null, undefined, "default"])
+      expect(setting("ca/fable", none, list)).toEqual({
+        set: true,
+        model: { providerID: "ca", id: "fable" },
+        effort: null,
+      })
+    // a model that offers no effort takes none
+    expect(setting("ca/plain", "", list)).toMatchObject({ set: true })
+  })
+
+  test("a model the folder does not list is refused, with its name", () => {
+    expect(setting("ca/gone", "high", list)).toEqual({
+      set: false,
+      why: "OpenCode does not list the model ca/gone in this folder",
+    })
+    // another provider's model of the same name is not it
+    expect(setting("hub/fable", null, list)).toEqual({
+      set: false,
+      why: "OpenCode does not list the model hub/fable in this folder",
+    })
+  })
+
+  test("an effort the model does not offer is refused, with what it offers", () => {
+    expect(setting("ca/fable", "xhigh", list)).toEqual({
+      set: false,
+      why:
+        "the model ca/fable does not offer the effort xhigh; it offers: " +
+        "low, high",
+    })
+    expect(setting("ca/plain", "high", list)).toEqual({
+      set: false,
+      why: "the model ca/plain does not offer the effort high; it offers none",
+    })
+  })
+
+  test("a list that could not be read, or is empty: what was asked is set", () => {
+    for (const unread of [undefined, null, [], "x"]) {
+      expect(setting("ca/gone", "xhigh", unread)).toEqual({
+        set: true,
+        model: { providerID: "ca", id: "gone", variant: "xhigh" },
+        effort: "xhigh",
+      })
+      expect(setting("ca/gone", "", unread)).toEqual({
+        set: true,
+        model: { providerID: "ca", id: "gone" },
+        effort: null,
+      })
+    }
+  })
+
+  test("what is no model, or no effort's name, is refused before any look", () => {
+    for (const bad of ["", "fable", "/fable", "ca/", undefined, 7])
+      expect(setting(bad, "high", list)).toEqual({
+        set: false,
+        why: "a model is written provider/model",
+      })
+    for (const bad of [7, true, ["high"], {}])
+      expect(setting("ca/fable", bad, list)).toEqual({
+        set: false,
+        why: "an effort is a name, such as high",
+      })
+  })
+})
+
+describe("a session's model and effort as OpenCode says them", () => {
+  test("the model as provider/model, the effort its variant", () => {
+    expect(
+      sessionModel({
+        model: { providerID: "ca", id: "fable", variant: "high" },
+      }),
+    ).toEqual({ model: "ca/fable", effort: "high" })
+    expect(
+      sessionModel({ model: { providerID: "hub", id: "aws/anthropic/opus" } }),
+    ).toEqual({ model: "hub/aws/anthropic/opus", effort: null })
+    expect(
+      sessionModel({ model: { providerID: "ca", id: "fable", variant: "" } }),
+    ).toEqual({ model: "ca/fable", effort: null })
+  })
+
+  test('a model set without an effort reads back as "default" on 2.3.0: said as OpenCode says it', () => {
+    // the session's next step says the same, so the two never differ
+    expect(
+      sessionModel({
+        model: { providerID: "ca", id: "fable", variant: "default" },
+      }),
+    ).toEqual({ model: "ca/fable", effort: "default" })
+  })
+
+  test("a session that could not be read, or has no model of its own: nothing", () => {
+    for (const none of [undefined, null, {}, { model: {} }, { model: "x" }])
+      expect(sessionModel(none)).toBeUndefined()
+    expect(sessionModel({ model: { providerID: "ca" } })).toBeUndefined()
   })
 })

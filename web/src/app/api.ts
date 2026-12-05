@@ -560,13 +560,21 @@ export class ApiError extends Error {
 // Every call gives up after this long.
 export const API_TIMEOUT_MS = 15_000;
 
-export function toApiError(err: unknown): ApiError {
+/*
+ * A change of an agent's model (1.4.0) is given longer: the server answers
+ * it only when the plugin of the agent's machine has, or after 15 seconds
+ * without its answer. With the usual limit the page would give up at that
+ * same moment, and never show the server's own words for it.
+ */
+export const MODEL_TIMEOUT_MS = 25_000;
+
+export function toApiError(err: unknown, ms = API_TIMEOUT_MS): ApiError {
   if (err instanceof ApiError) return err;
   if (err instanceof TimeoutError)
     return new ApiError(
       0,
       'timeout',
-      `The server did not answer within ${API_TIMEOUT_MS / 1000} s.`,
+      `The server did not answer within ${ms / 1000} s.`,
     );
   if (err instanceof HttpErrorResponse) {
     const body = err.error?.error;
@@ -605,11 +613,14 @@ export class Api {
   // what waits for the owner in the Inbox: the tab's highlight
   private readonly waiting = inject(InboxCount);
 
-  private async call<T>(request: Observable<T>): Promise<T> {
+  private async call<T>(
+    request: Observable<T>,
+    ms = API_TIMEOUT_MS,
+  ): Promise<T> {
     try {
-      return await firstValueFrom(request.pipe(timeout(API_TIMEOUT_MS)));
+      return await firstValueFrom(request.pipe(timeout(ms)));
     } catch (err) {
-      throw toApiError(err);
+      throw toApiError(err, ms);
     }
   }
 
@@ -669,6 +680,26 @@ export class Api {
     return (
       await this.call(
         this.http.post<{ agent: Agent }>(`/v1/agents/${path(id)}/retry`, {}),
+      )
+    ).agent;
+  }
+
+  /*
+   * Sets an agent's model and effort (1.4.0): `model` left out keeps the
+   * agent's, `effort` '' is none. The answer is the agent as it is once
+   * its machine has set it in OpenCode; a refusal carries the reason.
+   */
+  async setModel(
+    id: string,
+    change: { model?: string; effort?: string },
+  ): Promise<Agent> {
+    return (
+      await this.call(
+        this.http.post<{ agent: Agent }>(
+          `/v1/agents/${path(id)}/model`,
+          change,
+        ),
+        MODEL_TIMEOUT_MS,
       )
     ).agent;
   }

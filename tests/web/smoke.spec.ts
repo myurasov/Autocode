@@ -3875,6 +3875,110 @@ test("Agents: a click on a description edits it; Cancel and Escape go back, Save
 })
 
 /*
+ * The owner changes an agent's model and effort (1.4.0; the owner,
+ * 2026-12-05: "make it possible to changer model/effort of the agent from
+ * web ui, cli and plugin with admin token"). A row of the Agents tab has
+ * Model...: a small form under the row, filled with what the agent has.
+ * Here against the real server: the test's agent has a host that said
+ * hello and runs no plugin, so nothing answers the change. The server
+ * waits its 15 seconds and takes the change back; the page waits longer
+ * than that, and the form shows the server's own words and stays open.
+ */
+test("Agents: Model... opens a form filled with the agent's model and effort; a change that the agent's machine does not answer shows the server's words in the form", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const id = "model:agent"
+  const host = `${id}:host:1`
+  try {
+    await ownAgent(api, id)
+    // its session ran a step: the server knows its model and effort
+    const step = await api.post(`/v1/hosts/${host}/events`, {
+      headers: bearer(consumer),
+      data: {
+        instance: "i1",
+        events: [
+          {
+            type: "cost",
+            session: "ses_modelagent",
+            usd: 0.01,
+            context: 1000,
+            limit: 200_000,
+            model: "fake/main",
+            effort: "high",
+          },
+        ],
+      },
+    })
+    expect(step.ok(), await step.text()).toBe(true)
+    await signIn(page, admin)
+    // its row alone, wherever the table's order would put it
+    await page.locator("#match").fill(id)
+    await page.locator("#match").press("Enter")
+    const row = page.locator(`table.agents tr[data-agent="${id}"]`)
+    await expect(row.locator("td.model")).toHaveText("fake/main@high")
+    const form = page.locator(`table.agents tr.model-form`)
+    await expect(form).toHaveCount(0)
+    await row.getByRole("button", { name: "Model..." }).click()
+    // under its row, filled with what the agent has; the Model field
+    // suggests the models the page has
+    await expect(form).toHaveAttribute("data-model-form", id)
+    const model = form.getByLabel("Model")
+    const effort = form.getByLabel("Effort")
+    await expect(model).toHaveValue("fake/main")
+    await expect(model).toBeFocused()
+    await expect(effort).toHaveValue("high")
+    await expect(form.locator("datalist option")).toHaveCount(1)
+    await expect(form.locator("datalist option")).toHaveAttribute(
+      "value",
+      "fake/main",
+    )
+    const under = await form.evaluate(
+      (tr) => tr.previousElementSibling?.getAttribute("data-agent") ?? "",
+    )
+    expect(under).toBe(id)
+    // Escape closes it, and nothing is sent
+    await effort.press("Escape")
+    await expect(form).toHaveCount(0)
+    await row.getByRole("button", { name: "Model..." }).click()
+    await model.fill("fake/other")
+    await effort.fill("low")
+    const set = form.getByRole("button", { name: "Set", exact: true })
+    await set.click()
+    // while the server waits for the agent's machine
+    await expect(set).toBeDisabled()
+    const refusal = form.locator(".errmsg")
+    await expect(refusal).toHaveText(
+      "the plugin of the agent's machine did not answer in 15 seconds: " +
+        "the change was taken back, nothing is changed",
+      { timeout: 30_000 },
+    )
+    await expect(refusal).toHaveAttribute("role", "alert")
+    // the form stays, with what was typed; the row is as it was
+    await expect(model).toHaveValue("fake/other")
+    await expect(effort).toHaveValue("low")
+    await expect(set).toBeEnabled()
+    await expect(row.locator("td.model")).toHaveText("fake/main@high")
+    await expect(page.locator(".toolbar .errmsg")).toHaveCount(0)
+    // nothing waits for the machine: it is not changed late
+    const next = await api.get(`/v1/hosts/${host}/next?wait=0&instance=i1`, {
+      headers: bearer(consumer),
+    })
+    expect(next.ok(), await next.text()).toBe(true)
+    expect(
+      (await next.json()).instructions.filter((i: any) => i.type === "model"),
+    ).toEqual([])
+    await form.getByRole("button", { name: "Cancel" }).click()
+    await expect(form).toHaveCount(0)
+  } finally {
+    await api.delete(`/v1/agents/${encodeURIComponent(id)}`, {
+      headers: bearer(admin),
+    })
+    await api.dispose()
+  }
+})
+
+/*
  * The owner, 2026-11-17, after 1.0.0 was published ("fold that in 1.0.0";
  * "the sort arrow need to sit on the right of the text in 5 px"): the arrow
  * comes right after its heading's text, 5 px from it, at the middle of the
@@ -4879,8 +4983,9 @@ test("layout: wrapped action buttons have space between their lines", async ({
   const buttons = page.locator(
     `table.agents tr[data-agent="${LONG.agent}"] td.actions button`,
   )
-  // Pause, New Token, Unregister (no Edit: the owner, 2026-11-17)
-  await expect(buttons).toHaveCount(3)
+  // Pause, Model... (1.4.0), New Token, Unregister (no Edit: the owner,
+  // 2026-11-17)
+  await expect(buttons).toHaveCount(4)
   const boxes = await buttons.evaluateAll((all) =>
     all.map((b) => b.getBoundingClientRect()),
   )

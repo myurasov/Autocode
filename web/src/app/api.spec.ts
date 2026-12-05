@@ -1,7 +1,8 @@
 /*
  * Unit tests of the API client against a mocked server: each call's method,
  * path, token and body, the filter as ?match=, the inbox's closed items as
- * ?all=1, failures that carry the server's message, and the 15 s timeout.
+ * ?all=1, failures that carry the server's message, the 15 s timeout, and
+ * the longer one of a change of an agent's model.
  */
 
 import type { HttpTestingController } from '@angular/common/http/testing';
@@ -13,6 +14,7 @@ import {
   ApiError,
   type AskAnswer,
   type JobInput,
+  MODEL_TIMEOUT_MS,
 } from './api';
 
 describe('Api', () => {
@@ -150,6 +152,61 @@ describe('Api', () => {
     expect(post.request.body).toEqual({});
     post.flush({ agent: { id: 'kaggle:lead', status: 'error' } });
     expect((await retried).status).toBe('error');
+  });
+
+  /*
+   * The owner changes an agent's model and effort (1.4.0; the owner,
+   * 2026-12-05: "make it possible to changer model/effort of the agent from
+   * web ui, cli and plugin with admin token"). The server answers only when
+   * the plugin of the agent's machine has set it, or after 15 seconds
+   * without its answer: with the usual 15 s the page would give up at the
+   * same moment and never show the server's own words.
+   */
+  it("sets an agent's model and effort, and waits longer than the server does for the agent's machine", async () => {
+    signedIn();
+    const set = api.setModel('kaggle:lead', {
+      model: 'prov/sonnet',
+      effort: 'low',
+    });
+    const post = http.expectOne('/v1/agents/kaggle%3Alead/model');
+    expect(post.request.method).toBe('POST');
+    expect(post.request.body).toEqual({ model: 'prov/sonnet', effort: 'low' });
+    post.flush({
+      agent: { id: 'kaggle:lead', model: 'prov/sonnet', effort: 'low' },
+    });
+    expect(await set).toMatchObject({ model: 'prov/sonnet', effort: 'low' });
+
+    // the server's own refusal, word for word
+    const refused = api.setModel('kaggle:lead', { effort: 'turbo' });
+    apiError(
+      http.expectOne('/v1/agents/kaggle%3Alead/model'),
+      504,
+      'no_answer',
+      "the plugin of the agent's machine did not answer in 15 seconds",
+    );
+    await expect(refused).rejects.toMatchObject({
+      status: 504,
+      code: 'no_answer',
+      message: "the plugin of the agent's machine did not answer in 15 seconds",
+    });
+
+    expect(MODEL_TIMEOUT_MS).toBe(25_000);
+    vi.useFakeTimers();
+    try {
+      const slow = api.setModel('kaggle:lead', { effort: 'low' });
+      const req = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      // past the usual limit, and past the server's own wait
+      vi.advanceTimersByTime(MODEL_TIMEOUT_MS - 1);
+      expect(req.cancelled).toBe(false);
+      vi.advanceTimersByTime(1);
+      await expect(slow).rejects.toMatchObject({
+        code: 'timeout',
+        message: 'The server did not answer within 25 s.',
+      });
+      expect(req.cancelled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads hosts and settings, one agent resolved, and patches settings', async () => {

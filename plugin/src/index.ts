@@ -4,7 +4,11 @@
  * config.
  */
 
-import { parseDuration, writeServiceRecord } from "@autocode/shared"
+import {
+  parseDuration,
+  readTokenFile,
+  writeServiceRecord,
+} from "@autocode/shared"
 import { answeredBy, Said } from "./answered.ts"
 import { carryOut, formEvent, listOf, permissionEvent } from "./asks.ts"
 import {
@@ -23,6 +27,7 @@ import {
   machineName,
   processOf,
   readClientConfig,
+  tokenPath,
 } from "./config.ts"
 import { costEvent, type Kinds, nameOf, ratesOf, windowOf } from "./costs.ts"
 import { sessionIsGone } from "./errors.ts"
@@ -49,6 +54,7 @@ import {
   binDir,
   cancelForm,
   findLocalApi,
+  type LocalApi,
   listForms,
   localCall,
   localGet,
@@ -58,7 +64,7 @@ import {
   shellVariables,
 } from "./localapi.ts"
 import { log } from "./log.ts"
-import { recovery } from "./models.ts"
+import { recovery, sessionModel, setting } from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { Inputs, Shells } from "./starts.ts"
@@ -488,6 +494,29 @@ export default {
       return pass
     }
 
+    // A session's model is set through OpenCode's local API only.
+    const NO_API = {
+      changed: false,
+      why:
+        "this OpenCode's local API is not open to its plugin, so the " +
+        "session's model cannot be set",
+    }
+    // What OpenCode offers in a session's folder: its list of models.
+    const modelsFor = async (local: LocalApi, info: any, timeoutMs: number) => {
+      const folder = String(info?.location?.directory ?? directory)
+      // the folder as the published client sends it
+      const where = new URLSearchParams({ "location[directory]": folder })
+      return (
+        (await localCall(
+          local,
+          "GET",
+          `/api/model?${where}`,
+          undefined,
+          timeoutMs,
+        ).catch(() => undefined)) ??
+        listOf(await ctx.model.list({}).catch(() => undefined))
+      )
+    }
     /*
      * A session whose turn could not start as its model is set (1.4.0;
      * models.ts): what the model offers now in the session's folder, from
@@ -496,26 +525,9 @@ export default {
      * set through OpenCode's own route for it.
      */
     const recoverModel = async (session: string) => {
-      if (!api)
-        return {
-          changed: false,
-          why:
-            "this OpenCode's local API is not open to its plugin, so the " +
-            "session's model cannot be set",
-        }
+      if (!api) return NO_API
       const info: any = await ctx.session.get({ sessionID: session })
-      const folder = String(info?.location?.directory ?? directory)
-      // the folder as the published client sends it
-      const where = new URLSearchParams({ "location[directory]": folder })
-      const models =
-        (await localCall(
-          api,
-          "GET",
-          `/api/model?${where}`,
-          undefined,
-          15_000,
-        ).catch(() => undefined)) ??
-        listOf(await ctx.model.list({}).catch(() => undefined))
+      const models = await modelsFor(api, info, 15_000)
       const found = recovery(info?.model, models)
       if (!found.changed) {
         log(`model of ${session}: not changed: ${found.why}`)
@@ -546,6 +558,63 @@ export default {
         effort,
         was_effort: found.was,
       }
+    }
+
+    /*
+     * The owner changes an agent's model and effort (1.4.0; models.ts):
+     * the same look at what the session's folder offers, so that what
+     * would only fail the agent's next turn is refused with the reason,
+     * then OpenCode's own route. The answer is the model and effort as
+     * OpenCode says them of the session afterwards. The server waits 15
+     * seconds for it: the look is given 5, so that nothing is set after
+     * the owner was told that no answer came.
+     */
+    const setModel = async (
+      session: string,
+      model: unknown,
+      effort: unknown,
+    ) => {
+      if (!api) return NO_API
+      const info: any = await ctx.session
+        .get({ sessionID: session })
+        .catch((err: unknown) => {
+          // core's error for a missing session carries no words
+          if (sessionIsGone(err))
+            throw new Error(`OpenCode has no session ${session}`)
+          throw err
+        })
+      const found = setting(model, effort, await modelsFor(api, info, 5000))
+      if (!found.set) {
+        log(`model of ${session}: not set: ${found.why}`)
+        return { changed: false, why: found.why }
+      }
+      try {
+        await localCall(
+          api,
+          "POST",
+          `/api/session/${encodeURIComponent(session)}/model`,
+          { model: found.model },
+        )
+      } catch (err) {
+        // OpenCode answered, and refused: its words are the reason
+        const { status, words } = err as { status?: number; words?: string }
+        if (status === undefined) throw err
+        const reason = words ? `: ${words}` : ""
+        const why = `OpenCode refused it (${status})${reason}`
+        log(`model of ${session}: ${why}`)
+        return { changed: false, why }
+      }
+      const now = sessionModel(
+        await ctx.session.get({ sessionID: session }).catch(() => undefined),
+      ) ?? {
+        model: `${found.model.providerID}/${found.model.id}`,
+        effort: found.effort,
+      }
+      log(
+        `model of ${session}: set by the owner to ${now.model}, effort ` +
+          `${now.effort ?? "none"}`,
+      )
+      return { changed: true, model: now.model, effort: now.effort }
     }
 
     const handle = async (instruction: Instruction): Promise<unknown> => {
@@ -694,9 +763,11 @@ export default {
         }
         case "model":
           // a turn that could not start: its effort is no longer offered
-          if (p.recover !== true)
-            throw new Error("model: nothing to do but recover")
-          return await recoverModel(session)
+          if (p.recover === true) return await recoverModel(session)
+          // the owner's change: a model, and an effort or none
+          if (typeof p.model === "string")
+            return await setModel(session, p.model, p.effort)
+          throw new Error("model: neither a recovery nor a model to set")
         case "automations":
           // the agent was paused (the owner, Stop All, its cap): what is
           // aimed at its session from outside is paused too
@@ -774,9 +845,25 @@ export default {
     })
     await ctx.tool.transform((tools: any) => {
       tools.add(
-        asTool(ME_TOOL, (input: MeInput, call, sessionID) =>
+        asTool(ME_TOOL, (input: MeInput, call, sessionID, signal) =>
           runMe(input, call, {
             guide: (topic) => helpText(guideFacts(), topic),
+            /*
+             * The owner's call (action=model): the admin token from the
+             * file the tool was given, read here and never shown. The
+             * server answers once this machine's plugin has set the
+             * model, or after 15 seconds: the call is given longer.
+             */
+            asOwner: (tokenFile, method, path, body) =>
+              request(
+                config.url,
+                readTokenFile(tokenPath(tokenFile, directory)),
+                method,
+                path,
+                body,
+                25_000,
+                signal,
+              ),
             // the session is an agent from here on: its automations are
             // paused, and the tool hook refuses new ones at once (the
             // registration's instruction may still be on its way)

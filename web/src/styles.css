@@ -1212,6 +1212,29 @@ tr.detail table {
 tr.detail p.none {
   margin: 0;
 }
+/*
+ * The Agents tab's Model... form, under its agent's row (1.4.0): the fields
+ * keep a readable width in a wide table, the buttons sit on the fields'
+ * line, and a refusal's words stand under them.
+ */
+tr.model-form .add-row {
+  margin-top: 0;
+  max-width: 52rem;
+}
+tr.model-form label {
+  margin-top: 0;
+}
+tr.model-form .add-row > div.go {
+  display: flex;
+  gap: 0.25rem;
+}
+tr.model-form .go button {
+  padding: 0.35rem 1.1rem;
+  margin-right: 0;
+}
+tr.model-form p.errmsg {
+  margin: 0.5rem 0 0;
+}
 /* A run's sub-row inside the runs' table: a shade apart from the job's. */
 tr.run-detail > td {
   background: var(--soft);

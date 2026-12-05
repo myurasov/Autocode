@@ -15,6 +15,11 @@
  * confirmation) or resume the ones Stop All paused; each action's result shows
  * in the toolbar. The table sorts by a click on a heading, within each
  * machine, by Last Active (newest first) by default (the owner, 2026-11-17).
+ * Model... (1.4.0; the owner, 2026-12-05: "make it possible to changer
+ * model/effort of the agent from web ui, cli and plugin with admin token")
+ * opens a small form under the agent's row, with its model and effort: Set
+ * sends them, the row shows the new ones, and a refusal's words show in the
+ * form, which stays open.
  */
 
 import {
@@ -164,10 +169,10 @@ export class AgentsPage {
     by: 'active',
   });
   /*
-   * The rows' order while a description is edited: the one they had when
-   * the edit began, so a refresh that would move the row (it worked since)
-   * does not take the focus out of its field (the review before 1.0.0).
-   * Another heading clicked sorts again.
+   * The rows' order while a description is edited, or the Model... form is
+   * open: the one they had when that began, so a refresh that would move
+   * the row (it worked since) does not take the focus out of its field (the
+   * review before 1.0.0). Another heading clicked sorts again.
    */
   private readonly held = signal<{
     key: string;
@@ -216,6 +221,25 @@ export class AgentsPage {
 
   protected readonly editing = signal<string | null>(null);
   protected readonly draft = signal('');
+  /*
+   * Model... (1.4.0): the agent whose form is open (one at a time), what
+   * is typed into it, and why the last Set was refused.
+   */
+  protected readonly modelFor = signal<string | null>(null);
+  protected readonly modelDraft = signal('');
+  protected readonly effortDraft = signal('');
+  protected readonly modelError = signal('');
+  // The Model field's suggestions: the models the page already has, each
+  // once (no list of OpenCode's is asked for).
+  protected readonly modelOptions = computed(() =>
+    [
+      ...new Set(
+        this.agents()
+          .map((a) => a.model)
+          .filter((m): m is string => !!m),
+      ),
+    ].sort(),
+  );
   // the model cell's tooltip: its name, and which model answered
   protected readonly modelTip = modelTip;
   protected readonly pausedText = pausedText;
@@ -315,6 +339,10 @@ export class AgentsPage {
       const agents = await this.api.agents(contains(match), gone);
       if (!mine()) return;
       this.agents.set(agents);
+      // an agent that is gone takes its Model... form with it
+      const open = this.modelFor();
+      if (open && !agents.some((a) => a.id === open && a.registered !== false))
+        this.closeModel();
       this.listedFor.set(match);
       this.error.set('');
       this.updatedAt.set(Date.now());
@@ -352,11 +380,7 @@ export class AgentsPage {
     if (agent.registered === false || this.editing() === agent.id) return;
     event?.preventDefault();
     // the rows stay where they are until the edit ends
-    this.held.set({
-      key: this.sorting.key(),
-      dir: this.sorting.dir(),
-      ids: this.ordered().map((a) => a.id),
-    });
+    this.hold();
     this.editing.set(agent.id);
     this.draft.set(agent.description);
     setTimeout(() => {
@@ -368,12 +392,27 @@ export class AgentsPage {
     });
   }
 
+  // The rows keep the order they have now (see `held`).
+  private hold(): void {
+    this.held.set({
+      key: this.sorting.key(),
+      dir: this.sorting.dir(),
+      ids: this.ordered().map((a) => a.id),
+    });
+  }
+
+  // The table's order again, once nothing is typed into a row any more.
+  private release(): void {
+    if (this.editing() === null && this.modelFor() === null)
+      this.held.set(null);
+  }
+
   // The edit ends: the table's order again, and the focus back on the cell,
   // so the keyboard goes on from there.
   private endEdit(): void {
     const id = this.editing();
     this.editing.set(null);
-    this.held.set(null);
+    this.release();
     if (!id) return;
     setTimeout(() => {
       document
@@ -422,6 +461,7 @@ export class AgentsPage {
       await this.api.unregister(agent.id);
       this.agents.update((list) => list.filter((a) => a.id !== agent.id));
       if (this.editing() === agent.id) this.endEdit();
+      if (this.modelFor() === agent.id) this.closeModel();
       return `Unregistered ${agent.id}.`;
     });
   }
@@ -449,6 +489,71 @@ export class AgentsPage {
       return `Retrying ${agent.id}.`;
     });
     if (done) await this.refresh();
+  }
+
+  /*
+   * Model...: opens the form under the agent's row with what the agent
+   * has, or closes it when it is this agent's that is open. The rows stay
+   * where they are meanwhile, as for a description.
+   */
+  protected toggleModel(agent: Agent): void {
+    if (this.modelFor() === agent.id) {
+      this.closeModel();
+      return;
+    }
+    this.hold();
+    this.modelFor.set(agent.id);
+    this.modelDraft.set(agent.model ?? '');
+    this.effortDraft.set(agent.effort ?? '');
+    this.modelError.set('');
+    setTimeout(() => {
+      const field = document.querySelector<HTMLInputElement>(
+        'tr.model-form #agent-model',
+      );
+      field?.focus();
+      field?.select();
+    });
+  }
+
+  protected closeModel(): void {
+    this.modelFor.set(null);
+    this.modelError.set('');
+    this.release();
+  }
+
+  /*
+   * Set: the model and effort as typed. An empty Model leaves the agent's
+   * as it is; an empty Effort is none. The server answers once the agent's
+   * machine has set it: the row then shows what it runs on now. A refusal
+   * (a model the folder does not have, an effort the model does not offer,
+   * a host that is not connected) shows in the form, which stays open.
+   */
+  protected async setModel(agent: Agent): Promise<void> {
+    if (this.busy()) return;
+    const model = this.modelDraft().trim();
+    const effort = this.effortDraft().trim();
+    this.busy.set(true);
+    this.notice.set('');
+    this.failed.set('');
+    this.modelError.set('');
+    try {
+      const changed = await this.api.setModel(agent.id, {
+        ...(model ? { model } : {}),
+        effort,
+      });
+      this.agents.update((list) =>
+        list.map((a) => (a.id === changed.id ? { ...a, ...changed } : a)),
+      );
+      this.closeModel();
+      this.notice.set(
+        `Set the model of ${agent.id} to ` +
+          `${shown(changed.model, changed.effort)}.`,
+      );
+    } catch (err) {
+      this.modelError.set(errorText(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   // How an agent's retries go, as of the list's last load.

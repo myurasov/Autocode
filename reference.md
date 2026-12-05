@@ -377,7 +377,7 @@ Each tool takes an `action`.
 
 | Tool | Actions, with their parameters |
 |---|---|
-| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `run` (`job`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`) |
+| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `run` (`job`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
 | `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
@@ -475,6 +475,65 @@ The agent stays what it is: the same session, status and context. Everything tha
 - its wakes stay. No other session can register its ID. To go on with the agent in a new session, move the ID
   there: `autocode agents register ID --session SES` (the new session's refused registration prints the command);
 - if you do not, the agent expires as in point 3 above.
+
+### Changing an Agent's Model
+
+An agent runs on the model and the effort that its OpenCode session is set to. You set both from Autocode, while
+the agent works or rests, without opening its session:
+
+- **Web UI:** **Model...** in the agent's row on the Agents tab (see [Tabs](#tabs)).
+- **CLI:** `autocode model AGENT [MODEL] [--effort EFFORT]`.
+- **An agent,** when you give it the file that holds the admin token: `autocode_me action=model`, below.
+
+```
+autocode model kaggle:lead openai/gpt-5 --effort high     # a model and an effort
+autocode model kaggle:lead --effort low                   # the effort alone: the model stays
+autocode model kaggle:lead openai/gpt-5                   # a model alone: no effort, the model's default
+autocode model kaggle:lead --effort ""                    # no effort
+autocode model kaggle:lead                                # print them as they are
+```
+
+- **The model** is `provider/model`, as OpenCode writes it and as the Agents tab shows it. **The effort** is the
+  model's variant, like `high`.
+- **A new model without an effort gets none:** it runs with its default. **An effort alone keeps the model.** The
+  server knows an agent's model once the agent has run a step; before that an effort alone is refused
+  (`model_unknown`): give the model too.
+- **How it is done.** The server tells the plugin on the agent's machine, and the plugin sets the model in the
+  agent's session, through OpenCode's own route for it. The call answers when that is done, with the agent as it is
+  now.
+- **What would only fail is refused.** The plugin first reads what OpenCode offers in the agent's folder. A model
+  that is not in that list is refused, and so is an effort that the model does not offer: the refusal names the
+  efforts that it does offer (`model_refused`). When the list cannot be read, the plugin sets what you asked for.
+- **A turn that runs goes on.** Its next model call uses the new model. The agent gets no notice: a notice would
+  start a turn for nothing.
+- **What you see.** The agent's Model shows the new model and effort at once, as OpenCode says them: OpenCode 2.3.0
+  says `default` of a model that was set without an effort. History gets `agent.model` with `by` set to `owner`.
+  The agent's next step confirms them.
+- **A job's run** can be changed too, for the rest of that run. The job's own model is set with the job.
+
+When it cannot be done, the call says why:
+
+| Code | Means |
+|---|---|
+| `model_refused` | the plugin or OpenCode refused it; the reason follows. A plugin older than 1.4.0 cannot set a model: update it on that machine with `autocode plugin install` |
+| `host_offline` | the agent's host is not connected. Refused at once: nothing is left to be done later |
+| `session_gone` | the agent's session was deleted in OpenCode |
+| `no_answer` | the plugin did not answer in 15 seconds. When it had not taken the change yet, the change is taken back: nothing is changed later. When it had, the change may still be made, and the agent's next step shows its model |
+
+**By an agent.** This is the one owner operation among the tools:
+
+```
+autocode_me  action=model  agent=kaggle:worker-1  model=openai/gpt-5  effort=high  token_file=~/.autocode/admin.token
+```
+
+- `agent` left out is the calling agent. `model` left out keeps the model. `effort=""` is none.
+- **`token_file` is the path of a file that holds the admin token.** The plugin reads it by the rules of the CLI's
+  `--token-file`: a regular file of at most 4,096 bytes that holds one token. `~/` is the home folder, and a path
+  that does not start with `/` is in the agent's folder. An error names the file, never what it holds.
+- **The token itself is never an argument:** a tool's arguments stay in the session's record and in the model's
+  context. Without `token_file` the action is refused, and says so.
+- An agent that can read that file can also use it with the CLI, for every owner command. Name the file only to
+  an agent that may act as you.
 
 ### Shell Values and Scripts
 
@@ -1197,12 +1256,13 @@ same way, so Autocode looks at the model first:
 2. **If the effort is gone,** the plugin sets the same model with the nearest effort that it still has: the
    highest one that is not above the session's, else the lowest one above it. The levels are `none`, `minimal`,
    `low`, `medium`, `high`, `xhigh` and `max`. A model that offers no effort runs with its default: the agent's
-   Effort then says `default`, which is OpenCode's word for no effort chosen.
+   model then ends in `@default`, which is OpenCode's word for no effort chosen.
 3. **The turn is retried at once.** The agent shows the new effort, History gets `agent.model` with `by` set to
    `recovery`, and an Inbox alert says what changed. The alert stays open until you close it.
 
-- **A model that is gone from the list is not replaced.** Which model takes its place is yours to say: choose it in
-  the agent's OpenCode session.
+- **A model that is gone from the list is not replaced.** Which model takes its place is yours to say: set it with
+  **Model...** on the Agents tab or `autocode model AGENT MODEL` (see
+  [Changing an Agent's Model](#changing-an-agents-model)), or choose it in the agent's OpenCode session.
 - **Nothing to change:** the effort is still offered, the session has none, or the list could not be read. The
   usual retries follow, and History says why (`recovery.failed`).
 - Autocode looks once per failure. If the retry fails the same way, the usual retries follow. A turn that succeeds
@@ -1765,6 +1825,7 @@ are those of `autocode --help`.
 | `autocode pause AGENT` | send the agent no new prompts. Its wakes and messages wait. It interrupts nothing: a running turn goes on, and so do its Subagents |
 | `autocode resume AGENT` | end a pause. What waited is delivered |
 | `autocode retry AGENT` | retry an agent in `error` now |
+| `autocode model AGENT [MODEL] [--effort EFFORT]` | set an agent's model, its effort, or both, in its OpenCode session; with neither, print them as they are. `MODEL` is `provider/model`; `--effort ""` is none. It answers once the agent's machine has set it: see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
@@ -1849,7 +1910,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
-| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when Autocode set it because the effort was no longer offered, the data also has `by` (`recovery`) and the `error`; or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
+| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
 | `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
@@ -1908,7 +1969,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `job_exists` | a rename would give one of the agent's jobs the name of a job that exists. Delete or rename one of the two |
 | `bad_id` | the ID has characters that are not allowed, or is too long |
 | `unknown_session` | `agents register`: the server does not know that session, or it was deleted |
-| `session_gone` | the session was deleted in OpenCode. A deleted session never gets a token again |
+| `session_gone` | the session was deleted in OpenCode. A deleted session never gets a token again, and its agent's model cannot be set |
 | `session_elsewhere` | another host, online and on another machine, holds the session; this copy of it gets no token and cannot act for it: see [A Session Exists on Two Machines](#a-session-exists-on-two-machines) |
 | `unknown_host` | no host has that ID. See `autocode hosts` |
 | `host_online` | `hosts rm`: the host is online. Its row goes after its folder is closed in OpenCode |
@@ -1927,6 +1988,10 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_wake`, `no_ask`, `no_approval`, `no_item` | there is no wake of that name for the agent; no ask, approval or Inbox item with that ID. For an agent's `close`: no item of its own has that ID |
 | `ask_closed`, `closed` | the ask or the Inbox item was already answered or closed |
 | `not_in_error` | `retry`: the agent is not in `error` |
+| `model_refused` | `model`: the plugin on the agent's machine, or OpenCode, refused the model or the effort. The reason says why, and what is offered |
+| `model_unknown` | `model` with an effort alone: the server does not know the agent's model yet. Give the model too |
+| `host_offline` | `model`: the agent's host is not connected |
+| `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model) |
 | `no_job`, `no_run` | there is no job or run of that name |
 | `job_busy` | the job has a run that is running now. The reason names it |
 | `run_running` | `job delete-session`: the run is still running |
@@ -2027,6 +2092,7 @@ tab are days in the server's zone.
     is how hard the model is set to think: OpenCode calls it the model's variant. A model without an `@` runs with
     its default. The Jobs tab shows a job's and a run's model the same way.
   - **When it changes,** History gets `agent.model` with the old and the new model and effort.
+  - **You change it** with **Model...** in the agent's row: see below.
   - **Which model answered.** OpenCode records the model that was asked for. For a `claude-agent` session,
     Autocode also reads from Claude Code's own transcript which model answered the last turn: the tooltip says
     `answered by claude-fable-5-2`. If that is not the model that was asked for, a second line in amber under the
@@ -2035,8 +2101,6 @@ tab are days in the server's zone.
     OpenCode's messages and the place of Claude Code's transcripts. If either changes, the page simply stops
     showing the answering model. It needs OpenCode's local API: see
     [A Host Is Marked "no shell values"](#a-host-is-marked-no-shell-values).
-- **Effort** is how hard the model is set to think, like `high` or `max`. OpenCode calls it the model's variant.
-  It is empty when the model runs with its default. You set it in OpenCode, not in Autocode.
 - **Spend** is today and in total. A click shows the agent on the Costs tab.
 - **Context** is three numbers, like `854K/777K/1M`: what the session holds now, the size at which Autocode
   compacts it, and the most the model can hold. The tooltip has the exact numbers. The bar under it shows how close
@@ -2046,7 +2110,12 @@ tab are days in the server's zone.
   working agent is active now.
 - **Status details.** A paused agent's tooltip says who paused it. An agent in `error` shows its error and one of
   `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
-- **In a row:** click the description to edit it; **Pause**, **Resume**, **Retry**, **New Token**, **Unregister**.
+- **In a row:** click the description to edit it; **Pause**, **Resume**, **Retry**, **Model...**, **New Token**,
+  **Unregister**.
+- **Model...** opens a small form under the row, with the agent's model and effort as they are. The Model field
+  suggests the models that the page already has. **Set** sends them: an empty Effort is none, and an empty Model
+  leaves the model as it is. The row then shows the new ones. When the change is refused, the refusal's words show
+  in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That
   box is off by default. It adds the agents that are gone, dimmed, with their spend.
 

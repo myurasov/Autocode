@@ -37,6 +37,7 @@ import {
   locks,
   me,
   messages,
+  model,
   pause,
   resumeAll,
   retry,
@@ -97,6 +98,12 @@ Agents
   pause AGENT                send it no new prompts; a running turn goes on
   resume AGENT               resume a paused agent
   retry AGENT                retry an agent in the error state now
+  model AGENT [MODEL] [--effort EFFORT]
+                             set an agent's model, its effort, or both
+                             (MODEL: provider/model; a new model without
+                             --effort gets none; --effort "" for none);
+                             with neither, print them as they are. It
+                             answers once the agent's machine has set it
   stop-all                   pause every agent and interrupt their turns,
                              and their Subagents
   resume-all                 resume the agents that stop-all paused
@@ -368,6 +375,8 @@ async function main(argv: string[]): Promise<number> {
       return pause(args, true)
     case "retry":
       return retry(args)
+    case "model":
+      return model(args)
     case "locks":
       return locks(args)
     case "job":

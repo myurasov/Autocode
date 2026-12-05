@@ -1,0 +1,198 @@
+/*
+ * The owner changes an agent's model and effort (1.4.0; the owner,
+ * 2026-12-05: "make it possible to changer model/effort of the agent from
+ * web ui, cli and plugin with admin token"). Until then an agent ran on
+ * whatever its session last ran on, and the owner changed it in OpenCode.
+ *
+ * The server cannot set a session's model itself: the plugin of the
+ * agent's machine does, through OpenCode's own route for it. So the change
+ * goes out as a `model` instruction, and the owner's call waits for the
+ * plugin's answer: only then is it known whether OpenCode took the model
+ * (the plugin refuses one the folder does not list, and an effort the
+ * model does not offer). A host that is not connected is refused at once,
+ * and an instruction the plugin has not answered in 15 seconds is taken
+ * back, so that nothing is changed long after the owner was told no.
+ */
+import type { Database } from "bun:sqlite"
+import { AutocodeError, onlyFields } from "@autocode/shared"
+import type { Hosts } from "./hosts.ts"
+
+// How long the owner's call waits for the plugin's answer.
+export const MODEL_WAIT_MS = 15_000
+// How often the wait looks for it.
+const LOOK_MS = 50
+
+// What plugins older than 1.4.0 answer to the owner's form of `model`.
+const OLD_PLUGIN = [
+  "unknown instruction model",
+  "model: nothing to do but recover",
+]
+
+export interface OwnerModelDeps {
+  db: Database
+  hosts: Hosts
+  now: () => number
+  // the agent's model and effort are these now (costs.modelSet)
+  set: (agent: string, model: string, effort: string | null) => void
+  // the server stops: a wait ends
+  closing: () => boolean
+}
+
+// What the owner asked for: a model, an effort, or both.
+function asked(body: any): { model?: string; effort?: string | null } {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new AutocodeError("bad_request", "the body must be an object")
+  onlyFields(body, ["model", "effort"])
+  const out: { model?: string; effort?: string | null } = {}
+  // "" and null say nothing of a model: the agent's stays
+  if (body.model !== undefined && body.model !== null && body.model !== "") {
+    if (
+      typeof body.model !== "string" ||
+      body.model.length > 200 ||
+      !/^[^/\s]+\/\S+$/.test(body.model)
+    )
+      throw new AutocodeError(
+        "bad_request",
+        "the model is provider/model, like openai/gpt-5",
+      )
+    out.model = body.model
+  }
+  // "" and null are an effort: none
+  if (body.effort !== undefined) {
+    if (body.effort === null || body.effort === "") out.effort = null
+    else if (
+      typeof body.effort !== "string" ||
+      body.effort.length > 100 ||
+      /\s/.test(body.effort)
+    )
+      throw new AutocodeError(
+        "bad_request",
+        "the effort is a name of at most 100 characters, like high",
+      )
+    else out.effort = body.effort
+  }
+  if (out.model === undefined && out.effort === undefined)
+    throw new AutocodeError("bad_request", "give a model, an effort, or both")
+  return out
+}
+
+// A model or an effort as the plugin answered it, when it is one.
+const text = (value: unknown, max: number): string | undefined =>
+  typeof value === "string" && value && value.length <= max ? value : undefined
+
+/*
+ * Sets the model and effort of a registered agent (`id`: checked by the
+ * caller) and returns once the plugin has; throws the refusal otherwise.
+ * `signal`: the owner's call went away, which ends the wait like its time.
+ */
+export async function ownerSetsModel(
+  d: OwnerModelDeps,
+  id: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<void> {
+  const want = asked(body)
+  const row = d.db
+    .query(
+      `SELECT a.session_id, a.model, s.host_id, s.deleted_at, h.online
+       FROM agents a JOIN sessions s ON s.id = a.session_id
+       JOIN hosts h ON h.id = s.host_id WHERE a.id = ?`,
+    )
+    .get(id) as {
+    session_id: string
+    model: string | null
+    host_id: string
+    deleted_at: number | null
+    online: number
+  } | null
+  if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
+  const model = want.model ?? row.model
+  if (!model)
+    throw new AutocodeError(
+      "model_unknown",
+      `the server does not know the model of ${id} yet (it has run no ` +
+        "step): give the model too",
+      409,
+    )
+  // a new model without an effort gets none: its default
+  const effort = want.effort ?? null
+  if (row.deleted_at)
+    throw new AutocodeError(
+      "session_gone",
+      `the session of ${id} (${row.session_id}) was deleted in OpenCode`,
+      409,
+    )
+  if (!row.online)
+    throw new AutocodeError(
+      "host_offline",
+      `the host of ${id} (${row.host_id}) is not connected: its OpenCode ` +
+        "does not run, or the agent's folder is not open in it",
+      409,
+    )
+  // not sent after the wait's end either, should the taking back fail
+  const instruction = d.hosts.enqueue(
+    row.host_id,
+    "model",
+    { session: row.session_id, model, effort },
+    MODEL_WAIT_MS,
+  )
+  const since = d.now()
+  let state: ReturnType<Hosts["instruction"]>
+  for (;;) {
+    // the server stops: its database may be closed already
+    if (d.closing()) {
+      try {
+        d.hosts.cancel(instruction)
+      } catch {}
+      throw new AutocodeError(
+        "no_answer",
+        "the server stops: the change was not waited for",
+        504,
+      )
+    }
+    state = d.hosts.instruction(instruction)
+    if (!state || state.acked) break
+    if (d.now() - since >= MODEL_WAIT_MS || signal?.aborted) {
+      // false: the plugin has it, and may still carry it out
+      const back = d.hosts.cancel(instruction)
+      throw new AutocodeError(
+        "no_answer",
+        back
+          ? "the plugin of the agent's machine did not answer in 15 " +
+              "seconds: the change was taken back, nothing is changed"
+          : "the plugin of the agent's machine took the change and did " +
+              "not answer in 15 seconds: it may still be made; the " +
+              "agent's next step shows its model",
+        504,
+      )
+    }
+    await Bun.sleep(LOOK_MS)
+  }
+  // its host's record went under the wait
+  if (!state)
+    throw new AutocodeError(
+      "no_answer",
+      "the plugin of the agent's machine did not answer: its host is gone",
+      504,
+    )
+  const answer = state.result as {
+    changed?: unknown
+    model?: unknown
+    effort?: unknown
+    why?: unknown
+  } | null
+  if (!state.ok || answer?.changed !== true) {
+    const why = state.ok
+      ? (text(answer?.why, 2000) ??
+        "the plugin of the agent's machine did not say why")
+      : OLD_PLUGIN.includes(state.error ?? "")
+        ? "the Autocode plugin of the agent's machine is older than 1.4.0 " +
+          "and cannot set a model: update it there (autocode plugin install)"
+        : (text(state.error, 2000) ??
+          "the plugin of the agent's machine failed at it")
+    throw new AutocodeError("model_refused", why.slice(0, 300), 409)
+  }
+  // as OpenCode says them after the change; an answer without them: as asked
+  const said = text(answer.model, 200)
+  d.set(id, said ?? model, said ? (text(answer.effort, 100) ?? null) : effort)
+}

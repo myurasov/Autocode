@@ -14,6 +14,14 @@
  * nearest effort it still has, or with none. A model that is gone is not
  * replaced: which one would take its place is the owner's to say.
  *
+ * The owner's change (the owner, 2026-12-05: "make it possible to changer
+ * model/effort of the agent from web ui, cli and plugin with admin token"):
+ * the plugin sets the model and effort the owner asked for. It looks at the
+ * same list first: OpenCode takes a model it does not have, or an effort
+ * the model does not offer, and the agent's next turn then fails. Such a
+ * change is refused, with what the folder or the model does offer. With no
+ * list to look at, what was asked is set.
+ *
  * Both go through OpenCode's own route for it, POST
  * /api/session/{id}/model ("the model the session uses from its next model
  * call on"), in 2.3.0 and later.
@@ -121,5 +129,78 @@ export function recovery(had: any, models: unknown): Recovery {
     },
     effort: effort ?? null,
     was: had.variant,
+  }
+}
+
+// No effort, as it may be asked for: nothing, "", or OpenCode's own word.
+const noEffort = (effort: unknown) =>
+  effort === undefined ||
+  effort === null ||
+  effort === "" ||
+  effort === NO_EFFORT
+
+export type Setting =
+  | { set: true; model: ModelRef; effort: string | null }
+  | { set: false; why: string }
+
+/*
+ * What the owner's change sets for a session, given the model
+ * (provider/model) and effort asked for and OpenCode's list of models for
+ * its folder; or why it is refused: the folder does not list the model, or
+ * the model does not offer the effort. A list that could not be read
+ * refuses nothing.
+ */
+export function setting(
+  model: unknown,
+  effort: unknown,
+  models: unknown,
+): Setting {
+  const ref = modelRef(model)
+  if (!ref) return { set: false, why: "a model is written provider/model" }
+  if (!noEffort(effort) && typeof effort !== "string")
+    return { set: false, why: "an effort is a name, such as high" }
+  const wanted = noEffort(effort) ? null : (effort as string)
+  const name = `${ref.providerID}/${ref.id}`
+  if (Array.isArray(models) && models.length) {
+    const listed = models.find(
+      (m: any) => m?.providerID === ref.providerID && m?.id === ref.id,
+    )
+    if (!listed)
+      return {
+        set: false,
+        why: `OpenCode does not list the model ${name} in this folder`,
+      }
+    const offered = effortsOf(listed)
+    if (wanted && !offered.includes(wanted))
+      return {
+        set: false,
+        why:
+          `the model ${name} does not offer the effort ${wanted}; it ` +
+          (offered.length ? `offers: ${offered.join(", ")}` : "offers none"),
+      }
+  }
+  return {
+    set: true,
+    model: { ...ref, ...(wanted ? { variant: wanted } : {}) },
+    effort: wanted,
+  }
+}
+
+/*
+ * A session's model and effort as OpenCode says them (its record, read
+ * after a set): what the session's next step will say too, so that the
+ * server's view and the step agree. Nothing for a session without a model
+ * of its own, or one that could not be read.
+ */
+export function sessionModel(
+  info: any,
+): { model: string; effort: string | null } | undefined {
+  const had = info?.model
+  if (typeof had?.providerID !== "string" || typeof had?.id !== "string")
+    return undefined
+  if (!had.providerID || !had.id) return undefined
+  return {
+    model: `${had.providerID}/${had.id}`,
+    effort: typeof had.variant === "string" && had.variant ? had.variant : null,
   }
 }

@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { machineName, slug } from "@autocode/shared"
 
 export { machineName }
@@ -55,6 +55,22 @@ export function readClientConfig(
   } catch {
     return undefined
   }
+}
+
+/*
+ * A file's path as a tool is given it (1.4.0: the admin token's file): an
+ * agent writes ~/ for the home folder, which no shell expands here (HOME,
+ * as a shell would take it), and a relative path means its session's
+ * folder.
+ */
+export function tokenPath(
+  file: string,
+  directory: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (file === "~" || file.startsWith("~/"))
+    return join(env.HOME || homedir(), file.slice(1))
+  return isAbsolute(file) ? file : resolve(directory, file)
 }
 
 /*

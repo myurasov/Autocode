@@ -12,12 +12,15 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { apiCall } from "@autocode/shared"
+import {
+  apiCall,
+  readTokenFile as readSharedTokenFile,
+  TokenFileError,
+} from "@autocode/shared"
 import { CliError, type Parsed } from "./args.ts"
 
 export interface ClientConfigFile {
@@ -107,15 +110,11 @@ export function inAgentShell(): boolean {
 }
 
 /*
- * --token-file FILE (1.1.0-rc7): the token is the file's content, without
- * the white space around it, so that it does not show in the machine's
- * process list as --token "$(cat FILE)" does. From here on it counts as
- * --token. No message says what a file holds. It must be a regular file of
- * a token's size: a device or a pipe would never end (the review before
- * 1.1.0-rc7), so what the file is comes first, and only then its content.
+ * --token-file FILE (1.1.0-rc7): the token is the file's content, so that
+ * it does not show in the machine's process list as --token "$(cat FILE)"
+ * does. From here on it counts as --token. What a token file may be, and
+ * what its errors say, is the shared rule (token-file.ts).
  */
-const MAX_TOKEN_FILE = 4096
-
 export function tokenFromFile(args: Parsed): void {
   const file = args.flags["token-file"]
   if (file === undefined) return
@@ -126,38 +125,12 @@ export function tokenFromFile(args: Parsed): void {
 
 // The one token a file holds (a link's token file too: 1.2.0).
 export function readTokenFile(file: string): string {
-  let text: string
   try {
-    const info = statSync(file)
-    if (info.isDirectory()) throw Object.assign(new Error(), { code: "EISDIR" })
-    if (!info.isFile()) throw Object.assign(new Error(), { code: "NOTFILE" })
-    if (info.size > MAX_TOKEN_FILE)
-      throw Object.assign(new Error(), { code: "TOOLARGE" })
-    text = readFileSync(file, "utf8")
+    return readSharedTokenFile(file)
   } catch (err) {
-    const code = (err as { code?: string }).code
-    const why =
-      code === "ENOENT"
-        ? "no such file"
-        : code === "EISDIR"
-          ? "it is a folder"
-          : code === "EACCES"
-            ? "permission denied"
-            : code === "NOTFILE"
-              ? "it is not a regular file"
-              : code === "TOOLARGE"
-                ? "it is too large to be a token"
-                : "it cannot be read"
-    throw new CliError(`cannot read the token file ${file}: ${why}`, 1)
+    if (err instanceof TokenFileError) throw new CliError(err.message, 1)
+    throw err
   }
-  const token = text.trim()
-  if (!token) throw new CliError(`the token file ${file} is empty`, 1)
-  if (/\s/.test(token))
-    throw new CliError(
-      `the token file ${file} must hold one token and nothing else`,
-      1,
-    )
-  return token
 }
 
 export function connect(args: Parsed): Connection {

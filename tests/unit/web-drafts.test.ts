@@ -74,9 +74,12 @@ function fields(path: string): Field[] {
  * the field (checked below), since the field's own component is shared.
  */
 const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
-  // Agents: the filter; a description while it is edited
+  // Agents: the filter; a description while it is edited; the model and
+  // effort typed into the Model... form (1.4.0), gone once they are set
   "agents/agents-page.html #match": "filter",
   "agents/agents-page.html #Description": "draft",
+  "agents/agents-page.html #agent-model": "draft",
+  "agents/agents-page.html #agent-effort": "draft",
   "costs/costs-page.html #cost-match": "filter",
   "costs/costs-page.html #cost-days": "filter",
   "history/history-page.html #history-match": "filter",

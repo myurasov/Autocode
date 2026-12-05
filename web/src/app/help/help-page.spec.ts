@@ -1386,7 +1386,11 @@ describe('HelpPage', () => {
         'set to think, like claude-agent/fable@high',
     );
     expect(agents).not.toContain('Effort: how hard');
-    expect(agents).toContain('You set it in OpenCode, not here');
+    // 1.4.0: no longer OpenCode's alone to set (the owner, 2026-12-05:
+    // "make it possible to changer model/effort of the agent from web ui")
+    expect(agents).toContain(
+      'You set both with Model... (below), or in OpenCode.',
+    );
     // the owner, 2026-11-17: "working agent is active by definition"
     expect(agents).toContain(
       'Last Active: when its session last started or ended a turn, ran a ' +
@@ -1655,6 +1659,55 @@ describe('HelpPage', () => {
       (r) => r[0],
     );
     expect(commands).toContain('autocode retry AGENT');
+  });
+
+  /*
+   * 1.4.0 (the owner, 2026-12-05: "make it possible to changer model/effort
+   * of the agent from web ui, cli and plugin with admin token"). Before,
+   * Help said of an agent's effort: "You set it in OpenCode, not here."
+   */
+  it("explains Model...: the Agents tab's form, the command, the tool with the token's file, and what is refused", async () => {
+    const page = await open();
+    const agents = section(page, 'web-agents');
+    for (const part of [
+      "Model... opens a small form under the row, with the agent's model " +
+        'and effort',
+      'Set sends them',
+      'the row shows the new ones',
+      "the refusal's words show in the form, which stays open",
+      'The Model field suggests the models that the page already has',
+      'An empty Effort is none',
+      "A model that OpenCode does not list in the agent's folder is " +
+        'refused, and so is an effort that the model does not offer',
+      'The agent gets no notice',
+      'autocode model AGENT [MODEL] [--effort EFFORT]',
+      'History gets agent.model, by the owner',
+    ])
+      expect(agents, part).toContain(part);
+    // the effort is no longer OpenCode's alone to set
+    expect(agents).not.toContain('You set it in OpenCode, not here');
+    const commands = rows(page.querySelector('table.commands'));
+    const command = commands.find(
+      (r) => r[0] === 'autocode model AGENT [MODEL] [--effort EFFORT]',
+    );
+    expect(command, 'the command').toBeDefined();
+    for (const part of [
+      "set an agent's model, its effort, or both",
+      'a new model without --effort gets none',
+      '--effort "" for none',
+      'with neither, it prints them',
+    ])
+      expect(command![1], part).toContain(part);
+    // the one owner operation among the tools: the token's file, never
+    // the token
+    const tools = section(page, 'learn');
+    for (const part of [
+      'autocode_me action=model',
+      'token_file',
+      'the path of a file that holds the admin token',
+      'never the token itself',
+    ])
+      expect(tools, part).toContain(part);
   });
 
   it('helps when an agent ignores Autocode, a wake does not come, a host is offline or the owner cannot sign in', async () => {

@@ -5,9 +5,10 @@
   of the compaction threshold's share, linking to the Costs page; an agent in
   error shows its error type and
   retries; a click on its description edits it; Retry, Pause
-  or Resume, New Token, Unregister), the agent a link led to
-  highlighted (or a line that says it is not there), and when the list last
-  loaded.
+  or Resume, Model... (a small form under the row: its model and effort,
+  Set, Cancel, and a refusal's words), New Token, Unregister), the agent a
+  link led to highlighted (or a line that says it is not there), and when
+  the list last loaded.
 -->
 
 <div class="toolbar">
@@ -289,6 +290,16 @@
                   Pause
                 </button>
               }
+              <!-- its model and effort, in a form under the row (1.4.0) -->
+              <button
+                type="button"
+                [disabled]="busy()"
+                [attr.aria-expanded]="modelFor() === a.id"
+                (click)="toggleModel(a)"
+                title="Set the agent's model and effort"
+              >
+                Model...
+              </button>
               <button
                 type="button"
                 [disabled]="busy()"
@@ -308,6 +319,71 @@
             }
           </td>
         </tr>
+        <!--
+          Model... (1.4.0): the agent's model and effort, filled with what
+          it has. Set sends them; the server answers once the agent's
+          machine has set them in OpenCode, and the row above shows the new
+          ones. A refusal's words show here, and the form stays. The Model
+          field suggests the models the page already has.
+        -->
+        @if (modelFor() === a.id) {
+          <tr class="detail model-form" [attr.data-model-form]="a.id">
+            <td colspan="12">
+              <div class="add-row">
+                <div class="wide">
+                  <label for="agent-model">Model</label>
+                  <input
+                    data-draft
+                    id="agent-model"
+                    type="text"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="provider/model"
+                    list="agent-models"
+                    [value]="modelDraft()"
+                    (input)="modelDraft.set($any($event.target).value)"
+                    (keydown.enter)="setModel(a)"
+                    (keydown.escape)="closeModel()"
+                  />
+                  <datalist id="agent-models">
+                    @for (option of modelOptions(); track option) {
+                      <option [value]="option"></option>
+                    }
+                  </datalist>
+                </div>
+                <div>
+                  <label for="agent-effort">Effort</label>
+                  <input
+                    data-draft
+                    id="agent-effort"
+                    type="text"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="none"
+                    [value]="effortDraft()"
+                    (input)="effortDraft.set($any($event.target).value)"
+                    (keydown.enter)="setModel(a)"
+                    (keydown.escape)="closeModel()"
+                  />
+                </div>
+                <div class="go">
+                  <button
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="setModel(a)"
+                    title="Set them in the agent's OpenCode session"
+                  >
+                    Set
+                  </button>
+                  <button type="button" (click)="closeModel()">Cancel</button>
+                </div>
+              </div>
+              @if (modelError()) {
+                <p class="errmsg" role="alert">{{ modelError() }}</p>
+              }
+            </td>
+          </tr>
+        }
       }
       @if (groupRows(m.machine, m.agents).left; as left) {
         <tr
