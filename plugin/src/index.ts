@@ -58,6 +58,7 @@ import {
   shellVariables,
 } from "./localapi.ts"
 import { log } from "./log.ts"
+import { recovery } from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { Inputs, Shells } from "./starts.ts"
@@ -487,6 +488,66 @@ export default {
       return pass
     }
 
+    /*
+     * A session whose turn could not start as its model is set (1.4.0;
+     * models.ts): what the model offers now in the session's folder, from
+     * OpenCode's local API (the plugin's own list when that does not
+     * answer), then the same model with the nearest effort it still has,
+     * set through OpenCode's own route for it.
+     */
+    const recoverModel = async (session: string) => {
+      if (!api)
+        return {
+          changed: false,
+          why:
+            "this OpenCode's local API is not open to its plugin, so the " +
+            "session's model cannot be set",
+        }
+      const info: any = await ctx.session.get({ sessionID: session })
+      const folder = String(info?.location?.directory ?? directory)
+      // the folder as the published client sends it
+      const where = new URLSearchParams({ "location[directory]": folder })
+      const models =
+        (await localCall(
+          api,
+          "GET",
+          `/api/model?${where}`,
+          undefined,
+          15_000,
+        ).catch(() => undefined)) ??
+        listOf(await ctx.model.list({}).catch(() => undefined))
+      const found = recovery(info?.model, models)
+      if (!found.changed) {
+        log(`model of ${session}: not changed: ${found.why}`)
+        return found
+      }
+      await localCall(
+        api,
+        "POST",
+        `/api/session/${encodeURIComponent(session)}/model`,
+        { model: found.model },
+      )
+      // the effort as OpenCode says it of the session now (set without
+      // one, 2.3.0 reads back "default"): what its next step will say
+      const now: any = await ctx.session
+        .get({ sessionID: session })
+        .catch(() => undefined)
+      const effort =
+        typeof now?.model?.variant === "string" && now.model.variant
+          ? now.model.variant
+          : found.effort
+      log(
+        `model of ${session}: the effort ${found.was} is no longer ` +
+          `offered, now ${effort ?? "none"}`,
+      )
+      return {
+        changed: true,
+        model: `${found.model.providerID}/${found.model.id}`,
+        effort,
+        was_effort: found.was,
+      }
+    }
+
     const handle = async (instruction: Instruction): Promise<unknown> => {
       const p = instruction.payload ?? {}
       const session = String(p.session ?? "")
@@ -631,6 +692,11 @@ export default {
             await pauseAutomations(session, "registration")
           return { ok: true }
         }
+        case "model":
+          // a turn that could not start: its effort is no longer offered
+          if (p.recover !== true)
+            throw new Error("model: nothing to do but recover")
+          return await recoverModel(session)
         case "automations":
           // the agent was paused (the owner, Stop All, its cap): what is
           // aimed at its session from outside is paused too

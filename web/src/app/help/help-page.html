@@ -762,6 +762,19 @@ autocode settings set agent.compact_at \
         <code>retry</code> (the first step only) or <code>off</code>.
       </li>
       <li>
+        An effort that is no longer offered. OpenCode's list of models can
+        change under a session: when its model loses the effort that the
+        session is set to, every turn fails before it reaches the model
+        (<code>provider.no-route</code>; OpenCode says "Variant unavailable
+        for claude-agent/fable: xhigh"). At the first such failure Autocode
+        sets the same model with the nearest effort that it still has, or
+        with its default when it has none, and retries the turn at once.
+        The agent shows the new effort ("default" when none is chosen), and
+        an alert in your Inbox says what changed. A model that
+        is gone from the list is not replaced: choose another in the
+        agent's OpenCode session.
+      </li>
+      <li>
         A turn that was cut because OpenCode restarted is resumed: once
         OpenCode is back, <code>[autocode] resume</code> tells the agent to
         continue where it left off.

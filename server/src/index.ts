@@ -677,6 +677,9 @@ export async function startServer(
       })
   }
   costs.onCapPause = (agent) => agents.automationsOff(agent)
+  // 1.4.0: the recovery set an agent's model and effort
+  retries.onModelSet = (agent, model, effort, more) =>
+    costs.modelSet(agent, model, effort, more)
   hosts.onCut = (session) => {
     const agent = agents.agentOfSession(session)
     if (agent) costs.cut(agent)

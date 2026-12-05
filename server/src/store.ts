@@ -946,9 +946,16 @@ export const MIGRATIONS: string[] = [
    * prompt"): a run keeps the prompt its session was sent, whole: the job's
    * prompt as it was then, the starter's text, an ask's, the closing line.
    * A run from before has none: what it was told is not known any more.
+   * And the recovery of a session whose effort is no longer offered (the
+   * owner, the same day: "i want to impolement an automatic recovery for
+   * such failures"): model_step is the step reached in the agent's present
+   * failure (1 the plugin is to look at the model, 2 it was asked);
+   * model_instruction that look's instruction, until the plugin answers.
    */
   `
   ALTER TABLE runs ADD COLUMN prompt TEXT;
+  ALTER TABLE agents ADD COLUMN model_step INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN model_instruction TEXT;
   `,
 ]
 

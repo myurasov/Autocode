@@ -70,6 +70,16 @@ const natives = new Map<string, { sessionID: string; messageID: string }>()
 let automations: any[] | undefined
 
 /*
+ * A session's model (1.4.0): OpenCode's list of models as its local API
+ * gives it for a folder (`undefined`: the API does not answer, and the
+ * plugin's own list serves); the model each session was set to through the
+ * API; and the sessions OpenCode refuses to set one for.
+ */
+let listed: any[] | undefined
+const modelsSet = new Map<string, any>()
+const modelRefused = new Set<string>()
+
+/*
  * An OpenCode server's local API, as far as the plugin uses it: /api/info
  * (version and process ID, as @opencode/client's discovery reads it), a
  * session's environment, and its last assistant message. It wants the
@@ -128,6 +138,21 @@ function fakeApi(): FakeApi {
         if (!found) return new Response("not found", { status: 404 })
         found.status = "paused"
         return Response.json({ data: found })
+      }
+      // OpenCode's models for a folder, and a session's model set
+      if (req.method === "GET" && url.pathname === "/api/model" && listed)
+        return Response.json({
+          location: { directory: url.searchParams.get("location[directory]") },
+          data: listed,
+        })
+      const model = /^\/api\/session\/([^/]+)\/model$/.exec(url.pathname)
+      if (req.method === "POST" && model) {
+        const id = decodeURIComponent(model[1]!)
+        if (modelRefused.has(id)) return new Response("no", { status: 400 })
+        // as OpenCode 2.3.0 keeps it: a model set without a variant reads
+        // back with the variant "default"
+        modelsSet.set(id, { variant: "default", ...JSON.parse(text).model })
+        return new Response(null, { status: 204 })
       }
       return new Response("not found", { status: 404 })
     },
@@ -325,7 +350,9 @@ async function startPlugin(
           id: s.id,
           parentID: s.parentID,
           location: { directory: s.directory },
-          ...(s.model ? { model: s.model } : {}),
+          ...((modelsSet.get(s.id) ?? s.model)
+            ? { model: modelsSet.get(s.id) ?? s.model }
+            : {}),
         }
       },
       list: async (input: {
@@ -2019,6 +2046,233 @@ describe("the plugin in-process, tier 0b", () => {
       )
       expect(logCount("automations of")).toBe(before)
       expect(await kept("inproc:auto:old")).toEqual([])
+    })
+  })
+
+  /*
+   * A session whose effort is no longer offered recovers by itself
+   * (1.4.0-alpha1; the owner, 2026-12-05: "i want to impolement an
+   * automatic recovery for such failures", after sessions on
+   * claude-agent/fable with the effort xhigh began to fail with "Variant
+   * unavailable for claude-agent/fable: xhigh"). The whole way: OpenCode's
+   * failed turn, the server's look, the plugin's change of the session's
+   * model through OpenCode's local API, the retry.
+   */
+  describe("a session whose effort is no longer offered", () => {
+    const FABLE = { providerID: "claude-agent", id: "fable", name: "Fable 5.2" }
+    const fable = (...efforts: string[]) => ({
+      ...FABLE,
+      variants: efforts.map((id) => ({ id })),
+    })
+    const session = (id: string, dir: string): Session => ({
+      id,
+      directory: dir,
+      model: { providerID: "claude-agent", id: "fable", variant: "xhigh" },
+    })
+    // a turn that could not start: OpenCode has no way to run the model so
+    const noRoute = (fake: Fake, id: string, dir: string) => {
+      const event = (type: string, data = {}) => ({
+        type,
+        location: { directory: dir },
+        data: { sessionID: id, ...data },
+      })
+      fake.emit(event("session.execution.started"))
+      fake.emit(
+        event("session.execution.failed", {
+          error: {
+            type: "provider.no-route",
+            message: "Variant unavailable for claude-agent/fable: xhigh",
+          },
+        }),
+      )
+    }
+    const sets = (id: string) =>
+      api.requests
+        .filter(
+          (r) => r.method === "POST" && r.path === `/api/session/${id}/model`,
+        )
+        .map((r) => r.body)
+    const kept = async (kind: string, agent: string) =>
+      (
+        await call(t.url, t.admin, "GET", `/v1/history?kind=${kind}`)
+      ).body.history
+        .filter((h: any) => h.agent === agent)
+        .map((h: any) => h.data)
+        .reverse()
+    const retried = (fake: Fake, id: string) =>
+      fake.calls.find(
+        (c) =>
+          c.kind === "prompt" &&
+          c.input.sessionID === id &&
+          String(c.input.text).includes("retry 1"),
+      )
+    afterEach(() => {
+      listed = undefined
+      modelsSet.clear()
+      modelRefused.clear()
+    })
+
+    test("the model lost every effort: the plugin sets the model alone in OpenCode, the agent shows it, and the turn is retried at once", async () => {
+      const dir = join(root, "work-rec-none")
+      // as it was on 2026-12-05: fable without efforts, a new model has them
+      listed = [
+        fable(),
+        {
+          providerID: "claude-agent",
+          id: "claude-fable-5-2[1m]",
+          variants: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
+        },
+      ]
+      const fake = await connected(() =>
+        startPlugin(dir, [session("ses_rec", dir)]),
+      )
+      await register(fake, "ses_rec", "inproc:rec")
+      noRoute(fake, "ses_rec", dir)
+      await until(
+        () => {
+          t.server.tick()
+          return sets("ses_rec").length > 0
+        },
+        { what: "the plugin to set the session's model" },
+      )
+      // the same model, without an effort; the list asked for is the
+      // session's folder's
+      expect(sets("ses_rec")).toEqual([
+        { model: { providerID: "claude-agent", id: "fable" } },
+      ])
+      expect(
+        api.requests.find((r) => r.method === "GET" && r.path === "/api/model")
+          ?.query,
+      ).toBe(`?${new URLSearchParams({ "location[directory]": dir })}`)
+      const prompt = await until(
+        () => {
+          t.server.tick()
+          return retried(fake, "ses_rec")
+        },
+        { what: "the retry" },
+      )
+      expect(prompt.input.text).toContain("provider.no-route")
+      // the effort is what OpenCode says of the session after the change
+      expect(await agentOf("inproc:rec")).toMatchObject({
+        model: "claude-agent/fable",
+        effort: "default",
+      })
+      const alert = (
+        await call(t.url, t.admin, "GET", "/v1/inbox")
+      ).body.items.find((i: any) => i.agent === "inproc:rec")
+      expect(alert.title).toBe(
+        "Agent inproc:rec: its effort xhigh is no longer offered for " +
+          "claude-agent/fable; it now runs with the model's default effort",
+      )
+      expect(await kept("agent.model", "inproc:rec")).toEqual([
+        {
+          model: "claude-agent/fable",
+          effort: "default",
+          was_model: "claude-agent/fable",
+          was_effort: "xhigh",
+          by: "recovery",
+          error: "provider.no-route",
+        },
+      ])
+      // one look, one change: the retry's turn runs with the model as set,
+      // and History says nothing more of it
+      const event = (type: string) => ({
+        type,
+        location: { directory: dir },
+        data: { sessionID: "ses_rec" },
+      })
+      fake.emit(event("session.execution.started"))
+      fake.emit(event("session.execution.succeeded"))
+      await until(async () => (await agentOf("inproc:rec")).status === "idle", {
+        what: "the agent to be well again",
+      })
+      expect(sets("ses_rec").length).toBe(1)
+      expect((await kept("agent.model", "inproc:rec")).length).toBe(1)
+      expect((await agentOf("inproc:rec")).effort).toBe("default")
+    })
+
+    test("the model lost that effort only: the nearest it still has; with OpenCode's API silent on models, the plugin's own list", async () => {
+      const dir = join(root, "work-rec-near")
+      const had = (MODELS[2] as any).variants
+      ;(MODELS[2] as any).variants = fable("low", "medium", "high").variants
+      try {
+        const fake = await connected(() =>
+          startPlugin(dir, [session("ses_rec_near", dir)]),
+        )
+        await register(fake, "ses_rec_near", "inproc:rec:near")
+        noRoute(fake, "ses_rec_near", dir)
+        await until(
+          () => {
+            t.server.tick()
+            return retried(fake, "ses_rec_near")
+          },
+          { what: "the retry" },
+        )
+        expect(sets("ses_rec_near")).toEqual([
+          {
+            model: { providerID: "claude-agent", id: "fable", variant: "high" },
+          },
+        ])
+        expect(await agentOf("inproc:rec:near")).toMatchObject({
+          model: "claude-agent/fable",
+          effort: "high",
+        })
+      } finally {
+        ;(MODELS[2] as any).variants = had
+      }
+    })
+
+    test("a model that is gone is not replaced, and a change OpenCode refuses is no change: History says why, the usual retries follow", async () => {
+      const dir = join(root, "work-rec-gone")
+      listed = [{ providerID: "claude-agent", id: "other", variants: [] }]
+      const fake = await connected(() =>
+        startPlugin(dir, [
+          session("ses_rec_gone", dir),
+          session("ses_rec_refused", dir),
+        ]),
+      )
+      await register(fake, "ses_rec_gone", "inproc:rec:gone")
+      await register(fake, "ses_rec_refused", "inproc:rec:refused")
+      noRoute(fake, "ses_rec_gone", dir)
+      await until(
+        async () => {
+          t.server.tick()
+          return (await kept("recovery.failed", "inproc:rec:gone")).length > 0
+        },
+        { what: "the look's answer" },
+      )
+      expect(await kept("recovery.failed", "inproc:rec:gone")).toEqual([
+        {
+          error: "provider.no-route",
+          why: "OpenCode no longer lists the model claude-agent/fable",
+        },
+      ])
+      expect(sets("ses_rec_gone")).toEqual([])
+      expect((await agentOf("inproc:rec:gone")).effort).toBe("xhigh")
+
+      // the model is there, without the effort, but OpenCode refuses the set
+      listed = [fable("low")]
+      modelRefused.add("ses_rec_refused")
+      noRoute(fake, "ses_rec_refused", dir)
+      await until(
+        async () => {
+          t.server.tick()
+          return (
+            (await kept("recovery.failed", "inproc:rec:refused")).length > 0
+          )
+        },
+        { what: "the refused change's answer" },
+      )
+      expect(await kept("recovery.failed", "inproc:rec:refused")).toEqual([
+        {
+          error: "provider.no-route",
+          why:
+            "OpenCode's local API answered 400 to " +
+            "/api/session/ses_rec_refused/model",
+        },
+      ])
+      expect(await kept("agent.model", "inproc:rec:refused")).toEqual([])
+      expect((await agentOf("inproc:rec:refused")).effort).toBe("xhigh")
     })
   })
 })

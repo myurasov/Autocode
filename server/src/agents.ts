@@ -286,6 +286,11 @@ export class Agents {
             "error_since = NULL, error_at = NULL, retries = 0, " +
             "retry_at = NULL, context_tokens = NULL, context_limit = NULL, " +
             "compact_wanted = 0, compact_notified = 0, compacting = 0, " +
+            // the old session's failure went with it: so did its steps of
+            // recovery (the review before 1.4.0-alpha1)
+            "filter_step = 0, filter_compacting = 0, " +
+            "filter_instruction = NULL, model_step = 0, " +
+            "model_instruction = NULL, " +
             // a new session of the ID: nothing of its settings is pending
             "cut_at = NULL, settings_told = NULL WHERE id = ?",
         )

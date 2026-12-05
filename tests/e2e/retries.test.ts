@@ -100,3 +100,87 @@ test("a provider that fails, then answers again: the error state, a retry, recov
     }),
   )
 }, 300_000)
+
+/*
+ * 1.4.0-alpha1 (the owner, 2026-12-05: "i want to impolement an automatic
+ * recovery for such failures", after sessions set to claude-agent/fable
+ * with the effort xhigh began to fail with "Variant unavailable for
+ * claude-agent/fable: xhigh"): a session set to an effort that its model
+ * does not offer. OpenCode fails each of its turns before the model is
+ * asked (provider.no-route), so a retry alone would fail for ever. Autocode
+ * has the plugin set the nearest effort the model has (the rig's model
+ * offers high alone) and retries at once: the turn runs, the agent is well.
+ */
+test("a session whose effort its model no longer offers: the nearest one is set, the turn is retried at once, the agent works again", async () => {
+  const node = nodes[0]!
+  const oc = new OpenCode(node)
+  await oc.loadLocation()
+  const s = await oc.createSession({
+    model: { providerID: "fake", id: "main", variant: "high" },
+  })
+  const id = `e2e:${run}:effort-gone`
+  const enc = encodeURIComponent
+  try {
+    await callTool(oc, s.id, "autocode_me", { action: "register", id })
+    const before = await agentStatus(id, "idle", 30_000)
+    expect(before.effort).toBe("high")
+    // as when OpenCode's list of models changed under the session: it is
+    // set to an effort the model does not have (OpenCode takes any name)
+    await oc.api("POST", `/api/session/${s.id}/model`, {
+      model: { providerID: "fake", id: "main", variant: "xhigh" },
+    })
+    await new FakeModel(node).script(
+      [{ session: s.id, reply: `Recovered ${id}.` }],
+      true,
+    )
+    await oc.prompt(s.id, `Work for ${id}.`)
+    // the turn fails at once; the look, the change, the retry
+    const retry = await until(
+      async () =>
+        (await prompts(node, s.id)).find((p) =>
+          p.includes("[autocode] retry 1"),
+        ),
+      { timeoutMs: 60_000, intervalMs: 500, what: "the retry's prompt" },
+    )
+    expect(retry).toContain("Your last turn failed: provider.no-route (at ")
+    const well = await agentStatus(id, "idle", 60_000)
+    expect(well.error).toBeUndefined()
+    expect(well).toMatchObject({ model: "fake/main", effort: "high" })
+    // OpenCode's session has the effort the plugin set
+    expect((await oc.getSession(s.id)).model).toMatchObject({
+      providerID: "fake",
+      id: "main",
+      variant: "high",
+    })
+    const changes = (
+      await admin("GET", `/v1/history?kind=agent.model&agent=${enc(id)}`)
+    ).history
+    // newest first: the recovery's change, and before it this test's own
+    // (the failed turn's start said the effort it was set to)
+    expect(changes.map((h: any) => h.data)).toEqual([
+      {
+        model: "fake/main",
+        effort: "high",
+        was_model: "fake/main",
+        was_effort: "xhigh",
+        by: "recovery",
+        error: "provider.no-route",
+      },
+      {
+        model: "fake/main",
+        effort: "xhigh",
+        was_model: "fake/main",
+        was_effort: "high",
+      },
+    ])
+    const told = (await admin("GET", "/v1/inbox")).items.filter(
+      (i: any) => i.agent === id && i.kind === "alert",
+    )
+    expect(told.map((i: any) => i.title)).toEqual([
+      `Agent ${id}: its effort xhigh is no longer offered for fake/main; ` +
+        "it now runs with high",
+    ])
+  } finally {
+    await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
+  }
+}, 180_000)

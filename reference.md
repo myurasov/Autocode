@@ -1185,6 +1185,33 @@ With `retry`: step 1, then the alert. With `off`: no retry, as for the errors th
 - The Agents tab says the next step: `blocked: retry 1 in 40s`, or `blocked: compaction in 40s, then a retry`.
   `autocode_me action=status` says the same in a sentence.
 
+### An Effort That Is No Longer Offered
+
+OpenCode's list of a provider's models can change under a session. When the session's model loses the effort that the
+session is set to, every turn fails before it reaches the model. OpenCode says something like
+`Variant unavailable for claude-agent/fable: xhigh`, and the error type is `provider.no-route`. A retry would fail the
+same way, so Autocode looks at the model first:
+
+1. **At the first such failure,** the plugin on the agent's machine reads what the session's model offers now, in
+   the session's folder.
+2. **If the effort is gone,** the plugin sets the same model with the nearest effort that it still has: the
+   highest one that is not above the session's, else the lowest one above it. The levels are `none`, `minimal`,
+   `low`, `medium`, `high`, `xhigh` and `max`. A model that offers no effort runs with its default: the agent's
+   Effort then says `default`, which is OpenCode's word for no effort chosen.
+3. **The turn is retried at once.** The agent shows the new effort, History gets `agent.model` with `by` set to
+   `recovery`, and an Inbox alert says what changed. The alert stays open until you close it.
+
+- **A model that is gone from the list is not replaced.** Which model takes its place is yours to say: choose it in
+  the agent's OpenCode session.
+- **Nothing to change:** the effort is still offered, the session has none, or the list could not be read. The
+  usual retries follow, and History says why (`recovery.failed`).
+- Autocode looks once per failure. If the retry fails the same way, the usual retries follow. A turn that succeeds
+  starts this over, and so does **Retry** on the Agents tab or `autocode retry AGENT`.
+- A machine whose plugin is older than 1.4.0 is not asked. Its agents get the usual retries until its OpenCode
+  starts again with the new plugin.
+- A job's runs recover the same way, each one, until the job's own effort (its variant) is one that the model
+  offers. One Inbox alert says so for the job while it is open.
+
 ### OpenCode Restarts and Unloaded Folders
 
 Autocode can start OpenCode and load a folder only on the server's own machine, and only for OpenCode's background
@@ -1821,7 +1848,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
-| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
+| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when Autocode set it because the effort was no longer offered, the data also has `by` (`recovery`) and the `error`; or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
 | `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
@@ -1832,7 +1859,8 @@ by one kind, or by a group such as `wake.*`.
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
-| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped |
+| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason |
+| `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
 | `wake.due`, `wake.fired` | a wake fell due; somebody fired a wake |
 | `wake.skipped`, `wake.check_failed` | a wake's check exited 1; it failed or ran too long |

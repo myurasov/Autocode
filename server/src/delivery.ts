@@ -437,6 +437,22 @@ export class Delivery {
    * fetched within a day (or whose agent moved on), puts its items back.
    */
   private settle() {
+    // 1.4.0: the look at a model that lost the session's effort, answered
+    for (const r of this.db
+      .query(
+        "SELECT id, model_instruction FROM agents " +
+          "WHERE model_instruction IS NOT NULL",
+      )
+      .all() as { id: string; model_instruction: string }[]) {
+      const state = this.hosts.instruction(r.model_instruction)
+      if (!state) this.retries.modelAnswered(r.id, null, "lost")
+      else if (state.acked)
+        this.retries.modelAnswered(
+          r.id,
+          state.ok ? ((state.result as any) ?? null) : null,
+          state.ok ? undefined : (state.error ?? "failed"),
+        )
+    }
     // Phase 2: a blocked reply's compaction the plugin could not do
     for (const r of this.db
       .query(
@@ -546,7 +562,7 @@ export class Delivery {
       .query(
         `SELECT a.id, a.paused, a.last_injection_at, a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
-                a.filter_step, a.filter_compacting,
+                a.filter_step, a.filter_compacting, a.model_step,
                 a.compacting, s.busy, s.inject_pending_at, s.turn_started_at,
                 s.deleted_at, s.directory, s.host_id, h.online,
                 h.machine, h.directory AS host_directory, h.process_kind,
@@ -642,6 +658,19 @@ export class Delivery {
     // waits and is ready (wakes whose checks have not run wait until the
     // error clears); agent.min_interval does not apply to them.
     if (row.error) {
+      // 1.4.0: a session whose effort is no longer offered: the plugin
+      // looks at its model, in place of a retry prompt that would fail the
+      // same way; the retry follows its answer
+      if (this.retries.modelDue(row)) {
+        const id = this.hosts.enqueue(
+          row.host_id,
+          "model",
+          { session: row.session_id, recover: true },
+          10 * 60_000,
+        )
+        this.retries.modelSent(agent, id)
+        return
+      }
       // Phase 2: a blocked reply's compaction, in place of a retry prompt (no
       // notice: that turn could be blocked too); the retry follows its turn
       if (this.retries.compactDue(row)) {

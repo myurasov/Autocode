@@ -33,6 +33,45 @@ export const retryable = (type: string) => !NOT_RETRIED.has(type)
 // The content filter's block: recovered from by Phase 2's steps.
 export const FILTER = "provider.content-filter"
 
+/*
+ * A turn that could not start because OpenCode has no way to run the
+ * session's model as it is set (1.4.0): seen when a model lost the
+ * session's effort ("Variant unavailable for claude-agent/fable: xhigh").
+ * Recovered from by a look at what the model offers now.
+ */
+export const NO_ROUTE = "provider.no-route"
+
+// What the plugin answered to that look.
+export interface ModelAnswer {
+  changed?: unknown
+  model?: unknown
+  effort?: unknown
+  was_effort?: unknown
+  why?: unknown
+}
+
+/*
+ * A change as the plugin answered it, when it is one: a model and efforts
+ * within the lengths a step's may have (costs.ts); else nothing of the
+ * answer is taken.
+ */
+function modelSaid(
+  answer: ModelAnswer | null,
+): { model: string; effort: string | null; was: string | null } | null {
+  if (answer?.changed !== true) return null
+  const text = (value: unknown, max: number): string | null | undefined =>
+    value == null || value === ""
+      ? null
+      : typeof value === "string" && value.length <= max
+        ? value
+        : undefined
+  const model = text(answer.model, 200)
+  const effort = text(answer.effort, 100)
+  const was = text(answer.was_effort, 100)
+  if (!model || effort === undefined || was === undefined) return null
+  return { model, effort, was }
+}
+
 export interface ErrorView {
   // OpenCode's error type, or "failed" when it gave none
   type: string
@@ -99,6 +138,15 @@ export class Retries {
   // An agent whose failed turns are not retried (or no longer): a run of a
   // job fails then (tier 0f).
   onGivenUp: (agent: string, reason: string) => void = () => {}
+
+  // The recovery set an agent's model and effort (set by the server: the
+  // agent's views and History follow, as for the owner's change).
+  onModelSet: (
+    agent: string,
+    model: string,
+    effort: string | null,
+    more: Record<string, unknown>,
+  ) => void = () => {}
 
   private row(agent: string): any {
     return this.db.query("SELECT * FROM agents WHERE id = ?").get(agent)
@@ -224,6 +272,160 @@ export class Retries {
     })
   }
 
+  /*
+   * A session whose effort is no longer offered (1.4.0): the look at its
+   * model is due (step 1, its time come): the delivery sends it in place
+   * of a retry prompt.
+   */
+  modelDue(row: any): boolean {
+    return (
+      row?.error === NO_ROUTE &&
+      row.model_step === 1 &&
+      row.retry_at != null &&
+      this.now() >= row.retry_at
+    )
+  }
+
+  // The look went out: the retry comes once the plugin has answered.
+  modelSent(agent: string, instruction: string) {
+    this.set(agent, {
+      model_step: 2,
+      retry_at: null,
+      model_instruction: instruction,
+    })
+    this.history.record("recovery.model", {
+      agent,
+      data: { error: NO_ROUTE },
+    })
+  }
+
+  /*
+   * The plugin answered the look (`failed`: why it could not, or "lost").
+   * A change: the agent's model and effort follow, History and the owner
+   * have it, and the turn is retried now. Nothing to change (the effort is
+   * still offered, the model is gone, the list could not be read), or no
+   * answer: the usual retries, an interval apart.
+   */
+  modelAnswered(agent: string, answer: ModelAnswer | null, failed?: string) {
+    const row = this.row(agent)
+    if (!row) return
+    // a look that never reached the plugin (its machine was away) is none:
+    // the next such failure is looked at
+    this.set(agent, {
+      model_instruction: null,
+      ...(failed === "lost" ? { model_step: 0 } : {}),
+    })
+    if (row.error !== NO_ROUTE) return
+    const said = failed ? null : modelSaid(answer)
+    if (said) {
+      // the retry now, whatever becomes of the telling: the turn that
+      // could not start
+      this.set(agent, { retry_at: this.now() })
+      try {
+        this.onModelSet(agent, said.model, said.effort, {
+          by: "recovery",
+          error: NO_ROUTE,
+        })
+        this.tellModel(
+          agent,
+          said.model,
+          said.was ?? row.effort ?? null,
+          said.effort,
+        )
+      } catch {}
+      return
+    }
+    const why =
+      typeof failed === "string" && failed
+        ? failed.slice(0, 300)
+        : answer?.changed === true
+          ? "the plugin's answer was not understood"
+          : typeof answer?.why === "string" && answer.why
+            ? answer.why.slice(0, 300)
+            : "nothing to change"
+    this.history.record("recovery.failed", {
+      agent,
+      data: { error: NO_ROUTE, why },
+    })
+    // the usual retries; none are left: the owner is told, as ever
+    if (!this.plan(agent, row)) this.exhausted(agent, row, NO_ROUTE)
+  }
+
+  /*
+   * The owner is told of a changed effort: an Inbox alert, which stays
+   * until he closes it. A job's runs each recover this way until the job's
+   * own effort is changed: one alert for the job while it is open, not one
+   * for each run.
+   */
+  private tellModel(
+    agent: string,
+    model: string,
+    was: string | null,
+    effort: string | null,
+  ) {
+    // "default" is OpenCode's word for a model that runs with no effort
+    // chosen
+    const level = effort && effort !== "default"
+    const now = level ? `with ${effort}` : "with the model's default effort"
+    const gone = `its effort ${was ?? "(none)"} is no longer offered for`
+    const how =
+      `A turn could not start (${NO_ROUTE}): OpenCode's list of models ` +
+      "no longer has that effort for the model. " +
+      (level
+        ? "Autocode set the nearest one the model still offers"
+        : "The model offers none to take its place, so Autocode set it " +
+          "to run with its default effort") +
+      " and retried the turn. "
+    const job = (
+      this.db.query("SELECT job FROM runs WHERE id = ?").get(agent) as {
+        job: string
+      } | null
+    )?.job
+    if (!job) {
+      this.inbox.open("alert", {
+        agent,
+        title: `Agent ${agent}: ${gone} ${model}; it now runs ${now}`,
+        body:
+          how +
+          "To give it another model or effort, choose it in the agent's " +
+          "OpenCode session.",
+      })
+      return
+    }
+    const start = `Job ${job}: ${gone} `
+    const open = this.db
+      .query(
+        "SELECT 1 FROM inbox WHERE kind = 'alert' AND closed_at IS NULL " +
+          "AND substr(title, 1, ?) = ?",
+      )
+      .get(start.length, start)
+    if (open) return
+    // not the run's own: a run's alerts close when it ends
+    this.inbox.open("alert", {
+      title: `${start}${model}; its run ${agent} goes on ${now}`,
+      body:
+        how +
+        "Each run of the job recovers the same way until the job's own " +
+        "effort (its variant) is one the model offers.",
+    })
+  }
+
+  // Whether the plugin of the agent's machine knows the look: 1.4.0 and
+  // later; one that says no version does not.
+  private looks(agent: string): boolean {
+    const row = this.db
+      .query(
+        "SELECT h.plugin_version AS v FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
+      )
+      .get(agent) as { v: string | null } | null
+    const m = /^(\d+)\.(\d+)/.exec(row?.v ?? "")
+    if (!m) return false
+    const [major, minor] = [Number(m[1]), Number(m[2])]
+    return major > 1 || (major === 1 && minor >= 4)
+  }
+
   // A turn of an agent's session ended: succeeded, failed or interrupted.
   turnEnded(agent: string, outcome: string, error: string | null) {
     const row = this.row(agent)
@@ -236,7 +438,8 @@ export class Retries {
     }
     if (outcome === "succeeded") {
       if (!row.error) {
-        if (row.filter_step) this.set(agent, { filter_step: 0 })
+        if (row.filter_step || row.model_step)
+          this.set(agent, { filter_step: 0, model_step: 0 })
         return
       }
       this.set(agent, {
@@ -247,6 +450,7 @@ export class Retries {
         retry_at: null,
         filter_step: 0,
         filter_compacting: 0,
+        model_step: 0,
       })
       this.history.record("agent.recovered", {
         agent,
@@ -273,6 +477,18 @@ export class Retries {
     if (first)
       this.history.record("agent.error", { agent, data: { error: type } })
     const failed = { ...row, error: type }
+    // 1.4.0: a turn that could not start as the session's model is set:
+    // once in a failure, a look at what the model offers now, at once (an
+    // older plugin does not know it: the usual retries, until it is new)
+    if (
+      type === NO_ROUTE &&
+      !row.model_step &&
+      !row.model_instruction &&
+      this.looks(agent)
+    ) {
+      this.set(agent, { model_step: 1, retry_at: now })
+      return
+    }
     // Phase 2: a blocked reply, recovered from by its steps
     if (type === FILTER && this.planRecovery(agent, failed)) return
     if (type === FILTER && (row.filter_step ?? 0) > 0) {
@@ -317,6 +533,11 @@ export class Retries {
       return
     }
     if (this.plan(agent, failed)) return
+    this.exhausted(agent, row, type)
+  }
+
+  // The retries ran out: no more come, and the owner is told.
+  private exhausted(agent: string, row: any, type: string) {
     try {
       this.onGivenUp(
         agent,
@@ -359,6 +580,9 @@ export class Retries {
       // from the next block)
       filter_step: 0,
       filter_compacting: 0,
+      // and the look at the model, unless one is out: if this retry fails
+      // because the effort is gone, the plugin looks again
+      ...(row.model_instruction ? {} : { model_step: 0 }),
     })
     this.history.record("retry.requested", { agent, data: { by } })
   }
@@ -467,6 +691,8 @@ export class Retries {
       filter_step: 0,
       filter_compacting: 0,
       filter_instruction: null,
+      model_step: 0,
+      model_instruction: null,
     })
   }
 }

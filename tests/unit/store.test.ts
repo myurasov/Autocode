@@ -878,6 +878,44 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 35 gives an agent the step of the look at its model; an agent from before is at none, in its error as it was", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 34))
+    old.run(
+      "INSERT INTO hosts (id, machine, directory, instance, first_seen, " +
+        "last_seen) VALUES ('m:1', 'm', '/w', 'i', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO sessions (id, host_id, created_at, last_seen) " +
+        "VALUES ('ses_a', 'm:1', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO agents (id, session_id, registered_at, last_active, " +
+        "error, retries, retry_at) VALUES ('team:a', 'ses_a', 100, 100, " +
+        "'provider.no-route', 23, 500)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(
+      db
+        .query(
+          "SELECT id, error, retries, retry_at, model_step, " +
+            "model_instruction FROM agents",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: "team:a",
+        error: "provider.no-route",
+        retries: 23,
+        retry_at: 500,
+        model_step: 0,
+        model_instruction: null,
+      },
+    ])
+    db.close()
+  })
+
   test("migration 32 adds the links and their outbox; a message may be processed via link; every message stays", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 31))

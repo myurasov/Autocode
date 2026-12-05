@@ -483,6 +483,49 @@ export class Costs {
   }
 
   /*
+   * An agent's model and effort were set from outside its session (1.4.0):
+   * by the recovery of a session whose effort is no longer offered, or by
+   * the owner. The agent's views say them at once (its next step confirms
+   * them, or corrects them, as ever); History has agent.model with who did
+   * it (`more`: by, and what else belongs to it).
+   */
+  modelSet(
+    agent: string,
+    model: string,
+    effort: string | null,
+    more: Record<string, unknown> = {},
+  ) {
+    const was = this.db
+      .query("SELECT model, effort FROM agents WHERE id = ?")
+      .get(agent) as { model: string | null; effort: string | null } | null
+    if (!was) return
+    // another model: the last one's name is not its name
+    this.db
+      .query(
+        "UPDATE agents SET model_name = CASE WHEN model IS ? " +
+          "THEN model_name ELSE NULL END, model = ?, effort = ? WHERE id = ?",
+      )
+      .run(model, model, effort, agent)
+    if (!model.startsWith(`${ANSWERED_PROVIDER}/`))
+      this.db
+        .query(
+          "UPDATE agents SET answered_model = NULL, " +
+            "requested_model = NULL WHERE id = ?",
+        )
+        .run(agent)
+    this.history.record("agent.model", {
+      agent,
+      data: {
+        model,
+        effort,
+        was_model: was.model,
+        was_effort: was.effort,
+        ...more,
+      },
+    })
+  }
+
+  /*
    * What a step, or a turn's start, says of a model: its name by its ID
    * for every model (a Subagent's too), and for the agent's own session its
    * model, that model's name and its effort. History says agent.model when

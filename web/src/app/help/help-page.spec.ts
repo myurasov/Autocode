@@ -1624,6 +1624,15 @@ describe('HelpPage', () => {
       'provider.content-filter',
       'agent.filter_recovery',
       'The alert closes by itself once the agent works again',
+      // 1.4.0-alpha1 (the owner, 2026-12-05: "i want to impolement an
+      // automatic recovery for such failures")
+      'provider.no-route',
+      'Variant unavailable for claude-agent/fable: xhigh',
+      'the same model with the nearest effort that it still has, or with ' +
+        'its default when it has none',
+      'retries the turn at once',
+      'an alert in your Inbox says what changed',
+      'A model that is gone from the list is not replaced',
       '[autocode] resume',
     ])
       expect(retries, part).toContain(part);
