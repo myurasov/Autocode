@@ -168,7 +168,7 @@ fake model server, `ci/fake-model/`.
 | `power` | `tests/power` | a machine that runs both the server and OpenCode loses power and boots again: real systemd, the installed service, OpenCode's background service |
 | `install` | `tests/install` | `autocode install` and `uninstall` as a systemd user service, and a reboot |
 | `web` | `tests/web`, `web/src` | the web UI's unit tests, and browser checks against a real server |
-| `agents` | `ci/agents` | real models must use Autocode correctly from plain requests. It runs on the machine itself, not in Docker, with your own OpenCode provider settings, apart from your sessions. The models are listed in `ci/agents/models.json` |
+| `agents` | `ci/agents` | real models must use Autocode correctly from plain requests. It runs on the machine itself, not in Docker, with your own OpenCode provider settings, apart from your sessions and your OpenCode data. The models are listed in `ci/agents/models.json` |
 
 How `ci/run.sh` runs them:
 
@@ -179,12 +179,23 @@ How `ci/run.sh` runs them:
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `OPENCODE_VERSION` | the OpenCode version the suites run against | `2.3.0` |
+| `OPENCODE_VERSION` | the OpenCode version the suites run against, one of `ci/images/opencode/sums.txt` | `2.4.5` |
 | `CI_PARALLEL` | how many suites run at a time | `4` |
 | `CI_GREP` | the `web` suite: only the browser tests whose names match | all |
 | `CI_KEEP=1` | leave the Compose projects up after the run, for debugging | removed |
 | `AUTOCODE_TARGETS` | extra binaries to build, as for `ci/dist.sh` | none |
 | `AGENT_MODELS`, `AGENT_SCENARIOS` | the `agents` suite: comma lists of the models and scenarios to run | all |
+
+Every suite runs the OpenCode version the run names, `agents` too: when the installed OpenCode is another version,
+`ci/opencode-bin.sh` downloads that release once, checks it against `ci/images/opencode/sums.txt` and keeps it in
+`~/.cache/autocode-ci`. The suites check the version they are told. The oldest OpenCode Autocode supports is 2.3.0:
+before a release, run the suites that have OpenCode in them on it as well:
+
+```sh
+OPENCODE_VERSION=2.3.0 ci/run.sh plugin one
+```
+
+To test against a newer OpenCode, add its two lines to `ci/images/opencode/sums.txt` (the file says how).
 
 `tests/unit/docs.test.ts` checks the documentation against the code: the help topics, pinned wording, and the
 120-column limit of prose lines.
@@ -196,6 +207,7 @@ How `ci/run.sh` runs them:
 | `ci/dist.sh` | a numbered build with the web UI (see [Build](#build)) |
 | `ci/build-number.sh FILE` | adds one to the number in `FILE` and prints it |
 | `ci/run.sh [SUITE...]` | runs the test suites (see [Tests](#tests)) |
+| `ci/opencode-bin.sh VERSION` | prints the path of an OpenCode binary of that version: the installed one, or a download checked against `ci/images/opencode/sums.txt` |
 | `ci/dev.sh` | copies the source to a second machine, or to a scratch folder on this one, and runs commands there |
 | `ci/assets.sh [DIST]` | packs a build's binaries as a release's assets (see [A Release's Assets](#a-releases-assets)) |
 | `bun ci/notices.ts` | prints the notices of what the binary contains besides Autocode |

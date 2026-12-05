@@ -93,6 +93,8 @@ services:
       FAKE_MODEL_URL: http://fake-model:9000
       AUTOCODE_URL: http://server:4848
       OPENCODE_PASSWORD: test-password
+      # the OpenCode the machines run (ci/run.sh sets it)
+      OPENCODE_VERSION: ${OPENCODE_VERSION:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${CI_OUT:-/tmp/autocode-ci-out}:/out

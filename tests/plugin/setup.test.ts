@@ -1,16 +1,19 @@
 /*
- * Setup for the spike checks: OpenCode 2.3.0 runs and loads the spike probe
- * plugin with the workspace folder.
+ * Setup for the spike checks: the OpenCode the run names (ci/run.sh's
+ * OPENCODE_VERSION) runs and loads the spike probe plugin with the workspace
+ * folder.
  */
 import { expect, test } from "bun:test"
-import { nodes, probeUrl } from "../helpers/env.ts"
+import { nodes, opencodeVersion, probeUrl } from "../helpers/env.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { fetchJson, until } from "../helpers/wait.ts"
 
-test("OpenCode 2.3.0 runs and loads the spike probe plugin with the workspace folder", async () => {
+test("the run's OpenCode runs and loads the spike probe plugin with the workspace folder", async () => {
   const oc = new OpenCode(nodes[0]!)
   const info = await oc.info()
-  expect(info.version).toBe("2.3.0")
+  // the suite is told its version: a run never tests another one unseen
+  expect(opencodeVersion).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(info.version).toBe(opencodeVersion)
   await oc.loadLocation()
   const instances = await until(
     async () => {
@@ -19,6 +22,6 @@ test("OpenCode 2.3.0 runs and loads the spike probe plugin with the workspace fo
     },
     { what: "the probe plugin to start" },
   )
-  expect(instances[0].info.app.version).toBe("2.3.0")
+  expect(instances[0].info.app.version).toBe(opencodeVersion)
   expect(instances[0].dir).toBe("/home/dev/work")
 })

@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { sessionIsGone } from "../../plugin/src/errors.ts"
 import { dockerExec } from "../helpers/docker.ts"
-import { nodes } from "../helpers/env.ts"
+import { nodes, opencode23 } from "../helpers/env.ts"
 import { FakeModel, toolResults } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { events, probe } from "../helpers/probe.ts"
@@ -55,10 +55,13 @@ describe("spike check 1: in-process", () => {
       expect(instance.info.sessionKeys).toContain(name)
   })
 
-  test("forms, the session environment and the session inbox are not in-process: they need OpenCode's local API", async () => {
+  test("the session environment and the session inbox are not in-process: they need OpenCode's local API; forms too on the minimum", async () => {
     const [instance] = await probe.info()
-    for (const name of ["form", "environment", "inbox", "active", "message"])
+    for (const name of ["environment", "inbox", "active", "message"])
       expect(instance.info.sessionKeys).not.toContain(name)
+    // OpenCode 2.4.5 gives plugins session.form; 2.3.0, the minimum, does
+    // not: the plugin goes through the local API, which both have
+    expect(instance.info.sessionKeys.includes("form")).toBe(!opencode23)
   })
 
   test("inject: ctx.session.prompt starts a turn whose request reaches the model", async () => {

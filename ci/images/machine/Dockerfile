@@ -4,7 +4,7 @@
 # build's autocode binary. The tests install the Autocode service and the
 # plugin the way an owner does. `docker kill` takes every process down at the
 # same instant, with no shutdown code run; `docker start` boots the machine.
-ARG OPENCODE_IMAGE=localhost/autocode-ci/opencode:2.3.0
+ARG OPENCODE_IMAGE=localhost/autocode-ci/opencode:2.4.5
 ARG BUILD_IMAGE=localhost/autocode-ci/build:latest
 FROM ${BUILD_IMAGE} AS build
 FROM ${OPENCODE_IMAGE}

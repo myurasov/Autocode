@@ -19,7 +19,7 @@ import {
   readySession,
   settingsTold,
 } from "../helpers/autocode.ts"
-import { nodes } from "../helpers/env.ts"
+import { nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { until } from "../helpers/wait.ts"
@@ -217,7 +217,7 @@ describe("jobs across machines", () => {
     await new FakeModel(nodes.at(-1)!).script(
       [
         {
-          match: "<subagent sessionID",
+          match: SUBAGENT_RESULT,
           reply: `final ${run}: the helper is done`,
         },
         { match: "is working in the background", reply: `launched ${run}` },

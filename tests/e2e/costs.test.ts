@@ -15,7 +15,7 @@ import {
   readySession,
   settingsTold,
 } from "../helpers/autocode.ts"
-import { nodes } from "../helpers/env.ts"
+import { nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { until } from "../helpers/wait.ts"
@@ -69,7 +69,8 @@ describe("a Subagent's cost", () => {
        * OpenCode 2.3 runs a Subagent in the background: the tool returns at
        * once ("The subagent is working in the background"), the agent's turn
        * ends, and the Subagent's result comes to it later as a message
-       * (<subagent sessionID="..." state="completed" ...>), a turn of its own.
+       * (<subagent sessionID="..." state="completed" ...>, or from OpenCode
+       * 2.4 <background-result kind="subagent" ...>), a turn of its own.
        * OpenCode sends the Subagent's requests with its top-level session's
        * header, so the steps go by their text (the fake model takes, for each
        * request, the first step whose text it holds, in this order): the
@@ -81,7 +82,7 @@ describe("a Subagent's cost", () => {
       await fake.script(
         [
           {
-            match: "<subagent sessionID",
+            match: SUBAGENT_RESULT,
             usage: { prompt_tokens: 1_000, completion_tokens: 12_000 },
             reply: "parent done",
           },
@@ -137,7 +138,7 @@ describe("a Subagent's cost", () => {
         async () =>
           (await texts())
             .map((t) =>
-              /<subagent sessionID=\\?"([^"\\]+)\\?" state=\\?"completed\\?"/.exec(
+              /(?:<subagent|kind=\\?"subagent\\?") sessionID=\\?"([^"\\]+)\\?" state=\\?"completed\\?"/.exec(
                 t,
               ),
             )
@@ -236,7 +237,7 @@ describe("a wake's cost with a turn that OpenCode's own notice starts", () => {
       await fake.script(
         [
           {
-            match: "<subagent sessionID",
+            match: SUBAGENT_RESULT,
             usage: { prompt_tokens: 1_000, completion_tokens: 12_000 },
             reply: "parent done",
           },
@@ -350,7 +351,7 @@ describe("a wake's cost when another wake's turn runs before its Subagent is don
       await fake.script(
         [
           {
-            match: "<subagent sessionID",
+            match: SUBAGENT_RESULT,
             usage: { prompt_tokens: 1_000, completion_tokens: 12_000 },
             reply: "parent done",
           },

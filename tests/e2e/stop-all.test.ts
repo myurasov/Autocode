@@ -14,7 +14,7 @@ import {
   readySession,
 } from "../helpers/autocode.ts"
 import { dockerExec } from "../helpers/docker.ts"
-import { nodes } from "../helpers/env.ts"
+import { nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { until } from "../helpers/wait.ts"
@@ -94,7 +94,7 @@ describe("Stop All", () => {
     await new FakeModel(node).script(
       [
         // the turn the Subagent's end starts: it would run on
-        { match: "<subagent sessionID", hang: true },
+        { match: SUBAGENT_RESULT, hang: true },
         { match: "is working in the background", reply: `launched ${run}` },
         {
           match: `${marker} helper work`,

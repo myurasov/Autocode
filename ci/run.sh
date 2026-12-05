@@ -8,7 +8,8 @@
 # service logs and server database of a failed one, are kept in
 # __out/ci/<run>/<suite>/. The web UI's unit tests run while its image builds
 # (a failure stops the run there); their output is in
-# __out/ci/<run>/web-image.log. Env: OPENCODE_VERSION (default 2.3.0),
+# __out/ci/<run>/web-image.log. Env: OPENCODE_VERSION (default 2.4.5; one of
+# ci/images/opencode/sums.txt: the agents suite too runs that version),
 # AUTOCODE_TARGETS (extra binaries to build, e.g. "all"), CI_GREP (the web
 # suite: only the browser tests whose names match), CI_PARALLEL, CI_KEEP=1
 # (leave the Compose projects up after the run, for debugging);
@@ -44,7 +45,9 @@ esac
 run_id="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$root/__out/ci/$run_id"
 mkdir -p "$out"
-opencode_version="${OPENCODE_VERSION:-2.3.0}"
+opencode_version="${OPENCODE_VERSION:-2.4.5}"
+# the suites are told the version they run on, and check it
+export OPENCODE_VERSION="$opencode_version"
 
 limit_for() {
   case "$1" in
@@ -148,9 +151,13 @@ run_suite() {
   local suite="$1"
   if [ "$suite" = agents ]; then
     mkdir -p "$out/agents"
-    local code=0 scratch="$out/agents/.scratch"
+    local code=0 scratch="$out/agents/.scratch" opencode_bin
+    # the OpenCode of the run's version, not whichever is installed
+    opencode_bin="$(ci/opencode-bin.sh "$opencode_version" \
+      2>"$out/agents/test.log")" || return 1
     AGENTS_SCRATCH_NOTE="$scratch" timeout -k 30 "$(limit_for agents)" \
       bun ci/agents/run.ts --out "$out/agents" \
+      --opencode "$opencode_bin" --opencode-version "$opencode_version" \
       >"$out/agents/test.log" 2>&1 || code=$?
     # the run cleans up on SIGTERM; after a SIGKILL its scratch folder (the
     # copy of the provider's key in it) goes here

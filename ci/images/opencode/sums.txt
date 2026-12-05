@@ -1,0 +1,10 @@
+# The OpenCode releases the test rig may run, and the SHA-256 of each
+# release's archive (https://opencode.ai/files/bin/VERSION/ARCHIVE).
+# A line: version, archive, sum. The OpenCode image (the Dockerfile beside
+# this file) and ci/opencode-bin.sh take their sums from here; a version
+# that is not listed is refused. To add one: download both archives, run
+# sha256sum on them, and compare with the release's digests on GitHub.
+2.3.0 opencode-linux-arm64.tar.gz 3207fb5cdec448d479242c0f1a14f4f7bdfcad3a79209b5eb8f9003725e93711
+2.3.0 opencode-linux-x64-baseline.tar.gz fc0f81522aceeabac47693d88389efa2bc517ce74c2c38fd6967819fcc6e4d3b
+2.4.5 opencode-linux-arm64.tar.gz d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e
+2.4.5 opencode-linux-x64-baseline.tar.gz 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff

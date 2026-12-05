@@ -23,6 +23,12 @@
  *
  *   bun ci/agents/run.ts --out DIR [--models a,b] [--scenarios x,y]
  *     [--concurrency 12] [--turn-minutes 8]
+ *     [--opencode PATH] [--opencode-version VERSION]
+ *
+ * --opencode: the OpenCode binary to run (default: the installed one,
+ * ~/.opencode/bin/opencode); the run says which version it is, and with
+ * --opencode-version refuses another (ci/run.sh passes both: the run's
+ * version, and a binary of it from ci/opencode-bin.sh).
  */
 import {
   chmodSync,
@@ -53,8 +59,13 @@ const { values: opt } = parseArgs({
     scenarios: { type: "string" },
     concurrency: { type: "string", default: "12" },
     "turn-minutes": { type: "string", default: "8" },
+    opencode: { type: "string" },
+    "opencode-version": { type: "string" },
   },
 })
+const opencodeBin = resolve(
+  opt.opencode ?? join(homedir(), ".opencode/bin/opencode"),
+)
 const out = resolve(opt.out ?? join(root, "__out", "agents"))
 mkdirSync(out, { recursive: true })
 const turnMs = Number(opt["turn-minutes"]) * 60_000
@@ -173,7 +184,7 @@ const main = join(root, "cli/src/main.ts")
 const PATH = [
   dirs.bin,
   dirname(bun),
-  join(homedir(), ".opencode/bin"),
+  dirname(opencodeBin),
   "/usr/local/bin",
   "/usr/bin",
   "/bin",
@@ -207,12 +218,42 @@ function opencodeConfig(): unknown {
   }
 }
 
+// The version the OpenCode binary says it is, asked with the scratch HOME:
+// a newer one than the installed never touches the owner's OpenCode data.
+function opencodeVersion(): string {
+  const res = Bun.spawnSync([opencodeBin, "--version"], {
+    cwd: dirs.work,
+    env: cleanEnv({
+      PATH,
+      HOME: dirs.user,
+      XDG_CONFIG_HOME: dirs.xdgConfig,
+      XDG_DATA_HOME: dirs.data,
+      XDG_STATE_HOME: dirs.state,
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+    }),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30_000,
+  })
+  const says = res.stdout.toString().split("\n")[0] ?? ""
+  return says.trim().replace(/^(opencode )?v?/, "")
+}
+
 let aurl = ""
 let admin = ""
 let ocUrl = ""
 let ocAuth = ""
 
 async function start() {
+  const version = opencodeVersion()
+  log(`OpenCode ${version || "of no version"} (${opencodeBin})`)
+  const wanted = opt["opencode-version"]
+  if (wanted && version !== wanted)
+    throw new Error(
+      `this run is for OpenCode ${wanted}, but ${opencodeBin} is ` +
+        `${version || "of no version"}`,
+    )
   log(`generating the plugin bundle`)
   const gen = Bun.spawnSync([bun, join(root, "cli/build.ts")], {
     cwd: root,
@@ -270,9 +311,11 @@ async function start() {
   log(`OpenCode at ${ocUrl}`)
   procs.push(
     Bun.spawn(
-      [join(homedir(), ".opencode/bin/opencode"), "serve", "--hostname"].concat(
-        ["127.0.0.1", "--port", String(oport)],
-      ),
+      [opencodeBin, "serve", "--hostname"].concat([
+        "127.0.0.1",
+        "--port",
+        String(oport),
+      ]),
       {
         cwd: dirs.work,
         env: cleanEnv({

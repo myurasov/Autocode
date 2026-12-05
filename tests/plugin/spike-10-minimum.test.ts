@@ -1,8 +1,9 @@
 /*
- * Spike check 10: the OpenCode under test (2.3.0, the minimum since Autocode
- * 1.0.0: the owner, 2026-11-17) has everything
- * checks 1 to 9 rely on. When a newer release joins the matrix, this file says
- * at once if it dropped a route or a plugin function Autocode uses.
+ * Spike check 10: the OpenCode under test has everything checks 1 to 9 rely
+ * on. The suites run on 2.4.5 since Autocode 1.4.0; 2.3.0 is the minimum
+ * since 1.0.0 (the owner, 2026-11-17) and is run with
+ * OPENCODE_VERSION=2.3.0. When a newer release joins, this file says at once
+ * if it dropped a route or a plugin function Autocode uses.
  */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { nodes } from "../helpers/env.ts"

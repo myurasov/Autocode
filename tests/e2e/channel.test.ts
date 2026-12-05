@@ -5,7 +5,7 @@
  */
 import { expect, test } from "bun:test"
 import { admin, hostOf } from "../helpers/autocode.ts"
-import { nodes } from "../helpers/env.ts"
+import { nodes, opencodeVersion } from "../helpers/env.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 
 test.each(nodes)(
@@ -15,7 +15,8 @@ test.each(nodes)(
     await new OpenCode(node).loadLocation()
     const host = await hostOf(node)
     expect(host.directory).toBe("/home/dev/work")
-    expect(host.opencode_version).toBe("2.3.0")
+    expect(opencodeVersion).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(host.opencode_version).toBe(opencodeVersion)
     expect(host.id.startsWith(`${node}:work:`)).toBe(true)
     // The machines run `opencode serve` with --port and a password: the plugin
     // reports that, its PID, and that it can set its shells' values.
