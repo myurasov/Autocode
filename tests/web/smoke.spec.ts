@@ -4710,12 +4710,13 @@ async function overflow(page: Page) {
 }
 
 // Every page but Agents fits 1280 px (the owner, 2026-11-03: "Fit only at
-// 1280 px"). The Agents table keeps 250 px for its Description (the owner,
-// 2026-11-23: "make min-width of agent descr 250px") and an agent's ID in
-// whole parts, so it is wider than the frame there and scrolls inside it,
-// never the window. At 1024 px Wakes may be wider too; see the next check.
+// 1280 px"). The Agents table keeps an agent's ID in whole parts, so it may
+// be wider than the frame there and then scrolls inside it, never the
+// window. Its Description has no minimum width any more (the owner,
+// 2026-12-05: "rm min-width from table.agents td.desc"; from 2026-11-23
+// it kept 250 px). At 1024 px Wakes may be wider too; see the next check.
 for (const width of [1280]) {
-  test(`layout: every page but Agents fits ${width} px; Agents keeps 250 px for the description`, async ({
+  test(`layout: every page but Agents fits ${width} px; the Agents table's description has no minimum width`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 })
@@ -4724,9 +4725,7 @@ for (const width of [1280]) {
     await expect(row.locator("td.folder")).toHaveText(LONG.directory)
     await expect(row.locator("td.session")).toHaveText(LONG.session)
     expect((await overflow(page)).page, "Agents").toBe(0)
-    await expect(row.locator("td.desc")).toHaveCSS("min-width", "250px")
-    const desc = (await row.locator("td.desc").boundingBox())!
-    expect(desc.width).toBeGreaterThanOrEqual(250)
+    await expect(row.locator("td.desc")).not.toHaveCSS("min-width", "250px")
     await openTab(page, "Hosts")
     const host = page.locator(`table.hosts tr[data-host="${LONG.host}"]`)
     await expect(host.locator("td.folder")).toHaveText(LONG.directory)
@@ -5827,9 +5826,9 @@ test("layout: --soft is #efefef in light and #292f36 in dark; a table head shows
 // (1280 px: 128 px too wide) with agents that have a long description, a
 // model, spend and context. The fixture's agents had none of these, so the
 // page check above passed. Here, agents shaped like the live ones. Since
-// 2026-11-23 (the owner: "make min-width of agent descr 250px", and an
-// agent's ID in whole parts) the table is wider than the frame at 1280 px
-// and scrolls inside it, never the window. Since 1.1.0-rc7 its Host column
+// 2026-11-23 (an agent's ID in whole parts; the description's 250 px of
+// that day went again on 2026-12-05) the table may be wider than the frame
+// at 1280 px and then scrolls inside it, never the window. Since 1.1.0-rc7 its Host column
 // keeps 6rem (it had shrunk to five letters a line), which makes the table
 // 35 px wider: with these long values it fits from about 1480 px, so 1512.
 test("layout: Agents with long descriptions, models, spend and context fits 1512 px; at 1280 px it scrolls inside the frame", async ({
@@ -5936,10 +5935,8 @@ test("layout: Agents with long descriptions, models, spend and context fits 1512
       const over = await overflow(page)
       expect(over.page, `Agents at ${width}`).toBe(0)
       if (width === 1512) expect(over.frame, `Agents at ${width}`).toBe(0)
-      // the description keeps 250 px, and the ID its parts whole: no line
-      // of it is narrower than its longest part
-      const desc = (await row.locator("td.desc").boundingBox())!
-      expect(desc.width, `Agents at ${width}`).toBeGreaterThanOrEqual(250)
+      // the ID keeps its parts whole: no line of it is narrower than its
+      // longest part (the description has no minimum width since 1.4.0)
       const id = await row.locator("td.id code").evaluate((code) => ({
         parts: [...code.querySelectorAll(".id-part")].map((part) => ({
           text: part.textContent,

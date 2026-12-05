@@ -478,13 +478,11 @@ td.model .answered {
 /*
  * A description may hold a long path with no place to break: it breaks
  * anywhere, so a path never makes the table wider (the owner, 2026-11-09: a
- * live page was 128 px too wide at 1280 px). It keeps 250 px (the owner,
- * 2026-11-23: "make min-width of agent descr 250px"): with it the table
- * needs about 1385 px (with the Host column's 6rem, 1.1.0-rc7), and scrolls
- * inside the frame in a narrower window.
+ * live page was 128 px too wide at 1280 px). It has no minimum width (the
+ * owner, 2026-12-05: "rm min-width from table.agents td.desc"; from
+ * 2026-11-23 it kept 250 px).
  */
 table.agents td.desc {
-  min-width: 250px;
   overflow-wrap: anywhere;
 }
 td.time > span {
