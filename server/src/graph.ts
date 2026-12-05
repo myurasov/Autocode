@@ -24,7 +24,8 @@ export interface GraphEnd {
   machine: string | null
   sent: number
   received: number
-  // null where this server counts no spend: the owner, a remote agent
+  // null where this server counts no spend under the ID: the owner, a
+  // remote agent, a job's run
   usd: number | null
 }
 
@@ -72,6 +73,20 @@ export function groupOf(id: string): string {
   return own.split(":")[0] ?? own
 }
 
+/*
+ * Who wrote to whom, and how often since an instant (its one parameter).
+ * Every copy counts, whatever became of it (queued, processed, dropped): a
+ * send to several agents or to a pattern is one row for each recipient, so
+ * each is counted once. All the pairs kept are read, the period's count
+ * beside them: the groups are those of all time, so that a group keeps its
+ * colour when the period changes.
+ */
+export const PAIRS_SQL = `
+  SELECT from_id AS f, to_id AS t, MIN(created_at) AS first,
+         SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS n
+  FROM messages WHERE from_id != 'autocode'
+  GROUP BY from_id, to_id`
+
 export function graphView(db: Database, q: GraphQuery): GraphView {
   const to = q.day(q.now)
   const first = q.days === null ? null : dayBefore(to, q.days - 1)
@@ -80,21 +95,12 @@ export function graphView(db: Database, q: GraphQuery): GraphView {
     const [y, m, d] = first.split("-").map(Number) as [number, number, number]
     since = zonedInstant(y, m, d, 0, 0, q.timezone)
   }
-  /*
-   * Every copy counts, whatever became of it (queued, processed, dropped):
-   * a send to several agents or to a pattern is one row for each recipient,
-   * so each is counted once. All the pairs kept are read, the period's
-   * count beside them: the groups are those of all time, so that a group
-   * keeps its colour when the period changes.
-   */
-  const pairs = db
-    .query(
-      `SELECT from_id AS f, to_id AS t, MIN(created_at) AS first,
-              SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS n
-       FROM messages WHERE from_id != 'autocode'
-       GROUP BY from_id, to_id`,
-    )
-    .all(since) as { f: string; t: string; first: number; n: number }[]
+  const pairs = db.query(PAIRS_SQL).all(since) as {
+    f: string
+    t: string
+    first: number
+    n: number
+  }[]
   const machines = new Map(
     (
       db
@@ -130,8 +136,10 @@ export function graphView(db: Database, q: GraphQuery): GraphView {
         received: 0,
         // An agent's own daily costs, and in them the runs it paid for:
         // a run's steps are filed under whom they count for, so this is
-        // the Costs tab's total for the same days.
-        usd: kind === "agent" ? q.spend(id) : null,
+        // the Costs tab's total for the same days. So a run that is an
+        // end has no spend under its own ID: none is said, where 0 read
+        // as "$0.00" under a run that had cost (the review of 1.4.0).
+        usd: kind === "agent" && !runs.has(id) ? q.spend(id) : null,
       }
       ends.set(id, e)
     }

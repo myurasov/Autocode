@@ -568,6 +568,11 @@ export default {
      * OpenCode says them of the session afterwards. The server waits 15
      * seconds for it: the look is given 5, so that nothing is set after
      * the owner was told that no answer came.
+     *
+     * An effort alone comes without a model (the review of 1.4.0): the
+     * model is then the session's own as OpenCode says it here and now.
+     * The server only knows the model of the session's last step, which
+     * is another one after the owner switched the session in OpenCode.
      */
     const setModel = async (
       session: string,
@@ -583,10 +588,20 @@ export default {
             throw new Error(`OpenCode has no session ${session}`)
           throw err
         })
-      const found = setting(model, effort, await modelsFor(api, info, 5000))
+      const found = setting(
+        model,
+        effort,
+        await modelsFor(api, info, 5000),
+        info?.model,
+      )
       if (!found.set) {
         log(`model of ${session}: not set: ${found.why}`)
-        return { changed: false, why: found.why }
+        return {
+          changed: false,
+          // neither the owner nor the session says a model
+          ...(found.unknown ? { unknown: true } : {}),
+          why: found.why,
+        }
       }
       try {
         await localCall(
@@ -764,10 +779,13 @@ export default {
         case "model":
           // a turn that could not start: its effort is no longer offered
           if (p.recover === true) return await recoverModel(session)
-          // the owner's change: a model, and an effort or none
-          if (typeof p.model === "string")
+          // the owner's change: a model with an effort or none, or an
+          // effort alone for the model the session has
+          if (typeof p.model === "string" || p.effort !== undefined)
             return await setModel(session, p.model, p.effort)
-          throw new Error("model: neither a recovery nor a model to set")
+          throw new Error(
+            "model: neither a recovery nor a model or an effort to set",
+          )
         case "automations":
           // the agent was paused (the owner, Stop All, its cap): what is
           // aimed at its session from outside is paused too

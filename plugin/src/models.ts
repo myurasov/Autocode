@@ -141,7 +141,11 @@ const noEffort = (effort: unknown) =>
 
 export type Setting =
   | { set: true; model: ModelRef; effort: string | null }
-  | { set: false; why: string }
+  | { set: false; why: string; unknown?: true }
+
+// No model asked for: an effort alone.
+const noModel = (model: unknown) =>
+  model === undefined || model === null || model === ""
 
 /*
  * What the owner's change sets for a session, given the model
@@ -149,13 +153,36 @@ export type Setting =
  * its folder; or why it is refused: the folder does not list the model, or
  * the model does not offer the effort. A list that could not be read
  * refuses nothing.
+ *
+ * With no model asked for (an effort alone) the model is the session's
+ * own (`had`: its model as OpenCode says it now), not the one the server
+ * last saw a step of: the owner may have switched the session in OpenCode
+ * since, and an effort alone must not set it back (the review of 1.4.0).
+ * A session without a model of its own is refused as `unknown`.
  */
 export function setting(
   model: unknown,
   effort: unknown,
   models: unknown,
+  had?: any,
 ): Setting {
-  const ref = modelRef(model)
+  let ref = modelRef(model)
+  if (noModel(model)) {
+    if (
+      typeof had?.providerID !== "string" ||
+      typeof had?.id !== "string" ||
+      !had.providerID ||
+      !had.id
+    )
+      return {
+        set: false,
+        unknown: true,
+        why:
+          "the agent's session has no model of its own yet: give the " +
+          "model too",
+      }
+    ref = { providerID: had.providerID, id: had.id }
+  }
   if (!ref) return { set: false, why: "a model is written provider/model" }
   if (!noEffort(effort) && typeof effort !== "string")
     return { set: false, why: "an effort is a name, such as high" }

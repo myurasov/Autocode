@@ -192,7 +192,8 @@ export interface GraphEnd {
   // over the period, all it wrote and got
   sent: number;
   received: number;
-  // what it spent in the period; null where no spend is counted here
+  // what it spent in the period; null where no spend is counted under
+  // the ID: you, a linked server's agent, a job's run
   usd: number | null;
 }
 

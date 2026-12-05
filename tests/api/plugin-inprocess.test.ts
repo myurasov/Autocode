@@ -2318,10 +2318,11 @@ describe("the plugin in-process, tier 0b", () => {
         )
         .map((r) => r.body)
     // the owner's form of the instruction, and the plugin's answer to it
+    // (no model: an effort alone, as the server sends it)
     const change = async (
       dir: string,
       id: string,
-      model: string,
+      model: string | undefined,
       effort: unknown,
     ) => {
       const state = await instruct(await hostOf(dir), "model", {
@@ -2376,20 +2377,89 @@ describe("the plugin in-process, tier 0b", () => {
       expect(lists()).toBe(1)
     })
 
-    test("effort alone, as the server sends it (with the agent's model): the same model with the other effort", async () => {
+    /*
+     * An effort alone (the review of 1.4.0). The server sent the model
+     * it last saw for the agent with it: after the owner had switched the
+     * session to another model in OpenCode, and before a step ran on that
+     * one, an effort alone set the session back to the old model. Now it
+     * comes without a model, and the plugin sets the model the session
+     * has at that moment.
+     */
+    test("effort alone, as the server sends it (no model): the session's own model as OpenCode has it now, with the other effort", async () => {
       const dir = join(root, "work-own-effort")
-      listed = [fable("low", "high")]
+      listed = [fable("low", "high"), NEW]
       await connected(() => startPlugin(dir, [session("ses_own_e", dir)]))
+      expect(await change(dir, "ses_own_e", undefined, "high")).toEqual({
+        changed: true,
+        model: "claude-agent/fable",
+        effort: "high",
+      })
+      // the owner switches the session in OpenCode; no step ran since, so
+      // the server still knows the old model
+      modelsSet.set("ses_own_e", {
+        providerID: "claude-agent",
+        id: "claude-fable-5-2[1m]",
+        variant: "low",
+      })
+      expect(await change(dir, "ses_own_e", undefined, "medium")).toEqual({
+        changed: true,
+        model: "claude-agent/claude-fable-5-2[1m]",
+        effort: "medium",
+      })
+      expect(sets("ses_own_e")).toEqual([
+        { model: { providerID: "claude-agent", id: "fable", variant: "high" } },
+        {
+          model: {
+            providerID: "claude-agent",
+            id: "claude-fable-5-2[1m]",
+            variant: "medium",
+          },
+        },
+      ])
+      // none: the same model alone
+      for (const none of ["", null])
+        expect(await change(dir, "ses_own_e", undefined, none)).toEqual({
+          changed: true,
+          model: "claude-agent/claude-fable-5-2[1m]",
+          effort: "default",
+        })
+      // an effort the session's model does not offer: refused with its name
+      expect(await change(dir, "ses_own_e", undefined, "xhigh")).toEqual({
+        changed: false,
+        why:
+          "the model claude-agent/claude-fable-5-2[1m] does not offer the " +
+          "effort xhigh; it offers: low, medium, high",
+      })
+      expect(sets("ses_own_e").length).toBe(4)
+    })
+
+    test("effort alone for a session that has no model of its own: refused as unknown, and nothing is set; with a model it is", async () => {
+      const dir = join(root, "work-own-unknown")
+      listed = [fable("low", "high")]
+      await connected(() =>
+        startPlugin(dir, [{ id: "ses_own_u", directory: dir }]),
+      )
+      expect(await change(dir, "ses_own_u", undefined, "high")).toEqual({
+        changed: false,
+        unknown: true,
+        why:
+          "the agent's session has no model of its own yet: give the " +
+          "model too",
+      })
+      expect(sets("ses_own_u")).toEqual([])
       expect(
-        await change(dir, "ses_own_e", "claude-agent/fable", "high"),
+        await change(dir, "ses_own_u", "claude-agent/fable", "high"),
       ).toEqual({
         changed: true,
         model: "claude-agent/fable",
         effort: "high",
       })
-      expect(sets("ses_own_e")).toEqual([
-        { model: { providerID: "claude-agent", id: "fable", variant: "high" } },
-      ])
+      // now it has one: an effort alone goes through
+      expect(await change(dir, "ses_own_u", undefined, "low")).toEqual({
+        changed: true,
+        model: "claude-agent/fable",
+        effort: "low",
+      })
     })
 
     test('no effort ("", null, or OpenCode\'s own "default"): the model alone is set; the answer is the effort as OpenCode says it', async () => {
@@ -2624,6 +2694,73 @@ describe("the plugin in-process, tier 0b", () => {
         )
         // the token never shows in what the tool answers
         expect(out).not.toContain(t.admin)
+      })
+
+      /*
+       * The review of 1.4.0, the whole way (the tool, the server, the
+       * plugin, OpenCode): the server sent the model it last knew with an
+       * effort alone. A session that the owner had switched to another
+       * model in OpenCode, and that ran no step since, was so set back to
+       * the old model, or refused for an effort the old model lacks.
+       */
+      test("an effort alone after the session was switched to another model in OpenCode keeps that model: the one the server last knew is not set back", async () => {
+        const dir = join(root, "work-own-switched")
+        listed = [fable("low", "high"), NEW]
+        const fake = await connected(() =>
+          startPlugin(dir, [session("ses_tool_sw", dir)]),
+        )
+        await register(fake, "ses_tool_sw", "inproc:own:switched")
+        const file = tokenFile("admin-switched.token", `${t.admin}\n`)
+        // the server knows the session's model
+        expect(
+          await run(
+            fake,
+            { model: "claude-agent/fable", effort: "low", token_file: file },
+            "ses_tool_sw",
+          ),
+        ).toBe(
+          "inproc:own:switched now runs on claude-agent/fable, effort low; " +
+            "its next model call uses it.",
+        )
+        // the owner picks another model in OpenCode; no step ran on it
+        modelsSet.set("ses_tool_sw", {
+          providerID: "claude-agent",
+          id: "claude-fable-5-2[1m]",
+          variant: "low",
+        })
+        expect((await agentOf("inproc:own:switched")).model).toBe(
+          "claude-agent/fable",
+        )
+        // an effort that only the new model offers
+        expect(
+          await run(
+            fake,
+            { effort: "medium", token_file: file },
+            "ses_tool_sw",
+          ),
+        ).toBe(
+          "inproc:own:switched now runs on " +
+            "claude-agent/claude-fable-5-2[1m], effort medium; its next " +
+            "model call uses it.",
+        )
+        expect(sets("ses_tool_sw").at(-1)).toEqual({
+          model: {
+            providerID: "claude-agent",
+            id: "claude-fable-5-2[1m]",
+            variant: "medium",
+          },
+        })
+        expect(await agentOf("inproc:own:switched")).toMatchObject({
+          model: "claude-agent/claude-fable-5-2[1m]",
+          effort: "medium",
+        })
+        expect((await history("inproc:own:switched")).at(-1)).toEqual({
+          model: "claude-agent/claude-fable-5-2[1m]",
+          effort: "medium",
+          was_model: "claude-agent/fable",
+          was_effort: "low",
+          by: "owner",
+        })
       })
 
       test("without token_file the action is refused with words that say why; nothing is sent", async () => {

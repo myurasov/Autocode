@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PAIRS_SQL } from "@autocode/server/graph"
 import { MIGRATIONS, openStore, schemaVersion } from "@autocode/server/store"
 import { RENAMED_VALUES } from "@autocode/shared"
 
@@ -916,6 +917,108 @@ describe("store", () => {
     db.close()
   })
 
+  /*
+   * Migration 36 (the review of 1.4.0, for the Graph tab; the owner,
+   * 2026-12-05: "a tab that will show a diagram of how agents are
+   * \"connected\" to each other through messages"). An open Graph tab
+   * asks every 10 seconds who wrote to whom. Without an index for it that
+   * read every message, text and all, and SQLite here answers nobody else
+   * meanwhile: with hundreds of thousands of messages the server stalled.
+   */
+  test("migration 36 gives the messages an index of who wrote to whom and when; a database from before keeps every message", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 35))
+    const add = old.prepare(
+      "INSERT INTO messages (id, send_id, from_id, to_id, to_spec, " +
+        "subject, body, size, state, created_at, report) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    add.run(
+      "m1",
+      "s1",
+      "team:a",
+      "team:b",
+      "team:b",
+      "",
+      "One.",
+      4,
+      "queued",
+      100,
+      0,
+    )
+    add.run(
+      "m2",
+      "s2",
+      "team:b",
+      "owner",
+      "owner",
+      "Done",
+      "Two.",
+      4,
+      "processed",
+      200,
+      1,
+    )
+    add.run(
+      "m3",
+      "s3",
+      "autocode",
+      "team:a",
+      "team:a",
+      "",
+      "Three.",
+      6,
+      "dropped",
+      300,
+      0,
+    )
+    const rows = (db: ReturnType<typeof openStore>) =>
+      db.query("SELECT * FROM messages ORDER BY id").all()
+    const indexes = (db: ReturnType<typeof openStore>) =>
+      (db.query("PRAGMA index_list(messages)").all() as { name: string }[]).map(
+        (i) => i.name,
+      )
+    const before = rows(old)
+    expect(before.length).toBe(3)
+    expect(schemaVersion(old)).toBe(35)
+    expect(indexes(old)).not.toContain("messages_from")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(36)
+    expect(rows(db)).toEqual(before)
+    expect(indexes(db)).toContain("messages_from")
+    expect(
+      (
+        db.query("PRAGMA index_info(messages_from)").all() as {
+          name: string
+        }[]
+      ).map((c) => c.name),
+    ).toEqual(["from_id", "to_id", "created_at"])
+    // the ones it had are still there
+    expect(indexes(db)).toEqual(
+      expect.arrayContaining(["messages_to", "messages_at"]),
+    )
+    db.close()
+  })
+
+  test("who wrote to whom, as the Graph tab asks it, is read from that index alone: no message's text is read, and nothing is sorted", () => {
+    const plan = (db: ReturnType<typeof openStore>) =>
+      (
+        db.query(`EXPLAIN QUERY PLAN ${PAIRS_SQL}`).all(0) as {
+          detail: string
+        }[]
+      ).map((step) => step.detail)
+    const db = openStore(tempDb())
+    expect(plan(db)).toEqual([
+      "SCAN messages USING COVERING INDEX messages_from",
+    ])
+    db.close()
+    // as it was before the index: every message, then a sort
+    const old = openStore(tempDb(), MIGRATIONS.slice(0, 35))
+    expect(plan(old)).toEqual(["SCAN messages", "USE TEMP B-TREE FOR GROUP BY"])
+    old.close()
+  })
+
   test("migration 32 adds the links and their outbox; a message may be processed via link; every message stays", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 31))
@@ -1006,7 +1109,8 @@ describe("store", () => {
     expect(() =>
       db.run("UPDATE messages SET processed_via = 'mail' WHERE id = 'm_2'"),
     ).toThrow()
-    // the indexes came back with the table
+    // the indexes came back with the table (messages_from is schema
+    // 36's, for the Graph tab)
     expect(
       (
         db
@@ -1017,7 +1121,7 @@ describe("store", () => {
           )
           .all() as { name: string }[]
       ).map((r) => r.name),
-    ).toEqual(["messages_at", "messages_to"])
+    ).toEqual(["messages_at", "messages_from", "messages_to"])
     // a link: the other server's ID, its URL, the token's hash, how the
     // last tries went; one per server
     db.run(

@@ -323,8 +323,9 @@
           Model... (1.4.0): the agent's model and effort, filled with what
           it has. Set sends them; the server answers once the agent's
           machine has set them in OpenCode, and the row above shows the new
-          ones. A refusal's words show here, and the form stays. The Model
-          field suggests the models the page already has.
+          ones. A refusal's words show here, and the form stays, also while
+          Set waits for the answer. The Model field suggests the models the
+          page already has.
         -->
         @if (modelFor() === a.id) {
           <tr class="detail model-form" [attr.data-model-form]="a.id">
@@ -343,7 +344,7 @@
                     [value]="modelDraft()"
                     (input)="modelDraft.set($any($event.target).value)"
                     (keydown.enter)="setModel(a)"
-                    (keydown.escape)="closeModel()"
+                    (keydown.escape)="cancelModel()"
                   />
                   <datalist id="agent-models">
                     @for (option of modelOptions(); track option) {
@@ -363,7 +364,7 @@
                     [value]="effortDraft()"
                     (input)="effortDraft.set($any($event.target).value)"
                     (keydown.enter)="setModel(a)"
-                    (keydown.escape)="closeModel()"
+                    (keydown.escape)="cancelModel()"
                   />
                 </div>
                 <div class="go">
@@ -375,7 +376,14 @@
                   >
                     Set
                   </button>
-                  <button type="button" (click)="closeModel()">Cancel</button>
+                  <!-- not while Set waits: a refusal shows in this form -->
+                  <button
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="cancelModel()"
+                  >
+                    Cancel
+                  </button>
                 </div>
               </div>
               @if (modelError()) {

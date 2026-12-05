@@ -130,6 +130,8 @@ describe("autocode model", () => {
     )
   })
 
+  // An effort alone goes out without a model (the review of 1.4.0): the
+  // session keeps the one it has, which the plugin answers.
   test("a model alone gets no effort; an effort alone keeps the model", async () => {
     const model = await change(
       ["kaggle:worker", "hub/sonnet"],
@@ -145,11 +147,7 @@ describe("autocode model", () => {
       ["kaggle:worker", "--effort", "low"],
       SET("hub/sonnet", "low"),
     )
-    expect(effort.payload).toEqual({
-      session: "ses_w",
-      model: "hub/sonnet",
-      effort: "low",
-    })
+    expect(effort.payload).toEqual({ session: "ses_w", effort: "low" })
     expect(effort.stdout).toBe("kaggle:worker: model hub/sonnet, effort low\n")
   })
 
@@ -164,11 +162,7 @@ describe("autocode model", () => {
         SET("hub/sonnet", null),
       )
       expect(res.code, res.stderr).toBe(0)
-      expect(res.payload).toEqual({
-        session: "ses_w",
-        model: "hub/sonnet",
-        effort: null,
-      })
+      expect(res.payload).toEqual({ session: "ses_w", effort: null })
       expect(res.stdout).toBe("kaggle:worker: model hub/sonnet, no effort\n")
     }
   })

@@ -16,6 +16,14 @@ export const WIDTH = 980;
 // It cools in this many steps, which take a second and a half.
 export const TICKS = 300;
 export const SETTLE_MS = 1500;
+/*
+ * The most steps one frame runs (the review of 1.4.0). A step compares
+ * every pair of circles, and a frame that took long asks for more steps
+ * in the next one: with several hundred ends each frame was slower than
+ * the last, up to all the steps in one, and the tab froze. A frame at its
+ * pace asks for 3 or 4.
+ */
+export const FRAME_STEPS = 8;
 
 // A character of a name is this wide and a line of it this high (12 px,
 // monospace); circles and names keep this far from each other.
@@ -424,12 +432,15 @@ export function settle(w: Web): void {
 /*
  * The steps that so much time asks for: 300 of them take a second and a
  * half, however many frames that was, and a long gap between two frames
- * asks for no more than all of them. Whether it still moves afterwards.
+ * asks for no more than all of them. One call runs FRAME_STEPS of them at
+ * most and leaves the rest owed to the next: the picture then rests
+ * later, in the same places. Whether it still moves afterwards.
  */
 export function advance(w: Web, ms: number): boolean {
   if (!busy(w)) return false;
   w.owed = Math.min(TICKS, w.owed + (ms * TICKS) / SETTLE_MS);
-  for (; w.owed >= 1 && busy(w); w.owed--) tick(w);
+  for (let n = 0; n < FRAME_STEPS && w.owed >= 1 && busy(w); n++, w.owed--)
+    tick(w);
   if (busy(w)) return true;
   rest(w);
   return false;

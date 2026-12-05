@@ -2,11 +2,12 @@
  * Unit tests of the Graph tab's layout (1.4.0; the owner, 2026-12-05, of
  * five mockups: "use 4th variant - gravity"): the web laid out by forces,
  * as the mockup he chose did it. Guarded here: it comes to rest in about a
- * second and a half; nothing leaves the drawing, a name neither; circles
- * and names are kept off each other; the same agents and messages give the
- * same picture (nothing is random); two that wrote a lot stand closer than
- * two that wrote once; a circle that is dragged stays where it is dropped
- * and the others give way, and a double click lets it go; a refresh keeps
+ * second and a half, and no frame runs more than 8 steps (the review of
+ * 1.4.0); nothing leaves the drawing, a name neither; circles and names
+ * are kept off each other; the same agents and messages give the same
+ * picture (nothing is random); two that wrote a lot stand closer than two
+ * that wrote once; a circle that is dragged stays where it is dropped and
+ * the others give way, and a double click lets it go; a refresh keeps
  * every place and runs no forces unless an end or a line came or went.
  */
 
@@ -23,6 +24,7 @@ import {
   SETTLE_MS,
   settle,
   type Tie,
+  tick,
   type Web,
   WIDTH,
   web,
@@ -147,10 +149,49 @@ describe('the Graph layout', () => {
     const rested = places(w);
     for (let i = 0; i < 50; i++) advance(w, 16);
     expect(places(w)).toEqual(rested);
-    // one long frame (a tab that was in the back) does not run away
+  });
+
+  /*
+   * The review of 1.4.0: a slow frame asked for more steps in the next
+   * one, up to all 300, and a step compares every pair of circles. With
+   * several hundred ends each frame so took longer than the last, and the
+   * tab froze. A frame now runs 8 steps at most, however much time went
+   * by: the page stays alive, and the picture rests later, where it did.
+   */
+  it('a frame runs 8 steps at most, however long the last one took; the picture rests later, in the same places', () => {
+    const { dots, ties } = sample();
     const slow = web(dots, ties);
-    advance(slow, 60_000);
+    const byHand = web(dots, ties);
+    const steps = (n: number) => {
+      for (let i = 0; i < n; i++) tick(byHand);
+    };
+    // a minute went by (a tab that was in the back): 8 steps, not all
+    expect(advance(slow, 60_000)).toBe(true);
+    steps(8);
+    expect(places(slow)).toEqual(places(byHand));
+    // frames that each took half a second: 8 more each
+    for (let i = 0; i < 3; i++) {
+      expect(advance(slow, 500)).toBe(true);
+      steps(8);
+      expect(places(slow)).toEqual(places(byHand));
+    }
+    // a frame at its own pace runs what its time asks for: 16 ms, 3 steps
+    const paced = web(dots, ties);
+    const three = web(dots, ties);
+    advance(paced, 16);
+    for (let i = 0; i < 3; i++) tick(three);
+    expect(places(paced)).toEqual(places(three));
+    // what is owed runs in the frames that follow: all 300 steps take 38
+    // frames, and it rests where it rests without any frames
+    let frames = 4;
+    for (let moving = true; moving && frames < 1000; frames++)
+      moving = advance(slow, 500);
     expect(busy(slow)).toBe(false);
+    expect(frames).toBe(38);
+    expect(places(slow)).toEqual(places(settled()));
+    // at rest it stays
+    expect(advance(slow, 60_000)).toBe(false);
+    expect(places(slow)).toEqual(places(settled()));
   });
 
   it('nothing leaves the drawing: a circle and its name stay inside', () => {

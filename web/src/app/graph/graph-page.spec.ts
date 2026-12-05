@@ -592,6 +592,65 @@ describe('GraphPage', () => {
     expect(page.querySelector('svg.graph-scale')).toBeNull();
   });
 
+  /*
+   * The review of 1.4.0: a job's run that wrote a message is an end, and
+   * what it spends is counted for whom it runs for. The server said a
+   * spend of 0 for it, and with Size Cost "$0.00" stood under a run that
+   * had cost. Now the server says none (null), and the page shows it as
+   * the others without a spend, with words that say where its spend is.
+   */
+  it("a job's run that wrote has no spend of its own: with Size Cost it is hollow, with no amount, and its tooltip says who has its spend", async () => {
+    const start = view();
+    start.ends.push({
+      id: 'team:mail:7',
+      kind: 'agent',
+      registered: true,
+      machine: 'machine-a',
+      sent: 2,
+      received: 0,
+      usd: null,
+    });
+    start.links.push({ a: 'team:lead', b: 'team:mail:7', ab: 0, ba: 2 });
+    const page = await open(start, '/?size=cost');
+    expect(node(page, 'team:mail:7').classList).toContain('hollow');
+    expect(r(page, 'team:mail:7')).toBe(6);
+    expect(
+      [...node(page, 'team:mail:7').querySelectorAll('text')].map((t) =>
+        text(t),
+      ),
+    ).toEqual(['team:mail:7']);
+    pointer(node(page, 'team:mail:7'), 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)).toEqual([
+      'team:mail:7',
+      'on machine-a',
+      'sent 2, received 0',
+      "a job's run: its spend counts for who paid for it",
+    ]);
+    pointer(node(page, 'team:mail:7'), 'pointerleave');
+    expect(
+      [...page.querySelectorAll('.graph-legend > span')]
+        .map((s) => text(s))
+        .at(-1),
+    ).toBe("no spend counted: you, agents of linked servers, jobs' runs");
+    // it spent nothing that the line under the toolbar counts
+    expect(text(page.querySelector('p.graph-summary'))).toBe(
+      '6 agents · 5 connections · 23 messages · 02-Nov-26 to 05-Dec-26 · ' +
+        '$50.25 spent by 3 of them',
+    );
+    // by messages it is a circle like any other, and says no spend
+    choose(page.querySelector('#graph-size')!, 'all');
+    await settle(fixture);
+    expect(node(page, 'team:mail:7').classList).not.toContain('hollow');
+    pointer(node(page, 'team:mail:7'), 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)).toEqual([
+      'team:mail:7',
+      'on machine-a',
+      'sent 2, received 0',
+    ]);
+  });
+
   it('the Unregistered box shows the IDs that are not registered now, dashed, and is kept in the address', async () => {
     const page = await open();
     const box = page.querySelector('#graph-unregistered') as HTMLInputElement;
@@ -950,6 +1009,82 @@ describe('GraphPage', () => {
       fixture.detectChanges();
       expect(node(page, 'team:worker').getAttribute('data-pinned')).toBeNull();
       expect(place(page, 'team:worker')).not.toEqual(dropped);
+    } finally {
+      fixture.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  /*
+   * The review of 1.4.0: a circle that leaves the picture while it is
+   * dragged (its agent unregistered, and a refresh came) gets no
+   * pointerup, its element is gone. The page went on as if it were still
+   * dragged: no tooltip showed any more, and the picture never came to
+   * rest, a frame after a frame.
+   */
+  it('a circle that leaves the picture while it is dragged ends its drag: the picture comes to rest and tooltips show again', async () => {
+    vi.useFakeTimers();
+    try {
+      signedIn();
+      fixture = TestBed.createComponent(GraphPage);
+      await vi.advanceTimersByTimeAsync(0);
+      load();
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+      const page = el(fixture);
+      const svg = page.querySelector('svg.graph-drawing')!;
+      expect(svg.getAttribute('data-settled')).toBe('1');
+      const worker = node(page, 'team:worker');
+      const [x, y] = place(page, 'team:worker');
+      const to: [number, number] = [
+        x > 490 ? x - 120 : x + 120,
+        y > 276 ? y - 60 : y + 60,
+      ];
+      pointer(worker, 'pointerenter');
+      pointer(worker, 'pointerdown', [x, y]);
+      pointer(worker, 'pointermove', to);
+      await vi.advanceTimersByTimeAsync(50);
+      fixture.detectChanges();
+      expect(worker.classList).toContain('held');
+      expect(svg.getAttribute('data-settled')).toBeNull();
+      // its agent unregisters, the next refresh says so, and the box that
+      // shows such ones is off: the circle goes, with no pointerup
+      const fewer = view();
+      const gone = fewer.ends.find((e) => e.id === 'team:worker')!;
+      gone.registered = false;
+      gone.machine = null;
+      await vi.advanceTimersByTimeAsync(REFRESH_MS);
+      http.expectOne((r) => r.url === '/v1/graph').flush(fewer);
+      await vi.advanceTimersByTimeAsync(3000);
+      fixture.detectChanges();
+      expect(ids(page)).not.toContain('team:worker');
+      // the others come to rest, none is held, and none is dimmed for a
+      // circle that is not there
+      expect(svg.getAttribute('data-settled')).toBe('1');
+      expect(page.querySelector('svg.graph-drawing .held')).toBeNull();
+      expect(page.querySelector('svg.graph-drawing .dimmed')).toBeNull();
+      const rested = place(page, 'team:lead');
+      await vi.advanceTimersByTimeAsync(1000);
+      fixture.detectChanges();
+      expect(place(page, 'team:lead')).toEqual(rested);
+      // a tooltip shows again, and another circle can be dragged
+      pointer(node(page, 'team:lead'), 'pointerenter');
+      fixture.detectChanges();
+      expect(tip(page)[0]).toBe('team:lead');
+      pointer(node(page, 'team:lead'), 'pointerleave');
+      fixture.detectChanges();
+      expect(page.querySelector('.graph-tip')).toBeNull();
+      const lead = node(page, 'team:lead');
+      pointer(lead, 'pointerdown', rested);
+      pointer(lead, 'pointermove', [rested[0] + 40, rested[1] + 30]);
+      await vi.advanceTimersByTimeAsync(50);
+      fixture.detectChanges();
+      expect(lead.classList).toContain('held');
+      pointer(lead, 'pointerup', [rested[0] + 40, rested[1] + 30]);
+      await vi.advanceTimersByTimeAsync(3000);
+      fixture.detectChanges();
+      expect(lead.classList).not.toContain('held');
+      expect(svg.getAttribute('data-settled')).toBe('1');
     } finally {
       fixture.destroy();
       vi.useRealTimers();

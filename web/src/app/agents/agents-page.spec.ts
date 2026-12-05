@@ -1559,6 +1559,79 @@ describe('AgentsPage', () => {
       expect(field(page, 'model').value).toBe('');
     });
 
+    /*
+     * The review of 1.4.0: Cancel and Escape closed the form while Set
+     * waited for the server (up to 15 seconds). A refusal is written into
+     * the form: after Set, Cancel and then the refusal, nothing said that
+     * the change was not made. While the change is on its way the form
+     * stays; and a refusal whose form went all the same (its agent left
+     * the list) shows beside Refresh.
+     */
+    it('while Set waits for the server, Cancel and Escape do not close the form: the refusal has its place', async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      type(field(page, 'effort'), 'turbo');
+      const cancel = button(form(page)!, 'Cancel')!;
+      expect(cancel.disabled).toBe(false);
+      button(form(page)!, 'Set')!.click();
+      await settle(fixture);
+      expect(cancel.disabled).toBe(true);
+      cancel.click();
+      press(field(page, 'model'), 'Escape');
+      press(field(page, 'effort'), 'Escape');
+      await settle(fixture);
+      expect(form(page, 'kaggle:lead')).not.toBeNull();
+      expect(field(page, 'effort').value).toBe('turbo');
+      const why =
+        'the model prov/claude-opus-5-5 does not offer the effort turbo; ' +
+        'it offers: low, high';
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Alead/model'),
+        409,
+        'model_refused',
+        why,
+      );
+      await settle(fixture);
+      expect(text(form(page, 'kaggle:lead')!.querySelector('.errmsg'))).toBe(
+        why,
+      );
+      // answered: Cancel and Escape close it again
+      expect(button(form(page)!, 'Cancel')!.disabled).toBe(false);
+      press(field(page, 'effort'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      await openForm(page, 'kaggle:lead');
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+    });
+
+    it('a refusal whose form went while Set waited (its agent left the list) shows beside Refresh', async () => {
+      const page = await open();
+      await openForm(page, 'kaggle:lead');
+      type(field(page, 'model'), 'prov/sonnet');
+      button(form(page)!, 'Set')!.click();
+      await settle(fixture);
+      // the agent unregisters meanwhile: a refresh takes its form
+      button(page, 'Refresh')!.click();
+      load([AGENTS[1]!]);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Alead/model'),
+        404,
+        'not_registered',
+        'no agent kaggle:lead',
+      );
+      await settle(fixture);
+      expect(text(page.querySelector('.toolbar .errmsg'))).toBe(
+        'no agent kaggle:lead',
+      );
+      // not into a form that is opened next
+      await openForm(page, 'kaggle:worker');
+      expect(form(page)!.querySelector('.errmsg')).toBeNull();
+    });
+
     it('keeps the rows where they are while the form is open: a refresh neither moves it nor loses what was typed', async () => {
       const one = {
         ...AGENTS[0]!,

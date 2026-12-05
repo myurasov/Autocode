@@ -12,6 +12,12 @@
  * model does not offer). A host that is not connected is refused at once,
  * and an instruction the plugin has not answered in 15 seconds is taken
  * back, so that nothing is changed long after the owner was told no.
+ *
+ * An effort alone goes out without a model (the review of 1.4.0): the
+ * plugin sets it on the model the session has in OpenCode at that moment.
+ * The server knows only the model of the session's last step, and the
+ * owner may have switched the session in OpenCode since: sending that one
+ * set the session back to it.
  */
 import type { Database } from "bun:sqlite"
 import { AutocodeError, onlyFields } from "@autocode/shared"
@@ -106,14 +112,6 @@ export async function ownerSetsModel(
     online: number
   } | null
   if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
-  const model = want.model ?? row.model
-  if (!model)
-    throw new AutocodeError(
-      "model_unknown",
-      `the server does not know the model of ${id} yet (it has run no ` +
-        "step): give the model too",
-      409,
-    )
   // a new model without an effort gets none: its default
   const effort = want.effort ?? null
   if (row.deleted_at)
@@ -129,14 +127,21 @@ export async function ownerSetsModel(
         "does not run, or the agent's folder is not open in it",
       409,
     )
+  // from before the instruction is made: it never expires, and so is
+  // never pruned, before this wait's own end
+  const since = d.now()
   // not sent after the wait's end either, should the taking back fail
   const instruction = d.hosts.enqueue(
     row.host_id,
     "model",
-    { session: row.session_id, model, effort },
+    {
+      session: row.session_id,
+      // none: the model the session has, which only its machine knows
+      ...(want.model ? { model: want.model } : {}),
+      effort,
+    },
     MODEL_WAIT_MS,
   )
-  const since = d.now()
   let state: ReturnType<Hosts["instruction"]>
   for (;;) {
     // the server stops: its database may be closed already
@@ -151,10 +156,18 @@ export async function ownerSetsModel(
       )
     }
     state = d.hosts.instruction(instruction)
-    if (!state || state.acked) break
-    if (d.now() - since >= MODEL_WAIT_MS || signal?.aborted) {
-      // false: the plugin has it, and may still carry it out
-      const back = d.hosts.cancel(instruction)
+    const late = d.now() - since >= MODEL_WAIT_MS
+    /*
+     * No instruction any more. Before the wait's end its host's record
+     * went. At its end it is the hosts' pruning, which deletes an expired
+     * instruction and may run just before this look: that is the 15
+     * seconds without an answer, not a host that is gone.
+     */
+    if (state?.acked || (!state && !late)) break
+    if (!state || late || signal?.aborted) {
+      // false: the plugin has it, and may still carry it out. A pruned one
+      // cannot say whether the plugin had fetched it: the same is said
+      const back = state ? d.hosts.cancel(instruction) : false
       throw new AutocodeError(
         "no_answer",
         back
@@ -180,6 +193,7 @@ export async function ownerSetsModel(
     model?: unknown
     effort?: unknown
     why?: unknown
+    unknown?: unknown
   } | null
   if (!state.ok || answer?.changed !== true) {
     const why = state.ok
@@ -190,9 +204,16 @@ export async function ownerSetsModel(
           "and cannot set a model: update it there (autocode plugin install)"
         : (text(state.error, 2000) ??
           "the plugin of the agent's machine failed at it")
-    throw new AutocodeError("model_refused", why.slice(0, 300), 409)
+    // an effort alone, and the session has no model of its own either
+    const code =
+      state.ok && answer?.unknown === true ? "model_unknown" : "model_refused"
+    throw new AutocodeError(code, why.slice(0, 300), 409)
   }
-  // as OpenCode says them after the change; an answer without them: as asked
+  // as OpenCode says them after the change; an answer without them: as
+  // asked, an effort alone on the model the server last saw
   const said = text(answer.model, 200)
-  d.set(id, said ?? model, said ? (text(answer.effort, 100) ?? null) : effort)
+  const model = said ?? want.model ?? row.model
+  // no model known at all: the agent's next step says it
+  if (!model) return
+  d.set(id, model, said ? (text(answer.effort, 100) ?? null) : effort)
 }

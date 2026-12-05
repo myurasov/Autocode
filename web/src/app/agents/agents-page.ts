@@ -522,11 +522,24 @@ export class AgentsPage {
   }
 
   /*
+   * Cancel and Escape: not while Set waits for the server's answer (the
+   * review of 1.4.0). A refusal is written into the form: closed before
+   * it came, the form took the refusal with it, and nothing said that the
+   * change was not made.
+   */
+  protected cancelModel(): void {
+    if (this.busy()) return;
+    this.closeModel();
+  }
+
+  /*
    * Set: the model and effort as typed. An empty Model leaves the agent's
    * as it is; an empty Effort is none. The server answers once the agent's
    * machine has set it: the row then shows what it runs on now. A refusal
    * (a model the folder does not have, an effort the model does not offer,
-   * a host that is not connected) shows in the form, which stays open.
+   * a host that is not connected) shows in the form, which stays open; a
+   * refusal whose form went meanwhile (its agent left the list) shows
+   * beside Refresh, like any other action's.
    */
   protected async setModel(agent: Agent): Promise<void> {
     if (this.busy()) return;
@@ -550,7 +563,8 @@ export class AgentsPage {
           `${shown(changed.model, changed.effort)}.`,
       );
     } catch (err) {
-      this.modelError.set(errorText(err));
+      if (this.modelFor() === agent.id) this.modelError.set(errorText(err));
+      else this.failed.set(errorText(err));
     } finally {
       this.busy.set(false);
     }

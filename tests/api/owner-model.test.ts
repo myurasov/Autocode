@@ -213,63 +213,112 @@ describe("a model alone, an effort alone, neither", () => {
     })
   })
 
-  test("an effort alone keeps the agent's model", async () => {
+  /*
+   * The review of 1.4.0: with an effort alone the server sent the model it
+   * last saw a step of. After the owner had switched the session to
+   * another model in OpenCode, and before a step ran on that one, an
+   * effort alone so set the session back to the old model. Now an effort
+   * alone goes out without a model: the plugin sets the effort on the
+   * model the session has, and says which that is.
+   */
+  test("an effort alone is sent without a model: the session keeps the model it has, which the plugin answers", async () => {
     const { reply, payload } = await change(
       { effort: "max" },
       SET("hub/opus", "max"),
     )
-    expect(payload).toEqual({
-      session: "ses_a",
-      model: "hub/opus",
-      effort: "max",
-    })
+    expect(payload).toEqual({ session: "ses_a", effort: "max" })
     expect(reply.body.agent).toMatchObject({
       model: "hub/opus",
       // the same model keeps its name
       model_name: "Opus 5.5",
       effort: "max",
     })
+    // the session was switched in OpenCode and ran no step since: the
+    // server still says hub/opus, and learns the session's own here
+    expect((await agent()).model).toBe("hub/opus")
+    const switched = await change({ effort: "low" }, SET("hub/sonnet", "low"))
+    expect(switched.payload).toEqual({ session: "ses_a", effort: "low" })
+    expect(switched.reply.status).toBe(200)
+    expect(switched.reply.body.agent).toMatchObject({
+      model: "hub/sonnet",
+      model_name: null,
+      effort: "low",
+    })
+    expect((await changes()).at(-1)).toEqual([
+      "team:a",
+      {
+        model: "hub/sonnet",
+        effort: "low",
+        was_model: "hub/opus",
+        was_effort: "max",
+        by: "owner",
+      },
+    ])
+    // an answer that says a change and no more: the model the server
+    // knows, with the effort asked for
+    const bare = await change({ effort: "high" }, { changed: true })
+    expect(bare.reply.body.agent).toMatchObject({
+      model: "hub/sonnet",
+      effort: "high",
+    })
   })
 
   test('an effort of "" or null is none, with the agent\'s model or a new one', async () => {
     for (const none of ["", null]) {
       const { payload } = await change({ effort: none }, SET("hub/opus", null))
-      expect(payload).toEqual({
-        session: "ses_a",
-        model: "hub/opus",
-        effort: null,
-      })
+      expect(payload).toEqual({ session: "ses_a", effort: null })
       expect((await agent()).effort).toBeNull()
       const both = await change(
         { model: "hub/opus", effort: none },
         SET("hub/opus", null),
       )
-      expect(both.payload.effort).toBeNull()
+      expect(both.payload).toEqual({
+        session: "ses_a",
+        model: "hub/opus",
+        effort: null,
+      })
     }
   })
 
-  test("an effort alone for an agent whose model the server does not know yet is refused: 409 model_unknown, and nothing is sent", async () => {
+  test("an effort alone for an agent whose model the server does not know yet is sent too; 409 model_unknown, with the plugin's words, only when the session has no model either", async () => {
+    const path = "/v1/agents/team:new/model"
     await registered(t, HOST, "ses_new", "team:new")
     for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
-    const res = await owner("POST", "/v1/agents/team:new/model", {
-      effort: "high",
-    })
-    expect(res.status).toBe(409)
-    expect(res.body.error).toEqual({
+    expect((await agent("team:new")).model).toBeNull()
+    const why =
+      "the agent's session has no model of its own yet: give the model too"
+    const none = await change(
+      { effort: "high" },
+      { changed: false, unknown: true, why },
+      true,
+      path,
+    )
+    expect(none.payload).toEqual({ session: "ses_new", effort: "high" })
+    expect(none.reply.status).toBe(409)
+    expect(none.reply.body.error).toEqual({
       code: "model_unknown",
-      message:
-        "the server does not know the model of team:new yet (it has run " +
-        "no step): give the model too",
+      message: why,
     })
-    expect(await instructions(t, HOST)).toEqual([])
-    // with a model it is set
+    expect(await changes()).toEqual([])
+    // a change that names no model at all is recorded as none: the
+    // agent's next step says its model
+    const bare = await change({ effort: "high" }, { changed: true }, true, path)
+    expect(bare.reply.status).toBe(200)
+    expect(bare.reply.body.agent).toMatchObject({ model: null, effort: null })
+    expect(await changes()).toEqual([])
+    // the session has a model that no step told the server of: the plugin
+    // sets the effort on it, and the server has both from its answer
     const { reply } = await change(
-      { model: "hub/opus", effort: "high" },
+      { effort: "high" },
       SET("hub/opus", "high"),
       true,
-      "/v1/agents/team:new/model",
+      path,
     )
     expect(reply.status).toBe(200)
+    expect(reply.body.agent).toMatchObject({
+      model: "hub/opus",
+      effort: "high",
+    })
     // its first model: History has it, as the owner's
     expect((await changes()).at(-1)).toEqual([
       "team:new",
@@ -473,6 +522,60 @@ describe("a change that is not made", () => {
     ])
     expect(await agent()).toMatchObject({ model: "hub/sonnet", effort: "low" })
   })
+
+  /*
+   * The review of 1.4.0: the instruction expires as the wait ends, and the
+   * hosts' pruning (every 5 seconds) deletes an expired one. When it ran
+   * just before the wait's last look, the wait found no instruction and
+   * answered "its host is gone": about one call in a hundred of those
+   * that ran out of time. It is the 15 seconds that passed, and whether
+   * the plugin had fetched the change is not known then: the answer
+   * promises the least, that it may still be made.
+   */
+  test("the expired instruction is pruned just before the wait's last look: 504 no_answer after 15 seconds all the same, with the words that say it may still be made", async () => {
+    const waiting = () =>
+      t.server.db
+        .query("SELECT COUNT(*) AS n FROM instructions WHERE type = 'model'")
+        .get()
+    const open = owner("POST", PATH, { model: "hub/sonnet", effort: "low" })
+    await until(
+      () =>
+        t.server.db
+          .query("SELECT 1 FROM instructions WHERE type = 'model'")
+          .get(),
+      { what: "the instruction", intervalMs: 20 },
+    )
+    // the time is up, and the pruning runs before the wait looks again
+    // (in one go here, so the wait cannot look in between)
+    t.clock.advance(15_001)
+    t.server.maintenance()
+    expect(waiting()).toEqual({ n: 0 })
+    const res = await open
+    expect(res.status).toBe(504)
+    expect(res.body.error).toEqual({
+      code: "no_answer",
+      message:
+        "the plugin of the agent's machine took the change and did not " +
+        "answer in 15 seconds: it may still be made; the agent's next " +
+        "step shows its model",
+    })
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+    expect(await changes()).toEqual([])
+  })
+
+  test("the instruction goes under the wait before its time is up (its host's record was removed): 504 no_answer says that the host is gone", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet", effort: "low" })
+    await asked()
+    // a host's instructions go with its record
+    t.server.db.run("DELETE FROM instructions WHERE type = 'model'")
+    const res = await open
+    expect(res.status).toBe(504)
+    expect(res.body.error).toEqual({
+      code: "no_answer",
+      message:
+        "the plugin of the agent's machine did not answer: its host is gone",
+    })
+  })
 })
 
 describe("who may, and for whom", () => {
@@ -514,11 +617,7 @@ describe("who may, and for whom", () => {
       true,
       `/v1/agents/${run.id}/model`,
     )
-    expect(payload).toEqual({
-      session: "ses_run",
-      model: "fake/main",
-      effort: "low",
-    })
+    expect(payload).toEqual({ session: "ses_run", effort: "low" })
     expect(reply.status).toBe(200)
     expect(reply.body.agent).toMatchObject({
       id: run.id,

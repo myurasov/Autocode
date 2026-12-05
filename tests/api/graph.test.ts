@@ -340,6 +340,65 @@ describe("what an end spent", () => {
     expect(end(view, "team:a").usd).toBe(0.75)
     expect(view.groups).toEqual(["other", "team"])
   })
+
+  /*
+   * The review of 1.4.0: a run that wrote a message is an end, and what it
+   * spends is filed under whom it runs for. Its own spend was 0, so with
+   * Size Cost the page wrote "$0.00" under a run that had cost half a
+   * dollar. The server counts no spend under a run's own ID: null, as for
+   * the owner.
+   */
+  test("a run that wrote a message is an end with no spend of its own (null, not 0): its steps are in its starter's spend; so it stays once the run has ended", async () => {
+    await owner("PUT", "/v1/jobs/mail", {
+      host: HOST,
+      model: "fake/main",
+      prompt: "Summarize the mail.",
+      trigger: "fire-only",
+    })
+    const run = (await as(a, "POST", "/v1/jobs/mail/run", {})).body.run
+    for (let i = 0; i < 2; i++) {
+      t.server.tick()
+      for (const x of await instructions(t, HOST))
+        await ack(
+          t,
+          HOST,
+          x.id,
+          x.type === "spawn" ? { session: "ses_run" } : { ok: true },
+        )
+    }
+    const token = await sessionToken(t, HOST, "ses_run")
+    await step("ses_run", 0.5)
+    await send(token, "team:b", "Three letters, none urgent.")
+    const running = await graph()
+    expect(end(running, run.id)).toEqual({
+      id: run.id,
+      kind: "agent",
+      registered: true,
+      machine: "machine-a",
+      sent: 1,
+      received: 0,
+      usd: null,
+    })
+    expect(end(running, "team:a").usd).toBe(0.5)
+    expect(end(running, "team:b")).toMatchObject({ received: 1, usd: 0 })
+    // the same over a period
+    expect(end(await graph("?days=1"), run.id).usd).toBeNull()
+    // ended: the run is registered no more, and has no spend as before
+    expect(
+      (await as(token, "POST", "/v1/me/finish", { result: "Done." })).status,
+    ).toBe(200)
+    const ended = await graph()
+    expect(end(ended, run.id)).toEqual({
+      id: run.id,
+      kind: "agent",
+      registered: false,
+      machine: null,
+      sent: 1,
+      received: 0,
+      usd: null,
+    })
+    expect(end(ended, "team:a").usd).toBe(0.5)
+  })
 })
 
 describe("an agent of a linked server", () => {

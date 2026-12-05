@@ -163,6 +163,8 @@ describe("what the owner's change sets, or why it is refused", () => {
     model("plain"),
     model("aws/anthropic/opus", ["medium", "max"], "hub"),
   ]
+  // the session's own model, as OpenCode says it
+  const SESSION = { providerID: "ca", id: "fable", variant: "low" }
 
   test("a listed model with an effort it offers: both are set", () => {
     expect(setting("ca/fable", "high", list)).toEqual({
@@ -230,8 +232,8 @@ describe("what the owner's change sets, or why it is refused", () => {
   })
 
   test("what is no model, or no effort's name, is refused before any look", () => {
-    for (const bad of ["", "fable", "/fable", "ca/", undefined, 7])
-      expect(setting(bad, "high", list)).toEqual({
+    for (const bad of ["fable", "/fable", "ca/", 7, {}])
+      expect(setting(bad, "high", list, SESSION)).toEqual({
         set: false,
         why: "a model is written provider/model",
       })
@@ -240,6 +242,86 @@ describe("what the owner's change sets, or why it is refused", () => {
         set: false,
         why: "an effort is a name, such as high",
       })
+  })
+
+  /*
+   * An effort alone (the review of 1.4.0). The server sent the model it
+   * last saw for the agent with it. After the owner had switched the
+   * session to another model in OpenCode, and before a step ran on that
+   * one, an effort alone so set the session back to the old model. Now an
+   * effort alone comes without a model, and the model is the session's
+   * own, as OpenCode has it at that moment.
+   */
+  test("no model asked for: the session's own, as OpenCode has it now, with the effort asked for", () => {
+    for (const none of [undefined, null, ""])
+      expect(setting(none, "high", list, SESSION)).toEqual({
+        set: true,
+        model: { providerID: "ca", id: "fable", variant: "high" },
+        effort: "high",
+      })
+    // no effort: the session's model alone, not with the effort it had
+    expect(setting(undefined, "", list, SESSION)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable" },
+      effort: null,
+    })
+    // a model's own ID may have slashes
+    expect(
+      setting(undefined, "max", list, {
+        providerID: "hub",
+        id: "aws/anthropic/opus",
+      }),
+    ).toEqual({
+      set: true,
+      model: { providerID: "hub", id: "aws/anthropic/opus", variant: "max" },
+      effort: "max",
+    })
+    // a model asked for is the one set, whatever the session has
+    expect(setting("ca/plain", null, list, SESSION)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "plain" },
+      effort: null,
+    })
+  })
+
+  test("the session's own model is looked up like one asked for: an effort it does not offer is refused", () => {
+    expect(setting(undefined, "xhigh", list, SESSION)).toEqual({
+      set: false,
+      why:
+        "the model ca/fable does not offer the effort xhigh; it offers: " +
+        "low, high",
+    })
+    expect(
+      setting(undefined, "high", list, { providerID: "ca", id: "gone" }),
+    ).toEqual({
+      set: false,
+      why: "OpenCode does not list the model ca/gone in this folder",
+    })
+    // with no list to look at, what was asked is set
+    expect(setting(undefined, "xhigh", undefined, SESSION)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable", variant: "xhigh" },
+      effort: "xhigh",
+    })
+  })
+
+  test("no model asked for and the session has none of its own: refused as unknown, with what to do", () => {
+    for (const had of [
+      undefined,
+      null,
+      {},
+      { providerID: "ca" },
+      { providerID: "", id: "" },
+      "ca/fable",
+    ])
+      for (const none of [undefined, null, ""])
+        expect(setting(none, "high", list, had)).toEqual({
+          set: false,
+          unknown: true,
+          why:
+            "the agent's session has no model of its own yet: give the " +
+            "model too",
+        })
   })
 })
 

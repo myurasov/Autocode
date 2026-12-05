@@ -475,7 +475,12 @@ export class GraphPage {
       marks.push({
         kind: 'hollow',
         color: null,
-        text: 'no spend counted: you, agents of linked servers',
+        // a job's run that wrote: its steps count for who paid for it
+        text:
+          'no spend counted: you, agents of linked servers' +
+          (nodes.some((n) => n.end.kind === 'agent' && n.end.usd === null)
+            ? ", jobs' runs"
+            : ''),
       });
     return marks;
   });
@@ -678,7 +683,10 @@ export class GraphPage {
           ? []
           : e.kind === 'owner'
             ? ['no spend is counted for you']
-            : ['its spend is counted on its server']),
+            : e.kind === 'remote'
+              ? ['its spend is counted on its server']
+              : // an agent without a spend of its own is a job's run
+                ["a job's run: its spend counts for who paid for it"]),
     ];
   }
 
@@ -724,6 +732,7 @@ export class GraphPage {
       this.drawn.set(null);
       this.focus.set(null);
       this.lit.set(null);
+      this.ungrip();
       return;
     }
     const size = this.size();
@@ -778,12 +787,29 @@ export class GraphPage {
       this.sim = web(dots, ties, same ? keep(this.sim!) : undefined);
       this.laidFor = controls;
       this.made = made;
+      this.ungrip();
       // no frames between where the browser asks for less motion
       if (busy(this.sim) && this.sim.target === 0 && this.still())
         settle(this.sim);
     }
     this.paint();
     if (busy(this.sim!)) this.run();
+  }
+
+  /*
+   * The circle that is dragged left the picture (its agent unregistered,
+   * and a refresh came): no pointerup comes for a circle that is gone, so
+   * its drag ends here. Else no tooltip showed any more, and the web
+   * stayed as warm as a drag keeps it, a frame after a frame (the review
+   * of 1.4.0).
+   */
+  private ungrip(): void {
+    const grip = this.grip;
+    if (!grip || this.sim?.bodies.some((b) => b.id === grip.id)) return;
+    this.grip = null;
+    this.held.set(null);
+    this.focus.set(null);
+    if (this.sim) drop(this.sim);
   }
 
   // Whether to come to rest at once: the browser asks for less motion, or

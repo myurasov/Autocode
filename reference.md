@@ -495,9 +495,9 @@ autocode model kaggle:lead                                # print them as they a
 
 - **The model** is `provider/model`, as OpenCode writes it and as the Agents tab shows it. **The effort** is the
   model's variant, like `high`.
-- **A new model without an effort gets none:** it runs with its default. **An effort alone keeps the model.** The
-  server knows an agent's model once the agent has run a step; before that an effort alone is refused
-  (`model_unknown`): give the model too.
+- **A new model without an effort gets none:** it runs with its default. **An effort alone keeps the model** that
+  the agent's session has in OpenCode at that moment: also one you switched the session to in OpenCode just before.
+  Only a session that has no model of its own yet refuses an effort alone (`model_unknown`): give the model too.
 - **How it is done.** The server tells the plugin on the agent's machine, and the plugin sets the model in the
   agent's session, through OpenCode's own route for it. The call answers when that is done, with the agent as it is
   now.
@@ -1989,7 +1989,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `ask_closed`, `closed` | the ask or the Inbox item was already answered or closed |
 | `not_in_error` | `retry`: the agent is not in `error` |
 | `model_refused` | `model`: the plugin on the agent's machine, or OpenCode, refused the model or the effort. The reason says why, and what is offered |
-| `model_unknown` | `model` with an effort alone: the server does not know the agent's model yet. Give the model too |
+| `model_unknown` | `model` with an effort alone: the agent's session has no model of its own yet. Give the model too |
 | `host_offline` | `model`: the agent's host is not connected |
 | `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model) |
 | `no_job`, `no_run` | there is no job or run of that name |
@@ -2140,7 +2140,8 @@ and Graph tabs are days in the server's zone.
     dollars.
   - **An agent's spend includes the runs it paid for,** as its total on the Costs tab does.
   - **No spend is counted here for you and for agents of linked servers:** their marks are empty, at the smallest
-    size.
+    size. So is the mark of a job's run that wrote a message: its spend counts for who paid for the run
+    ([Whom a Run's Cost Counts For](#whom-a-runs-cost-counts-for)).
 - The **Agent** filter shows a message when either of its ends fits, so the ones a team wrote with show too. A
   circle's numbers are those of the messages on show.
 - The **Days** field counts the last X days, today included, by the server's days. Empty is all the messages

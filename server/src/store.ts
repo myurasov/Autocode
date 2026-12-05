@@ -957,6 +957,19 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN model_step INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE agents ADD COLUMN model_instruction TEXT;
   `,
+  /*
+   * 36 (1.4.0, the review before its release; for the Graph tab, the
+   * owner, 2026-12-05: "a tab that will show a diagram of how agents are
+   * \"connected\" to each other through messages"): an open Graph tab asks
+   * every 10 seconds who wrote to whom, and when first (graph.ts). With no
+   * index for it SQLite read every message, its text too, and sorted them;
+   * and it answers nobody else meanwhile, so with hundreds of thousands of
+   * messages the server stalled at each refresh. This index holds all
+   * that the question reads, in its order: the messages are not touched.
+   */
+  `
+  CREATE INDEX messages_from ON messages (from_id, to_id, created_at);
+  `,
 ]
 
 export function schemaVersion(db: Database): number {
