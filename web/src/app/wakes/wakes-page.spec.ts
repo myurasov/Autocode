@@ -348,6 +348,11 @@ describe('WakesPage', () => {
     expect(next.getAttribute('title')).toBe(
       '2026-10-28T12:15:00.000Z, if the session stays idle',
     );
+    // the time is marked: it breaks between its parts, each of them whole
+    // (1.4.0: as one line it set the column's width)
+    const when = next.querySelector('span.when')!;
+    expect(text(when)).toBe(localTime('2026-10-28T12:15:00.000Z'));
+    expect(when.querySelectorAll('span').length).toBeGreaterThan(1);
     expect(text(row(page, 'alpha:one', 'ping').querySelector('td.next'))).toBe(
       '—',
     );

@@ -3,10 +3,11 @@
  * run, model, trigger, next run, destination, last run linked to its row)
  * with Run Now (and the text typed beside it), Edit and Delete; the Set a Job
  * form (collapsed; its fields, defaults, the body it sends, the server's
- * error), filled by Edit; the runs, newest first (who started them, state,
- * times, cost, result folded at 200 characters, reason) with Delete Session
- * for a failed run's kept session; the Job filter; "Updated" in the footer;
- * and the 10 s refresh (one at a time).
+ * error), filled by Edit; a job's sub-row (1.4.0: its prompt, and its runs,
+ * newest first: who started them, state, times, cost, result folded at 200
+ * characters, reason) with Delete Session for a failed run's kept session;
+ * a run's sub-row (the prompt it was sent, its whole result); the deleted
+ * jobs' row; "Updated" in the footer; and the 10 s refresh (one at a time).
  */
 
 import type { HttpTestingController } from '@angular/common/http/testing';
@@ -27,7 +28,7 @@ import {
 import { REFRESH_MS } from '../agents/agents-page';
 import type { Host, Job, Run } from '../api';
 import { localTime } from '../format';
-import { costText, JobsPage, stateText } from './jobs-page';
+import { costText, DELETED, JobsPage, OPEN_KEY, stateText } from './jobs-page';
 
 const at = (ms: number) => new Date(Date.now() + ms).toISOString();
 
@@ -174,21 +175,36 @@ describe('JobsPage', () => {
   let fixture: ComponentFixture<JobsPage>;
 
   beforeEach(() => {
+    localStorage.removeItem(OPEN_KEY);
     http = setup();
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http.verify();
+    localStorage.removeItem(OPEN_KEY);
+  });
 
-  // One refresh: the jobs, the runs (of one job, or all) and the hosts.
+  // One job's runs, as the server lists them for ?job=.
+  const of = (runs: Run[], job: string) => runs.filter((r) => r.job === job);
+
+  /*
+   * One refresh: the jobs, the newest runs of every job, the hosts, and,
+   * while a job's sub-row is open, that job's own runs.
+   */
   function load(
     list: Job[] = jobs(),
     runs: Run[] = RUNS,
-    job: string | null = null,
+    opened: string | null = null,
   ): void {
     http.expectOne('/v1/jobs').flush({ jobs: list });
-    const req = http.expectOne((r) => r.url === '/v1/runs');
-    expect(req.request.params.get('job')).toBe(job);
-    req.flush({ runs });
+    const asked = http.match((r) => r.url === '/v1/runs');
+    expect(asked.map((r) => r.request.params.get('job')).sort()).toEqual(
+      opened ? [opened, null].sort() : [null],
+    );
+    for (const req of asked) {
+      const job = req.request.params.get('job');
+      req.flush({ runs: job ? of(runs, job) : runs });
+    }
     http.expectOne('/v1/hosts').flush({ hosts: HOSTS });
   }
 
@@ -203,6 +219,37 @@ describe('JobsPage', () => {
 
   const job = (page: HTMLElement, name: string) =>
     page.querySelector(`table.jobs tr[data-job="${name}"]`)!;
+  // A job's sub-row, when it is open.
+  const detail = (page: HTMLElement, name: string) =>
+    page.querySelector(`table.jobs tr.detail[data-detail="${name}"]`);
+  // A click on a job's row: its sub-row opens, and its runs are asked for.
+  async function show(
+    page: HTMLElement,
+    name: string,
+    runs: Run[] = RUNS,
+  ): Promise<void> {
+    (job(page, name) as HTMLElement).click();
+    await settle(fixture);
+    if (name !== DELETED) {
+      const req = http.expectOne((r) => r.url === '/v1/runs');
+      expect(req.request.params.get('job')).toBe(name);
+      req.flush({ runs: of(runs, name) });
+      await settle(fixture);
+    }
+  }
+  // A click on a run's row: its sub-row opens, and the run is asked for.
+  async function showRun(
+    page: HTMLElement,
+    r: Run,
+    prompt: string | null,
+  ): Promise<void> {
+    (run(page, r.id) as HTMLElement).click();
+    await settle(fixture);
+    http
+      .expectOne(`/v1/runs/${encodeURIComponent(r.id)}`)
+      .flush({ run: { ...r, prompt } });
+    await settle(fixture);
+  }
   const run = (page: HTMLElement, id: string) =>
     page.querySelector(`table.runs tr[data-run="${id}"]`)!;
   const cell = (row: Element, name: string) =>
@@ -343,20 +390,53 @@ describe('JobsPage', () => {
     expect(names()).toEqual(['mail', 'team:nightly']);
   });
 
-  it('highlights the job a link led to (?job=)', async () => {
+  it('highlights the job a link led to (?job=), and opens its sub-row', async () => {
     Element.prototype.scrollIntoView = () => {};
     signedIn();
     await TestBed.inject(Router).navigateByUrl('/?job=team:nightly');
     const page = await open(jobs());
+    const runs = http.expectOne((r) => r.url === '/v1/runs');
+    expect(runs.request.params.get('job')).toBe('team:nightly');
+    runs.flush({ runs: of(RUNS, 'team:nightly') });
+    await settle(fixture);
     expect(job(page, 'team:nightly').classList).toContain('highlight');
     expect(job(page, 'mail').classList).not.toContain('highlight');
+    expect(detail(page, 'team:nightly')).not.toBeNull();
+    expect(detail(page, 'mail')).toBeNull();
   });
 
-  it("lists the runs, newest first: who started them, state, times, cost, result and reason; Delete Session for a failed run's kept session", async () => {
+  // The owner, 2026-12-05: "make job runs appear as expanding sub-row on
+  // each job row", "for each job and run show its prompt".
+  it("a click on a job's row opens its sub-row, the next closes it: its prompt, and its runs, newest first: who started them, state, times, cost, result and reason; one job is open at a time", async () => {
     const page = await open();
-    expect(text(page.querySelector('h2'))).toBe('Runs');
+    // no table of every job's runs any more, nor its job chooser
+    expect(page.querySelector('h2')).toBeNull();
+    expect(page.querySelector('#runs-job')).toBeNull();
+    expect(page.querySelector('table.runs')).toBeNull();
+    expect(text(page.querySelector('p.hint'))).toBe(
+      'Click a job to see its prompt and its runs; click a run to see the ' +
+        'prompt it was sent and its whole result.',
+    );
+    const mail = job(page, 'mail');
+    expect(mail.classList).toContain('expands');
+    expect(mail.getAttribute('aria-expanded')).toBe('false');
+    expect(mail.querySelector('td.name .chevron')).not.toBeNull();
+    await show(page, 'mail');
+    expect(job(page, 'mail').getAttribute('aria-expanded')).toBe('true');
+    expect(job(page, 'mail').classList).toContain('sel');
+    const sub = detail(page, 'mail')!;
+    // right under its job's row, across the table
+    expect(job(page, 'mail').nextElementSibling).toBe(sub);
+    expect(sub.querySelector('td')!.getAttribute('colspan')).toBe('10');
+    expect([...sub.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Prompt',
+      'Runs',
+    ]);
+    expect(sub.querySelector('pre.prompt')!.textContent).toBe(
+      "Summarize today's mail in five lines.",
+    );
     expect(
-      [...page.querySelectorAll('table.runs thead th')].map((th) => text(th)),
+      [...sub.querySelectorAll('table.runs thead th')].map((th) => text(th)),
     ).toEqual([
       'Run',
       'Started By',
@@ -372,15 +452,14 @@ describe('JobsPage', () => {
       'Reason',
       '',
     ]);
-    // by Started, newest first (the owner, 2026-11-17)
-    expect(
+    // the job's own runs, by Started, newest first (the owner, 2026-11-17)
+    const shown = () =>
       [...page.querySelectorAll('table.runs tr[data-run]')].map((r) =>
         r.getAttribute('data-run'),
-      ),
-    ).toEqual([
+      );
+    expect(shown()).toEqual([
       'mail:2026-11-08T09:00',
       'mail:2026-11-08T08:00:skipped',
-      'team:nightly:2026-11-08T02:00',
     ]);
     const done = run(page, 'mail:2026-11-08T09:00');
     expect(parts(done.querySelector('td.id code'))).toEqual([
@@ -401,12 +480,7 @@ describe('JobsPage', () => {
       'Claude Opus 5.5',
     );
     expect(cell(done, 'effort')).toBe('high');
-    // a model without an effort: a dash; a run from before 1.2.0 says
-    // neither
-    const plain = run(page, 'team:nightly:2026-11-08T02:00');
-    expect(text(plain.querySelector('td.model code'))).toBe('fake/main');
-    expect(plain.querySelector('td.model')!.getAttribute('title')).toBeNull();
-    expect(cell(plain, 'effort')).toBe('—');
+    // a run from before 1.2.0 says neither a model nor an effort
     const old = run(page, 'mail:2026-11-08T08:00:skipped');
     expect(cell(old, 'model')).toBe('—');
     expect(old.querySelector('td.model code')).toBeNull();
@@ -423,7 +497,23 @@ describe('JobsPage', () => {
     expect(cell(done, 'cost')).toBe('$0.12');
     expect(cell(done, 'reason')).toBe('—');
     expect(button(done, 'Delete Session')).toBeUndefined();
+    expect(cell(old, 'state')).toBe('Skipped');
+    expect(cell(old, 'reason')).toBe('mail:2026-11-08T07:00 still works');
+    expect(button(old, 'Delete Session')).toBeUndefined();
+
+    // another job: the first one closes
+    await show(page, 'team:nightly');
+    expect(detail(page, 'mail')).toBeNull();
+    expect(job(page, 'mail').getAttribute('aria-expanded')).toBe('false');
+    expect(
+      detail(page, 'team:nightly')!.querySelector('pre.prompt')!.textContent,
+    ).toBe('Build and test.');
+    expect(shown()).toEqual(['team:nightly:2026-11-08T02:00']);
+    // a model without an effort: a dash
     const failed = run(page, 'team:nightly:2026-11-08T02:00');
+    expect(text(failed.querySelector('td.model code'))).toBe('fake/main');
+    expect(failed.querySelector('td.model')!.getAttribute('title')).toBeNull();
+    expect(cell(failed, 'effort')).toBe('—');
     expect(failed.querySelector('td.by a.id-link')!.getAttribute('href')).toBe(
       '/agents?agent=team:lead',
     );
@@ -433,18 +523,173 @@ describe('JobsPage', () => {
     expect(cell(failed, 'result')).toBe('—');
     expect(cell(failed, 'reason')).toBe('time limit (30m)');
     expect(button(failed, 'Delete Session')).toBeDefined();
-    const skipped = run(page, 'mail:2026-11-08T08:00:skipped');
-    expect(cell(skipped, 'state')).toBe('Skipped');
-    expect(cell(skipped, 'reason')).toBe('mail:2026-11-08T07:00 still works');
-    expect(button(skipped, 'Delete Session')).toBeUndefined();
+
+    // a click on what acts by itself in the row is not a click on the row
+    (
+      job(page, 'team:nightly').querySelector(
+        'input[aria-label="Text for the run"]',
+      ) as HTMLElement
+    ).click();
+    button(job(page, 'team:nightly'), 'Edit')!.click();
+    await settle(fixture);
+    expect(detail(page, 'team:nightly')).not.toBeNull();
+    expect(form(page).open).toBe(true);
+    // the next click on the row closes it
+    (job(page, 'team:nightly') as HTMLElement).click();
+    await settle(fixture);
+    expect(detail(page, 'team:nightly')).toBeNull();
+    expect(page.querySelector('table.runs')).toBeNull();
+  });
+
+  it('which job is open is kept in the browser: it is open again after a reload; a job that is gone closes', async () => {
+    const page = await open();
+    await show(page, 'mail');
+    expect(localStorage.getItem(OPEN_KEY)).toBe('mail');
+    fixture.destroy();
+    // the page again: the job's runs come with the first load
+    signedIn();
+    fixture = TestBed.createComponent(JobsPage);
+    await settle(fixture);
+    load(jobs(), RUNS, 'mail');
+    await settle(fixture);
+    const again = el(fixture);
+    expect(detail(again, 'mail')).not.toBeNull();
+    expect(again.querySelectorAll('table.runs tr[data-run]').length).toBe(2);
+    // the job is deleted elsewhere: its sub-row goes with it
+    fixture.componentInstance['refresh']();
+    await settle(fixture);
+    load([jobs()[1]!], [RUNS[1]!], 'mail');
+    await settle(fixture);
+    expect(again.querySelector('tr.detail')).toBeNull();
+    expect(localStorage.getItem(OPEN_KEY)).toBeNull();
+  });
+
+  it("a run's row opens the run: the prompt it was sent, its whole result and its reason; a run from before 1.4.0 says its prompt was not kept and shows its added text", async () => {
+    expect(RESULT.length).toBeGreaterThan(200);
+    const page = await open();
+    await show(page, 'mail');
+    const done = RUNS[0]!;
+    // in its row a result's first 200 characters
+    expect(cell(run(page, done.id), 'result')).toBe(
+      `${RESULT.slice(0, 200).trimEnd()}…`,
+    );
+    expect(run(page, done.id).getAttribute('aria-expanded')).toBe('false');
+    const sent =
+      "Summarize yesterday's mail.\n\n— You are the run " +
+      `${done.id} of job mail, started by Autocode.`;
+    await showRun(page, done, sent);
+    const sub = page.querySelector(
+      `tr.run-detail[data-run-detail="${done.id}"]`,
+    )!;
+    expect(run(page, done.id).nextElementSibling).toBe(sub);
+    expect(run(page, done.id).getAttribute('aria-expanded')).toBe('true');
+    expect(run(page, done.id).classList).toContain('sel');
+    expect(sub.querySelector('td')!.getAttribute('colspan')).toBe('11');
+    expect([...sub.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Prompt',
+      'Result',
+    ]);
+    // the prompt as it was sent, not the job's of now; the result whole
+    const blocks = [...sub.querySelectorAll('pre.prompt')];
+    expect(blocks.map((b) => b.textContent)).toEqual([sent, RESULT]);
+
+    // a skipped run was sent nothing; one run is open at a time
+    const skipped = RUNS[2]!;
+    await showRun(page, skipped, null);
+    expect(page.querySelectorAll('tr.run-detail').length).toBe(1);
+    const none = page.querySelector('tr.run-detail')!;
+    expect([...none.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Prompt',
+      'Result',
+      'Reason',
+    ]);
+    expect([...none.querySelectorAll('p.none')].map((x) => text(x))).toEqual([
+      'It was skipped: it was sent nothing.',
+      'None.',
+      'mail:2026-11-08T07:00 still works',
+    ]);
+    // the next click on its row closes it
+    (run(page, skipped.id) as HTMLElement).click();
+    await settle(fixture);
+    expect(page.querySelector('tr.run-detail')).toBeNull();
+
+    // a run from before 1.4.0: no prompt was kept; its added text is
+    await show(page, 'team:nightly');
+    const before = RUNS[1]!;
+    await showRun(page, before, null);
+    const kept = page.querySelector('tr.run-detail')!;
+    expect([...kept.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Prompt',
+      'Added Text',
+      'Result',
+      'Reason',
+    ]);
+    expect(text(kept.querySelector('p.none'))).toBe(
+      'Not kept: this run is from before 1.4.0.',
+    );
+    expect(kept.querySelector('pre.prompt')!.textContent).toBe(
+      'Only the tests.',
+    );
+  });
+
+  it('a run that cannot be read says why in its sub-row', async () => {
+    const page = await open();
+    await show(page, 'mail');
+    (run(page, RUNS[0]!.id) as HTMLElement).click();
+    await settle(fixture);
+    apiError(
+      http.expectOne(`/v1/runs/${encodeURIComponent(RUNS[0]!.id)}`),
+      404,
+      'no_run',
+      `no run ${RUNS[0]!.id}`,
+    );
+    await settle(fixture);
+    expect(text(page.querySelector('tr.run-detail .errmsg'))).toBe(
+      `no run ${RUNS[0]!.id}`,
+    );
+  });
+
+  it('the runs of jobs that were deleted have a row of their own at the end, which opens like a job: their runs, with the job of each', async () => {
+    // only the mail job is left: the nightly job's run has no job
+    const page = await open([jobs()[0]!]);
+    const rows = [...page.querySelectorAll('table.jobs > tbody > tr')];
+    const last = rows.at(-1)!;
+    expect(last.getAttribute('data-job')).toBe(DELETED);
+    expect(text(last)).toBe('Deleted jobs 1 run');
+    await show(page, DELETED);
+    const sub = detail(page, DELETED)!;
+    expect([...sub.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Runs',
+    ]);
+    expect(
+      [...sub.querySelectorAll('table.runs thead th')]
+        .map((th) => text(th))
+        .slice(0, 3),
+    ).toEqual(['Run', 'Job', 'Started By']);
+    const orphan = run(page, 'team:nightly:2026-11-08T02:00');
+    expect(cell(orphan, 'job')).toBe('team:nightly');
+    expect(button(orphan, 'Delete Session')).toBeDefined();
+    await showRun(page, RUNS[1]!, null);
+    expect(
+      page.querySelector('tr.run-detail td')!.getAttribute('colspan'),
+    ).toBe('12');
+    // with every job there, the row is not
+    fixture.componentInstance['refresh']();
+    await settle(fixture);
+    load();
+    await settle(fixture);
+    expect(page.querySelector(`tr[data-job="${DELETED}"]`)).toBeNull();
+    expect(page.querySelector('tr.detail')).toBeNull();
   });
 
   // The owner, 2026-11-17: sorting by a heading; newest first by date where
   // a table has one (Runs), else by name (Jobs).
   it('sorts the jobs (by Name) and the runs (by Started, newest first) by their headings', async () => {
     const page = await open();
+    await show(page, 'mail');
+    // the runs' table lies inside the jobs': each table's own headings
     const heads = (table: string) => [
-      ...page.querySelectorAll(`table.${table} thead th`),
+      ...page.querySelectorAll(`table.${table} > thead th`),
     ];
     const sortable = (table: string) =>
       heads(table)
@@ -479,15 +724,24 @@ describe('JobsPage', () => {
     const byName = heads('jobs').find((h) => text(h) === 'Name')!;
     (byName.querySelector('button.sort') as HTMLButtonElement).click();
     await settle(fixture);
+    // a heading's click sorts: it does not close the open job
     expect(jobs()).toEqual(['team:nightly', 'mail']);
+    expect(detail(page, 'mail')).not.toBeNull();
     const runs = () =>
       [...page.querySelectorAll('table.runs tr[data-run]')].map((r) =>
         r.getAttribute('data-run'),
       );
+    expect(runs()).toEqual([
+      'mail:2026-11-08T09:00',
+      'mail:2026-11-08T08:00:skipped',
+    ]);
     const byCost = heads('runs').find((h) => text(h) === 'Cost')!;
     (byCost.querySelector('button.sort') as HTMLButtonElement).click();
     await settle(fixture);
-    expect(runs()[0]).toBe('team:nightly:2026-11-08T02:00');
+    expect(runs()[0]).toBe('mail:2026-11-08T09:00');
+    (byCost.querySelector('button.sort') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(runs()[0]).toBe('mail:2026-11-08T08:00:skipped');
   });
 
   it('says a state in Title Case and a cost in dollars', () => {
@@ -497,25 +751,6 @@ describe('JobsPage', () => {
     expect(costText(0)).toBe('$0.00');
     expect(costText(0.005)).toBe('$0.01');
     expect(costText(12.3)).toBe('$12.30');
-  });
-
-  it('a long result shows its first 200 characters; a click anywhere in its cell shows it whole, the next folds it', async () => {
-    expect(RESULT.length).toBeGreaterThan(200);
-    const page = await open();
-    const td = () =>
-      run(page, 'mail:2026-11-08T09:00').querySelector(
-        'td.result',
-      ) as HTMLElement;
-    const more = () => td().querySelector('.more') as HTMLElement;
-    expect(td().classList).toContain('folds');
-    expect(more().textContent).toBe(`${RESULT.slice(0, 200).trimEnd()}…`);
-    td().click();
-    await settle(fixture);
-    expect(more().textContent).toBe(RESULT);
-    expect(more().getAttribute('aria-expanded')).toBe('true');
-    more().click();
-    await settle(fixture);
-    expect(more().textContent).toBe(`${RESULT.slice(0, 200).trimEnd()}…`);
   });
 
   it("Run Now starts a run, with the text typed beside it; a job already running is refused with the server's message", async () => {
@@ -736,6 +971,7 @@ describe('JobsPage', () => {
 
   it("Delete Session asks first, then deletes a failed run's kept session", async () => {
     const page = await open();
+    await show(page, 'team:nightly');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const id = 'team:nightly:2026-11-08T02:00';
     try {
@@ -750,53 +986,84 @@ describe('JobsPage', () => {
       expect(del.request.method).toBe('DELETE');
       del.flush({ deleted: 'ses_2' });
       await settle(fixture);
-      load(jobs(), [RUNS[0]!, { ...RUNS[1]!, session_kept: false }]);
+      load(
+        jobs(),
+        [RUNS[0]!, { ...RUNS[1]!, session_kept: false }],
+        'team:nightly',
+      );
       await settle(fixture);
       expect(notice(page)).toBe(`Deleted the session of run ${id}.`);
       expect(button(run(page, id), 'Delete Session')).toBeUndefined();
+      // the button's click did not open the run
+      expect(page.querySelector('tr.run-detail')).toBeNull();
     } finally {
       confirm.mockRestore();
     }
   });
 
-  it("the Job filter shows one job's runs; a last run's link shows all again and highlights its row", async () => {
+  it("a job's last run is a link: it opens the job's sub-row and that run in it, highlighted and in view; so does a link from another tab (?run=)", async () => {
     const page = await open();
-    const filter = page.querySelector('#runs-job') as HTMLSelectElement;
-    expect(text(page.querySelector('label[for="runs-job"]'))).toBe('Job');
-    expect([...filter.options].map((o) => [o.value, text(o)])).toEqual([
-      ['', 'All jobs'],
-      ['mail', 'mail'],
-      ['team:nightly', 'team:nightly'],
-    ]);
-    choose(filter, 'team:nightly');
-    await settle(fixture);
-    load(jobs(), [RUNS[1]!], 'team:nightly');
-    await settle(fixture);
-    expect(page.querySelectorAll('table.runs tr[data-run]').length).toBe(1);
-
-    // The mail job's last run: the filter goes, its row is highlighted.
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     try {
       (job(page, 'mail').querySelector('a.run-link') as HTMLElement).click();
       await settle(fixture);
-      load();
+      const id = 'mail:2026-11-08T09:00';
+      const runs = http.expectOne((r) => r.url === '/v1/runs');
+      expect(runs.request.params.get('job')).toBe('mail');
+      runs.flush({ runs: of(RUNS, 'mail') });
+      http
+        .expectOne(`/v1/runs/${encodeURIComponent(id)}`)
+        .flush({ run: { ...RUNS[0]!, prompt: 'As sent.' } });
       await settle(fixture);
-      expect(TestBed.inject(Router).url).toBe('/?run=mail:2026-11-08T09:00');
-      expect(filter.value).toBe('');
-      const row = run(page, 'mail:2026-11-08T09:00');
+      expect(TestBed.inject(Router).url).toBe(`/?run=${id}`);
+      expect(detail(page, 'mail')).not.toBeNull();
+      const row = run(page, id);
       expect(row.classList).toContain('highlight');
+      expect(row.getAttribute('aria-expanded')).toBe('true');
+      expect(page.querySelector('tr.run-detail pre.prompt')!.textContent).toBe(
+        'As sent.',
+      );
       expect(scroll).toHaveBeenCalledWith({ block: 'center' });
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
 
-  it('says when there are no jobs and no runs', async () => {
+  it("a link to a run whose job is gone opens the deleted jobs' row and the run", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    try {
+      signedIn();
+      const id = 'team:nightly:2026-11-08T02:00';
+      await TestBed.inject(Router).navigateByUrl(`/?run=${id}`);
+      fixture = TestBed.createComponent(JobsPage);
+      await settle(fixture);
+      load([jobs()[0]!]);
+      await settle(fixture);
+      http
+        .expectOne(`/v1/runs/${encodeURIComponent(id)}`)
+        .flush({ run: { ...RUNS[1]!, prompt: null } });
+      await settle(fixture);
+      const page = el(fixture);
+      expect(detail(page, DELETED)).not.toBeNull();
+      expect(run(page, id).classList).toContain('highlight');
+      expect(page.querySelector('tr.run-detail')).not.toBeNull();
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('says when there are no jobs, and when a job has no runs', async () => {
     const page = await open([], []);
     expect(text(page.querySelector('table.jobs tbody'))).toBe(
       'No jobs yet. Set a Job above, or use autocode job set.',
     );
+    expect(page.querySelector('table.runs')).toBeNull();
+    fixture.componentInstance['refresh']();
+    await settle(fixture);
+    load(jobs(), []);
+    await settle(fixture);
+    await show(page, 'mail', []);
     expect(text(page.querySelector('table.runs tbody'))).toBe('No runs yet.');
   });
 

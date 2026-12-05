@@ -4,21 +4,33 @@
  * when started: where it runs, its model, trigger, next run, where its result
  * goes and its last run (a link to that run's row). The owner starts a run
  * now (with text added to its prompt), edits a job in the Set a Job form or
- * deletes it (after a confirmation). Below, the runs, newest first, of every
- * job or one: who started each, its state, times, cost, result and reason; a
- * failed run's kept session can be deleted (after a confirmation). Refreshed
- * every 10 s (one refresh at a time); each action's result in the toolbar.
- * Both tables sort by a click on a heading: the jobs by Name, the runs by
- * Started, newest first, by default (the owner, 2026-11-17).
+ * deletes it (after a confirmation).
+ *
+ * A job's runs are a sub-row of its row (1.4.0; the owner, 2026-12-05:
+ * "make job runs appear as expanding sub-row on each job row, similar to
+ * task expansion on aisee web ui", "for each job and run show its prompt"):
+ * a click on a job's row opens a row under it with the job's prompt and its
+ * runs, newest first (who started each, its state, times, cost, result and
+ * reason; a failed run's kept session can be deleted); a click on a run's
+ * row opens that run the same way: the prompt it was sent, its whole
+ * result. One job and one run are open at a time; which job is kept in the
+ * browser. The runs of jobs that were deleted since have a row of their
+ * own at the table's end. Refreshed every 10 s (one refresh at a time);
+ * each action's result in the toolbar. Both tables sort by a click on a
+ * heading: the jobs by Name, the runs by Started, newest first, by default
+ * (the owner, 2026-11-17).
  */
 
+import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   computed,
   DestroyRef,
+  effect,
   ElementRef,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { REFRESH_MS } from '../agents/agents-page';
@@ -29,9 +41,10 @@ import {
   type Job,
   type JobInput,
   type Run,
+  type RunDetail,
 } from '../api';
 import { AgentId, Breaks, IdParts, TimeText } from '../breaks';
-import { FOLD_CHARS, folded } from '../format';
+import { folded } from '../format';
 import { AgentLink, highlightParam, scrollToHighlight } from '../links';
 import { leftText } from '../locks/locks-page';
 import { TRIGGER_HINT } from '../wakes/wakes-page';
@@ -62,6 +75,38 @@ function capOf(text: string): number | 'off' {
 // Who started a run, when not an agent: the owner, a schedule or an ask.
 const STARTERS = ['owner', 'schedule', 'ask'];
 
+// The row of the runs whose job was deleted: no job has this name (a name
+// has letters, digits, "-", "_", "." and ":").
+export const DELETED = '#deleted';
+
+// Where the open job is kept in the browser.
+export const OPEN_KEY = 'autocode.jobs.open';
+
+// A click on what acts by itself (a button, a link, a field) is not a
+// click on the row.
+function onControl(event: Event): boolean {
+  const at = event.target as Element | null;
+  return !!at?.closest?.('button, a, input, textarea, select, label');
+}
+
+function stored(): string {
+  try {
+    return localStorage.getItem(OPEN_KEY) ?? '';
+  } catch {
+    // storage off: nothing open
+    return '';
+  }
+}
+
+function store(job: string): void {
+  try {
+    if (job) localStorage.setItem(OPEN_KEY, job);
+    else localStorage.removeItem(OPEN_KEY);
+  } catch {
+    // storage full or off: kept for this page only
+  }
+}
+
 @Component({
   selector: 'app-jobs-page',
   imports: [
@@ -71,6 +116,7 @@ const STARTERS = ['owner', 'schedule', 'ask'];
     IdParts,
     ModelText,
     MoreRow,
+    NgTemplateOutlet,
     RouterLink,
     SortHead,
     TimeText,
@@ -83,7 +129,18 @@ export class JobsPage {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   protected readonly jobs = signal<Job[]>([]);
+  // the newest runs of every job (the server's list: 500 at most)
   protected readonly runs = signal<Run[]>([]);
+  // every run of the job that is open
+  protected readonly jobRuns = signal<Run[]>([]);
+  // The job whose sub-row is open: its name, DELETED, or '' for none.
+  protected readonly open = signal(stored());
+  // The run that is open in it, and that run as the server gives it alone
+  // (with its prompt); why it could not be read.
+  protected readonly openRun = signal('');
+  protected readonly detail = signal<RunDetail | null>(null);
+  protected readonly detailError = signal('');
+  protected readonly DELETED = DELETED;
   // at most 25 rows each, then "..."; a run a link points at always shows
   // (the owner, 2026-11-09)
   protected readonly paging = new Paged();
@@ -124,11 +181,20 @@ export class JobsPage {
       (j) => j.name === this.jobTarget(),
     ),
   );
+  // The runs whose job is gone: a row of their own, when there are any.
+  protected readonly orphans = computed(() => {
+    const names = new Set(this.jobs().map((j) => j.name));
+    return this.runs().filter((r) => !names.has(r.job));
+  });
+  // The runs of the open sub-row.
+  protected readonly shownRuns = computed(() =>
+    this.open() === DELETED ? this.orphans() : this.jobRuns(),
+  );
   protected readonly runPage = computed(() =>
     paged(
-      this.runSorting.sort(this.runs()),
+      this.runSorting.sort(this.shownRuns()),
       this.paging.count('runs'),
-      (r) => r.id === this.target(),
+      (r) => r.id === this.target() || r.id === this.openRun(),
     ),
   );
   protected readonly hosts = signal<Host[]>([]);
@@ -140,12 +206,8 @@ export class JobsPage {
   protected readonly failed = signal('');
   protected readonly updatedAt = signal<number | null>(null);
   protected readonly busy = signal(false);
-  // The runs shown: every job's (''), or one job's.
-  protected readonly filter = signal('');
   // The text typed for a run, by job.
   protected readonly runTexts = signal<Record<string, string>>({});
-  // The long results opened whole, by run.
-  protected readonly opened = signal<ReadonlySet<string>>(new Set());
   // The run a link led to (?run=): highlighted, and scrolled into view.
   protected readonly target = highlightParam('run');
   // a job a link points at (the Costs tab's job rows: the owner, 2026-11-09)
@@ -211,32 +273,135 @@ export class JobsPage {
     );
     scrollToHighlight(
       this.target,
-      (id) => this.runs().some((r) => r.id === id),
+      (id) => this.shownRuns().some((r) => r.id === id),
       'data-run',
     );
+    // A link to a job opens its sub-row; a link to a run opens its job's
+    // (the deleted jobs' row for a run whose job is gone) and the run.
+    effect(() => {
+      const name = this.jobTarget();
+      if (name && this.jobs().some((j) => j.name === name))
+        untracked(() => this.show(name));
+    });
+    let led: string | null = null;
+    effect(() => {
+      const id = this.target();
+      if (!id) led = null;
+      if (!id || id === led) return;
+      const run = this.runs().find((r) => r.id === id);
+      if (!run || !this.loaded()) return;
+      led = id;
+      untracked(() => {
+        const names = new Set(this.jobs().map((j) => j.name));
+        this.show(names.has(run.job) ? run.job : DELETED);
+        this.showRun(id);
+      });
+    });
   }
 
   protected async refresh(): Promise<void> {
-    const job = this.filter();
+    const job = this.open();
+    const own = job && job !== DELETED;
     this.inFlight++;
     try {
-      const [jobs, runs, hosts] = await Promise.all([
+      const [jobs, runs, hosts, mine] = await Promise.all([
         this.api.jobs(),
-        this.api.runs(job || undefined),
+        this.api.runs(),
         this.api.hosts(),
+        own ? this.api.runs(job) : Promise.resolve<Run[]>([]),
       ]);
-      if (job !== this.filter()) return;
       this.jobs.set(jobs);
       this.runs.set(runs);
       this.hosts.set(hosts);
+      // another job was opened meanwhile: its own load brings its runs
+      if (job === this.open()) this.jobRuns.set(mine);
+      // a job that is gone, or the deleted jobs' row with nothing in it:
+      // nothing is open
+      const there =
+        this.open() === DELETED
+          ? this.orphans().length > 0
+          : jobs.some((j) => j.name === this.open());
+      if (this.open() && !there) this.close();
       this.error.set('');
       this.updatedAt.set(Date.now());
     } catch (err) {
-      if (job === this.filter()) this.error.set(errorText(err));
+      this.error.set(errorText(err));
     } finally {
       this.inFlight--;
       this.loaded.set(true);
     }
+  }
+
+  protected isOpen(job: string): boolean {
+    return this.open() === job;
+  }
+
+  // A click on a job's row opens its sub-row, the next closes it; not a
+  // click on a button, a link or a field in it, nor one that ends a
+  // selection.
+  protected rowClick(event: Event, job: string): void {
+    if (onControl(event) || window.getSelection()?.toString()) return;
+    if (this.isOpen(job)) this.close();
+    else this.show(job);
+  }
+
+  // Opens a job's sub-row (one at a time), and loads its runs.
+  protected show(job: string): void {
+    if (this.isOpen(job)) return;
+    this.open.set(job);
+    this.jobRuns.set([]);
+    this.showRun('');
+    this.paging.reset('runs');
+    store(job);
+    if (job !== DELETED) void this.loadRuns(job);
+  }
+
+  protected close(): void {
+    this.open.set('');
+    this.jobRuns.set([]);
+    this.showRun('');
+    store('');
+  }
+
+  private async loadRuns(job: string): Promise<void> {
+    try {
+      const runs = await this.api.runs(job);
+      if (job === this.open()) this.jobRuns.set(runs);
+    } catch (err) {
+      if (job === this.open()) this.error.set(errorText(err));
+    }
+  }
+
+  // A click on a run's row opens it under its row, the next closes it.
+  protected runClick(event: Event, run: Run): void {
+    if (onControl(event) || window.getSelection()?.toString()) return;
+    this.showRun(this.openRun() === run.id ? '' : run.id);
+  }
+
+  // Opens a run (one at a time): the server is asked for it alone, since
+  // only then does it come with its prompt.
+  protected showRun(id: string): void {
+    if (this.openRun() === id) return;
+    this.openRun.set(id);
+    this.detail.set(null);
+    this.detailError.set('');
+    if (id) void this.loadRun(id);
+  }
+
+  private async loadRun(id: string): Promise<void> {
+    try {
+      const run = await this.api.run(id);
+      if (id === this.openRun()) this.detail.set(run);
+    } catch (err) {
+      if (id === this.openRun()) this.detailError.set(errorText(err));
+    }
+  }
+
+  // What the open run's sub-row says in place of a prompt it does not have.
+  protected noPrompt(run: Run): string {
+    if (run.state === 'skipped') return 'It was skipped: it was sent nothing.';
+    if (run.state === 'starting') return 'Not sent yet: its session starts.';
+    return 'Not kept: this run is from before 1.4.0.';
   }
 
   // How long until a time, as of the lists' last load.
@@ -248,17 +413,6 @@ export class JobsPage {
   // A destination that is one agent (a link), not the owner or a pattern.
   protected isAgent(to: string): boolean {
     return !STARTERS.includes(to) && !/[*,]/.test(to);
-  }
-
-  protected chooseJob(job: string): void {
-    this.filter.set(job);
-    void this.refresh();
-  }
-
-  // A job's last run: shown below with every job's runs.
-  protected showRun(job: Job): void {
-    if (!this.filter() || this.filter() === job.name) return;
-    this.chooseJob('');
   }
 
   protected runText(job: Job): string {
@@ -300,34 +454,9 @@ export class JobsPage {
     await this.refresh();
   }
 
-  protected isLong(run: Run): boolean {
-    return (run.result?.length ?? 0) > FOLD_CHARS;
-  }
-
-  protected isOpen(run: Run): boolean {
-    return this.opened().has(run.id);
-  }
-
-  // A long result's cell: the whole when opened, else its first 200
-  // characters.
-  protected shown(run: Run): string {
-    const result = run.result ?? '';
-    return this.isOpen(run) ? result : folded(result);
-  }
-
-  protected toggle(run: Run): void {
-    const opened = new Set(this.opened());
-    if (!opened.delete(run.id)) opened.add(run.id);
-    this.opened.set(opened);
-  }
-
-  // A click anywhere in a long result's cell, but not one that ends a
-  // selection.
-  protected cellClick(run: Run): void {
-    if (!this.isLong(run)) return;
-    if (window.getSelection()?.toString()) return;
-    this.toggle(run);
-  }
+  // A result in its row: its first 200 characters; the run's sub-row has
+  // it whole.
+  protected readonly folded = folded;
 
   // Edit: the form, open, with the job in it.
   protected edit(job: Job): void {

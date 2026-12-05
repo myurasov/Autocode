@@ -941,6 +941,15 @@ export const MIGRATIONS: string[] = [
     WHERE scope IN ('rules', 'agent');
   ALTER TABLE agents ADD COLUMN settings_told TEXT;
   `,
+  /*
+   * 35 (1.4.0; the owner, 2026-12-05: "for each job and run show its
+   * prompt"): a run keeps the prompt its session was sent, whole: the job's
+   * prompt as it was then, the starter's text, an ask's, the closing line.
+   * A run from before has none: what it was told is not known any more.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN prompt TEXT;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

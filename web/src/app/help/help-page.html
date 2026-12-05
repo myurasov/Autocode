@@ -1965,17 +1965,27 @@ autocode job set daily-report --host HOST --model MODEL \
         succeeded.
       </li>
       <li>
-        Below, under Runs: the runs, newest first, of every job or of the one
-        you pick in Job. The columns: Run, Started By, Model and Effort (what
-        the run started with: a job set again later does not change them),
+        A click on a job's row opens it: a row under it shows the job's
+        prompt and its runs, newest first. One job is open at a time, and
+        the page remembers which.
+      </li>
+      <li>
+        The runs. The columns: Run, Started By, Model and Effort (what the
+        run started with: a job set again later does not change them),
         State, Started, Ended, Cost, Result and Reason (why a run failed or
         was skipped).
       </li>
       <li>
-        A click anywhere in a long result's cell shows it whole.
+        A click on a run's row opens it: the prompt that the run was sent,
+        whole, and its whole result. A run from before 1.4.0 has no prompt
+        kept.
       </li>
       <li>
         A failed run's session is kept; Delete Session in its row removes it.
+      </li>
+      <li>
+        The runs of jobs that were deleted since are under Deleted jobs, at
+        the end of the table.
       </li>
       <li>
         A worked example is under

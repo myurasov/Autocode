@@ -152,7 +152,7 @@
           } @else if (w.due) {
             <!-- An idle wake: when it falls due if the session stays idle. -->
             <td class="time next" [title]="w.due + ', if the session stays idle'"
-              ><span [appTime]="w.due"></span
+              ><span class="when" [appTime]="w.due"></span
               ><span class="muted">{{ ' if idle' }}</span></td
             >
           } @else {

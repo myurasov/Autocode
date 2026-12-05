@@ -294,6 +294,12 @@ export interface Run {
   ask?: string;
 }
 
+// One run with the prompt its session was sent (1.4.0): null for a run
+// from before, or one that has not been prompted yet.
+export interface RunDetail extends Run {
+  prompt: string | null;
+}
+
 // A lock or semaphore (tier 0c): its capacity (1: a mutex), the agents that
 // hold it (until when) and the ones in its queue, in order.
 export interface LockHolder {
@@ -704,6 +710,13 @@ export class Api {
     return (
       await this.call(this.http.get<{ runs: Run[] }>('/v1/runs', { params }))
     ).runs;
+  }
+
+  // One run, with the prompt it was sent.
+  async run(id: string): Promise<RunDetail> {
+    return (
+      await this.call(this.http.get<{ run: RunDetail }>(`/v1/runs/${path(id)}`))
+    ).run;
   }
 
   // Deletes a failed run's kept session.

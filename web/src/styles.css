@@ -515,6 +515,7 @@ tr[app-fold] > th:focus-visible {
  * form's title line, the Costs tab's Days and Turns.
  */
 tr[app-fold] .chevron,
+tr.expands .chevron,
 details.panel > summary::before,
 button.details::before {
   content: "";
@@ -545,6 +546,7 @@ details.panel > summary::before {
   }
 }
 tr[app-fold].folded .chevron,
+tr.expands[aria-expanded="false"] .chevron,
 details.panel:not([open]) > summary::before,
 button.details[aria-expanded="false"]::before {
   transform: rotate(-90deg);
@@ -1166,6 +1168,73 @@ table.jobs td.next .when > span {
 }
 table.runs td.result {
   width: 30%;
+  min-width: 14rem;
+}
+table.runs td.reason {
+  min-width: 10rem;
+}
+/*
+ * A row that opens a row under it (1.4.0; the owner, 2026-12-05: "make job
+ * runs appear as expanding sub-row on each job row"): a job's row opens its
+ * prompt and its runs, a run's row the prompt it was sent and its whole
+ * result. The whole row takes the click; the arrow before its name points
+ * down while it is open; the open row is marked, and the row under it lies
+ * on the soft background across the table.
+ */
+tr.expands {
+  cursor: pointer;
+}
+tr.expands.sel > td {
+  background: var(--sel);
+}
+tr.expands.deleted > td {
+  color: var(--fg-dim);
+}
+tr.expands.deleted > td .muted {
+  margin-left: 0.5rem;
+}
+tr.detail > td {
+  background: var(--softer);
+  padding: 0.75rem 1rem 1rem;
+  cursor: default;
+}
+tr.detail h3 {
+  margin: 0.9rem 0 0.35rem;
+  font-size: 1rem;
+  font-weight: var(--bold);
+  color: var(--fg-label);
+}
+tr.detail h3:first-child {
+  margin-top: 0;
+}
+tr.detail table {
+  margin-top: 0;
+  background: var(--panel);
+}
+tr.detail p.none {
+  margin: 0;
+}
+/* A run's sub-row inside the runs' table: a shade apart from the job's. */
+tr.run-detail > td {
+  background: var(--soft);
+}
+/*
+ * A prompt, whole: in the code font, its lines kept and wrapped, at most
+ * 16rem high (it scrolls); a run's whole result the same way.
+ */
+pre.prompt {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-soft);
+  background: var(--code);
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+p.hint {
+  margin: 0.5rem 0 0;
 }
 /*
  * A run's ID keeps room for its minute on one line (1.2.0: with the Model
@@ -1204,6 +1273,45 @@ table.wakes td.check .limit {
  */
 table.wakes td.text {
   width: 28%;
+}
+/*
+ * Columns keep a minimum width (1.4.0; the owner, 2026-12-05: "set some
+ * minimum width on cols, so Check col doesnt end up being tall and
+ * skinny"). A cell whose text may break anywhere has a smallest width of
+ * one letter, so the columns that do not wrap squeezed it: seen live at
+ * 1440 px, a check 76 px wide and its row 778 px high. A column of free
+ * text or of a command keeps 14rem (a shorter kind of text 10rem, the
+ * Inbox's item 16rem); a table that then does not fit scrolls inside the
+ * frame, as the Agents table does, never the window.
+ */
+table.wakes td.text,
+table.wakes td.check,
+table.messages td.text,
+table.history td.data {
+  min-width: 14rem;
+}
+table.messages td.subject,
+table.hosts td.folder,
+table.settings td.help {
+  min-width: 10rem;
+}
+table.inbox td.item {
+  min-width: 16rem;
+}
+/* The check takes its share of what is left, beside the text's 28%. */
+table.wakes td.check {
+  width: 22%;
+}
+/*
+ * The time an idle wake falls due shares its cell with "if idle": it
+ * breaks between its date, clock and zone like a time alone in a cell (as
+ * one line it was 200 px wide and set the column's width).
+ */
+table.wakes td.next .when {
+  white-space: normal;
+}
+table.wakes td.next .when > span {
+  white-space: nowrap;
 }
 /*
  * A long text (a wake's text or check, a message's text) folded to its first

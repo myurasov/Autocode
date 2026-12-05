@@ -838,6 +838,46 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 35 gives a run room for its prompt; an earlier run has none and keeps the rest", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 34))
+    old.run(
+      "INSERT INTO runs (id, job, started_by, extra, state, result, cost, " +
+        "started_at, ended_at, model, variant) VALUES ('mail:1', 'mail', " +
+        "'owner', 'Only the unread.', 'succeeded', 'Three.', 0.5, 100, " +
+        "200, 'fake/main', 'high')",
+    )
+    expect(schemaVersion(old)).toBe(34)
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(35)
+    expect(
+      db
+        .query(
+          "SELECT id, job, extra, state, result, cost, model, variant, " +
+            "prompt FROM runs",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: "mail:1",
+        job: "mail",
+        extra: "Only the unread.",
+        state: "succeeded",
+        result: "Three.",
+        cost: 0.5,
+        model: "fake/main",
+        variant: "high",
+        prompt: null,
+      },
+    ])
+    db.run("UPDATE runs SET prompt = 'Summarize.' WHERE id = 'mail:1'")
+    expect(db.query("SELECT prompt FROM runs").get()).toEqual({
+      prompt: "Summarize.",
+    })
+    db.close()
+  })
+
   test("migration 32 adds the links and their outbox; a message may be processed via link; every message stays", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 31))

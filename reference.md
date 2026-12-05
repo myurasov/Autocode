@@ -189,9 +189,9 @@ It worked if the second line prints the release and its build, like `v1.3.3-buil
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.3.3/NAME`. The tag is the version without `-buildN`: a server that
-  says `v1.3.3-build1` runs the release `v1.3.3`. Releases before 1.3.3 carry no binaries. Every machine must run
-  the same release as the server.
+  one, write its tag: `releases/download/v1.3.3/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.3.3-build1` runs the release `v1.3.3`. Releases before 1.3.3 carry no binaries. Every
+  machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
   ```sh
@@ -348,8 +348,8 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.3.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your build's
-   number.
+   `server home, autocode v1.3.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
    PLUGIN shows each host's plugin version.
@@ -2072,10 +2072,15 @@ tab are days in the server's zone.
 - The jobs: where, model and effort (both as on the Agents tab), trigger, next run, where results go, Last Run,
   and **Set By**: the owner, or the agent that set it.
 - **Run Now**, with optional text; **Edit**; **Delete**; **Set a Job**, on a host that is online.
-- Below, the runs, newest first: who started it, the model and effort it started with, state, times, its own
-  cost, result, and why one failed or was skipped. A job set again later does not change what its earlier runs
-  say. **Delete Session** removes the kept session of a failed run.
-- A link to a job from the Costs tab highlights it.
+- **A click on a job's row opens it:** a row under it shows the job's prompt and its runs, newest first. One job is
+  open at a time, and the page remembers which.
+- The runs: who started it, the model and effort it started with, state, times, its own cost, result, and why one
+  failed or was skipped. A job set again later does not change what its earlier runs say. **Delete Session**
+  removes the kept session of a failed run.
+- **A click on a run's row opens it:** the prompt that the run was sent, whole, and its whole result. A run from
+  before 1.4.0 has no prompt kept.
+- The runs of jobs that were deleted since are under **Deleted jobs**, at the end.
+- A link to a job from the Costs tab highlights it. A link to a run opens its job and that run.
 
 **Costs**
 

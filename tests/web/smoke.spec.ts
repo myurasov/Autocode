@@ -256,7 +256,9 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header h1")).toHaveText("Autocode v1.3.3-dev")
+  await expect(page.locator("header h1")).toHaveText(
+    "Autocode v1.3.3-dev",
+  )
   await expect(page.locator("header .who")).toHaveText("admin")
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
@@ -437,9 +439,18 @@ test("upgrade: the page waits while a text is not sent, says so, and reloads onc
     ),
   ).toBe(true)
   await expect(page.locator("header.top h1 small.server")).toHaveText(`v${own}`)
+  // the line fits the window at 600 px and at 1280. At 600 the table of
+  // messages is wider than the frame and scrolls inside it, never the
+  // window: its columns of text keep a minimum width (1.4.0; the owner,
+  // 2026-12-05: "so Check col doesnt end up being tall and skinny")
   for (const width of [600, 1280]) {
     await page.setViewportSize({ width, height: 800 })
-    expect(await overflow(page), `${width}`).toEqual({ frame: 0, page: 0 })
+    const over = await overflow(page)
+    expect(over.page, `${width}`).toBe(0)
+    if (width === 1280) expect(over.frame, `${width}`).toBe(0)
+    const box = (await line.boundingBox())!
+    expect(box.x, `${width}`).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width, `${width}`).toBeLessThanOrEqual(width)
   }
   // the text box emptied: the subject alone still holds the reload back
   await text.fill("")
@@ -923,6 +934,102 @@ test("layout: the Wakes Trigger column wraps", async ({ page }) => {
     ...new Set(all.map((td) => getComputedStyle(td).whiteSpace)),
   ])
   expect(spaces).toEqual(["normal"])
+})
+
+/*
+ * Columns keep a minimum width (1.4.0; the owner, 2026-12-05: "set some
+ * minimum width on cols, so Check col doesnt end up being tall and
+ * skinny"). Seen live at 1440 px: the Wakes tab's Check 76 px wide, its
+ * command broken every few letters, rows up to 778 px high, beside a Next
+ * of 247 px that was mostly empty. A column of free text or of a command
+ * keeps its minimum however the others crowd it; a table that does not fit
+ * then scrolls inside the frame, never the window; and the time an idle
+ * wake falls due breaks between its parts, like every other time.
+ */
+test("layout: columns of text keep a minimum width; a crowded Wakes table does not squeeze its Text and Check", async ({
+  page,
+}) => {
+  const check =
+    'python3 tools/guard.py --state "$HOME/.work/guard" check && test -n ' +
+    "\"$(find /home/someone/work/projects -name '*.png' -newer .last)\""
+  const text =
+    "The idle guard found open work or a job that needs a look: its lines " +
+    "follow. Act on each, and clear what is done."
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  try {
+    const set = await api.put("/v1/me/wakes/min-width", {
+      headers: bearer(sessionToken),
+      data: { text, check, trigger: "idle 30m repeat" },
+    })
+    expect(set.ok(), await set.text()).toBe(true)
+    await signIn(page, admin)
+    const rem = await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    )
+    for (const width of [1440, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 900 })
+      await openTab(page, "Wakes")
+      const wake = page.locator(
+        'table.wakes tbody[data-agent="smoke:agent"] tr[data-wake="min-width"]',
+      )
+      for (const cell of ["td.text", "td.check"]) {
+        await expect(wake.locator(cell), `${cell} ${width}`).toHaveCSS(
+          "min-width",
+          `${14 * rem}px`,
+        )
+        const box = (await wake.locator(cell).boundingBox())!
+        expect(box.width, `${cell} ${width}`).toBeGreaterThanOrEqual(14 * rem)
+      }
+      // a check of 120 characters is a few lines, not a column of letters
+      const row = (await wake.boundingBox())!
+      expect(row.height, `row ${width}`).toBeLessThan(200)
+      const over = await overflow(page)
+      expect(over.page, `window ${width}`).toBe(0)
+      if (width >= 1280) expect(over.frame, `frame ${width}`).toBe(0)
+    }
+    // the time an idle wake falls due: its parts stay whole, the time breaks
+    // between them (it was one line of 200 px, which set the column's width)
+    const spaces = await page.evaluate(() => {
+      const table = document.createElement("table")
+      table.className = "wakes"
+      table.innerHTML =
+        '<tbody><tr><td class="time next"><span class="when">' +
+        "<span>05-Dec-26</span> <span>08:12:58</span></span></td></tr></tbody>"
+      document.getElementById("frame")!.append(table)
+      const when = table.querySelector(".when")!
+      const out = [
+        getComputedStyle(when).whiteSpace,
+        getComputedStyle(when.firstElementChild!).whiteSpace,
+      ]
+      table.remove()
+      return out
+    })
+    expect(spaces).toEqual(["normal", "nowrap"])
+
+    // the other tabs' columns of text
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const minimums: [string, string, number][] = [
+      ["Messages", "table.messages td.subject", 10],
+      ["Messages", "table.messages td.text", 14],
+      ["History", "table.history td.data", 14],
+      ["Hosts", "table.hosts td.folder", 10],
+      ["Inbox", "table.inbox td.item", 16],
+      ["Settings", "table.settings td.help", 10],
+    ]
+    for (const [tab, cell, rems] of minimums) {
+      await openTab(page, tab)
+      await expect(page.locator(cell).first(), cell).toHaveCSS(
+        "min-width",
+        `${rems * rem}px`,
+      )
+      expect(await overflow(page), tab).toEqual({ frame: 0, page: 0 })
+    }
+  } finally {
+    await api.delete("/v1/me/wakes/min-width", {
+      headers: bearer(sessionToken),
+    })
+    await api.dispose()
+  }
 })
 
 /*
@@ -4266,13 +4373,19 @@ test("Jobs: a job set through the form on the fixture's host", async ({
 })
 
 /*
- * Run Now starts a run with the text typed beside it (the fixture's host has
- * no plugin, so it stays starting); its row shows below, with the model and
- * the effort it started with (the owner, 2026-11-28: "also, display
- * model/effort in runs table"), and the job's Last Run links to it; a second
- * Run Now is refused while it runs; the Job filter shows that job's runs.
+ * A job's runs are a sub-row of its row (1.4.0; the owner, 2026-12-05: "make
+ * job runs appear as expanding sub-row on each job row, similar to task
+ * expansion on aisee web ui", "for each job and run show its prompt"): a
+ * click on the job's row opens a row under it with the job's prompt and its
+ * runs; there is no table of every job's runs any more. Run Now starts a
+ * run with the text typed beside it (the fixture's host has no plugin, so it
+ * stays starting); its row shows in the sub-row, with the model and the
+ * effort it started with (the owner, 2026-11-28: "also, display
+ * model/effort in runs table"); the job's Last Run links to it and opens
+ * it; a second Run Now is refused while it runs; the open job is open
+ * again after a reload.
  */
-test("Jobs: Run Now starts a run; a second one is refused", async ({
+test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a second one is refused", async ({
   page,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -4281,6 +4394,29 @@ test("Jobs: Run Now starts a run; a second one is refused", async ({
     await setJob(api, name, { variant: "high" })
     await signIn(page, admin)
     await openTab(page, "Jobs")
+    const row = page.locator(`table.jobs tr[data-job="${name}"]`)
+    await expect(page.locator("table.runs")).toHaveCount(0)
+    await expect(page.getByLabel("Job", { exact: true })).toHaveCount(0)
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    await expect(row).toHaveCSS("cursor", "pointer")
+    // a click on the row, away from its buttons, opens the row under it
+    await row.locator("td.trigger").click()
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    const sub = page.locator(`table.jobs tr.detail[data-detail="${name}"]`)
+    await expect(sub.locator("h3")).toHaveText(["Prompt", "Runs"])
+    await expect(sub.locator("pre.prompt")).toHaveText(
+      "Report on the smoke test.",
+    )
+    // across the table, under its job's row, on the soft background
+    expect(
+      await sub.evaluate(
+        (tr, job) =>
+          tr.previousElementSibling?.getAttribute("data-job") === job &&
+          tr.querySelector("td")?.getAttribute("colspan") === "10",
+        name,
+      ),
+    ).toBe(true)
+    await expect(sub.locator("table.runs tbody")).toHaveText("No runs yet.")
     await expect(page.locator("table.runs thead th")).toHaveText([
       "Run",
       "Started By",
@@ -4294,7 +4430,7 @@ test("Jobs: Run Now starts a run; a second one is refused", async ({
       "Reason",
       "",
     ])
-    const row = page.locator(`table.jobs tr[data-job="${name}"]`)
+    // typing in the row's field and its button do not close the row
     await row.getByRole("textbox", { name: "Text for the run" }).fill("Now.")
     await row.getByRole("button", { name: "Run Now", exact: true }).click()
     const notice = page.locator(".toolbar .notice")
@@ -4302,30 +4438,56 @@ test("Jobs: Run Now starts a run; a second one is refused", async ({
       new RegExp(`^Started run ${name}:\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d\\.$`),
     )
     const id = (await notice.textContent())!.slice("Started run ".length, -1)
-    const run = page.locator(`table.runs tr[data-run="${id}"]`)
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    const run = sub.locator(`table.runs tr[data-run="${id}"]`)
     await expect(run.locator("td.state")).toHaveText(/^(Starting|Running)$/)
     await expect(run.locator("td.by")).toHaveText("owner")
     // what it started with, shown as on the jobs' table
     await expect(run.locator("td.model code")).toHaveText("test/model")
     await expect(run.locator("td.model code .provider")).toHaveText("test/")
     await expect(run.locator("td.effort")).toHaveText("high")
-    // the job set again with another model: this run keeps its own
-    await setJob(api, name, { model: "test/other" })
+    // the job set again with another model and prompt: this run keeps its
+    // own model; the sub-row shows the job's prompt as it is now
+    await setJob(api, name, { model: "test/other", prompt: "Count it." })
     await page.getByRole("button", { name: "Refresh", exact: true }).click()
     await expect(row.locator("td.model code")).toHaveText("test/other")
+    await expect(sub.locator("> td > pre.prompt")).toHaveText("Count it.")
     await expect(run.locator("td.model code")).toHaveText("test/model")
     await expect(run.locator("td.effort")).toHaveText("high")
     await expect(row.locator("td.last")).toHaveText(/^(Starting|Running) /)
+    // the Last Run link opens that run under its row: the prompt it was
+    // sent (none yet: its session never starts here), its text, its result
     await row.locator("td.last a.run-link").click()
     await expect(page).toHaveURL(/\/jobs\?run=/)
     await expect(run).toHaveClass(/\bhighlight\b/)
+    await expect(run).toHaveAttribute("aria-expanded", "true")
+    const opened = sub.locator(`tr.run-detail[data-run-detail="${id}"]`)
+    await expect(opened.locator("h3")).toHaveText([
+      "Prompt",
+      "Added Text",
+      "Result",
+    ])
+    await expect(opened.locator("p.none").first()).toHaveText(
+      "Not sent yet: its session starts.",
+    )
+    await expect(opened.locator("pre.prompt")).toHaveText("Now.")
+    // a click on the run's row closes it; the next opens it again
+    await run.locator("td.state").click()
+    await expect(opened).toHaveCount(0)
+    await run.locator("td.state").click()
+    await expect(opened).toHaveCount(1)
     await row.getByRole("button", { name: "Run Now", exact: true }).click()
     await expect(page.locator(".toolbar .errmsg")).toHaveText(
       new RegExp(`job ${name} is running: ${id}|started this minute`),
     )
-    await page.getByLabel("Job", { exact: true }).selectOption(name)
-    await expect(page.locator("table.runs tr[data-run]")).toHaveCount(1)
-    await expect(run).toBeVisible()
+    // the job is open again after a reload
+    await page.reload()
+    await expect(sub.locator("table.runs tr[data-run]")).toHaveCount(1)
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    // and a click on its row closes it
+    await row.locator("td.trigger").click()
+    await expect(sub).toHaveCount(0)
+    await expect(page.locator("table.runs")).toHaveCount(0)
   } finally {
     await deleteJob(api, name)
     await api.dispose()
@@ -4419,9 +4581,19 @@ test("Jobs: the layout with jobs and runs at 1280 and 1024", async ({
     for (const width of [1280, 1024]) {
       await page.setViewportSize({ width, height: 800 })
       await openTab(page, "Jobs")
-      await expect(
-        page.locator("table.runs tr[data-run]", { hasText: String(stamp) }),
-      ).toHaveCount(2)
+      // the first job's sub-row: its prompt, its run; the run's own sub-row
+      const first = page.locator(`table.jobs tr[data-job="${names[0]}"]`)
+      if ((await first.getAttribute("aria-expanded")) !== "true")
+        await first.locator("td.trigger").click()
+      const runs = page.locator("table.runs tr[data-run]", {
+        hasText: String(stamp),
+      })
+      await expect(runs).toHaveCount(1)
+      if ((await runs.getAttribute("aria-expanded")) !== "true")
+        await runs.locator("td.state").click()
+      await expect(page.locator("tr.run-detail pre.prompt")).toHaveText(
+        "For the layout.",
+      )
       const over = await overflow(page)
       if (width === 1280)
         expect(over, `${width}`).toEqual({ frame: 0, page: 0 })
@@ -4432,8 +4604,17 @@ test("Jobs: the layout with jobs and runs at 1280 and 1024", async ({
       const ids = await page
         .locator("table.runs tr[data-run] td.id")
         .evaluateAll((all) => all.map((td) => td.getBoundingClientRect().width))
-      expect(ids.length).toBeGreaterThan(1)
+      expect(ids.length).toBe(1)
       for (const w of ids) expect(w, `${width}`).toBeGreaterThanOrEqual(140)
+      // a result and a reason keep their minimums (1.4.0)
+      await expect(page.locator("table.runs tr[data-run] td.result")).toHaveCSS(
+        "min-width",
+        "224px",
+      )
+      await expect(page.locator("table.runs tr[data-run] td.reason")).toHaveCSS(
+        "min-width",
+        "160px",
+      )
       const buttons = await page
         .locator("table.jobs button, table.runs button")
         .evaluateAll((all) =>

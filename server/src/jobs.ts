@@ -429,6 +429,14 @@ export class Jobs {
     ]
   }
 
+  // One run, with the prompt it was sent (1.4.0; null for a run from
+  // before, or one that was not prompted yet). The list carries no prompts.
+  run(id: string) {
+    const row = this.runRow(id)
+    if (!row) throw new AutocodeError("no_run", `no run ${id}`, 404)
+    return { ...this.runView(row), prompt: row.prompt ?? null }
+  }
+
   runs(job?: string | null) {
     return (
       (job
@@ -688,12 +696,19 @@ export class Jobs {
             "UPDATE runs SET state = 'running', session_id = ? WHERE id = ?",
           )
           .run(session, run.id)
-        if (job && host)
+        if (job && host) {
+          // the run keeps what it is told, whole (1.4.0): the job may be
+          // given another prompt later
+          const text = this.prompt(this.runRow(run.id), job)
+          this.db
+            .query("UPDATE runs SET prompt = ? WHERE id = ?")
+            .run(text, run.id)
           this.d.enqueue(host, "inject", {
             session,
             prompt_id: promptId(now),
-            text: this.prompt(this.runRow(run.id), job),
+            text,
           })
+        }
       } else if (!done) {
         // the instruction went (expired): send it again
         this.db

@@ -937,6 +937,20 @@ describe('HelpPage', () => {
       'The columns: Run, Started By, Model and Effort (what the run ' +
         'started with: a job set again later does not change them), State',
     );
+    // 1.4.0 (the owner, 2026-12-05: "make job runs appear as expanding
+    // sub-row on each job row", "for each job and run show its prompt")
+    for (const part of [
+      "A click on a job's row opens it: a row under it shows the job's " +
+        'prompt and its runs, newest first',
+      'One job is open at a time',
+      "A click on a run's row opens it: the prompt that the run was sent, " +
+        'whole, and its whole result',
+      'A run from before 1.4.0 has no prompt kept',
+      'The runs of jobs that were deleted since are under Deleted jobs',
+    ])
+      expect(tab, part).toContain(part);
+    expect(tab).not.toContain('under Runs: the runs');
+    expect(tab).not.toContain('you pick in Job');
     for (const part of [
       'Run Now',
       'Set a Job',

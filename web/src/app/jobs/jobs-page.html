@@ -2,9 +2,12 @@
   The Jobs page: Refresh (an action's result beside it); the Set a Job form
   (collapsed until its title is clicked, opened by Edit); the jobs (where they
   run, model, trigger, next run, destination, last run; Run Now with its text,
-  Edit, Delete); the runs, newest first, of every job or the one chosen (who
-  started each, state, times, cost, result, reason; Delete Session for a
-  failed run's kept session); and when the lists last loaded.
+  Edit, Delete). A click on a job's row opens a row under it (1.4.0): the
+  job's prompt and its runs, newest first (who started each, state, times,
+  cost, result, reason; Delete Session for a failed run's kept session); a
+  click on a run's row opens that run: the prompt it was sent and its whole
+  result. The runs of deleted jobs have a row of their own at the end. And
+  when the lists last loaded.
 -->
 
 <div class="toolbar">
@@ -206,12 +209,18 @@
   <tbody>
     @for (j of jobPage().rows; track j.name) {
       <tr
+        class="expands"
         [attr.data-job]="j.name"
+        [class.sel]="isOpen(j.name)"
         [class.highlight]="j.name === jobTarget()"
         [attr.aria-current]="j.name === jobTarget() ? 'true' : null"
+        [attr.aria-expanded]="isOpen(j.name)"
+        (click)="rowClick($event, j.name)"
       >
+        <!-- the arrow turns down when the job's sub-row is open -->
         <td class="name id-like" [attr.title]="j.description || null">
-          <code [appId]="j.name"></code>
+          <span class="chevron" aria-hidden="true"></span
+          ><code [appId]="j.name"></code>
         </td>
         <!-- The machine and folder it runs in, and whether it is online. -->
         <td class="where">
@@ -257,14 +266,14 @@
             <code [appAgentId]="j.to"></code>
           }
         </td>
-        <!-- Its last run: its state and start, a link to its row below. -->
+        <!-- Its last run: its state and start, a link that opens the job's
+             sub-row and that run in it. -->
         <td class="last">
           @if (j.last_run; as last) {
             <a
               class="run-link"
               [routerLink]="[]"
               [queryParams]="{ run: last.id }"
-              (click)="showRun(j)"
               >{{ stateText(last.state) }}</a
             >&ngsp;<span class="time" [appTime]="last.started"></span>
           } @else {
@@ -304,9 +313,23 @@
           </div>
         </td>
       </tr>
+      <!-- The job's sub-row: its prompt, and its runs. -->
+      @if (isOpen(j.name)) {
+        <tr class="detail" [attr.data-detail]="j.name">
+          <td colspan="10">
+            <h3>Prompt</h3>
+            <pre class="prompt">{{ j.prompt }}</pre>
+            <h3>Runs</h3>
+            <ng-container
+              [ngTemplateOutlet]="runsTable"
+              [ngTemplateOutletContext]="{ withJob: false }"
+            />
+          </td>
+        </tr>
+      }
     } @empty {
       <tr>
-        <td class="muted" colspan="9">
+        <td class="muted" colspan="10">
           @if (!loaded()) {
             Loading...
           } @else {
@@ -318,136 +341,195 @@
     }
     <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
     @if (jobPage().left) {
-      <tr app-more [columns]="9" [left]="jobPage().left" (more)="paging.more('jobs')"></tr>
+      <tr app-more [columns]="10" [left]="jobPage().left" (more)="paging.more('jobs')"></tr>
     }
-  </tbody>
-</table>
-
-<h2>Runs</h2>
-<div class="toolbar">
-  <label for="runs-job">Job</label>
-  <select id="runs-job" (change)="chooseJob($any($event.target).value)">
-    <option value="" [selected]="!filter()">All jobs</option>
-    @for (j of jobs(); track j.name) {
-      <option [value]="j.name" [selected]="j.name === filter()">
-        {{ j.name }}
-      </option>
-    }
-  </select>
-</div>
-
-<table class="runs">
-  <thead>
-    <tr>
-      <th appSort="run" [sorting]="runSorting">Run</th>
-      <th appSort="by" [sorting]="runSorting">Started By</th>
-      <!-- the model and effort it started with (the owner, 2026-11-28) -->
-      <th appSort="model" [sorting]="runSorting">Model</th>
-      <th appSort="effort" [sorting]="runSorting">Effort</th>
-      <th appSort="state" [sorting]="runSorting">State</th>
-      <th appSort="started" [sorting]="runSorting">Started</th>
-      <th appSort="ended" [sorting]="runSorting">Ended</th>
-      <th class="num" appSort="cost" [sorting]="runSorting">Cost</th>
-      <th>Result</th>
-      <th>Reason</th>
-      <th></th>
-    </tr>
-  </thead>
-  <tbody>
-    @for (r of runPage().rows; track r.id) {
+    <!-- The runs of jobs that were deleted since: a row of their own, which
+         opens like a job's; only when there are such runs. -->
+    @if (orphans().length) {
       <tr
-        [attr.data-run]="r.id"
-        [class.highlight]="r.id === target()"
-        [attr.aria-current]="r.id === target() ? 'true' : null"
+        class="expands deleted"
+        [attr.data-job]="DELETED"
+        [class.sel]="isOpen(DELETED)"
+        [attr.aria-expanded]="isOpen(DELETED)"
+        (click)="rowClick($event, DELETED)"
       >
-        <td class="id id-like" [attr.title]="r.text || null">
-          <code [appId]="r.id"></code>
-        </td>
-        <td class="by id-like">
-          @if (isAgent(r.by)) {
-            <app-agent-link [id]="r.by" />
-          } @else {
-            <span [appAgentId]="r.by"></span>
-          }
-        </td>
-        <!-- as on the jobs' table: provider/model with the provider in
-             grey, the model's name in the tooltip; a run from before 1.2.0
-             says neither -->
-        <td class="model" [attr.title]="r.model_name || null">
-          @if (r.model; as model) {
-            <app-model [model]="model" [name]="r.model_name" />
-          } @else {
-            <span class="muted">—</span>
-          }
-        </td>
-        <td class="effort">
-          @if (r.variant) {
-            {{ r.variant }}
-          } @else {
-            <span class="muted">—</span>
-          }
-        </td>
-        <td class="state">{{ stateText(r.state) }}</td>
-        <td class="time started" [title]="r.started" [appTime]="r.started"></td>
-        @if (r.ended) {
-          <td class="time ended" [title]="r.ended" [appTime]="r.ended"></td>
-        } @else {
-          <td class="time ended muted">—</td>
-        }
-        <td class="num cost">{{ costText(r.cost) }}</td>
-        <!--
-          A long result: a click anywhere in its cell (or Enter on it) shows
-          it whole, the next folds it.
-        -->
-        <td class="result" [class.folds]="isLong(r)" (click)="cellClick(r)">
-          @if (!r.result) {
-            <span class="muted">—</span>
-          } @else if (isLong(r)) {
-            <span
-              class="more"
-              role="button"
-              tabindex="0"
-              [attr.aria-expanded]="isOpen(r)"
-              (keydown.enter)="toggle(r)"
-              (keydown.space)="$event.preventDefault(); toggle(r)"
-              >{{ shown(r) }}</span
-            >
-          } @else {
-            <span class="whole">{{ r.result }}</span>
-          }
-        </td>
-        <td class="reason">
-          @if (r.reason) {
-            {{ r.reason }}
-          } @else {
-            <span class="muted">—</span>
-          }
-        </td>
-        <td class="actions">
-          @if (r.session_kept) {
-            <button
-              type="button"
-              [disabled]="busy()"
-              (click)="deleteSession(r)"
-              title="The failed run's session, kept for you to look at"
-            >
-              Delete Session
-            </button>
-          }
+        <td class="name" colspan="10">
+          <span class="chevron" aria-hidden="true"></span>Deleted jobs
+          <span class="muted"
+            >{{ orphans().length }}
+            {{ orphans().length === 1 ? 'run' : 'runs' }}</span
+          >
         </td>
       </tr>
-    } @empty {
-      <tr>
-        <td class="muted" colspan="11">
-          {{ loaded() ? 'No runs yet.' : 'Loading...' }}
-        </td>
-      </tr>
-    }
-    <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
-    @if (runPage().left) {
-      <tr app-more [columns]="11" [left]="runPage().left" (more)="paging.more('runs')"></tr>
+      @if (isOpen(DELETED)) {
+        <tr class="detail" [attr.data-detail]="DELETED">
+          <td colspan="10">
+            <h3>Runs</h3>
+            <ng-container
+              [ngTemplateOutlet]="runsTable"
+              [ngTemplateOutletContext]="{ withJob: true }"
+            />
+          </td>
+        </tr>
+      }
     }
   </tbody>
 </table>
+<p class="muted hint">
+  Click a job to see its prompt and its runs; click a run to see the prompt
+  it was sent and its whole result.
+</p>
+
+<!-- A sub-row's runs: the open job's, or the deleted jobs' (with a Job
+     column). One sub-row is open at a time, so there is one such table. -->
+<ng-template #runsTable let-withJob="withJob">
+  <table class="runs">
+    <thead>
+      <tr>
+        <th appSort="run" [sorting]="runSorting">Run</th>
+        @if (withJob) {
+          <th>Job</th>
+        }
+        <th appSort="by" [sorting]="runSorting">Started By</th>
+        <!-- the model and effort it started with (the owner, 2026-11-28) -->
+        <th appSort="model" [sorting]="runSorting">Model</th>
+        <th appSort="effort" [sorting]="runSorting">Effort</th>
+        <th appSort="state" [sorting]="runSorting">State</th>
+        <th appSort="started" [sorting]="runSorting">Started</th>
+        <th appSort="ended" [sorting]="runSorting">Ended</th>
+        <th class="num" appSort="cost" [sorting]="runSorting">Cost</th>
+        <th>Result</th>
+        <th>Reason</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (r of runPage().rows; track r.id) {
+        <tr
+          class="expands"
+          [attr.data-run]="r.id"
+          [class.sel]="openRun() === r.id"
+          [class.highlight]="r.id === target()"
+          [attr.aria-current]="r.id === target() ? 'true' : null"
+          [attr.aria-expanded]="openRun() === r.id"
+          (click)="runClick($event, r)"
+        >
+          <td class="id id-like" [attr.title]="r.text || null">
+            <span class="chevron" aria-hidden="true"></span
+            ><code [appId]="r.id"></code>
+          </td>
+          @if (withJob) {
+            <td class="job id-like"><code [appId]="r.job"></code></td>
+          }
+          <td class="by id-like">
+            @if (isAgent(r.by)) {
+              <app-agent-link [id]="r.by" />
+            } @else {
+              <span [appAgentId]="r.by"></span>
+            }
+          </td>
+          <!-- as on the jobs' table: provider/model with the provider in
+               grey, the model's name in the tooltip; a run from before 1.2.0
+               says neither -->
+          <td class="model" [attr.title]="r.model_name || null">
+            @if (r.model; as model) {
+              <app-model [model]="model" [name]="r.model_name" />
+            } @else {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td class="effort">
+            @if (r.variant) {
+              {{ r.variant }}
+            } @else {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td class="state">{{ stateText(r.state) }}</td>
+          <td class="time started" [title]="r.started" [appTime]="r.started"></td>
+          @if (r.ended) {
+            <td class="time ended" [title]="r.ended" [appTime]="r.ended"></td>
+          } @else {
+            <td class="time ended muted">—</td>
+          }
+          <td class="num cost">{{ costText(r.cost) }}</td>
+          <!-- A result's first 200 characters; the run's sub-row has it
+               whole. -->
+          <td class="result">
+            @if (r.result) {
+              <span class="whole">{{ folded(r.result) }}</span>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td class="reason">
+            @if (r.reason) {
+              {{ r.reason }}
+            } @else {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td class="actions">
+            @if (r.session_kept) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                (click)="deleteSession(r)"
+                title="The failed run's session, kept for you to look at"
+              >
+                Delete Session
+              </button>
+            }
+          </td>
+        </tr>
+        <!-- The run's sub-row: the prompt it was sent (asked from the
+             server when the row opens), its added text where no prompt was
+             kept, its whole result and its reason. -->
+        @if (openRun() === r.id) {
+          <tr class="detail run-detail" [attr.data-run-detail]="r.id">
+            <td [attr.colspan]="withJob ? 12 : 11">
+              <h3>Prompt</h3>
+              @if (detail(); as d) {
+                @if (d.prompt) {
+                  <pre class="prompt">{{ d.prompt }}</pre>
+                } @else {
+                  <p class="muted none">{{ noPrompt(d) }}</p>
+                  @if (d.text) {
+                    <h3>Added Text</h3>
+                    <pre class="prompt">{{ d.text }}</pre>
+                  }
+                }
+              } @else if (detailError()) {
+                <p class="errmsg" role="alert">{{ detailError() }}</p>
+              } @else {
+                <p class="muted none">Loading...</p>
+              }
+              <h3>Result</h3>
+              @if (r.result) {
+                <pre class="prompt result">{{ r.result }}</pre>
+              } @else {
+                <p class="muted none">None.</p>
+              }
+              @if (r.reason) {
+                <h3>Reason</h3>
+                <p class="none">{{ r.reason }}</p>
+              }
+            </td>
+          </tr>
+        }
+      } @empty {
+        <tr>
+          <td class="muted" [attr.colspan]="withJob ? 12 : 11">
+            {{ loaded() ? 'No runs yet.' : 'Loading...' }}
+          </td>
+        </tr>
+      }
+      <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
+      @if (runPage().left) {
+        <tr app-more [columns]="withJob ? 12 : 11" [left]="runPage().left" (more)="paging.more('runs')"></tr>
+      }
+    </tbody>
+  </table>
+</ng-template>
 
 <footer class="muted"><app-updated [at]="updatedAt()" /></footer>

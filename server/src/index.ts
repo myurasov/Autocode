@@ -1339,6 +1339,15 @@ export async function startServer(
       handler: ({ url }) => ({ runs: jobs.runs(url.searchParams.get("job")) }),
     },
     {
+      method: "GET",
+      path: "/v1/runs/:id",
+      access: ["admin"],
+      summary:
+        "one run, with the prompt its session was sent (null for a run " +
+        "from before 1.4.0)",
+      handler: ({ params }) => ({ run: jobs.run(String(params.id)) }),
+    },
+    {
       method: "DELETE",
       path: "/v1/runs/:id/session",
       access: ["admin"],
