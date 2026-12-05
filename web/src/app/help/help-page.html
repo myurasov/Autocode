@@ -1835,13 +1835,18 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         Size says what a circle's size means: All Messages (sent plus
-        received), Sent, Received or Cost. With Cost a circle's area is in
+        received), Sent, Received or Cost. With Cost a circle's width is in
         proportion to what the agent spent in the period, the runs it paid
-        for among it; the amount stands under its name, and the legend says
-        what the sizes are in dollars. No spend is counted here for you and
-        for agents of linked servers: their marks are empty. So is the mark
-        of a job's run that wrote a message: its spend counts for who paid
-        for the run.
+        for among it: twice the spend is twice as wide, and no circle is
+        smaller than the smallest size. The amount stands under its name.
+        No spend is counted here for you and for agents of linked servers:
+        their marks are empty. So is the mark of a job's run that wrote a
+        message: its spend counts for who paid for the run.
+      </li>
+      <li>
+        Turn the mouse wheel over the drawing, or pinch, to zoom in around
+        the pointer. Drag the ground of a zoomed drawing to move what shows.
+        Reset Zoom shows all of it again.
       </li>
       <li>
         Agent filters by agent ID. A message shows when either of its ends
@@ -1863,7 +1868,7 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         The colours go by the first part of an ID: team:lead and team:worker
-        share one, whatever else shows. The legend is under the drawing.
+        share one, whatever else shows. The legend is above the drawing.
       </li>
     </ul>
 

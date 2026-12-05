@@ -1223,7 +1223,10 @@ test("the reference describes the Graph tab, third among the tabs, and the READM
     "The **Unregistered** box, off by default, adds the IDs that are not " +
       "registered now, with a dashed outline",
     "The filter, the days, the box and the size are kept in the address.",
-    "The legend is under the drawing.",
+    "**With Cost** a circle's width is in proportion to what the agent " +
+      "spent in the period: twice the spend is twice as wide.",
+    "**Reset Zoom** shows all of it again.",
+    "The legend is above the drawing.",
     "`GET /v1/graph?days=N`, with the admin token.",
   ])
     expect(graph, part).toContain(part)

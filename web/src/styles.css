@@ -1480,15 +1480,19 @@ tr.highlight {
  * The Graph tab (1.4.0; the owner, 2026-12-05). The drawing has no frame
  * and no ground of its own ("no separate frame around graph"): it lies on
  * the page's panel, and what must look empty (an ID that is gone, the halo
- * of a name) is the panel's colour. It grows with the window up to 1280 px,
- * where a name is about as large as the page's text, and stands in the
- * middle of a wider page; the legend under it is as wide, so the circles
- * of its scale are the drawing's.
+ * of a name) is the panel's colour. It takes the whole width of the page's
+ * content ("taking 100% content width available"), a pixel to each of its
+ * units, and can be zoomed ("make graph zoomable"): what is outside of
+ * what shows is cut off at its edge.
  */
+/* The line that counts what shows ("add 15px top margin to graph summary"). */
+.graph-summary {
+  margin-top: 15px;
+}
 .graph-web {
   position: relative;
-  max-width: 1280px;
-  margin: 0.4rem auto 0;
+  margin: 0.4rem 0 0;
+  overflow: hidden;
 }
 svg.graph-drawing {
   display: block;
@@ -1496,9 +1500,16 @@ svg.graph-drawing {
   height: auto;
   user-select: none;
 }
+/* While it is zoomed a drag of its ground moves what shows. */
+svg.graph-drawing.zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+svg.graph-drawing.panning {
+  cursor: grabbing;
+}
 /* Names in a font of one width: the layout counts their characters. */
-svg.graph-drawing text,
-svg.graph-scale text {
+svg.graph-drawing text {
   fill: var(--fg);
   font:
     12px ui-monospace,
@@ -1589,13 +1600,21 @@ svg.graph-drawing .node.dimmed {
 .graph-tip > span.id {
   font-weight: var(--bold);
 }
-/* The legend, under the drawing ("move legenbd to bottom"). */
+/* What is no ID and no number ("greay out non-ids and non-numbers"). */
+.graph-tip .dim {
+  color: var(--fg-dim);
+  font-weight: normal;
+}
+/*
+ * The legend, right below the line that counts what shows, left-aligned
+ * ("move color legend out of diagram to be right below graph summary,
+ * left-aligned").
+ */
 .graph-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1rem;
-  max-width: 1280px;
-  margin: 0.6rem auto 0;
+  margin: 0.3rem 0 0;
   color: var(--fg-dim);
 }
 .graph-legend .mark {
@@ -1620,22 +1639,6 @@ svg.graph-drawing .node.dimmed {
 .graph-legend .mark.hollow {
   border: 2px solid var(--fg-dim);
 }
-/* With Size Cost: what the sizes are in dollars, a row of its own. */
-svg.graph-scale {
-  display: block;
-  flex: 0 0 100%;
-  width: 100%;
-  height: auto;
-}
-svg.graph-scale circle {
-  fill: var(--fg-faint);
-}
-svg.graph-scale text.axis {
-  fill: var(--fg-dim);
-  font-size: 11px;
-  dominant-baseline: middle;
-}
-
 /* forms */
 .toolbar {
   display: flex;

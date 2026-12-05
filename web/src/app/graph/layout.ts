@@ -11,7 +11,9 @@
  * it, so that the page only draws what this places.
  */
 
-// The drawing is 980 wide, and the higher the more agents it holds.
+// The drawing's own measure: 980 wide, and the higher the more agents it
+// holds. The page hands in the room it has (the owner, 2026-12-05: "taking
+// 100% content width available"); without one it is this.
 export const WIDTH = 980;
 // It cools in this many steps, which take a second and a half.
 export const TICKS = 300;
@@ -38,6 +40,8 @@ const PULL = 0.1;
 const MID = 0.1;
 // The drawing's edge.
 const EDGE = 6;
+// How much more than its room's width a web is stretched sideways.
+const WIDER = 1.25;
 // A step is done with: what is left of the heat.
 const COLD = 0.001;
 // How warm the web is kept while a circle is dragged, at least how warm
@@ -108,9 +112,20 @@ export interface Spring {
   bias: number;
 }
 
+// The room a drawing has on its page.
+export interface Room {
+  width: number;
+  height: number;
+}
+
 export interface Web {
   width: number;
   height: number;
+  // how many times wider and higher its room is than the drawing's own
+  // measure: the forces count their distances in that measure (1 and 1
+  // without a room)
+  sx: number;
+  sy: number;
   bodies: Body[];
   springs: Spring[];
   // the heat, and what it goes to (above 0 while a circle is dragged)
@@ -140,11 +155,25 @@ export function web(
   dots: readonly Dot[],
   ties: readonly Tie[],
   kept?: Kept,
+  room?: Room,
 ): Web {
-  const width = WIDTH;
-  const high = height(dots.length);
+  const width = room?.width ?? WIDTH;
+  const high = room?.height ?? height(dots.length);
   const mx = width / 2;
   const my = high / 2;
+  /*
+   * A room of another size than the drawing's own measure: the web is the
+   * one of that measure, stretched to the room, so it takes as much of a
+   * wide page as of a narrow one. The springs, the push and the pull count
+   * their distances in the own measure (a step sideways in a room twice as
+   * wide counts half), which is the same as laying it out there and then
+   * stretching it; the circles and names stay as large as they are, and
+   * are kept off each other and inside the room in the room's measure.
+   * Sideways it is stretched a quarter more: the web of the own measure
+   * leaves about a fifth of its width free, which a wide page should not.
+   */
+  const sx = (width / WIDTH) * (room ? WIDER : 1);
+  const sy = high / height(dots.length);
   const groups = [...new Set(dots.map((d) => d.group))];
   const bodies = dots.map((d, i): Body => {
     const ga = (groups.indexOf(d.group) / groups.length) * 2 * Math.PI;
@@ -155,8 +184,8 @@ export function web(
       r: d.r,
       lw: (Math.max(0, ...d.lines.map((s) => s.length)) * CH) / 2 + 2,
       lh: d.lines.length * LH,
-      x: spot?.x ?? mx + 230 * Math.cos(ga) + 60 * Math.cos(ja),
-      y: spot?.y ?? my + 230 * Math.sin(ga) + 60 * Math.sin(ja),
+      x: spot?.x ?? mx + (230 * Math.cos(ga) + 60 * Math.cos(ja)) * sx,
+      y: spot?.y ?? my + (230 * Math.sin(ga) + 60 * Math.sin(ja)) * sy,
       pin: spot?.pin ?? false,
       vx: 0,
       vy: 0,
@@ -197,6 +226,8 @@ export function web(
   const w: Web = {
     width,
     height: high,
+    sx,
+    sy,
     bodies,
     springs,
     alpha: 1,
@@ -361,7 +392,8 @@ export function tick(w: Web): void {
   for (const s of w.springs) {
     const dx = s.b.x + s.b.vx - s.a.x - s.a.vx || 0.01;
     const dy = s.b.y + s.b.vy - s.a.y - s.a.vy || 0.01;
-    const d = Math.sqrt(dx * dx + dy * dy);
+    // how far apart in the drawing's own measure
+    const d = Math.sqrt((dx / w.sx) ** 2 + (dy / w.sy) ** 2);
     const f = ((d - s.len) / d) * alpha * s.k;
     s.b.vx -= dx * f * s.bias;
     s.b.vy -= dy * f * s.bias;
@@ -375,7 +407,8 @@ export function tick(w: Web): void {
       // names are wide: sideways counts as nearer, so it pushes harder
       const ex = (a.x - b.x) * SIDE || 0.01;
       const ey = a.y - b.y || 0.01;
-      const f = (PUSH * alpha) / Math.max(400, ex * ex + ey * ey);
+      const f =
+        (PUSH * alpha) / Math.max(400, (ex / w.sx) ** 2 + (ey / w.sy) ** 2);
       a.vx += ex * f;
       a.vy += ey * f;
       b.vx -= ex * f;

@@ -10,7 +10,15 @@
  * panel but a tooltip ("just show them as brief tooltip over agent's
  * circle"), which shows at once; no frame and no text above the drawing
  * ("no separate frame around graph, no explaining text before"); the legend
- * under it ("move legenbd to bottom"); a group's colour stays whatever else
+ * right below the line that counts what shows ("move color legend out of
+ * diagram to be right below graph summary, left-aligned"), with nothing in
+ * it on the circles' sizes ("no legend on circle area"); Size right after
+ * Refresh ("move size selector to the left after the refresh button"); a
+ * spend as wide as its dollars ("size should be proportional to cost value
+ * directly"), never too small to use; a tooltip that names an agent as
+ * MACHINE/ID on one line, with all but IDs and numbers grey ("instead of 2
+ * lines for agent id and on machine, make it one like machine/agent-id;
+ * greay out non-ids and non-numbers"); a group's colour stays whatever else
  * shows; the refresh every 10 seconds keeps every place and a dragged
  * circle's; and what the page says when there is nothing to draw.
  */
@@ -33,10 +41,10 @@ import { FILTER_DELAY_MS, REFRESH_MS } from '../agents/agents-page';
 import type { GraphView } from '../api';
 import { routes } from '../app.routes';
 import {
-  costScale,
   GraphPage,
   groupOf,
   lineWidth,
+  R_MIN,
   radius,
   shown,
   summaryText,
@@ -179,7 +187,12 @@ describe('the Graph page, what it draws', () => {
     expect(shown(view(), 'nobody', true).nodes).toEqual([]);
   });
 
-  it('a circle is as big as the messages, or as the spend: its area in proportion', () => {
+  /*
+   * The owner, 2026-12-05: "when cost is selected size should be
+   * proportional to cost value directly (but make sure there is a low limit
+   * on how small it can be so it is visible an usable)".
+   */
+  it('a circle is as big as the messages, or as wide as the spend, never under the smallest', () => {
     const lead = shown(view(), '', false).nodes.find(
       (n) => n.end.id === 'team:lead',
     )!;
@@ -197,11 +210,17 @@ describe('the Graph page, what it draws', () => {
       ...lead,
       end: { ...lead.end, usd },
     });
-    // a quarter of the dollars is a quarter of the area: half the radius
-    expect(radius('cost', spent(10), 40)).toBeCloseTo(22, 6);
-    // a minimum for the rest, and for those with no spend counted
-    expect(radius('cost', spent(0.01), 40)).toBe(6);
-    expect(radius('cost', spent(null), 40)).toBe(6);
+    // half the dollars is half as wide, a quarter a quarter: the radius
+    // itself is in proportion, not the area
+    expect(radius('cost', spent(20), 40)).toBeCloseTo(22, 6);
+    expect(radius('cost', spent(10), 40)).toBeCloseTo(11, 6);
+    // the smallest for the rest, and for those with no spend counted: it
+    // can still be seen, pointed at and dragged
+    expect(R_MIN).toBe(8);
+    expect(radius('cost', spent(7), 40)).toBe(8);
+    expect(radius('cost', spent(0.01), 40)).toBe(8);
+    expect(radius('cost', spent(0), 40)).toBe(8);
+    expect(radius('cost', spent(null), 40)).toBe(8);
   });
 
   it('a line is the thicker the more messages: 1 + 1.3 * log2(1 + n)', () => {
@@ -240,24 +259,6 @@ describe('the Graph page, what it draws', () => {
     expect(summaryText(v, shown(v, 'nobody', false), 'all', 'nobody')).toBe(
       'No agent matches nobody.',
     );
-  });
-
-  it('the sizes of spend in round dollars, for the legend', () => {
-    // the biggest shown spent $1,530: circles for $1,000, $200 and $50,
-    // and the smallest circle for what is under about a fiftieth of it
-    expect(costScale(1530)).toEqual([
-      { r: 44 * Math.sqrt(1000 / 1530), text: '$1,000' },
-      { r: 44 * Math.sqrt(200 / 1530), text: '$200' },
-      { r: 44 * Math.sqrt(50 / 1530), text: '$50' },
-      { r: 6, text: '$28 or less' },
-    ]);
-    // small amounts keep their cents, and a size comes once
-    expect(costScale(1).map((s) => s.text)).toEqual([
-      '$1.00',
-      '$0.20',
-      '$0.05',
-      '$0.02 or less',
-    ]);
   });
 });
 
@@ -390,20 +391,31 @@ describe('GraphPage', () => {
     expect(text(page.querySelector('footer'))).toBe('Updated 0s ago.');
   });
 
-  it('the toolbar: Refresh, the Agent filter, Days, Unregistered and Size, as on the other tabs', async () => {
+  /*
+   * The owner, 2026-12-05: "move size selector to the left after the
+   * refresh button".
+   */
+  it('the toolbar: Refresh, Size right after it, then the Agent filter, Days and Unregistered', async () => {
     const page = await open();
     const toolbar = page.querySelector('.toolbar')!;
     expect(text(toolbar.firstElementChild)).toBe('Refresh');
+    // Size on the left: before the place of a failed load's message, which
+    // takes the room between the two halves
+    expect(
+      [...toolbar.children]
+        .slice(0, 4)
+        .map((c) => c.id || c.className || c.getAttribute('for')),
+    ).toEqual([null, 'graph-size', 'graph-size', 'result']);
     expect(
       [...toolbar.querySelectorAll('label')].map((l) => [
         text(l),
         l.getAttribute('for'),
       ]),
     ).toEqual([
+      ['Size', 'graph-size'],
       ['Agent', 'graph-match'],
       ['Days', 'graph-days'],
       ['Unregistered', 'graph-unregistered'],
-      ['Size', 'graph-size'],
     ]);
     const days = page.querySelector('#graph-days') as HTMLInputElement;
     expect(days.type).toBe('number');
@@ -424,10 +436,11 @@ describe('GraphPage', () => {
 
   /*
    * The owner, 2026-12-05: "no separate frame around graph, no explaining
-   * text before", "move legenbd to bottom", "no need for side bar with
-   * details".
+   * text before", "no need for side bar with details", and later that day
+   * "move color legend out of diagram to be right below graph summary,
+   * left-aligned" (before that: "move legenbd to bottom").
    */
-  it('nothing explains the drawing above it, no panel stands beside it, and the legend is under it', async () => {
+  it('nothing explains the drawing above it, no panel stands beside it, and the legend is right below the summary', async () => {
     const page = await open();
     expect(
       [...page.children].map(
@@ -437,8 +450,8 @@ describe('GraphPage', () => {
       'div.toolbar',
       // how much shows: one line, no explanation
       'p.graph-summary',
-      'div.graph-web',
       'div.graph-legend',
+      'div.graph-web',
       'footer.muted',
     ]);
     expect(text(page.querySelector('p.graph-summary'))).toBe(
@@ -464,8 +477,7 @@ describe('GraphPage', () => {
     pointer(node(page, 'team:worker'), 'pointerenter');
     await settle(fixture);
     expect(tip(page)).toEqual([
-      'team:worker',
-      'on laptop',
+      'laptop/team:worker',
       'sent 5, received 9',
       'spent $10.00 in total',
     ]);
@@ -498,7 +510,7 @@ describe('GraphPage', () => {
     await settle(fixture);
     expect(tip(page)).toEqual([
       'machine-b/lab:b',
-      'an agent of the linked server machine-b',
+      'an agent of a linked server',
       'sent 1, received 2',
     ]);
     pointer(node(page, 'machine-b/lab:b'), 'pointerleave');
@@ -513,6 +525,135 @@ describe('GraphPage', () => {
     pointer(line(page, 'team:lead', 'team:worker'), 'pointerleave');
     await settle(fixture);
     expect(page.querySelector('.graph-tip')).toBeNull();
+  });
+
+  /*
+   * The owner, 2026-12-05: "make graph zoomable".
+   */
+  it('the wheel zooms the drawing around the pointer, a drag of its ground moves it, and Reset Zoom shows all again', async () => {
+    const page = await open();
+    const svg = page.querySelector('svg.graph-drawing')!;
+    const wheel = (deltaY: number, at: [number, number] = [0, 0]) => {
+      const event = new WheelEvent('wheel', {
+        deltaY,
+        clientX: at[0],
+        clientY: at[1],
+        bubbles: true,
+        cancelable: true,
+      });
+      svg.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(svg.getAttribute('viewBox')).toBe('0 0 980 552');
+    expect(page.querySelector('#graph-zoom-reset')).toBeNull();
+    // all of it shows: farther does nothing, and the page may scroll
+    expect(wheel(100)).toBe(false);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 980 552');
+    // a notch nearer is 1.2 times, around the pointer: the middle stays
+    // (with no size on the page a pixel is a unit of the drawing)
+    expect(wheel(-100, [490, 276])).toBe(true);
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('81.67 46 816.67 460');
+    expect(svg.classList).toContain('zoomed');
+    // a drag of the ground moves what shows, and stops at the edge
+    pointer(svg, 'pointerdown', [500, 300]);
+    pointer(svg, 'pointermove', [440, 270]);
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('131.67 71 816.67 460');
+    pointer(svg, 'pointermove', [-2000, -2000]);
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('163.33 92 816.67 460');
+    pointer(svg, 'pointerup');
+    // never nearer than 8 times
+    for (let i = 0; i < 20; i++) wheel(-300, [490, 276]);
+    await settle(fixture);
+    expect(svg.getAttribute('data-zoom')).toBe('8.00');
+    // Reset Zoom shows while it is zoomed, after Size
+    const reset = page.querySelector('#graph-zoom-reset') as HTMLButtonElement;
+    expect(text(reset)).toBe('Reset Zoom');
+    expect(reset.previousElementSibling?.id).toBe('graph-size');
+    reset.click();
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 980 552');
+    expect(svg.classList).not.toContain('zoomed');
+    expect(page.querySelector('#graph-zoom-reset')).toBeNull();
+  });
+
+  /*
+   * The owner, 2026-12-05: "in tooltips instead of 2 lines for agent id and
+   * on machine, make it one like machine/agent-id; greay out non-ids and
+   * non-numbers" (for example the "/" between a machine and an ID, and the
+   * words sent and received).
+   */
+  it('a tooltip names an agent as MACHINE/ID on one line, and all but IDs and numbers is grey', async () => {
+    const page = await open();
+    // each line's parts: what it says, and whether it is grey
+    const parts = () =>
+      [...page.querySelectorAll('.graph-tip > span')].map((row) =>
+        [...row.querySelectorAll('span')].map((s) => [
+          s.textContent,
+          s.classList.contains('dim'),
+        ]),
+      );
+    pointer(node(page, 'team:worker'), 'pointerenter');
+    await settle(fixture);
+    expect(parts()).toEqual([
+      [
+        ['laptop', false],
+        ['/', true],
+        ['team:worker', false],
+      ],
+      [
+        ['sent ', true],
+        ['5', false],
+        [', received ', true],
+        ['9', false],
+      ],
+      [
+        ['spent ', true],
+        ['$10.00', false],
+        [' in total', true],
+      ],
+    ]);
+    // the first line is the name
+    expect(page.querySelector('.graph-tip > span')!.classList).toContain('id');
+    pointer(node(page, 'team:worker'), 'pointerleave');
+    // the owner runs nowhere, and words alone are all grey
+    pointer(node(page, 'owner'), 'pointerenter');
+    await settle(fixture);
+    expect(parts().slice(0, 2)).toEqual([[['owner', false]], [['you', true]]]);
+    pointer(node(page, 'owner'), 'pointerleave');
+    // a linked server's agent: its ID has the server before the slash
+    pointer(node(page, 'machine-b/lab:b'), 'pointerenter');
+    await settle(fixture);
+    expect(parts().slice(0, 2)).toEqual([
+      [
+        ['machine-b', false],
+        ['/', true],
+        ['lab:b', false],
+      ],
+      [['an agent of a linked server', true]],
+    ]);
+    pointer(node(page, 'machine-b/lab:b'), 'pointerleave');
+    // a line: the two IDs and the count
+    pointer(line(page, 'team:lead', 'team:worker'), 'pointerenter');
+    await settle(fixture);
+    expect(parts()).toEqual([
+      [
+        ['team:lead', false],
+        [' → ', true],
+        ['team:worker', false],
+        [': ', true],
+        ['9', false],
+      ],
+      [
+        ['team:worker', false],
+        [' → ', true],
+        ['team:lead', false],
+        [': ', true],
+        ['1', false],
+      ],
+    ]);
   });
 
   it('Size makes the circles as big as what was sent, received or spent, and is kept in the address', async () => {
@@ -534,17 +675,17 @@ describe('GraphPage', () => {
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/?size=cost');
     // the biggest spender shown has the biggest circle; a quarter of its
-    // dollars is half its radius
+    // dollars is a quarter as wide, and a small spend is the smallest
     expect(r(page, 'team:lead')).toBe(44);
-    expect(r(page, 'team:worker')).toBeCloseTo(22, 2);
-    expect(r(page, 'solo:idle')).toBe(6);
+    expect(r(page, 'team:worker')).toBeCloseTo(11, 2);
+    expect(r(page, 'solo:idle')).toBe(8);
     // the dollars stand under the name
     expect(
       [...node(page, 'team:lead').querySelectorAll('text')].map((t) => text(t)),
     ).toEqual(['team:lead', '$40.00']);
     // no spend is counted for the owner and a linked server's agent:
     // hollow, at the smallest size, with no amount
-    expect(r(page, 'owner')).toBe(6);
+    expect(r(page, 'owner')).toBe(8);
     expect(node(page, 'owner').classList).toContain('hollow');
     expect(node(page, 'machine-b/lab:b').classList).toContain('hollow');
     expect(node(page, 'team:lead').classList).not.toContain('hollow');
@@ -555,18 +696,10 @@ describe('GraphPage', () => {
       '5 agents · 4 connections · 21 messages · 02-Nov-26 to 05-Dec-26 · ' +
         '$50.25 spent by 3 of them',
     );
-    // the legend says what the sizes and the hollow marks mean
-    expect(
-      [...page.querySelectorAll('.graph-legend svg.graph-scale text')].map(
-        (t) => text(t),
-      ),
-    ).toEqual([
-      'Circle area is spend:',
-      '$20',
-      '$5.00',
-      '$2.00',
-      '$0.74 or less',
-    ]);
+    // the legend says what the hollow marks mean, and nothing on the
+    // sizes ("no legend on circle area")
+    expect(page.querySelector('.graph-legend svg, svg.graph-scale')).toBeNull();
+    expect(text(page.querySelector('.graph-legend'))).not.toContain('area');
     expect(
       [...page.querySelectorAll('.graph-legend > span')].map((s) => text(s)),
     ).toEqual([
@@ -613,7 +746,7 @@ describe('GraphPage', () => {
     start.links.push({ a: 'team:lead', b: 'team:mail:7', ab: 0, ba: 2 });
     const page = await open(start, '/?size=cost');
     expect(node(page, 'team:mail:7').classList).toContain('hollow');
-    expect(r(page, 'team:mail:7')).toBe(6);
+    expect(r(page, 'team:mail:7')).toBe(8);
     expect(
       [...node(page, 'team:mail:7').querySelectorAll('text')].map((t) =>
         text(t),
@@ -622,8 +755,7 @@ describe('GraphPage', () => {
     pointer(node(page, 'team:mail:7'), 'pointerenter');
     await settle(fixture);
     expect(tip(page)).toEqual([
-      'team:mail:7',
-      'on machine-a',
+      'machine-a/team:mail:7',
       'sent 2, received 0',
       "a job's run: its spend counts for who paid for it",
     ]);
@@ -644,11 +776,7 @@ describe('GraphPage', () => {
     expect(node(page, 'team:mail:7').classList).not.toContain('hollow');
     pointer(node(page, 'team:mail:7'), 'pointerenter');
     await settle(fixture);
-    expect(tip(page)).toEqual([
-      'team:mail:7',
-      'on machine-a',
-      'sent 2, received 0',
-    ]);
+    expect(tip(page)).toEqual(['machine-a/team:mail:7', 'sent 2, received 0']);
   });
 
   it('the Unregistered box shows the IDs that are not registered now, dashed, and is kept in the address', async () => {
@@ -1070,7 +1198,7 @@ describe('GraphPage', () => {
       // a tooltip shows again, and another circle can be dragged
       pointer(node(page, 'team:lead'), 'pointerenter');
       fixture.detectChanges();
-      expect(tip(page)[0]).toBe('team:lead');
+      expect(tip(page)[0]).toBe('machine-a/team:lead');
       pointer(node(page, 'team:lead'), 'pointerleave');
       fixture.detectChanges();
       expect(page.querySelector('.graph-tip')).toBeNull();

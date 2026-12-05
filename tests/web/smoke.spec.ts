@@ -7149,7 +7149,7 @@ test.describe("Graph", () => {
     await page.screenshot({ path: `${out}/graph/${name}.png`, fullPage: true })
   }
 
-  test("the third tab, after Agents: the circles and lines of the messages, with no frame, no text above and the legend under the drawing", async ({
+  test("the third tab, after Agents: the circles and lines of the messages, with no frame, no text above and the legend right below the line that counts", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -7162,10 +7162,10 @@ test.describe("Graph", () => {
     await expect(tabs.nth(2)).toHaveClass(/\bon\b/)
     // the toolbar, as on the other tabs, with Size
     await expect(page.locator("#frame .toolbar label")).toHaveText([
+      "Size",
       "Agent",
       "Days",
       "Unregistered",
-      "Size",
     ])
     await expect(page.locator("#graph-size option")).toHaveText([
       "All Messages",
@@ -7235,7 +7235,10 @@ test.describe("Graph", () => {
         const r = e.getBoundingClientRect()
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
       }
-      const scale = el.getBoundingClientRect().width / 980
+      // a unit of the drawing on the page: what shows of it is as wide
+      const scale =
+        el.getBoundingClientRect().width /
+        Number(el.getAttribute("viewBox")!.split(" ")[2])
       return {
         svg: box(el),
         nodes: [...el.querySelectorAll("g.node")].map((g) => box(g)),
@@ -7279,33 +7282,61 @@ test.describe("Graph", () => {
       "0px 0px none none rgba(0, 0, 0, 0)",
       "0px 0px none none rgba(0, 0, 0, 0)",
     ])
-    // nothing above it but the toolbar and the line that counts, nothing
-    // beside it, and the legend under it
+    // nothing above it but the toolbar, the line that counts and the
+    // legend right below that line, left-aligned (the owner, 2026-12-05:
+    // "move color legend out of diagram to be right below graph summary,
+    // left-aligned", "add 15px top margin to graph summary"); nothing
+    // beside it
     const order = await page.evaluate(() => {
       const routed = document.querySelector("#frame > router-outlet + *")!
       const frame = document.getElementById("frame")!.getBoundingClientRect()
-      const web = routed.querySelector(".graph-web")!.getBoundingClientRect()
-      const legend = routed
-        .querySelector(".graph-legend")!
-        .getBoundingClientRect()
+      const rect = (q: string) =>
+        routed.querySelector(q)!.getBoundingClientRect()
+      const web = rect(".graph-web")
+      const legend = rect(".graph-legend")
+      const line = rect("p.graph-summary")
+      const first = rect(".graph-legend > span")
       return {
         parts: [...routed.children].map((c) => c.className.split(" ")[0]),
         // the frame's padding is 20 px
         left: web.left - frame.left,
         right: frame.right - web.right,
-        under: legend.top - web.bottom,
+        legendUnderLine: legend.top - line.bottom,
+        legendLeft: first.left - line.left,
+        webUnderLegend: web.top - legend.bottom,
+        lineMargin: getComputedStyle(routed.querySelector("p.graph-summary")!)
+          .marginTop,
       }
     })
     expect(order.parts).toEqual([
       "toolbar",
       "graph-summary",
-      "graph-web",
       "graph-legend",
+      "graph-web",
       "muted",
     ])
     expect(order.left).toBeCloseTo(21, 0)
     expect(order.right).toBeCloseTo(21, 0)
-    expect(order.under).toBeGreaterThanOrEqual(0)
+    expect(order.legendUnderLine).toBeGreaterThanOrEqual(0)
+    expect(order.legendUnderLine).toBeLessThan(12)
+    expect(order.legendLeft).toBe(0)
+    expect(order.webUnderLegend).toBeGreaterThanOrEqual(0)
+    expect(order.lineMargin).toBe("15px")
+    // Size stands on the left, right after Refresh ("move size selector to
+    // the left after the refresh button"); the filter is on the right
+    const bar = await page.evaluate(() => {
+      const x = (q: string) =>
+        document.querySelector(`#frame ${q}`)!.getBoundingClientRect()
+      return {
+        refresh: x(".toolbar > button").right,
+        size: x("#graph-size").left,
+        match: x("#graph-match").left,
+        frame: x(".toolbar").width,
+      }
+    })
+    expect(bar.size - bar.refresh).toBeLessThan(70)
+    expect(bar.size).toBeGreaterThan(bar.refresh)
+    expect(bar.match).toBeGreaterThan(bar.frame / 2)
     await expect(page.locator("#frame .graph-legend > span")).toHaveText([
       "far",
       "graph",
@@ -7325,12 +7356,28 @@ test.describe("Graph", () => {
     // the browser's own tooltip would come late: there is none
     await expect(drawing(page).locator("title")).toHaveCount(0)
     await node(page, "graph:worker").locator("circle").hover()
-    await expect(tip.locator("span")).toHaveText([
-      "graph:worker",
-      "on smoke",
+    // one line names it, as MACHINE/ID (the owner, 2026-12-05: "instead of
+    // 2 lines for agent id and on machine, make it one like
+    // machine/agent-id")
+    await expect(tip.locator("> span")).toHaveText([
+      "smoke/graph:worker",
       "sent 3, received 5",
       "spent $1.00 in total",
     ])
+    // all but the IDs and the numbers is grey ("greay out non-ids and
+    // non-numbers")
+    await expect(tip.locator("span.dim")).toHaveText([
+      "/",
+      "sent",
+      ", received",
+      "spent",
+      "in total",
+    ])
+    const shades = await tip.evaluate((t) => [
+      getComputedStyle(t).color,
+      getComputedStyle(t.querySelector("span.dim")!).color,
+    ])
+    expect(shades[1]).not.toBe(shades[0])
     await expect(tip).toHaveAttribute("role", "tooltip")
     // the owner and the far agent did not write with the worker
     await expect(node(page, "owner")).toHaveCSS("opacity", "0.08")
@@ -7359,21 +7406,21 @@ test.describe("Graph", () => {
     await expect(tip).toHaveCount(0)
     await expect(node(page, "owner")).toHaveCSS("opacity", "1")
     await node(page, "owner").locator("circle").hover()
-    await expect(tip.locator("span")).toHaveText([
+    await expect(tip.locator("> span")).toHaveText([
       "owner",
       "you",
       "sent 1, received 2",
     ])
     await node(page, `${far}/far:helper`).locator("rect").hover()
-    await expect(tip.locator("span")).toHaveText([
+    await expect(tip.locator("> span")).toHaveText([
       `${far}/far:helper`,
-      `an agent of the linked server ${far}`,
+      "an agent of a linked server",
       "sent 1, received 0",
     ])
     await inside()
     // a line: both directions
     await line(page, "graph:lead", "graph:worker").locator("path.hit").hover()
-    await expect(tip.locator("span")).toHaveText([
+    await expect(tip.locator("> span")).toHaveText([
       "graph:lead → graph:worker: 5",
       "graph:worker → graph:lead: 3",
     ])
@@ -7415,33 +7462,33 @@ test.describe("Graph", () => {
     await size.selectOption("cost")
     await expect(page).toHaveURL(/[?&]size=cost$/)
     await expect(drawing(page)).toHaveAttribute("data-settled", "1")
-    // the lead spent $4 and the worker $1: a quarter of the area
+    // the lead spent $4 and the worker $1: a quarter as wide (the owner,
+    // 2026-12-05: "size should be proportional to cost value directly")
     expect(await radius(page, "graph:lead")).toBe(44)
-    expect(await radius(page, "graph:worker")).toBeCloseTo(22, 2)
+    expect(await radius(page, "graph:worker")).toBeCloseTo(11, 2)
     await expect(node(page, "graph:lead").locator("text")).toHaveText([
       "graph:lead",
       "$4.00",
     ])
-    // on the page it is that big: 88 of the drawing's 980
-    const scale = (await drawing(page).boundingBox())!.width / 980
+    // on the page it is that big: 88 of the drawing's units
+    const scale =
+      (await drawing(page).boundingBox())!.width /
+      Number((await drawing(page).getAttribute("viewBox"))!.split(" ")[2])
     const lead = (await node(page, "graph:lead")
       .locator("circle")
       .boundingBox())!
     expect(Math.abs(lead.width - 88 * scale)).toBeLessThan(3)
     // no spend is counted for the owner and the far agent: empty marks
-    expect(await radius(page, "owner")).toBe(6)
+    // at the smallest size, which can still be pointed at and dragged
+    expect(await radius(page, "owner")).toBe(8)
     await expect(node(page, "owner")).toHaveClass(/\bhollow\b/)
     await expect(node(page, `${far}/far:helper`)).toHaveClass(/\bhollow\b/)
     await expect(node(page, "graph:lead")).not.toHaveClass(/\bhollow\b/)
     await expect(summary(page)).toHaveText(/ · \$5\.00 spent by 2 of them$/)
-    // the legend: what the sizes are in dollars, and the empty marks
-    await expect(page.locator("#frame svg.graph-scale text")).toHaveText([
-      "Circle area is spend:",
-      "$2.00",
-      "$0.50",
-      "$0.20",
-      "$0.07 or less",
-    ])
+    // the legend: the empty marks, and nothing on the sizes ("no legend on
+    // circle area")
+    await expect(page.locator("#frame svg.graph-scale")).toHaveCount(0)
+    await expect(page.locator("#frame .graph-legend svg")).toHaveCount(0)
     await expect(page.locator("#frame .graph-legend > span")).toHaveText([
       "far",
       "graph",
@@ -7449,13 +7496,9 @@ test.describe("Graph", () => {
       "agent of a linked server",
       "no spend counted: you, agents of linked servers",
     ])
-    // its circles are on the drawing's scale
-    const strip = (await page.locator("svg.graph-scale").boundingBox())!
-    expect(strip.width).toBeCloseTo(980 * scale, 0)
     await node(page, "graph:lead").locator("circle").hover()
-    await expect(page.locator(".graph-tip span")).toHaveText([
-      "graph:lead",
-      "on smoke",
+    await expect(page.locator(".graph-tip > span")).toHaveText([
+      "smoke/graph:lead",
       "sent 7, received 5",
       "spent $4.00 in total",
     ])
@@ -7593,6 +7636,75 @@ test.describe("Graph", () => {
     await expect.poll(() => places(page), { timeout: 15_000 }).toEqual(before)
   })
 
+  /*
+   * The owner, 2026-12-05: "make graph zoomable and taking 100% content
+   * width available".
+   */
+  test("the drawing takes the whole width of the page and what the window leaves, and the wheel zooms it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1800, height: 1000 })
+    await openGraph(page, ONLY)
+    const svg = drawing(page)
+    const frame = (await page.locator("#frame").boundingBox())!
+    const box = (await svg.boundingBox())!
+    // as wide as the frame's content: its padding is 20 px, its border 1
+    expect(box.width).toBeCloseTo(frame.width - 42, 0)
+    // a pixel of the page to each of its units
+    const whole = `0 0 ${Math.round(box.width)} ${Math.round(box.height)}`
+    await expect(svg).toHaveAttribute("viewBox", whole)
+    // as high as the window leaves: the page need not scroll
+    expect(box.height).toBeGreaterThan(600)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight - window.innerHeight,
+      ),
+    ).toBeLessThanOrEqual(0)
+    expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+    // the wheel goes nearer around the pointer: a notch is 1.2 times
+    await expect(page.locator("#graph-zoom-reset")).toHaveCount(0)
+    const lead = node(page, "graph:lead").locator("circle")
+    const middle = async () => {
+      const b = (await lead.boundingBox())!
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2, width: b.width }
+    }
+    const before = await middle()
+    await page.mouse.move(before.x, before.y)
+    await page.mouse.wheel(0, -100)
+    await expect(svg).toHaveAttribute("data-zoom", "1.20")
+    await expect(svg).toHaveClass(/\bzoomed\b/)
+    const after = await middle()
+    expect(after.width).toBeCloseTo(before.width * 1.2, 0)
+    expect(Math.abs(after.x - before.x)).toBeLessThan(2)
+    expect(Math.abs(after.y - before.y)).toBeLessThan(2)
+    // the page did not scroll with it
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    // a drag of the ground moves what shows, as far as the drawing goes
+    const view = async () =>
+      (await svg.getAttribute("viewBox"))!.split(" ").map(Number)
+    const from = await view()
+    await page.mouse.move(box.x + 3, box.y + 3)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 63, box.y + 33, { steps: 4 })
+    await expect(svg).toHaveClass(/\bpanning\b/)
+    await page.mouse.up()
+    await expect(svg).not.toHaveClass(/\bpanning\b/)
+    const to = await view()
+    expect(to[0]).toBeCloseTo(Math.max(0, from[0]! - 50), 0)
+    expect(to[1]).toBeCloseTo(Math.max(0, from[1]! - 25), 0)
+    expect(to[2]).toBe(from[2])
+    // Reset Zoom, after Size, shows all of it again
+    const reset = page.getByRole("button", { name: "Reset Zoom" })
+    const size = (await page.locator("#graph-size").boundingBox())!
+    const button = (await reset.boundingBox())!
+    expect(button.x).toBeGreaterThan(size.x + size.width)
+    expect(button.x - size.x - size.width).toBeLessThan(40)
+    await reset.click()
+    await expect(svg).toHaveAttribute("viewBox", whole)
+    await expect(svg).not.toHaveClass(/\bzoomed\b/)
+    await expect(page.locator("#graph-zoom-reset")).toHaveCount(0)
+  })
+
   test("it fits the window at 1280 and 1024 px with everything on show, and every tooltip stays inside the frame", async ({
     page,
   }) => {
@@ -7607,7 +7719,8 @@ test.describe("Graph", () => {
       expect(ids.length).toBeGreaterThan(5)
       for (const id of ids) {
         await node(page, id).locator("circle, rect").hover()
-        await expect(tip.locator("span").first(), id).toHaveText(id)
+        // its name's line: the ID, after its machine where it has one
+        await expect(tip.locator("> span").first(), id).toContainText(id)
         // where the frame is now: pointing at a circle may scroll the page
         const frame = (await page.locator("#frame").boundingBox())!
         const box = (await tip.boundingBox())!

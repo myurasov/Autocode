@@ -2135,9 +2135,9 @@ and Graph tabs are days in the server's zone.
   or a line came or went. **Refresh** loads now and lays all out again, the circles that you dropped too.
 - **Size** says what a circle's size means: **All Messages** (sent plus received; the default), **Sent**,
   **Received** or **Cost**.
-  - **With Cost** a circle's area is in proportion to what the agent spent in the period. The biggest spender on
-    show has the biggest circle. The amount stands under each name, and the legend says what the sizes are in
-    dollars.
+  - **With Cost** a circle's width is in proportion to what the agent spent in the period: twice the spend is
+    twice as wide. The biggest spender on show has the biggest circle, and no circle is smaller than the smallest
+    size. The amount stands under each name.
   - **An agent's spend includes the runs it paid for,** as its total on the Costs tab does.
   - **No spend is counted here for you and for agents of linked servers:** their marks are empty, at the smallest
     size. So is the mark of a job's run that wrote a message: its spend counts for who paid for the run
@@ -2148,9 +2148,12 @@ and Graph tabs are days in the server's zone.
   kept (`server.history_days`).
 - The **Unregistered** box, off by default, adds the IDs that are not registered now, with a dashed outline: an
   agent that unregistered, or the old ID of one that was renamed.
+- **Zoom:** turn the mouse wheel over the drawing, or pinch, to zoom in around the pointer. Drag the ground of a
+  zoomed drawing to move what shows. **Reset Zoom** shows all of it again. The drawing takes the whole width of
+  the page.
 - The filter, the days, the box and the size are kept in the address.
 - **Colours** go by the first part of an ID: `team:lead` and `team:worker` share one. A group keeps its colour
-  whatever else shows. The legend is under the drawing.
+  whatever else shows. The legend is above the drawing.
 - The same numbers: `GET /v1/graph?days=N`, with the admin token.
 
 **Inbox**

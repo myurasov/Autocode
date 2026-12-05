@@ -361,4 +361,37 @@ describe('the Graph layout', () => {
     );
     expect(busy(gone)).toBe(true);
   });
+
+  /*
+   * The owner, 2026-12-05: "taking 100% content width available". The
+   * page hands in the room it has; a room wider than the layout's own
+   * measure is used, and nothing leaves it.
+   */
+  it('in a wider room the web spreads sideways and stays inside it', () => {
+    const { dots, ties } = sample();
+    const own = web(dots, ties);
+    settle(own);
+    const wide = web(dots, ties, undefined, { width: 1900, height: 700 });
+    settle(wide);
+    expect([wide.width, wide.height]).toEqual([1900, 700]);
+    const span = (w: Web) => {
+      const xs = w.bodies.map((b) => b.x);
+      const ys = w.bodies.map((b) => b.y);
+      return [
+        Math.max(...xs) - Math.min(...xs),
+        Math.max(...ys) - Math.min(...ys),
+      ] as const;
+    };
+    expect(span(wide)[0]).toBeGreaterThan(span(own)[0] * 1.25);
+    expect(span(wide)[0]).toBeGreaterThan(span(wide)[1] * 1.5);
+    for (const b of wide.bodies) {
+      expect(b.x - b.r).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.r).toBeLessThanOrEqual(1900);
+      expect(b.y - b.r).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.r + 2 + b.lh).toBeLessThanOrEqual(700);
+    }
+    // without a room it is laid out in its own measure, as it was
+    expect([own.sx, own.sy]).toEqual([1, 1]);
+    expect([own.width, own.height]).toEqual([980, height(dots.length)]);
+  });
 });

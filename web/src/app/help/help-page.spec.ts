@@ -1295,9 +1295,14 @@ describe('HelpPage', () => {
       // the four sizes
       "Size says what a circle's size means: All Messages (sent plus " +
         'received), Sent, Received or Cost',
-      "With Cost a circle's area is in proportion to what the agent " +
+      "With Cost a circle's width is in proportion to what the agent " +
         'spent in the period',
-      'the amount stands under its name',
+      'twice the spend is twice as wide, and no circle is smaller than ' +
+        'the smallest size',
+      'Turn the mouse wheel over the drawing, or pinch, to zoom in ' +
+        'around the pointer',
+      'Reset Zoom shows all of it again',
+      'The amount stands under its name',
       'the runs it paid for',
       'No spend is counted here for you and for agents of linked ' +
         'servers: their marks are empty',
@@ -1310,7 +1315,7 @@ describe('HelpPage', () => {
       'The filter, the days, the box and the size are kept in the ' +
         "page's address",
       'The colours go by the first part of an ID',
-      'The legend is under the drawing',
+      'The legend is above the drawing',
     ])
       expect(graph, part).toContain(part);
     // the part stands where the tab does: after Agents, before Inbox

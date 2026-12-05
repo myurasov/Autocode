@@ -13,10 +13,15 @@
  * line shows its numbers at once and dims what is not joined to it. No
  * frame around the drawing and no text above it but the line that counts
  * what shows ("no separate frame around graph, no explaining text
- * before"); the legend is under it ("move legenbd to bottom"). A circle
- * can be dragged: it stays where it is dropped, and a double click lets it
- * go. The data is read again every 10 s and every circle keeps its place;
- * Refresh reads it now and lays all out again.
+ * before"); the legend stands right below that line, left-aligned ("move
+ * color legend out of diagram to be right below graph summary,
+ * left-aligned"), and says nothing of the sizes ("no legend on circle
+ * area"). The drawing takes the whole width of the page's content and what
+ * the window leaves under it, and can be zoomed ("make graph zoomable and
+ * taking 100% content width available"). A circle can be dragged: it stays
+ * where it is dropped, and a double click lets it go. The data is read
+ * again every 10 s and every circle keeps its place; Refresh reads it now
+ * and lays all out again.
  */
 
 import {
@@ -47,12 +52,14 @@ import {
   type Dot,
   drag,
   drop,
+  height,
   keep,
   release,
   SETTLE_MS,
   settle,
   TICKS,
   type Tie,
+  type Room,
   type Web,
   WIDTH,
   web,
@@ -160,8 +167,10 @@ export function shown(
   };
 }
 
-// The smallest and the biggest circle by spend.
-export const R_MIN = 6;
+// The smallest and the biggest circle by spend. The smallest can still be
+// seen, pointed at and dragged (the owner, 2026-12-05: "make sure there is
+// a low limit on how small it can be so it is visible an usable").
+export const R_MIN = 8;
 export const R_MAX = 44;
 
 // What an end spent, to the cent; null where no spend is counted here
@@ -176,15 +185,15 @@ export function topSpend(nodes: readonly Node[]): number {
 
 /*
  * A circle's radius. By messages: all it sent and received, or one of the
- * two, never more than 17. By spend: its area in proportion to its
- * dollars, the biggest spender shown at 44, and never under the smallest
- * circle, which can still be pointed at; that one too where no spend is
- * counted.
+ * two, never more than 17. By spend: in direct proportion to its dollars
+ * (the owner, 2026-12-05: "size should be proportional to cost value
+ * directly"; before, its area was), the biggest spender shown at 44, and
+ * never under the smallest circle; that one too where no spend is counted.
  */
 export function radius(size: Size, node: Node, top: number): number {
   if (size === 'cost') {
     const usd = spent(node);
-    return usd === null ? R_MIN : Math.max(R_MIN, R_MAX * Math.sqrt(usd / top));
+    return usd === null ? R_MIN : Math.max(R_MIN, (R_MAX * usd) / top);
   }
   const n =
     size === 'sent'
@@ -245,39 +254,91 @@ export function summaryText(
   return parts.join(' · ');
 }
 
-// Dollars as the legend says them: with cents under $10, whole above.
-function dollars(usd: number): string {
-  return usd < 10
-    ? costText(usd)
-    : `$${Math.floor(usd).toLocaleString('en-US')}`;
-}
-
-// A circle of the legend: its radius and what stands beside it.
-export interface ScaleMark {
-  r: number;
+/*
+ * A part of a tooltip's line. An ID, a machine's name and a number stand
+ * out; the words and signs between them are grey (the owner, 2026-12-05:
+ * "greay out non-ids and non-numbers", for example the "/" between a
+ * machine and an ID, and the words sent and received).
+ */
+export interface Part {
   text: string;
+  dim: boolean;
 }
+const lit = (text: string): Part => ({ text, dim: false });
+const dim = (text: string): Part => ({ text, dim: true });
 
 /*
- * What the sizes are in dollars, for the legend with Size Cost: up to
- * three round amounts under the biggest spend, each with its circle, and
- * the smallest circle with the amount under which all are that small.
+ * How a tooltip names an end, on one line (the owner, 2026-12-05: "instead
+ * of 2 lines for agent id and on machine, make it one like
+ * machine/agent-id"): an agent as MACHINE/ID where its machine is known,
+ * an agent of a linked server by its ID, which has the server before the
+ * slash; anything else by its ID alone.
  */
-export function costScale(top: number): ScaleMark[] {
-  const nice = (usd: number) => {
-    const p = 10 ** Math.floor(Math.log10(usd));
-    // to a millionth: 0.05 / 0.01 is a hair under 5
-    const lead = Math.round((usd / p) * 1e6) / 1e6;
-    return (lead >= 5 ? 5 : lead >= 2 ? 2 : 1) * p;
-  };
-  const r = (usd: number) => R_MAX * Math.sqrt(usd / top);
-  const marks: ScaleMark[] = [];
-  for (const usd of new Set([nice(top), nice(top / 4.5), nice(top / 20)]))
-    if (r(usd) >= R_MIN + 1) marks.push({ r: r(usd), text: dollars(usd) });
-  const least = top * (R_MIN / R_MAX) ** 2;
-  marks.push({ r: R_MIN, text: `${dollars(least)} or less` });
-  return marks;
+export function nameParts(end: GraphEnd): Part[] {
+  if (end.kind === 'agent' && end.machine)
+    return [lit(end.machine), dim('/'), lit(end.id)];
+  const cut = end.kind === 'remote' ? end.id.indexOf('/') : -1;
+  return cut > 0
+    ? [lit(end.id.slice(0, cut)), dim('/'), lit(end.id.slice(cut + 1))]
+    : [lit(end.id)];
 }
+
+// What shows of the drawing: how far in (1: all of it), and the corner.
+export interface Zoom {
+  k: number;
+  x: number;
+  y: number;
+}
+export const ZOOM_MOST = 8;
+// A notch of the wheel goes this much nearer or farther.
+const ZOOM_STEP = 1.2;
+
+/*
+ * The zoom that is k far in, with the drawing's point (px, py) where it
+ * was on the page; never farther out than the whole drawing, never nearer
+ * than 8 times, and never past the drawing's edge.
+ */
+export function zoomAt(
+  z: Zoom,
+  k: number,
+  px: number,
+  py: number,
+  width: number,
+  height: number,
+): Zoom {
+  const to = Math.max(1, Math.min(ZOOM_MOST, k));
+  return within(
+    {
+      k: to,
+      x: px - ((px - z.x) * z.k) / to,
+      y: py - ((py - z.y) * z.k) / to,
+    },
+    width,
+    height,
+  );
+}
+
+// The same zoom, moved so that nothing outside the drawing shows.
+export function within(z: Zoom, width: number, height: number): Zoom {
+  return {
+    k: z.k,
+    x: Math.max(0, Math.min(width - width / z.k, z.x)),
+    y: Math.max(0, Math.min(height - height / z.k, z.y)),
+  };
+}
+
+// The drawing is never laid out narrower than this, and the room it leaves
+// under itself for the page's footer; a window's new size is used this
+// long after its last change.
+const ROOM_LEAST = 480;
+const ROOM_UNDER = 112;
+const RESIZE_DELAY_MS = 200;
+
+// The window's size as one text; none without a browser.
+const windowSize = () =>
+  typeof window === 'undefined'
+    ? ''
+    : `${window.innerWidth} ${window.innerHeight}`;
 
 // A circle as it is drawn: what does not change as it moves.
 interface NodePart {
@@ -295,7 +356,7 @@ interface NodePart {
   hollow: boolean;
   // what stands under it, and what its tooltip says
   lines: string[];
-  tip: string[];
+  tip: Part[][];
 }
 
 interface LinePart {
@@ -307,7 +368,7 @@ interface LinePart {
   stroke: string;
   // between two groups: from the one colour to the other
   grad: { id: string; from: string; to: string } | null;
-  tip: string[];
+  tip: Part[][];
 }
 
 interface Drawn {
@@ -331,9 +392,9 @@ interface Tip {
   top: number;
   below: boolean;
   side: 'start' | 'middle' | 'end';
-  // a circle's: its first line is its ID
+  // a circle's: its first line is its name
   named: boolean;
-  lines: string[];
+  lines: Part[][];
 }
 
 // An entry of the legend: its mark and what it means.
@@ -402,6 +463,23 @@ export class GraphPage {
   protected readonly lit = signal<string | null>(null);
   private readonly pointer = signal<[number, number]>([0, 0]);
   protected readonly held = signal<string | null>(null);
+  /*
+   * The drawing can be zoomed (the owner, 2026-12-05: "make graph
+   * zoomable"): the wheel, or a pinch, goes nearer and farther around the
+   * pointer; a drag of the ground moves what shows; Reset Zoom shows all
+   * again.
+   */
+  protected readonly zoom = signal<Zoom>({ k: 1, x: 0, y: 0 });
+  protected readonly zoomed = computed(() => this.zoom().k > 1);
+  protected readonly panning = signal(false);
+  // What shows of the drawing, as the SVG's viewBox.
+  protected readonly box = computed(() => {
+    const d = this.drawn();
+    if (!d) return '0 0 0 0';
+    const z = this.zoom();
+    const f = (x: number) => String(Math.round(x * 100) / 100);
+    return `${f(z.x)} ${f(z.y)} ${f(d.width / z.k)} ${f(d.height / z.k)}`;
+  });
 
   // The circles joined to the one pointed at, itself among them.
   protected readonly near = computed(() => {
@@ -423,17 +501,23 @@ export class GraphPage {
    */
   protected readonly tip = computed((): Tip | null => {
     const d = this.drawn();
-    if (!d || this.held()) return null;
+    if (!d || this.held() || this.panning()) return null;
+    // where a point of the drawing is in what shows of it: 0 to 1
+    const z = this.zoom();
+    const across = (x: number) => ((x - z.x) * z.k) / d.width;
+    const down = (y: number) => ((y - z.y) * z.k) / d.height;
     const side = (x: number) =>
-      x < d.width * 0.2 ? 'start' : x > d.width * 0.8 ? 'end' : 'middle';
+      across(x) < 0.2 ? 'start' : across(x) > 0.8 ? 'end' : 'middle';
+    // too near the top for a tooltip above
+    const high = (y: number) => down(y) * d.height < 40;
     const id = this.focus();
     const n = id ? d.nodes.find((x) => x.id === id) : undefined;
     if (n) {
-      const below = n.y - n.r < 40;
+      const below = high(n.y - n.r);
       const y = below ? n.y + n.r + 2 + 14 * n.lines.length : n.y - n.r;
       return {
-        left: (n.x / d.width) * 100,
-        top: (y / d.height) * 100,
+        left: across(n.x) * 100,
+        top: down(y) * 100,
         below,
         side: side(n.x),
         named: true,
@@ -445,9 +529,9 @@ export class GraphPage {
     if (!l) return null;
     const [x, y] = this.pointer();
     return {
-      left: (x / d.width) * 100,
-      top: (y / d.height) * 100,
-      below: y < 40,
+      left: across(x) * 100,
+      top: down(y) * 100,
+      below: high(y),
       side: side(x),
       named: false,
       lines: l.tip,
@@ -485,36 +569,9 @@ export class GraphPage {
     return marks;
   });
 
-  /*
-   * With Size Cost, what the sizes are in dollars: a strip of the legend
-   * as wide as the drawing and on its scale, so its circles are the
-   * drawing's.
-   */
-  protected readonly scale = computed(() => {
-    const nodes = this.picture()?.nodes ?? [];
-    if (this.size() !== 'cost' || !nodes.some((n) => n.end.usd !== null))
-      return null;
-    const marks = costScale(topSpend(nodes));
-    const height = Math.max(24, 2 * Math.max(...marks.map((m) => m.r)) + 8);
-    // a character of the strip's text is this wide (11 px, monospace)
-    const wide = (s: string) => s.length * 6.7 + 20;
-    const title = 'Circle area is spend:';
-    let x = wide(title) - 8;
-    const dots = marks.map((m) => {
-      const dot = { r: m.r, cx: x + m.r, tx: x + 2 * m.r + 6, text: m.text };
-      x = dot.tx + wide(m.text);
-      return dot;
-    });
-    return {
-      width: WIDTH,
-      height,
-      title,
-      dots,
-      label: `${title} ${marks.map((m) => m.text).join(', ')}`,
-    };
-  });
-
   private readonly svg = viewChild<ElementRef<SVGSVGElement>>('drawing');
+  // The line that counts what shows: the drawing is as wide, and under it.
+  private readonly line = viewChild<ElementRef<HTMLElement>>('line');
 
   // The layout, what it was laid out for and from, and the parts of the
   // drawing that do not move.
@@ -525,6 +582,13 @@ export class GraphPage {
   private lineParts: LinePart[] = [];
   // Refresh was clicked so many times: each lays all out again.
   private fresh = 0;
+  // The room the drawing was laid out in (none: the layout's own measure),
+  // and the window's size then.
+  private laidIn: Room | undefined;
+  private laidAt = '';
+  // The ground the pointer went down on: where, and what showed then.
+  private pan: { x: number; y: number; from: Zoom } | null = null;
+  private sizing?: ReturnType<typeof setTimeout>;
   // How to take back the frame that is asked for (none: no frame is),
   // and when the last one came.
   private unframe: (() => void) | null = null;
@@ -564,11 +628,41 @@ export class GraphPage {
     const timer = setInterval(() => {
       if (this.inFlight === 0) void this.refresh();
     }, REFRESH_MS);
+    // Another window size is another room: all is laid out again in it.
+    const resized = () => {
+      clearTimeout(this.sizing);
+      this.sizing = setTimeout(() => {
+        if (this.sim && windowSize() !== this.laidAt) this.lay();
+      }, RESIZE_DELAY_MS);
+    };
+    if (typeof window !== 'undefined')
+      window.addEventListener('resize', resized);
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
       clearTimeout(this.typing);
+      clearTimeout(this.sizing);
+      if (typeof window !== 'undefined')
+        window.removeEventListener('resize', resized);
       this.stop();
     });
+  }
+
+  /*
+   * The room the drawing has (the owner, 2026-12-05: "taking 100% content
+   * width available"): as wide as the page's content, a page's pixel to
+   * each of its units, and as high as the window leaves under the line
+   * that counts and the legend, so that the page need not scroll; never
+   * less high than gives it the area of the layout's own measure. None
+   * where the page has no size (no browser): the layout's own then.
+   */
+  private room(count: number): Room | undefined {
+    const at = this.line()?.nativeElement.getBoundingClientRect();
+    if (!at || at.width < 1 || typeof window === 'undefined') return undefined;
+    const width = Math.max(ROOM_LEAST, Math.floor(at.width));
+    const need = (WIDTH * height(count)) / width;
+    // from the top of the page, so that scrolling it changes nothing
+    const free = window.innerHeight - (at.bottom + window.scrollY) - ROOM_UNDER;
+    return { width, height: Math.round(Math.max(ROOM_LEAST / 2, need, free)) };
   }
 
   protected async refresh(): Promise<void> {
@@ -660,33 +754,39 @@ export class GraphPage {
         : `in the last ${d} days`;
   }
 
-  // What a circle's tooltip says, a line each.
-  private nodeTip(n: Node): string[] {
+  // What a circle's tooltip says, a line each: its name, what it is when
+  // that is not a registered agent, what it sent and received, its spend.
+  private nodeTip(n: Node): Part[][] {
     const e = n.end;
     const usd = spent(n);
     const cost = this.size() === 'cost';
-    return [
-      e.id,
+    const what =
       e.kind === 'owner'
         ? 'you'
         : e.kind === 'remote'
-          ? `an agent of the linked server ${e.machine ?? ''}`.trim()
+          ? 'an agent of a linked server'
           : !e.registered
             ? 'not registered now'
-            : e.machine
-              ? `on ${e.machine}`
-              : 'registered',
-      `sent ${n.sent}, received ${n.received}`,
+            : null;
+    return [
+      nameParts(e),
+      ...(what ? [[dim(what)]] : []),
+      [
+        dim('sent '),
+        lit(String(n.sent)),
+        dim(', received '),
+        lit(String(n.received)),
+      ],
       ...(usd !== null
-        ? [`spent ${costText(usd)} ${this.period()}`]
+        ? [[dim('spent '), lit(costText(usd)), dim(` ${this.period()}`)]]
         : !cost
           ? []
           : e.kind === 'owner'
-            ? ['no spend is counted for you']
+            ? [[dim('no spend is counted for you')]]
             : e.kind === 'remote'
-              ? ['its spend is counted on its server']
+              ? [[dim('its spend is counted on its server')]]
               : // an agent without a spend of its own is a job's run
-                ["a job's run: its spend counts for who paid for it"]),
+                [[dim("a job's run: its spend counts for who paid for it")]]),
     ];
   }
 
@@ -760,7 +860,10 @@ export class GraphPage {
         hit: Math.max(10, width),
         stroke: grad ? `url(#${grad.id})` : from,
         grad,
-        tip: [`${l.a} → ${l.b}: ${l.ab}`, `${l.b} → ${l.a}: ${l.ba}`],
+        tip: [
+          [lit(l.a), dim(' → '), lit(l.b), dim(': '), lit(String(l.ab))],
+          [lit(l.b), dim(' → '), lit(l.a), dim(': '), lit(String(l.ba))],
+        ],
       };
     });
     const dots: Dot[] = picture.nodes.map((n) => {
@@ -781,10 +884,24 @@ export class GraphPage {
       this.fresh,
     ]);
     const made = JSON.stringify([dots, ties]);
-    const same = !!this.sim && controls === this.laidFor;
+    // under the same controls and in the same window the drawing keeps
+    // the room it was laid out in, whoever came or went
+    const same =
+      !!this.sim && controls === this.laidFor && windowSize() === this.laidAt;
     // nothing to place anew: what moves goes on moving
     if (!same || made !== this.made) {
-      this.sim = web(dots, ties, same ? keep(this.sim!) : undefined);
+      if (!same) {
+        this.laidIn = this.room(dots.length);
+        this.laidAt = windowSize();
+        // all of the new drawing shows
+        this.zoom.set({ k: 1, x: 0, y: 0 });
+      }
+      this.sim = web(
+        dots,
+        ties,
+        same ? keep(this.sim!) : undefined,
+        this.laidIn,
+      );
       this.laidFor = controls;
       this.made = made;
       this.ungrip();
@@ -882,16 +999,85 @@ export class GraphPage {
     this.unframe = null;
   }
 
-  // Where the pointer is in the drawing's own measure.
-  private where(event: MouseEvent): [number, number] {
+  // How many of the drawing's units a pixel of the page is, as it shows.
+  private unit(): number {
     const box = this.svg()?.nativeElement.getBoundingClientRect();
     const sim = this.sim;
     // a drawing with no size on the page counts one to one
     const k = box && sim && box.width > 0 ? sim.width / box.width : 1;
+    return k / this.zoom().k;
+  }
+
+  // Where the pointer is in the drawing's own measure.
+  private where(event: MouseEvent): [number, number] {
+    const box = this.svg()?.nativeElement.getBoundingClientRect();
+    const k = this.unit();
+    const z = this.zoom();
     return [
-      (event.clientX - (box?.left ?? 0)) * k,
-      (event.clientY - (box?.top ?? 0)) * k,
+      z.x + (event.clientX - (box?.left ?? 0)) * k,
+      z.y + (event.clientY - (box?.top ?? 0)) * k,
     ];
+  }
+
+  /*
+   * The wheel over the drawing goes nearer or farther, around the pointer
+   * (a pinch on a trackpad comes as a wheel too). The page does not scroll
+   * with it, unless the drawing is all out already and the wheel asks for
+   * farther.
+   */
+  protected wheel(event: WheelEvent): void {
+    const d = this.drawn();
+    if (!d || !event.deltaY) return;
+    const z = this.zoom();
+    if (event.deltaY > 0 && z.k <= 1) return;
+    event.preventDefault();
+    const [x, y] = this.where(event);
+    // a line of a mouse's wheel is a notch; a trackpad sends pixels
+    const notches =
+      event.deltaMode === 1 ? event.deltaY / 3 : event.deltaY / 100;
+    const by = ZOOM_STEP ** -Math.max(-3, Math.min(3, notches));
+    this.zoom.set(zoomAt(z, z.k * by, x, y, d.width, d.height));
+  }
+
+  protected resetZoom(): void {
+    this.zoom.set({ k: 1, x: 0, y: 0 });
+  }
+
+  // A drag of the ground moves what shows of a drawing that is zoomed.
+  protected panDown(event: PointerEvent): void {
+    if (event.button || !this.zoomed()) return;
+    // a circle's drag is its own
+    if ((event.target as Element | null)?.closest?.('.node')) return;
+    this.pan = { x: event.clientX, y: event.clientY, from: this.zoom() };
+    try {
+      (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    } catch {
+      // no such pointer: the drag ends at its up
+    }
+  }
+
+  protected panMove(event: PointerEvent): void {
+    const pan = this.pan;
+    const d = this.drawn();
+    if (!pan || !d) return;
+    const k = this.unit();
+    const dx = (event.clientX - pan.x) * k;
+    const dy = (event.clientY - pan.y) * k;
+    if (!this.panning() && Math.hypot(dx, dy) * pan.from.k < 4) return;
+    this.panning.set(true);
+    this.lit.set(null);
+    this.zoom.set(
+      within(
+        { k: pan.from.k, x: pan.from.x - dx, y: pan.from.y - dy },
+        d.width,
+        d.height,
+      ),
+    );
+  }
+
+  protected panUp(): void {
+    this.pan = null;
+    this.panning.set(false);
   }
 
   protected enter(id: string): void {

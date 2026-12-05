@@ -1,18 +1,44 @@
 <!--
-  The Graph page (1.4.0): Refresh (a failed load's message beside it), the
-  Agent filter, Days, the Unregistered box and Size, all kept in the
-  address; one line that counts what shows; the drawing, with no frame of
-  its own and no text that explains it (the owner, 2026-12-05: "no separate
-  frame around graph, no explaining text before"): a line for two ends that
+  The Graph page (1.4.0): Refresh, Size right after it ("move size selector
+  to the left after the refresh button"), Reset Zoom while the drawing is
+  zoomed, a failed load's message, then the Agent filter, Days and the
+  Unregistered box, all but the zoom kept in the address; one line that
+  counts what shows; the legend right below it, left-aligned ("move color
+  legend out of diagram to be right below graph summary, left-aligned");
+  the drawing, as wide as the page's content, with no frame of its own and
+  no text that explains it (the owner, 2026-12-05: "no separate frame
+  around graph, no explaining text before"): a line for two ends that
   wrote to each other, a circle for each end (a square for an agent of a
   linked server) with its ID under it, and the tooltip of the circle or
   line pointed at ("just show them as brief tooltip over agent's circle");
-  the legend under it ("move legenbd to bottom"); and when the data last
-  loaded.
+  and when the data last loaded.
 -->
 
 <div class="toolbar">
   <button type="button" (click)="again()">Refresh</button>
+  <!-- What a circle's size means (the owner, 2026-12-05). -->
+  <label for="graph-size">Size</label>
+  <select
+    id="graph-size"
+    title="What a circle's size means"
+    (change)="setSize($any($event.target).value)"
+  >
+    @for (s of sizes; track s.value) {
+      <option [value]="s.value" [selected]="s.value === size()">
+        {{ s.label }}
+      </option>
+    }
+  </select>
+  @if (zoomed()) {
+    <button
+      type="button"
+      id="graph-zoom-reset"
+      title="Show the whole drawing again"
+      (click)="resetZoom()"
+    >
+      Reset Zoom
+    </button>
+  }
   <span class="result">
     @if (error()) {
       <span class="errmsg" role="alert">{{ error() }}</span>
@@ -52,33 +78,39 @@
     />
     Unregistered
   </label>
-  <!-- What a circle's size means (the owner, 2026-12-05). -->
-  <label for="graph-size">Size</label>
-  <select
-    id="graph-size"
-    title="What a circle's size means"
-    (change)="setSize($any($event.target).value)"
-  >
-    @for (s of sizes; track s.value) {
-      <option [value]="s.value" [selected]="s.value === size()">
-        {{ s.label }}
-      </option>
-    }
-  </select>
 </div>
 
 <!-- How much shows, or why nothing does: it counts, it does not explain. -->
-<p class="graph-summary muted">{{ summary() }}</p>
+<p #line class="graph-summary muted">{{ summary() }}</p>
 
 @if (drawn(); as d) {
+  <!-- Right below the line that counts, left-aligned (2026-12-05). -->
+  <div class="graph-legend">
+    @for (m of legend(); track m.text) {
+      <span
+        ><i [class]="'mark ' + m.kind" [style.background]="m.color"></i
+        >{{ m.text }}</span
+      >
+    }
+  </div>
+
   <div class="graph-web">
+    <!-- The wheel zooms it, and a drag of its ground moves what shows. -->
     <svg
       #drawing
       class="graph-drawing"
       role="img"
       [attr.aria-label]="'Who wrote to whom: ' + summary()"
-      [attr.viewBox]="'0 0 ' + d.width + ' ' + d.height"
+      [attr.viewBox]="box()"
       [attr.data-settled]="d.settled ? '1' : null"
+      [attr.data-zoom]="zoomed() ? zoom().k.toFixed(2) : null"
+      [class.zoomed]="zoomed()"
+      [class.panning]="panning()"
+      (wheel)="wheel($event)"
+      (pointerdown)="panDown($event)"
+      (pointermove)="panMove($event)"
+      (pointerup)="panUp()"
+      (pointercancel)="panUp()"
     >
       <defs>
         @for (l of d.lines; track l.key) {
@@ -194,36 +226,15 @@
         [style.left.%]="t.left"
         [style.top.%]="t.top"
       >
-        @for (s of t.lines; track $index) {
-          <span [class.id]="t.named && $index === 0">{{ s }}</span>
-        }
-      </div>
-    }
-  </div>
-
-  <!-- Under the drawing (the owner, 2026-12-05). -->
-  <div class="graph-legend">
-    @if (scale(); as k) {
-      <svg
-        class="graph-scale"
-        role="img"
-        [attr.aria-label]="k.label"
-        [attr.viewBox]="'0 0 ' + k.width + ' ' + k.height"
-      >
-        <text class="axis" x="0" [attr.y]="k.height / 2">{{ k.title }}</text>
-        @for (m of k.dots; track $index) {
-          <circle [attr.cx]="m.cx" [attr.cy]="k.height / 2" [attr.r]="m.r" />
-          <text class="axis" [attr.x]="m.tx" [attr.y]="k.height / 2"
-            >{{ m.text }}</text
+        @for (row of t.lines; track $index) {
+          <span [class.id]="t.named && $index === 0"
+            >@for (s of row; track $index) {<span [class.dim]="s.dim">{{
+              s.text
+            }}</span
+            >}</span
           >
         }
-      </svg>
-    }
-    @for (m of legend(); track m.text) {
-      <span
-        ><i [class]="'mark ' + m.kind" [style.background]="m.color"></i
-        >{{ m.text }}</span
-      >
+      </div>
     }
   </div>
 }
