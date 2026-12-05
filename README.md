@@ -203,9 +203,11 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.
 
-**On either machine,** it worked if it prints `plugin installed in ...` and `client config ... points at home`.
-The binary is then at `~/.autocode/bin/autocode` there too: on `machine-b` you can delete `./autocode`, and add
-the folder to the `PATH` as in step 2.
+**On either machine,** the command puts the plugin into OpenCode's config folder, as
+`~/.config/opencode/plugins/autocode/index.js` by default: OpenCode loads it from there as a local plugin. It worked
+if it prints `plugin installed in ...` and `client config ... points at home`. The binary is then at
+`~/.autocode/bin/autocode` there too: on `machine-b` you can delete `./autocode`, and add the folder to the `PATH`
+as in step 2.
 
 **Then, on each machine:**
 
