@@ -155,15 +155,25 @@ describe('AgentsPage', () => {
     // 2026-11-17: "i want it like so: provider-slug-in-grey/model-slug");
     // no tooltip, as OpenCode has no name for it
     const model = row.querySelector('td.model')!;
-    expect(text(model.querySelector('code'))).toBe('prov/claude-opus-5-5');
+    // its effort, the model's variant, after the model and an @ (1.4.0;
+    // the owner, 2026-12-05: "i want model effotrts on all tabs to be
+    // displayed not as separate col byt in model col after @ sign, like
+    // nvidia-ih/aws/anthropic/bedrock-claude-opus-5-5@high, with @ greyed
+    // out like provider name now"); before, a column of its own
+    expect(text(model.querySelector('code'))).toBe('prov/claude-opus-5-5@high');
     const provider = model.querySelector('code .provider')!;
     expect(text(provider)).toBe('prov/');
     expect(provider.classList).toContain('muted');
     expect(text(model.querySelector('code .slug'))).toBe('claude-opus-5-5');
+    const at = model.querySelector('code .at')!;
+    expect(text(at)).toBe('@');
+    expect(at.classList).toContain('muted');
+    expect(text(model.querySelector('code .effort'))).toBe('high');
+    expect(model.querySelector('code .effort')!.classList).not.toContain(
+      'muted',
+    );
     expect(model.getAttribute('title')).toBeNull();
-    // its effort, the model's variant (the owner, 2026-11-17: "add col in
-    // agents tab for model effort")
-    expect(text(row.querySelector('td.model + td.effort'))).toBe('high');
+    expect(row.querySelector('td.effort')).toBeNull();
     // a click on Spend opens the Costs tab with this agent's row highlighted
     const spend = row.querySelector('td.spend')!;
     expect(text(spend)).toBe('$1.50 today / $12.35 total');
@@ -199,7 +209,6 @@ describe('AgentsPage', () => {
     expect(text(worker.querySelector('td.context'))).toBe('—');
     expect(worker.querySelector('td.context .bar')).toBeNull();
     expect(text(worker.querySelector('td.model'))).toBe('—');
-    expect(text(worker.querySelector('td.effort'))).toBe('—');
   });
 
   // The owner, 2026-11-09: "add bar under the context numbers on agents tab".
@@ -252,7 +261,7 @@ describe('AgentsPage', () => {
     );
     expect(cell('a:old').querySelector('.answered')).toBeNull();
     expect(cell('a:none').getAttribute('title')).toBe('Fable 5.2');
-    expect(text(cell('a:none'))).toBe('claude-agent/fable (5.2)');
+    expect(text(cell('a:none'))).toBe('claude-agent/fable@high (5.2)');
   });
 
   it('shows a model by its name where OpenCode has one, its ID in the tooltip; sorts by what shows', async () => {
@@ -275,14 +284,14 @@ describe('AgentsPage', () => {
     // claude-agent model, whose ID has no version, shows the one in its name
     // (the owner, 2026-11-17: "for claude-agent provider also add version in
     // (), like claude-agent/fable (5.2)")
-    expect(text(cell('a:named'))).toBe('claude-agent/fable (5.2)');
+    expect(text(cell('a:named'))).toBe('claude-agent/fable@high (5.2)');
     expect(text(cell('a:named').querySelector('code .version'))).toBe('(5.2)');
     expect(text(cell('a:named').querySelector('.provider'))).toBe(
       'claude-agent/',
     );
     expect(text(cell('a:named').querySelector('.slug'))).toBe('fable');
     expect(cell('a:named').getAttribute('title')).toBe('Fable 5.2');
-    expect(text(cell('a:plain'))).toBe('zeta/alpha-1');
+    expect(text(cell('a:plain'))).toBe('zeta/alpha-1@high');
     expect(cell('a:plain').getAttribute('title')).toBeNull();
     // only that provider's, and only with a name that has a version
     expect(modelVersion('claude-agent/fable', 'Fable 5.2')).toBe('5.2');
@@ -517,7 +526,6 @@ describe('AgentsPage', () => {
       'Description',
       'Status',
       'Model',
-      'Effort',
       'Spend',
       'Context',
       'Host',
@@ -530,7 +538,7 @@ describe('AgentsPage', () => {
     const lead = page.querySelector('tr[data-agent="kaggle:lead"]')!;
     expect(
       lead.querySelector(
-        'td.status + td.model + td.effort + td.spend + td.context + td.host',
+        'td.status + td.model + td.spend + td.context + td.host',
       ),
     ).not.toBeNull();
     const link = lead.querySelector('td.host a.id-link')!;
@@ -967,7 +975,6 @@ describe('AgentsPage', () => {
       'Description',
       'Status',
       'Model',
-      'Effort',
       'Spend',
       'Context',
       'Host',

@@ -48,7 +48,7 @@ import { folded } from '../format';
 import { AgentLink, highlightParam, scrollToHighlight } from '../links';
 import { leftText } from '../locks/locks-page';
 import { TRIGGER_HINT } from '../wakes/wakes-page';
-import { ModelText } from '../model';
+import { ModelText, shown } from '../model';
 import { MoreRow, Paged, paged } from '../more';
 import { SortHead, Sorting } from '../sort';
 import { Updated } from '../updated';
@@ -56,6 +56,11 @@ import { Updated } from '../updated';
 // A run's state as the page says it: Starting, Running, Succeeded...
 export function stateText(state: string): string {
   return state ? state[0]!.toUpperCase() + state.slice(1) : state;
+}
+
+// A run that has not ended: what it was sent and its result may still come.
+function working(run: { state: string }): boolean {
+  return run.state === 'starting' || run.state === 'running';
 }
 
 // A cost in dollars, to the cent.
@@ -151,12 +156,12 @@ export class JobsPage {
       name: { text: (j) => j.name },
       where: { text: (j) => `${j.machine ?? j.host} ${j.directory ?? ''}` },
       // by what the cells show, as on the Agents tab
-      model: { text: (j) => j.model },
-      effort: { text: (j) => j.variant },
+      model: { text: (j) => shown(j.model, j.variant) },
       trigger: { text: (j) => j.trigger },
       next: { time: (j) => j.next, first: 'asc' },
       to: { text: (j) => j.to },
       last: { time: (j) => j.last_run?.started },
+      today: { number: (j) => j.cost_today },
       by: { text: (j) => j.created_by ?? 'owner' },
     },
     by: 'name',
@@ -165,8 +170,7 @@ export class JobsPage {
     columns: {
       run: { text: (r) => r.id },
       by: { text: (r) => r.by },
-      model: { text: (r) => r.model ?? '' },
-      effort: { text: (r) => r.variant ?? '' },
+      model: { text: (r) => shown(r.model, r.variant) },
       state: { text: (r) => stateText(r.state) },
       started: { time: (r) => r.started },
       ended: { time: (r) => r.ended },
@@ -206,8 +210,6 @@ export class JobsPage {
   protected readonly failed = signal('');
   protected readonly updatedAt = signal<number | null>(null);
   protected readonly busy = signal(false);
-  // The text typed for a run, by job.
-  protected readonly runTexts = signal<Record<string, string>>({});
   // The run a link led to (?run=): highlighted, and scrolled into view.
   protected readonly target = highlightParam('run');
   // a job a link points at (the Costs tab's job rows: the owner, 2026-11-09)
@@ -278,10 +280,16 @@ export class JobsPage {
     );
     // A link to a job opens its sub-row; a link to a run opens its job's
     // (the deleted jobs' row for a run whose job is gone) and the run.
+    // Each link leads once: what the owner closes or opens after it stays
+    // so at the next refresh.
+    let ledJob: string | null = null;
     effect(() => {
       const name = this.jobTarget();
-      if (name && this.jobs().some((j) => j.name === name))
-        untracked(() => this.show(name));
+      if (!name) ledJob = null;
+      if (!name || name === ledJob) return;
+      if (!this.jobs().some((j) => j.name === name)) return;
+      ledJob = name;
+      untracked(() => this.show(name));
     });
     let led: string | null = null;
     effect(() => {
@@ -322,6 +330,11 @@ export class JobsPage {
           ? this.orphans().length > 0
           : jobs.some((j) => j.name === this.open());
       if (this.open() && !there) this.close();
+      // the open run still works: what it was sent and its result may have
+      // come since it was opened
+      const shown = this.detail();
+      if (shown && shown.id === this.openRun() && working(shown))
+        void this.loadRun(shown.id);
       this.error.set('');
       this.updatedAt.set(Date.now());
     } catch (err) {
@@ -401,7 +414,10 @@ export class JobsPage {
   protected noPrompt(run: Run): string {
     if (run.state === 'skipped') return 'It was skipped: it was sent nothing.';
     if (run.state === 'starting') return 'Not sent yet: its session starts.';
-    return 'Not kept: this run is from before 1.4.0.';
+    return (
+      'None kept: this run is from before 1.4.0, or it ended before it ' +
+      'was sent one.'
+    );
   }
 
   // How long until a time, as of the lists' last load.
@@ -415,22 +431,21 @@ export class JobsPage {
     return !STARTERS.includes(to) && !/[*,]/.test(to);
   }
 
-  protected runText(job: Job): string {
-    return this.runTexts()[job.name] ?? '';
-  }
-
-  protected setRunText(job: Job, text: string): void {
-    this.runTexts.update((all) => ({ ...all, [job.name]: text }));
-  }
-
-  // A run now, with the text typed beside Run Now.
-  protected async runNow(job: Job): Promise<void> {
+  /*
+   * A run now. It asks for the text to add to the job's prompt (1.4.0; the
+   * owner, 2026-12-05: "rename run now button to run and ask for prompt
+   * only when we click it (to save space in col)"): OK with nothing typed
+   * starts a run without text, Cancel starts none.
+   */
+  protected async run(job: Job): Promise<void> {
+    const text = prompt(
+      `Run job ${job.name} now?\n\nText to add to the job's prompt for ` +
+        'this run (optional):',
+      '',
+    );
+    if (text === null) return;
     await this.act(async () => {
-      const run = await this.api.runJob(
-        job.name,
-        this.runText(job).trim() || undefined,
-      );
-      this.setRunText(job, '');
+      const run = await this.api.runJob(job.name, text.trim() || undefined);
       return `Started run ${run.id}.`;
     });
     await this.refresh();

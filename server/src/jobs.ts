@@ -66,6 +66,8 @@ export interface JobsDeps {
   alert: (title: string, body: string) => void
   // the run's spend so far, all its days
   spent: (agent: string) => number
+  // what a job's runs spent today
+  costToday: (job: string) => number
   // the asks' notice text for a run started for one
   askText: (ask: string) => string | null
   // the agent that opened an ask
@@ -140,6 +142,8 @@ export class Jobs {
       last_run: last
         ? { id: last.id, state: last.state, started: iso(last.started_at) }
         : null,
+      // what its runs spent today, all of them (1.4.0)
+      cost_today: this.d.costToday(row.name),
       created_at: iso(row.created_at),
       updated_at: iso(row.updated_at),
     }

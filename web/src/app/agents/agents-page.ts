@@ -41,7 +41,7 @@ import { HostLink, highlightParam, scrollToHighlight } from '../links';
 import { FoldRow, Folds } from '../fold';
 import { contains } from '../filter';
 import { Latest } from '../latest';
-import { ModelText, modelTip } from '../model';
+import { ModelText, modelTip, shown } from '../model';
 import { MoreRow, Paged, paged } from '../more';
 import { SortHead, Sorting } from '../sort';
 import { Updated } from '../updated';
@@ -151,9 +151,8 @@ export class AgentsPage {
       id: { text: (a) => a.id },
       desc: { text: (a) => a.description },
       status: { text: (a) => a.status },
-      // by what the cell shows: provider/model
-      model: { text: (a) => a.model },
-      effort: { text: (a) => a.effort },
+      // by what the cell shows: provider/model@effort
+      model: { text: (a) => shown(a.model, a.effort) },
       spend: { number: (a) => a.cost?.today_usd },
       context: { number: (a) => a.cost?.context },
       host: { text: (a) => a.host },

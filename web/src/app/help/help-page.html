@@ -347,7 +347,7 @@
       </li>
       <li>
         The jobs' schedules. A job still starts a run when its trigger falls
-        due, and Run Now still works. To keep a job from starting runs, delete
+        due, and Run still works. To keep a job from starting runs, delete
         it or set its trigger to <code>fire-only</code>.
       </li>
     </ul>
@@ -1364,7 +1364,7 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         To check: <code>autocode job list</code> shows the job and its next
         run. <code>autocode job run daily-report</code> starts a run now.
-        Set a Job and Run Now on the
+        Set a Job and Run on the
         <a routerLink="/help" fragment="web-jobs"
           >{{ sec['web-jobs'].label }}</a
         >
@@ -1402,7 +1402,7 @@ autocode job set daily-report --host HOST --model MODEL \
         <tr>
           <td><code>fire-only</code></td>
           <td>
-            only when started: by Run Now, <code>autocode job run</code>, an
+            only when started: by Run, <code>autocode job run</code>, an
             agent or an ask
           </td>
         </tr>
@@ -1701,10 +1701,11 @@ autocode job set daily-report --host HOST --model MODEL \
         agent's model or effort changes.
       </li>
       <li>
-        Effort: how hard the model is set to think, like high or max.
-        OpenCode calls it the model's variant; it is the Variant of a job and
-        <code>--variant</code> in the CLI. A dash means the model's default.
-        You set it in OpenCode, not here.
+        After the model and an @ comes its effort: how hard the model is set
+        to think, like claude-agent/fable@high. OpenCode calls it the
+        model's variant; it is the Variant of a job and
+        <code>--variant</code> in the CLI. A model without an @ runs with
+        its default. You set it in OpenCode, not here.
       </li>
       <li>
         Spend: today and in total. A click shows the agent's row on the Costs
@@ -1951,14 +1952,15 @@ autocode job set daily-report --host HOST --model MODEL \
     </h3>
     <ul>
       <li>
-        The jobs. The columns: Name, Where (machine and folder), Model and
-        Effort (both as on the Agents tab), Trigger, Next, To (where its
-        result goes), Last Run (a link to that run's row) and Set By (the
-        agent that set the job, or owner).
+        The jobs. The columns: Name, Where (machine and folder), Model with
+        its effort (as on the Agents tab), Trigger, Next, To (where its
+        result goes), Last Run (a link to that run's row), Cost Today (what
+        its runs spent today, all of them) and Set By (the agent that set
+        the job, or owner).
       </li>
       <li>
-        Run Now starts a run. The text in the field beside it is added to the
-        job's prompt.
+        Run starts a run. It asks first for text to add to the job’s prompt:
+        leave it empty for none, or cancel to start no run.
       </li>
       <li>
         Edit fills Set a Job with the job. Delete removes the job after you
@@ -1983,8 +1985,8 @@ autocode job set daily-report --host HOST --model MODEL \
         the page remembers which.
       </li>
       <li>
-        The runs. The columns: Run, Started By, Model and Effort (what the
-        run started with: a job set again later does not change them),
+        The runs. The columns: Run, Started By, Model with its effort (what
+        the run started with: a job set again later does not change them),
         State, Started, Ended, Cost, Result and Reason (why a run failed or
         was skipped).
       </li>

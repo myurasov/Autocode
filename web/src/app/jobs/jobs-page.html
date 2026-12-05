@@ -197,11 +197,11 @@
       <th appSort="name" [sorting]="jobSorting">Name</th>
       <th appSort="where" [sorting]="jobSorting">Where</th>
       <th appSort="model" [sorting]="jobSorting">Model</th>
-      <th appSort="effort" [sorting]="jobSorting">Effort</th>
       <th appSort="trigger" [sorting]="jobSorting">Trigger</th>
       <th appSort="next" [sorting]="jobSorting">Next</th>
       <th appSort="to" [sorting]="jobSorting">To</th>
       <th appSort="last" [sorting]="jobSorting">Last Run</th>
+      <th class="num" appSort="today" [sorting]="jobSorting">Cost Today</th>
       <th appSort="by" [sorting]="jobSorting">Set By</th>
       <th></th>
     </tr>
@@ -215,7 +215,9 @@
         [class.highlight]="j.name === jobTarget()"
         [attr.aria-current]="j.name === jobTarget() ? 'true' : null"
         [attr.aria-expanded]="isOpen(j.name)"
+        tabindex="0"
         (click)="rowClick($event, j.name)"
+        (keydown.enter)="rowClick($event, j.name)"
       >
         <!-- the arrow turns down when the job's sub-row is open -->
         <td class="name id-like" [attr.title]="j.description || null">
@@ -237,16 +239,13 @@
              name where one is known in the tooltip; the variant as its
              Effort. -->
         <td class="model" [attr.title]="j.model_name || null">
-          <app-model [model]="j.model" [name]="j.model_name" />
+          <app-model
+            [model]="j.model"
+            [name]="j.model_name"
+            [effort]="j.variant"
+          />
           @if (j.agent) {
             &ngsp;<div class="muted">agent {{ j.agent }}</div>
-          }
-        </td>
-        <td class="effort">
-          @if (j.variant) {
-            {{ j.variant }}
-          } @else {
-            <span class="muted">—</span>
           }
         </td>
         <td class="trigger">{{ j.trigger }}</td>
@@ -280,6 +279,15 @@
             <span class="muted">—</span>
           }
         </td>
+        <!-- What its runs spent today, all of them (1.4.0; the owner,
+             2026-12-05: "i want jobs to have cost today col"). -->
+        <td class="num today">
+          @if (j.cost_today) {
+            {{ costText(j.cost_today) }}
+          } @else {
+            <span class="muted">{{ costText(0) }}</span>
+          }
+        </td>
         <!-- who set it: an agent, else the owner (the owner, 2026-11-09) -->
         <td class="by id-like">
           @if (j.created_by) {
@@ -289,21 +297,12 @@
           }
         </td>
         <td class="actions">
-          <div class="run-now">
-            <input
-              data-draft
-              type="text"
-              aria-label="Text for the run"
-              placeholder="text (optional)"
-              [value]="runText(j)"
-              (input)="setRunText(j, $any($event.target).value)"
-              (keydown.enter)="runNow(j)"
-            />
-            <button type="button" [disabled]="busy()" (click)="runNow(j)">
-              Run Now
-            </button>
-          </div>
+          <!-- Run asks for the run's text when it is clicked (the owner,
+               2026-12-05: "to save space in col"). -->
           <div class="row-buttons">
+            <button type="button" [disabled]="busy()" (click)="run(j)">
+              Run
+            </button>
             <button type="button" [disabled]="busy()" (click)="edit(j)">
               Edit
             </button>
@@ -341,7 +340,12 @@
     }
     <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
     @if (jobPage().left) {
-      <tr app-more [columns]="10" [left]="jobPage().left" (more)="paging.more('jobs')"></tr>
+      <tr
+        app-more
+        [columns]="10"
+        [left]="jobPage().left"
+        (more)="paging.more('jobs')"
+      ></tr>
     }
     <!-- The runs of jobs that were deleted since: a row of their own, which
          opens like a job's; only when there are such runs. -->
@@ -351,7 +355,9 @@
         [attr.data-job]="DELETED"
         [class.sel]="isOpen(DELETED)"
         [attr.aria-expanded]="isOpen(DELETED)"
+        tabindex="0"
         (click)="rowClick($event, DELETED)"
+        (keydown.enter)="rowClick($event, DELETED)"
       >
         <td class="name" colspan="10">
           <span class="chevron" aria-hidden="true"></span>Deleted jobs
@@ -393,7 +399,6 @@
         <th appSort="by" [sorting]="runSorting">Started By</th>
         <!-- the model and effort it started with (the owner, 2026-11-28) -->
         <th appSort="model" [sorting]="runSorting">Model</th>
-        <th appSort="effort" [sorting]="runSorting">Effort</th>
         <th appSort="state" [sorting]="runSorting">State</th>
         <th appSort="started" [sorting]="runSorting">Started</th>
         <th appSort="ended" [sorting]="runSorting">Ended</th>
@@ -412,7 +417,9 @@
           [class.highlight]="r.id === target()"
           [attr.aria-current]="r.id === target() ? 'true' : null"
           [attr.aria-expanded]="openRun() === r.id"
+          tabindex="0"
           (click)="runClick($event, r)"
+          (keydown.enter)="runClick($event, r)"
         >
           <td class="id id-like" [attr.title]="r.text || null">
             <span class="chevron" aria-hidden="true"></span
@@ -433,20 +440,21 @@
                says neither -->
           <td class="model" [attr.title]="r.model_name || null">
             @if (r.model; as model) {
-              <app-model [model]="model" [name]="r.model_name" />
-            } @else {
-              <span class="muted">—</span>
-            }
-          </td>
-          <td class="effort">
-            @if (r.variant) {
-              {{ r.variant }}
+              <app-model
+                [model]="model"
+                [name]="r.model_name"
+                [effort]="r.variant"
+              />
             } @else {
               <span class="muted">—</span>
             }
           </td>
           <td class="state">{{ stateText(r.state) }}</td>
-          <td class="time started" [title]="r.started" [appTime]="r.started"></td>
+          <td
+            class="time started"
+            [title]="r.started"
+            [appTime]="r.started"
+          ></td>
           @if (r.ended) {
             <td class="time ended" [title]="r.ended" [appTime]="r.ended"></td>
           } @else {
@@ -487,7 +495,7 @@
              kept, its whole result and its reason. -->
         @if (openRun() === r.id) {
           <tr class="detail run-detail" [attr.data-run-detail]="r.id">
-            <td [attr.colspan]="withJob ? 12 : 11">
+            <td [attr.colspan]="withJob ? 11 : 10">
               <h3>Prompt</h3>
               @if (detail(); as d) {
                 @if (d.prompt) {
@@ -519,14 +527,19 @@
         }
       } @empty {
         <tr>
-          <td class="muted" [attr.colspan]="withJob ? 12 : 11">
+          <td class="muted" [attr.colspan]="withJob ? 11 : 10">
             {{ loaded() ? 'No runs yet.' : 'Loading...' }}
           </td>
         </tr>
       }
       <!-- at most 25 rows, then "..." for 25 more (the owner, 2026-11-09) -->
       @if (runPage().left) {
-        <tr app-more [columns]="withJob ? 12 : 11" [left]="runPage().left" (more)="paging.more('runs')"></tr>
+        <tr
+          app-more
+          [columns]="withJob ? 11 : 10"
+          [left]="runPage().left"
+          (more)="paging.more('runs')"
+        ></tr>
       }
     </tbody>
   </table>

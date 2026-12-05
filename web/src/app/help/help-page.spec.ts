@@ -934,9 +934,20 @@ describe('HelpPage', () => {
     // a run's model and effort (the owner, 2026-11-28: "also, display
     // model/effort in runs table")
     expect(tab).toContain(
-      'The columns: Run, Started By, Model and Effort (what the run ' +
+      'The columns: Run, Started By, Model with its effort (what the run ' +
         'started with: a job set again later does not change them), State',
     );
+    // 1.4.0 (the owner, 2026-12-05: "i want jobs to have cost today col";
+    // "rename run now button to run and ask for prompt only when we click
+    // it")
+    for (const part of [
+      'Cost Today (what its runs spent today, all of them)',
+      'Run starts a run. It asks first for text to add to the job’s ' +
+        'prompt: leave it empty for none, or cancel to start no run',
+    ])
+      expect(tab, part).toContain(part);
+    expect(tab).not.toContain('Run Now');
+    expect(tab).not.toContain('field beside it');
     // 1.4.0 (the owner, 2026-12-05: "make job runs appear as expanding
     // sub-row on each job row", "for each job and run show its prompt")
     for (const part of [
@@ -952,7 +963,7 @@ describe('HelpPage', () => {
     expect(tab).not.toContain('under Runs: the runs');
     expect(tab).not.toContain('you pick in Job');
     for (const part of [
-      'Run Now',
+      'Run starts a run',
       'Set a Job',
       'Set Job',
       'Edit',
@@ -1365,12 +1376,16 @@ describe('HelpPage', () => {
     // and "i want models/efforts tho be shown in the same way on agents
     // and jobs tabs"
     expect(section(page, 'web-jobs')).toContain(
-      'Model and Effort (both as on the Agents tab)',
+      'Model with its effort (as on the Agents tab)',
     );
-    // the owner, 2026-11-17: "add col in agents tab for model effort"
+    // the owner, 2026-11-17: "add col in agents tab for model effort";
+    // 2026-12-05: "not as separate col byt in model col after @ sign, like
+    // nvidia-ih/aws/anthropic/bedrock-claude-opus-5-5@high"
     expect(agents).toContain(
-      'Effort: how hard the model is set to think, like high or max',
+      'After the model and an @ comes its effort: how hard the model is ' +
+        'set to think, like claude-agent/fable@high',
     );
+    expect(agents).not.toContain('Effort: how hard');
     expect(agents).toContain('You set it in OpenCode, not here');
     // the owner, 2026-11-17: "working agent is active by definition"
     expect(agents).toContain(

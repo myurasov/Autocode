@@ -4355,10 +4355,14 @@ test("Jobs: a job set through the form on the fixture's host", async ({
     const row = page.locator(`table.jobs tr[data-job="${name}"]`)
     await expect(row.locator("td.where")).toHaveText("smoke /work")
     // a model as on the Agents tab: provider/model, the provider in grey;
-    // no variant, so no effort (the owner, 2026-11-17)
+    // no variant, so no @ and no effort after it (1.4.0: the effort has no
+    // column of its own)
     await expect(row.locator("td.model code")).toHaveText("test/model")
     await expect(row.locator("td.model .provider")).toHaveText("test/")
-    await expect(row.locator("td.model + td.effort")).toHaveText("—")
+    await expect(row.locator("td.model .at")).toHaveCount(0)
+    await expect(row.locator("td.effort")).toHaveCount(0)
+    // nothing spent today (1.4.0: the Cost Today column)
+    await expect(row.locator("td.today")).toHaveText("$0.00")
     await expect(row.locator("td.trigger")).toHaveText("every 1h")
     await expect(row.locator("td.next")).toHaveText(/\(in (59m|1h)\)$/)
     await expect(row.locator("td.to")).toHaveText("owner")
@@ -4377,15 +4381,17 @@ test("Jobs: a job set through the form on the fixture's host", async ({
  * job runs appear as expanding sub-row on each job row, similar to task
  * expansion on aisee web ui", "for each job and run show its prompt"): a
  * click on the job's row opens a row under it with the job's prompt and its
- * runs; there is no table of every job's runs any more. Run Now starts a
- * run with the text typed beside it (the fixture's host has no plugin, so it
- * stays starting); its row shows in the sub-row, with the model and the
- * effort it started with (the owner, 2026-11-28: "also, display
- * model/effort in runs table"); the job's Last Run links to it and opens
- * it; a second Run Now is refused while it runs; the open job is open
- * again after a reload.
+ * runs; there is no table of every job's runs any more. Run asks for the
+ * run's text and starts a run with it (the owner, 2026-12-05: "rename run
+ * now button to run and ask for prompt only when we click it"; the
+ * fixture's host has no plugin, so the run stays starting); its row shows
+ * in the sub-row, with the model and, after an @, the effort it started
+ * with (the owner, 2026-11-28: "also, display model/effort in runs table";
+ * 2026-12-05: "in model col after @ sign"); the job's Last Run links to it
+ * and opens it; a second Run is refused while it runs; the open job is
+ * open again after a reload.
  */
-test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a second one is refused", async ({
+test("Jobs: a job's row opens its prompt and its runs; Run asks for the text and starts a run; a second one is refused", async ({
   page,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -4421,7 +4427,6 @@ test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a s
       "Run",
       "Started By",
       "Model",
-      "Effort",
       "State",
       "Started",
       "Ended",
@@ -4430,9 +4435,44 @@ test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a s
       "Reason",
       "",
     ])
-    // typing in the row's field and its button do not close the row
-    await row.getByRole("textbox", { name: "Text for the run" }).fill("Now.")
-    await row.getByRole("button", { name: "Run Now", exact: true }).click()
+    // the job's own cells: its effort after a grey @, no Effort column
+    await expect(row.locator("td.model code")).toHaveText("test/model@high")
+    expect(
+      await row.locator("td.model code").evaluate((code) => {
+        const color = (sel: string) =>
+          getComputedStyle(code.querySelector(sel)!).color
+        return (
+          color(".at") === color(".provider") &&
+          color(".effort") === color(".slug") &&
+          color(".at") !== color(".slug")
+        )
+      }),
+    ).toBe(true)
+    await expect(page.locator("table.jobs > thead th")).toHaveText([
+      "Name",
+      "Where",
+      "Model",
+      "Trigger",
+      "Next",
+      "To",
+      "Last Run",
+      "Cost Today",
+      "Set By",
+      "",
+    ])
+    // Run asks for the text; its button does not close the row. No field
+    // stands in the row any more.
+    await expect(row.locator("td.actions input")).toHaveCount(0)
+    const asked: string[] = []
+    page.once("dialog", (dialog) => {
+      asked.push(`${dialog.type()}: ${dialog.message()}`)
+      void dialog.accept("Now.")
+    })
+    await row.getByRole("button", { name: "Run", exact: true }).click()
+    expect(asked).toEqual([
+      `prompt: Run job ${name} now?\n\nText to add to the job's prompt ` +
+        "for this run (optional):",
+    ])
     const notice = page.locator(".toolbar .notice")
     await expect(notice).toHaveText(
       new RegExp(`^Started run ${name}:\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d\\.$`),
@@ -4443,17 +4483,16 @@ test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a s
     await expect(run.locator("td.state")).toHaveText(/^(Starting|Running)$/)
     await expect(run.locator("td.by")).toHaveText("owner")
     // what it started with, shown as on the jobs' table
-    await expect(run.locator("td.model code")).toHaveText("test/model")
+    await expect(run.locator("td.model code")).toHaveText("test/model@high")
     await expect(run.locator("td.model code .provider")).toHaveText("test/")
-    await expect(run.locator("td.effort")).toHaveText("high")
+    await expect(run.locator("td.model code .effort")).toHaveText("high")
     // the job set again with another model and prompt: this run keeps its
     // own model; the sub-row shows the job's prompt as it is now
     await setJob(api, name, { model: "test/other", prompt: "Count it." })
     await page.getByRole("button", { name: "Refresh", exact: true }).click()
     await expect(row.locator("td.model code")).toHaveText("test/other")
     await expect(sub.locator("> td > pre.prompt")).toHaveText("Count it.")
-    await expect(run.locator("td.model code")).toHaveText("test/model")
-    await expect(run.locator("td.effort")).toHaveText("high")
+    await expect(run.locator("td.model code")).toHaveText("test/model@high")
     await expect(row.locator("td.last")).toHaveText(/^(Starting|Running) /)
     // the Last Run link opens that run under its row: the prompt it was
     // sent (none yet: its session never starts here), its text, its result
@@ -4476,7 +4515,12 @@ test("Jobs: a job's row opens its prompt and its runs; Run Now starts a run; a s
     await expect(opened).toHaveCount(0)
     await run.locator("td.state").click()
     await expect(opened).toHaveCount(1)
-    await row.getByRole("button", { name: "Run Now", exact: true }).click()
+    // Cancel in the dialog starts nothing; OK with no text asks the server
+    page.once("dialog", (dialog) => void dialog.dismiss())
+    await row.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(page.locator(".toolbar .errmsg")).toHaveCount(0)
+    page.once("dialog", (dialog) => void dialog.accept(""))
+    await row.getByRole("button", { name: "Run", exact: true }).click()
     await expect(page.locator(".toolbar .errmsg")).toHaveText(
       new RegExp(`job ${name} is running: ${id}|started this minute`),
     )
@@ -5232,7 +5276,7 @@ test("layout: the text is 15 px", async ({ page }) => {
   const jobs = await sizes([
     "table.jobs td.where",
     "table.jobs td.trigger",
-    "table.jobs input[type=text]",
+    "table.jobs td.today",
     "details.panel summary",
   ])
   await openTab(page, "History")
@@ -5864,7 +5908,7 @@ test("layout: Agents with long descriptions, models, spend and context fits 1512
       await openTab(page, "Agents")
       const row = page.locator(`table.agents tr[data-agent="${ids[2]}"]`)
       await expect(row.locator("td.model code")).toHaveText(
-        "nvidia-ih/aws/anthropic/bedrock-claude-opus-5-5",
+        "nvidia-ih/aws/anthropic/bedrock-claude-opus-5-5@medium",
       )
       await expect(row.locator("td.model .provider")).toHaveText(
         "nvidia-ih/aws/anthropic/",
@@ -5874,16 +5918,19 @@ test("layout: Agents with long descriptions, models, spend and context fits 1512
         `table.agents tr[data-agent="${ids[1]}"] td.model`,
       )
       await expect(named.locator("code")).toHaveText(
-        "nvidia-ih/azure/anthropic/claude-opus-5-5",
+        "nvidia-ih/azure/anthropic/claude-opus-5-5@medium",
       )
       await expect(named).toHaveAttribute("title", "Opus 5.5 (1M context)")
       // a claude-agent model with its version (the owner, 2026-11-17: "like
       // claude-agent/fable (5.2)"); no other provider's
       await expect(
         page.locator(`table.agents tr[data-agent="${ids[0]}"] td.model code`),
-      ).toHaveText("claude-agent/fable (5.2)")
+      ).toHaveText("claude-agent/fable@medium (5.2)")
       await expect(named.locator(".version")).toHaveCount(0)
-      await expect(row.locator("td.model + td.effort")).toHaveText("medium")
+      // the effort after a grey @, in no column of its own (1.4.0)
+      await expect(row.locator("td.model .at")).toHaveText("@")
+      await expect(row.locator("td.model .effort")).toHaveText("medium")
+      await expect(row.locator("td.effort")).toHaveCount(0)
       await expect(row.locator("td.status")).toContainText("working")
       await expect(row.locator("td.spend")).toContainText(" today / $")
       const over = await overflow(page)

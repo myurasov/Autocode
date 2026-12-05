@@ -1097,9 +1097,7 @@ table.agents td.context a:hover {
  * slash, Context only after one of its own.
  */
 table.agents td.spend .part,
-table.agents td.context .part,
-table.agents td.effort,
-table.jobs td.effort {
+table.agents td.context .part {
   white-space: nowrap;
 }
 /*
@@ -1138,22 +1136,24 @@ table.locks .left {
   white-space: nowrap;
 }
 /*
- * Jobs (tier 0f): Run Now with its text field beside it, Edit and Delete
- * under them; where a job runs (machine, then its folder, and an offline
- * mark); a last run's time on two lines at most; a run's result as wide as
- * a message's text.
+ * Jobs (tier 0f): Run, Edit and Delete in a row (Run asks for its text when
+ * clicked, 1.4.0); where a job runs (machine, then its folder, and an
+ * offline mark); a last run's time on two lines at most; a run's result as
+ * wide as a message's text; what a job's runs cost today on one line.
  */
-table.jobs .run-now {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin-bottom: calc(0.3rem - 1px);
+table.jobs td.actions .row-buttons {
+  white-space: nowrap;
 }
-table.jobs .run-now input[type="text"] {
-  width: 7rem;
+table.jobs td.today {
+  white-space: nowrap;
 }
-table.jobs .run-now button {
-  margin-right: 0;
+/*
+ * A model's effort follows it after an @ (1.4.0): the two stay together at
+ * a line's end, so a narrow cell breaks before the @, never after it.
+ */
+td.model code .at,
+td.model code .effort {
+  white-space: nowrap;
 }
 table.jobs .offline {
   display: block;

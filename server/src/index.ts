@@ -767,6 +767,7 @@ export async function startServer(
     },
     alert: (title, body) => inbox.open("alert", { title, body }),
     spent: (agent) => costs.runCost(agent),
+    costToday: (job) => costs.jobToday(job),
     askText: (ask) => asks.askText(ask),
     askedBy: (ask) =>
       (

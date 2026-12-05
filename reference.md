@@ -1503,12 +1503,13 @@ yours from the ID column of `autocode hosts`.
 | `--run-usd DOLLARS` | the run's cost cap in dollars | no cap |
 | `--keep-session` | keep the session of a run that succeeded | it is removed |
 
-The Jobs tab does the same: **Set a Job**, **Edit**, **Run Now**, **Delete**.
+The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**.
 
 ### Start Runs
 
 - **On schedule:** the trigger starts runs.
-- **By you:** `autocode job run NAME`, with `--text "..."` to add to the prompt; or **Run Now**.
+- **By you:** `autocode job run NAME`, with `--text "..."` to add to the prompt; or **Run** on the Jobs tab, which
+  asks for that text.
 - **By an agent:** `autocode_me action=run job=NAME text=...`. Its text is added to the prompt, marked as its own.
   The result comes back to it as a notice, `[autocode] result of run NAME:... ($1.02)`, with what the run cost
   when it ended.
@@ -2016,11 +2017,15 @@ tab are days in the server's zone.
 
 **Agents**
 
-- One row per agent, grouped by machine: status, model, effort, spend, context, host, folder, session, times.
+- One row per agent, grouped by machine: status, model with its effort, spend, context, host, folder, session,
+  times.
 - **Model** is the model that the agent's session is set to, as of its last turn's start or step: its provider in
   grey, a slash and the model, like `claude-agent/fable`. Hover for its name where OpenCode has one, like
   `Fable 5.2`. The name comes from the agents' steps, so it is there once one agent has run that model. A
   `claude-agent` model also shows its version, taken from that name: `claude-agent/fable (5.2)`.
+  - **Its effort follows it after an `@`,** like `nvidia-ih/aws/anthropic/bedrock-claude-opus-5-5@high`. The effort
+    is how hard the model is set to think: OpenCode calls it the model's variant. A model without an `@` runs with
+    its default. The Jobs tab shows a job's and a run's model the same way.
   - **When it changes,** History gets `agent.model` with the old and the new model and effort.
   - **Which model answered.** OpenCode records the model that was asked for. For a `claude-agent` session,
     Autocode also reads from Claude Code's own transcript which model answered the last turn: the tooltip says
@@ -2097,14 +2102,16 @@ tab are days in the server's zone.
 
 **Jobs**
 
-- The jobs: where, model and effort (both as on the Agents tab), trigger, next run, where results go, Last Run,
-  and **Set By**: the owner, or the agent that set it.
-- **Run Now**, with optional text; **Edit**; **Delete**; **Set a Job**, on a host that is online.
+- The jobs: where, model with its effort (as on the Agents tab), trigger, next run, where results go, Last Run,
+  **Cost Today** (what the job's runs spent today, all of them), and **Set By**: the owner, or the agent that set
+  it.
+- **Run** asks for optional text to add to the job's prompt, then starts a run; **Edit**; **Delete**; **Set a
+  Job**, on a host that is online.
 - **A click on a job's row opens it:** a row under it shows the job's prompt and its runs, newest first. One job is
   open at a time, and the page remembers which.
-- The runs: who started it, the model and effort it started with, state, times, its own cost, result, and why one
-  failed or was skipped. A job set again later does not change what its earlier runs say. **Delete Session**
-  removes the kept session of a failed run.
+- The runs: who started it, the model with the effort it started with, state, times, its own cost, result, and
+  why one failed or was skipped. A job set again later does not change what its earlier runs say. **Delete
+  Session** removes the kept session of a failed run.
 - **A click on a run's row opens it:** the prompt that the run was sent, whole, and its whole result. A run from
   before 1.4.0 has no prompt kept.
 - The runs of jobs that were deleted since are under **Deleted jobs**, at the end.

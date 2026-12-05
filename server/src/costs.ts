@@ -147,6 +147,21 @@ export class Costs {
     )
   }
 
+  // What a job's runs spent today, all of them: the Jobs page's Cost Today
+  // (1.4.0; the owner, 2026-12-05: "i want jobs to have cost today col").
+  jobToday(job: string): number {
+    const usd =
+      (
+        this.db
+          .query(
+            "SELECT SUM(c.usd) AS usd FROM run_costs c " +
+              "JOIN runs r ON r.id = c.run_id WHERE r.job = ? AND c.day = ?",
+          )
+          .get(job, this.day()) as any
+      )?.usd ?? 0
+    return round(usd)
+  }
+
   // A run's own spend over all its days: its cost on the Jobs page, run_usd.
   runCost(run: string): number {
     const usd =

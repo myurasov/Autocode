@@ -249,6 +249,8 @@ export interface Job {
   // the agent that set it (the owner, 2026-11-09), else null: the owner's
   created_by?: string | null;
   last_run: { id: string; state: string; started: string } | null;
+  // what its runs spent today, all of them, in dollars (1.4.0)
+  cost_today: number;
   created_at: string;
   updated_at: string;
 }

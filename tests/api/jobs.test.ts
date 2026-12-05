@@ -955,6 +955,50 @@ describe("review of 0f", () => {
     })
   })
 
+  /*
+   * 1.4.0 (the owner, 2026-12-05: "i want jobs to have cost today col"):
+   * a job says what its runs spent today, all of them, by the server's
+   * day. Before, the Jobs page had a run's own cost alone, over all its
+   * days.
+   */
+  test("a job says what its runs cost today: every run's part of today, and not yesterday's", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, timeout: "2d" })
+    await owner("PUT", "/v1/jobs/other", JOB)
+    const today = async (name = "mail") =>
+      (await owner("GET", "/v1/jobs")).body.jobs.find(
+        (j: any) => j.name === name,
+      ).cost_today
+    expect(await today()).toBe(0)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [
+      { type: "cost", session: "ses_run1", usd: 0.7, context: 1000 },
+    ])
+    expect(await today()).toBe(0.7)
+    const { sessionToken } = await import("../helpers/server.ts")
+    const token = await sessionToken(t, HOST, "ses_run1")
+    expect(
+      (await as(token, "POST", "/v1/me/finish", { result: "Done." })).status,
+    ).toBe(200)
+    // a second run the same day adds to it; another job's does not
+    t.clock.advance(MIN)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [
+      { type: "cost", session: "ses_run2", usd: 0.25, context: 1000 },
+    ])
+    expect(await today()).toBe(0.95)
+    expect(await today("other")).toBe(0)
+    // past the server's midnight (it is 05:01 there) the run goes on: only
+    // what it spends then is today's
+    t.clock.advance(20 * 3_600_000)
+    expect(await today()).toBe(0)
+    await report(t, HOST, [
+      { type: "cost", session: "ses_run2", usd: 0.6, context: 1000 },
+    ])
+    expect(await today()).toBe(0.6)
+  })
+
   test("deleting a running run's session is refused", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("POST", "/v1/jobs/mail/run")

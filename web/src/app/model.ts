@@ -6,6 +6,11 @@
  * slash) in grey. A narrow cell breaks it after a slash or a hyphen. A model
  * of the claude-agent provider, whose ID has no version, shows the one in
  * its name after it, "claude-agent/fable (5.2)" (the owner, 2026-11-17).
+ * Its effort (the model's variant) follows the model after an @, the @ in
+ * grey like the provider: "hub/anthropic/claude-opus-5-5@high" (1.4.0; the
+ * owner, 2026-12-05: "i want model effotrts on all tabs to be displayed
+ * not as separate col byt in model col after @ sign ... with @ greyed out
+ * like provider name now"); a model without one shows no @.
  * The page puts the model's name, where OpenCode's model list has one
  * ("Fable 5.2"), in the cell's tooltip. For a claude-agent session the
  * server also knows which model answered and which was asked for
@@ -39,7 +44,10 @@ export function modelVersion(model: string, name?: string | null): string {
       breakAfter="/-"
     ></span
     ><wbr /><span class="slug" [appBreaks]="parts()[1]" breakAfter="-"></span
-    >@if (version()) {
+    >@if (effort()) {
+      <span class="at muted">&#64;</span
+      ><span class="effort">{{ effort() }}</span>
+    }@if (version()) {
       &ngsp;<span class="version">({{ version() }})</span>
     }</code
     >@if (other()) {
@@ -51,6 +59,8 @@ export class ModelText {
   readonly model = input.required<string>();
   // its name in OpenCode's model list, when one is known
   readonly name = input<string | null | undefined>(null);
+  // its effort, the model's variant, when it has one
+  readonly effort = input<string | null | undefined>(null);
 
   // the provider's path with its slash, and the model
   protected readonly parts = computed(() => modelParts(this.model()));
@@ -64,6 +74,11 @@ export class ModelText {
   protected readonly other = computed(() =>
     answeredOther(this.answered(), this.requested()),
   );
+}
+
+// A model with its effort as its cell shows them, for sorting by it.
+export function shown(model?: string | null, effort?: string | null): string {
+  return model ? (effort ? `${model}@${effort}` : model) : '';
 }
 
 // Whether another model answered than the one that was asked for.

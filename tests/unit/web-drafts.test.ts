@@ -96,7 +96,6 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   "jobs/jobs-page.html #job-to": "keeps",
   "jobs/jobs-page.html #job-timeout": "keeps",
   "jobs/jobs-page.html #job-run-usd": "keeps",
-  "jobs/jobs-page.html #Text for the run": "draft",
   "locks/locks-page.html #lock-match": "filter",
   // Messages: the recipient stays after a send
   "messages/messages-page.html #message-from": "filter",
