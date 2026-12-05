@@ -42,6 +42,35 @@ const SUBAGENT = {
   delivery: "steer",
 }
 
+// OpenCode 2.4.5's notices of its other background work (1.4.0): a Code
+// Mode program, a tool's job that OpenCode took over, a video, an image.
+const notice = (metadata: Record<string, unknown>) => ({
+  type: "synthetic",
+  payload: { text: "<background-result ...>", metadata },
+  delivery: "steer",
+})
+const CODEMODE = notice({ source: "codemode", jobID: "job_cm1" })
+const DURABLE = notice({
+  source: "durable",
+  tool: "generate_report",
+  jobID: "job_d1",
+  state: "completed",
+  messageID: "msg_1",
+  callID: "call_1",
+})
+const VIDEO = notice({
+  source: "generate_video",
+  jobID: "job_v1",
+  state: "completed",
+  path: "/work/clip.mp4",
+})
+const IMAGE = notice({
+  source: "generate_image",
+  jobID: "job_i1",
+  state: "completed",
+  path: "/work/x.png",
+})
+
 describe("what an input is", () => {
   test("a typed prompt is user, OpenCode's own a notice, a compaction itself; anything else by its name, or nothing", () => {
     expect(inputKind(USER)).toBe("user")
@@ -69,6 +98,35 @@ describe("what an input is", () => {
         type: "synthetic",
         payload: { metadata: { childID: "x".repeat(300) } },
       },
+    ])
+      expect(inputRef(bad)).toBeUndefined()
+  })
+
+  test("OpenCode 2.4's other background work: a Code Mode program and a tool's job by the job's ID, a video and an image by their file", () => {
+    expect(inputKind(CODEMODE)).toBe("notice")
+    expect(inputRef(CODEMODE)).toBe("job_cm1")
+    expect(inputRef(DURABLE)).toBe("job_d1")
+    // OpenCode's idle hook names a video and an image by the file, not by
+    // the job: so does the notice's work
+    expect(inputRef(VIDEO)).toBe("file:/work/clip.mp4")
+    expect(inputRef(IMAGE)).toBe("file:/work/x.png")
+    // a command's notice has a job's ID too: its own ID names it, as before
+    expect(inputRef(SHELL)).toBe("sh_1")
+    // a file's name that is too long names nothing; then the job's ID does
+    expect(
+      inputRef(
+        notice({
+          source: "generate_video",
+          jobID: "job_v2",
+          path: `/${"x".repeat(300)}`,
+        }),
+      ),
+    ).toBe("job_v2")
+    for (const bad of [
+      notice({ source: "codemode" }),
+      notice({ source: "codemode", jobID: 7 }),
+      notice({ source: "codemode", jobID: "" }),
+      notice({ source: "durable", jobID: "x".repeat(300) }),
     ])
       expect(inputRef(bad)).toBeUndefined()
   })

@@ -33,17 +33,34 @@ export function inputKind(item: unknown): string | undefined {
   return type === "synthetic" ? "notice" : type
 }
 
+// A name for a piece of work, as the server keeps it: a short string.
+const named = (ref: unknown): ref is string =>
+  typeof ref === "string" && ref !== "" && ref.length <= 200
+
+// A video's or an image's name: its file. OpenCode's idle hook lists them
+// by the file, not by the job that makes them.
+export function fileRef(path: unknown): string | undefined {
+  if (typeof path !== "string" || !path) return undefined
+  const ref = `file:${path}`
+  return named(ref) ? ref : undefined
+}
+
 /*
- * The work a notice belongs to: a background command's ID (shellID) or a
- * Subagent's session (childID), from the input's metadata; none for any
- * other input.
+ * The work a notice belongs to, from the input's metadata: a background
+ * command's ID (shellID) or a Subagent's session (childID); from OpenCode
+ * 2.4 (1.4.0) also a video's or an image's file, and the job's ID of a
+ * Code Mode program or of a tool's call that OpenCode took over into the
+ * background (source `codemode`, `durable`). None for any other input.
  */
 export function inputRef(item: unknown): string | undefined {
   if (inputKind(item) !== "notice") return undefined
   const meta = (item as any)?.payload?.metadata
-  for (const ref of [meta?.shellID, meta?.childID])
-    if (typeof ref === "string" && ref && ref.length <= 200) return ref
-  return undefined
+  for (const ref of [meta?.shellID, meta?.childID]) if (named(ref)) return ref
+  if (meta?.source === "generate_video" || meta?.source === "generate_image") {
+    const file = fileRef(meta?.path)
+    if (file) return file
+  }
+  return named(meta?.jobID) ? meta.jobID : undefined
 }
 
 /*

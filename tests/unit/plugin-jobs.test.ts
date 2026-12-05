@@ -11,6 +11,7 @@ import {
   agentTitle,
   Background,
   backgroundCount,
+  backgroundRefs,
   lastReply,
   Stopping,
   spawnInput,
@@ -51,6 +52,56 @@ describe("background work when a turn ends", () => {
     expect(backgroundCount([{ kind: "shell" }])).toBe(0)
     expect(backgroundCount(undefined)).toBe(0)
     expect(backgroundCount("x")).toBe(0)
+  })
+
+  test("OpenCode 2.4's video jobs and Code Mode programs count too; an automation does not", () => {
+    expect(
+      backgroundCount([
+        { kind: "video", sessionID: "ses_a", path: "/x.mp4" },
+        { kind: "codemode", sessionID: "ses_a", jobID: "job_1" },
+        { kind: "shell", shellID: "sh_1" },
+        { kind: "automation" },
+      ]),
+    ).toBe(2)
+  })
+
+  test("the work that outlives the turn, by the name its notice will carry: a Code Mode program's job, a video's and an image's file", () => {
+    expect(
+      backgroundRefs([
+        sub,
+        { kind: "image", sessionID: "ses_a", path: "/x.png", model: "m" },
+        { kind: "video", sessionID: "ses_a", path: "/x.mp4" },
+        { kind: "codemode", sessionID: "ses_a", jobID: "job_1" },
+        // a Subagent is reported when its session starts, a command when
+        // it outlives its turn: not from here
+        { kind: "shell", sessionID: "ses_a", shellID: "sh_1", command: "x" },
+      ]),
+    ).toEqual(["file:/x.png", "file:/x.mp4", "job_1"])
+    // what has no name, or one too long, is left out; a list of another
+    // shape gives none
+    expect(
+      backgroundRefs([
+        { kind: "codemode" },
+        { kind: "codemode", jobID: 7 },
+        { kind: "video", path: `/${"x".repeat(300)}` },
+        { kind: "image", path: "" },
+        null,
+      ]),
+    ).toEqual([])
+    expect(backgroundRefs(undefined)).toEqual([])
+    expect(backgroundRefs("x")).toEqual([])
+  })
+
+  test("a turn's end takes the work of its own idle hook with the count", () => {
+    const b = new Background()
+    b.note("ses_a", 1000, 2, ["job_1", "file:/x.mp4"])
+    b.note("ses_a", 2000, 0)
+    expect(b.takeAll("ses_a", 1005)).toEqual({
+      count: 2,
+      refs: ["job_1", "file:/x.mp4"],
+    })
+    expect(b.takeAll("ses_a", 2001)).toEqual({ count: 0, refs: [] })
+    expect(b.takeAll("ses_a", 3000)).toEqual({ count: 0, refs: [] })
   })
 
   test("each turn's end takes the count of its own idle hook, by time", () => {

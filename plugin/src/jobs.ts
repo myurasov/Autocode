@@ -7,6 +7,8 @@
  * registered session's title is its agent ID, but a run's.
  */
 
+import { fileRef } from "./starts.ts"
+
 /*
  * The title a registered session takes (the owner, 2026-11-17: "i want
  * opencode sessions to set their names to "@<agent-id>" upon registration"):
@@ -22,10 +24,37 @@ export function agentTitle(agent: string | null, run: boolean): string | null {
  * as their results come to the session later, in turns of their own; a
  * background shell does not (starting one is the session's choice).
  */
+// From OpenCode 2.4 also a video and a Code Mode program (1.4.0).
+const COUNTED = new Set(["subagent", "image", "video", "codemode"])
+
 export function backgroundCount(list: unknown): number {
   if (!Array.isArray(list)) return 0
-  return list.filter((b) => b?.kind === "subagent" || b?.kind === "image")
-    .length
+  return list.filter((b) => COUNTED.has(b?.kind)).length
+}
+
+/*
+ * The work of the idle hook's list that the server is told of at the
+ * turn's end, each by the name its result's notice will carry (starts.ts,
+ * inputRef): a Code Mode program by its job's ID, a video and an image by
+ * their file. The turn their result starts is then the turn's that
+ * started them. A Subagent is told when its session starts, a command by
+ * the plugin's own count of running shells.
+ */
+export function backgroundRefs(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  const refs: string[] = []
+  for (const b of list) {
+    const ref =
+      b?.kind === "codemode"
+        ? typeof b.jobID === "string" && b.jobID && b.jobID.length <= 200
+          ? (b.jobID as string)
+          : undefined
+        : b?.kind === "image" || b?.kind === "video"
+          ? fileRef(b.path)
+          : undefined
+    if (ref) refs.push(ref)
+  }
+  return refs
 }
 
 /*
@@ -101,22 +130,32 @@ export class Stopping {
  * ends are never seen.
  */
 export class Background {
-  private readonly noted = new Map<string, { at: number; count: number }[]>()
+  private readonly noted = new Map<
+    string,
+    { at: number; count: number; refs: string[] }[]
+  >()
 
-  note(session: string, at: number, count: number) {
+  note(session: string, at: number, count: number, refs: string[] = []) {
     const list = this.noted.get(session) ?? []
-    list.push({ at, count })
+    list.push({ at, count, refs })
     this.noted.set(session, list.slice(-20))
   }
 
-  take(session: string, at: number): number {
+  // What the turn that ended at `at` left at work: how many, and the work
+  // the server is told of by name.
+  takeAll(session: string, at: number): { count: number; refs: string[] } {
     const list = this.noted.get(session)
-    if (!list) return 0
+    if (!list) return { count: 0, refs: [] }
     const before = list.filter((n) => n.at <= at)
     const rest = list.filter((n) => n.at > at)
     if (rest.length) this.noted.set(session, rest)
     else this.noted.delete(session)
-    return before.at(-1)?.count ?? 0
+    const last = before.at(-1)
+    return { count: last?.count ?? 0, refs: last?.refs ?? [] }
+  }
+
+  take(session: string, at: number): number {
+    return this.takeAll(session, at).count
   }
 
   forget(session: string) {

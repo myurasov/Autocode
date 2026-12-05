@@ -38,6 +38,7 @@ import {
 } from "./jobs.ts"
 import {
   activeSessions,
+  backgroundRefs,
   binDir,
   cancelForm,
   findLocalApi,
@@ -997,7 +998,12 @@ export default {
         // this folder's top-level sessions only (a Subagent's own idle, or
         // another folder's session, is nobody's turn here)
         if (typeof session !== "string" || !mine.has(session)) return
-        working.note(session, Date.now(), backgroundCount(event.background))
+        working.note(
+          session,
+          Date.now(),
+          backgroundCount(event.background),
+          backgroundRefs(event.background),
+        )
       })
     } catch (err) {
       log(`no idle hook: ${(err as Error).message}`)
@@ -1256,8 +1262,10 @@ export default {
               // its Subagents still at work (said by this turn's idle hook,
               // which runs before the turn's end is published)
               const noted =
-                outcome === "started" ? 0 : working.take(session, at)
-              const background = outcome === "succeeded" ? noted : 0
+                outcome === "started"
+                  ? { count: 0, refs: [] }
+                  : working.takeAll(session, at)
+              const background = outcome === "succeeded" ? noted.count : 0
               // a run of a job ends with its last reply (tier 0f)
               const reply =
                 outcome === "succeeded" && runs.has(session)
@@ -1267,9 +1275,11 @@ export default {
                         .catch(() => []),
                     )
                   : null
-              // the commands that still run outlive this turn: its work
+              // the commands that still run outlive this turn: its work;
+              // so do a Code Mode program, a video and an image that the
+              // idle hook listed (OpenCode 2.4; 1.4.0)
               if (outcome !== "started")
-                for (const ref of shells.take(session))
+                for (const ref of [...shells.take(session), ...noted.refs])
                   channel.report({ type: "work.started", session, ref })
               channel.report(
                 outcome === "started"

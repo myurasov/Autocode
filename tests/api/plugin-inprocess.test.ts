@@ -1419,6 +1419,127 @@ describe("the plugin in-process, tier 0b", () => {
       return event.system
     }
     const context = (session: string) => systemOf(session, "context")
+  /*
+   * OpenCode 2.4 runs more in the background (1.4.0): a Code Mode program
+   * and a long tool job such as a video. They count like a Subagent at the
+   * turn's end (a job's run does not end while one works), and the turn
+   * their result starts is the turn's that started them, not the turn's
+   * before it.
+   */
+  test("OpenCode 2.4's background work: a Code Mode program and a video count at the turn's end, and their results' turns are the turn's that started them", async () => {
+    const dir = join(root, "work-24-background")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_cm", directory: dir }]),
+    )
+    await register(fake, "ses_cm", "inproc:codemode")
+    const event = (type: string, data = {}) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: "ses_cm", ...data },
+    })
+    const step = (n: number) =>
+      event("session.step.ended", {
+        cost: 0.25,
+        tokens: { input: 1000 },
+        assistantMessageID: `msg_cm_step${n}`,
+      })
+    const enqueued = (id: string, item: unknown) =>
+      event("session.inbox.enqueued", { inboxID: id, item })
+    const turn = (id: string, item: unknown, n: number) => {
+      fake.emit(enqueued(id, item))
+      fake.emit(event("session.execution.started"))
+      fake.emit(event("session.inbox.delivered", { inboxID: id }))
+      fake.emit(step(n))
+    }
+    const notice = (metadata: Record<string, unknown>) => ({
+      type: "synthetic",
+      payload: { text: "<background-result ...>", metadata },
+      delivery: "steer",
+    })
+    const causes = async () =>
+      (
+        (await call(t.url, t.admin, "GET", "/v1/costs/inproc:codemode")).body
+          .causes as any[]
+      ).map((c) => [c.cause, c.turns, c.usd])
+    const ended = async () =>
+      (
+        await call(
+          t.url,
+          t.admin,
+          "GET",
+          "/v1/history?kind=turn.ended&match=inproc:codemode",
+        )
+      ).body.history
+
+    // a message's prompt starts a turn, which starts a Code Mode program
+    // and a video and ends while they work
+    await call(t.url, t.admin, "POST", "/v1/messages", {
+      to: "inproc:codemode",
+      text: "Render it.",
+    })
+    const prompt = await until(
+      () => {
+        t.server.tick()
+        return fake.calls.find(
+          (c) => c.kind === "prompt" && c.input.sessionID === "ses_cm",
+        )
+      },
+      { what: "the message's prompt" },
+    )
+    turn(
+      prompt.input.id,
+      { type: "user", payload: { text: "x" }, delivery: "queue" },
+      1,
+    )
+    await fake.hooks["session.experimental.idle"]!({
+      sessionID: "ses_cm",
+      background: [
+        { kind: "codemode", sessionID: "ses_cm", jobID: "job_cm1" },
+        { kind: "video", sessionID: "ses_cm", path: "/work/clip.mp4" },
+        { kind: "shell", sessionID: "ses_cm", shellID: "sh_9", command: "x" },
+      ],
+    })
+    fake.emit(event("session.execution.succeeded"))
+    await until(async () => (await ended()).length === 1, {
+      what: "the first turn's end",
+    })
+    expect((await ended())[0].data).toEqual({
+      outcome: "succeeded",
+      background: 2,
+    })
+    // the owner types in between: a turn of the owner's
+    turn(
+      "msg_typed_by_the_owner_cm",
+      { type: "user", payload: { text: "y" }, delivery: "queue" },
+      2,
+    )
+    fake.emit(event("session.execution.succeeded"))
+    // the program's result, then the video's: each a turn that OpenCode's
+    // notice starts
+    turn("in_cm_result", notice({ source: "codemode", jobID: "job_cm1" }), 3)
+    fake.emit(event("session.execution.succeeded"))
+    turn(
+      "in_video_result",
+      notice({
+        source: "generate_video",
+        jobID: "job_v1",
+        state: "completed",
+        path: "/work/clip.mp4",
+      }),
+      4,
+    )
+    fake.emit(event("session.execution.succeeded"))
+    await until(
+      async () =>
+        (await causes()).reduce((n: number, c: any) => n + c[1], 0) === 4,
+      { what: "the four turns' steps" },
+    )
+    expect(await causes()).toEqual([
+      ["message", 3, 0.75],
+      ["owner", 1, 0.25],
+    ])
+  })
+
     // 1.1.1: every kind of request has the same line, or none
     const all = (session: string) =>
       Promise.all(KINDS.map((kind) => systemOf(session, kind)))
