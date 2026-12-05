@@ -1209,6 +1209,7 @@ test("the reference describes the Graph tab, third among the tabs, and the READM
     "The same messages give the same picture.",
     "**Point at a circle** for its ID, its machine, what it sent and " +
       "received, and what it spent in the period.",
+    "A click on the circle, or the Esc key, closes the tooltip.",
     "**Drag a circle** to move it. It stays where you drop it, and the " +
       "others give way. A double click lets it go.",
     "**It loads again every 10 seconds, and every circle keeps its place.**",
@@ -1226,6 +1227,9 @@ test("the reference describes the Graph tab, third among the tabs, and the READM
     "**With Cost** a circle's width is in proportion to what the agent " +
       "spent in the period: twice the spend is twice as wide.",
     "**Reset Zoom** shows all of it again.",
+    "hold Ctrl to zoom anywhere.",
+    "**The drawing takes the whole width of the page** and is laid out " +
+      "for the window",
     "The legend is above the drawing.",
     "`GET /v1/graph?days=N`, with the admin token.",
   ])

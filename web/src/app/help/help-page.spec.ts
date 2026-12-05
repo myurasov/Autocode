@@ -1286,6 +1286,7 @@ describe('HelpPage', () => {
       'Point at a circle to see its ID, its machine, what it sent and ' +
         'received, and what it spent in the period',
       'What is not joined to it is dimmed',
+      'A click on the circle, or the Esc key, closes the tooltip',
       'Point at a line to see the count each way',
       'Drag a circle to move it. It stays where you drop it, and the ' +
         'others give way. A double click lets it go',
@@ -1299,8 +1300,10 @@ describe('HelpPage', () => {
         'spent in the period',
       'twice the spend is twice as wide, and no circle is smaller than ' +
         'the smallest size',
-      'Turn the mouse wheel over the drawing, or pinch, to zoom in ' +
-        'around the pointer',
+      'Turn the mouse wheel over the drawing, or pinch on a trackpad, ' +
+        'to zoom in around the pointer',
+      'hold Ctrl to zoom anywhere',
+      'when its width changes, all is laid out again',
       'Reset Zoom shows all of it again',
       'The amount stands under its name',
       'the runs it paid for',

@@ -10,7 +10,8 @@
  * draws what it places. The Agent filter, Days, the Unregistered box and
  * Size are kept in the address. No panel beside the drawing ("just show
  * them as brief tooltip over agent's circle"): pointing at a circle or a
- * line shows its numbers at once and dims what is not joined to it. No
+ * line shows its numbers at once and dims what is not joined to it; a
+ * click on the circle or the Esc key closes that tooltip. No
  * frame around the drawing and no text above it but the line that counts
  * what shows ("no separate frame around graph, no explaining text
  * before"); the legend stands right below that line, left-aligned ("move
@@ -331,14 +332,22 @@ export function within(z: Zoom, width: number, height: number): Zoom {
 // under itself for the page's footer; a window's new size is used this
 // long after its last change.
 const ROOM_LEAST = 480;
-const ROOM_UNDER = 112;
+const ROOM_UNDER = 114;
 const RESIZE_DELAY_MS = 200;
 
-// The window's size as one text; none without a browser.
-const windowSize = () =>
+// The window's size; none without a browser.
+const windowSize = (): [number, number] | null =>
   typeof window === 'undefined'
-    ? ''
-    : `${window.innerWidth} ${window.innerHeight}`;
+    ? null
+    : [window.innerWidth, window.innerHeight];
+
+/*
+ * Whether a window is still the one a drawing was laid out for: as wide,
+ * and less than 100 px higher or lower (the review of 1.4.1: a phone's
+ * address bar that hides, a find bar, do not throw the picture away).
+ */
+const sameWindow = (a: [number, number] | null, b: [number, number] | null) =>
+  !a || !b ? a === b : a[0] === b[0] && Math.abs(a[1] - b[1]) < 100;
 
 // A circle as it is drawn: what does not change as it moves.
 interface NodePart {
@@ -408,6 +417,8 @@ interface Mark {
   selector: 'app-graph-page',
   imports: [Updated],
   templateUrl: './graph-page.html',
+  // Esc closes the tooltip, wherever the keys go
+  host: { '(document:keydown.escape)': 'shutTip()' },
 })
 export class GraphPage {
   private readonly api = inject(Api);
@@ -464,6 +475,13 @@ export class GraphPage {
   private readonly pointer = signal<[number, number]>([0, 0]);
   protected readonly held = signal<string | null>(null);
   /*
+   * The tooltip was closed: by a click on its circle or by the Esc key
+   * (the owner, 2026-12-05: "node tooltip should be closing on click on
+   * the agent node and on esc key"). None shows until the pointer comes
+   * to a circle or a line anew; what is not joined stays dimmed.
+   */
+  private readonly shut = signal(false);
+  /*
    * The drawing can be zoomed (the owner, 2026-12-05: "make graph
    * zoomable"): the wheel, or a pinch, goes nearer and farther around the
    * pointer; a drag of the ground moves what shows; Reset Zoom shows all
@@ -501,11 +519,14 @@ export class GraphPage {
    */
   protected readonly tip = computed((): Tip | null => {
     const d = this.drawn();
-    if (!d || this.held() || this.panning()) return null;
-    // where a point of the drawing is in what shows of it: 0 to 1
+    if (!d || this.held() || this.panning() || this.shut()) return null;
+    // where a point of the drawing is in what shows of it, 0 to 1: a
+    // circle that lies partly outside (it is zoomed) has its tooltip at
+    // the edge, not outside with it (the review of 1.4.1)
     const z = this.zoom();
-    const across = (x: number) => ((x - z.x) * z.k) / d.width;
-    const down = (y: number) => ((y - z.y) * z.k) / d.height;
+    const inside = (at: number) => Math.max(0, Math.min(1, at));
+    const across = (x: number) => inside(((x - z.x) * z.k) / d.width);
+    const down = (y: number) => inside(((y - z.y) * z.k) / d.height);
     const side = (x: number) =>
       across(x) < 0.2 ? 'start' : across(x) > 0.8 ? 'end' : 'middle';
     // too near the top for a tooltip above
@@ -585,7 +606,7 @@ export class GraphPage {
   // The room the drawing was laid out in (none: the layout's own measure),
   // and the window's size then.
   private laidIn: Room | undefined;
-  private laidAt = '';
+  private laidAt: [number, number] | null = null;
   // The ground the pointer went down on: where, and what showed then.
   private pan: { x: number; y: number; from: Zoom } | null = null;
   private sizing?: ReturnType<typeof setTimeout>;
@@ -632,7 +653,7 @@ export class GraphPage {
     const resized = () => {
       clearTimeout(this.sizing);
       this.sizing = setTimeout(() => {
-        if (this.sim && windowSize() !== this.laidAt) this.lay();
+        if (this.sim && !sameWindow(windowSize(), this.laidAt)) this.lay();
       }, RESIZE_DELAY_MS);
     };
     if (typeof window !== 'undefined')
@@ -662,7 +683,7 @@ export class GraphPage {
     const need = (WIDTH * height(count)) / width;
     // from the top of the page, so that scrolling it changes nothing
     const free = window.innerHeight - (at.bottom + window.scrollY) - ROOM_UNDER;
-    return { width, height: Math.round(Math.max(ROOM_LEAST / 2, need, free)) };
+    return { width, height: Math.floor(Math.max(ROOM_LEAST / 2, need, free)) };
   }
 
   protected async refresh(): Promise<void> {
@@ -833,6 +854,9 @@ export class GraphPage {
       this.focus.set(null);
       this.lit.set(null);
       this.ungrip();
+      // the drawing is gone, and with it the pointer's up of a drag of it
+      this.panUp();
+      this.zoom.set({ k: 1, x: 0, y: 0 });
       return;
     }
     const size = this.size();
@@ -887,14 +911,17 @@ export class GraphPage {
     // under the same controls and in the same window the drawing keeps
     // the room it was laid out in, whoever came or went
     const same =
-      !!this.sim && controls === this.laidFor && windowSize() === this.laidAt;
+      !!this.sim &&
+      controls === this.laidFor &&
+      sameWindow(windowSize(), this.laidAt);
     // nothing to place anew: what moves goes on moving
     if (!same || made !== this.made) {
       if (!same) {
         this.laidIn = this.room(dots.length);
         this.laidAt = windowSize();
-        // all of the new drawing shows
+        // all of the new drawing shows, and no drag of the old one goes on
         this.zoom.set({ k: 1, x: 0, y: 0 });
+        this.panUp();
       }
       this.sim = web(
         dots,
@@ -1020,21 +1047,27 @@ export class GraphPage {
   }
 
   /*
-   * The wheel over the drawing goes nearer or farther, around the pointer
-   * (a pinch on a trackpad comes as a wheel too). The page does not scroll
-   * with it, unless the drawing is all out already and the wheel asks for
-   * farther.
+   * The wheel over the drawing goes nearer or farther, around the pointer.
+   * The page keeps its scrolling where it needs it (the review of 1.4.1:
+   * the drawing is as wide as the page): with all of the drawing showing,
+   * a wheel that asks for farther scrolls the page, and so does one that
+   * asks for nearer while the page is scrolled down, so it comes back up
+   * first. With Ctrl or the command key the wheel is the drawing's
+   * wherever the page is. A pinch on a trackpad comes as a wheel with Ctrl
+   * and small steps: it counts tenfold, and never zooms the page.
    */
   protected wheel(event: WheelEvent): void {
     const d = this.drawn();
     if (!d || !event.deltaY) return;
     const z = this.zoom();
-    if (event.deltaY > 0 && z.k <= 1) return;
+    const held = event.ctrlKey || event.metaKey;
+    const scrolled = typeof window !== 'undefined' && window.scrollY > 0;
+    if (!held && z.k <= 1 && (event.deltaY > 0 || scrolled)) return;
     event.preventDefault();
     const [x, y] = this.where(event);
+    const delta = event.deltaY * (event.ctrlKey ? 10 : 1);
     // a line of a mouse's wheel is a notch; a trackpad sends pixels
-    const notches =
-      event.deltaMode === 1 ? event.deltaY / 3 : event.deltaY / 100;
+    const notches = event.deltaMode === 1 ? delta / 3 : delta / 100;
     const by = ZOOM_STEP ** -Math.max(-3, Math.min(3, notches));
     this.zoom.set(zoomAt(z, z.k * by, x, y, d.width, d.height));
   }
@@ -1063,7 +1096,12 @@ export class GraphPage {
     const k = this.unit();
     const dx = (event.clientX - pan.x) * k;
     const dy = (event.clientY - pan.y) * k;
-    if (!this.panning() && Math.hypot(dx, dy) * pan.from.k < 4) return;
+    // less than 4 pixels of the page is no drag
+    if (
+      !this.panning() &&
+      Math.hypot(event.clientX - pan.x, event.clientY - pan.y) < 4
+    )
+      return;
     this.panning.set(true);
     this.lit.set(null);
     this.zoom.set(
@@ -1082,6 +1120,7 @@ export class GraphPage {
 
   protected enter(id: string): void {
     if (this.grip) return;
+    this.shut.set(false);
     this.focus.set(id);
   }
 
@@ -1094,7 +1133,14 @@ export class GraphPage {
   protected overLine(key: string, event: MouseEvent): void {
     if (this.grip) return;
     this.pointer.set(this.where(event));
+    // a line pointed at anew shows its tooltip again
+    if (this.lit() !== key) this.shut.set(false);
     this.lit.set(key);
+  }
+
+  // Esc closes the tooltip that shows.
+  protected shutTip(): void {
+    if (this.tip()) this.shut.set(true);
   }
 
   protected offLine(): void {
@@ -1124,7 +1170,9 @@ export class GraphPage {
     const grip = this.grip;
     if (grip?.id !== id || !this.sim) return;
     const [x, y] = this.where(event);
-    if (!grip.moved && Math.hypot(x - grip.x, y - grip.y) < 4) return;
+    // less than 4 pixels of the page, however near it is zoomed
+    if (!grip.moved && Math.hypot(x - grip.x, y - grip.y) / this.unit() < 4)
+      return;
     grip.moved = true;
     this.held.set(id);
     drag(this.sim, id, x + grip.dx, y + grip.dy);
@@ -1136,7 +1184,12 @@ export class GraphPage {
     if (grip?.id !== id) return;
     this.grip = null;
     this.held.set(null);
-    if (!grip.moved || !this.sim) return;
+    if (!grip.moved) {
+      // a click, no drag: its tooltip closes
+      this.shut.set(true);
+      return;
+    }
+    if (!this.sim) return;
     drop(this.sim);
     this.run();
   }

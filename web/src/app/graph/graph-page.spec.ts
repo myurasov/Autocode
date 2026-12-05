@@ -528,6 +528,84 @@ describe('GraphPage', () => {
   });
 
   /*
+   * The owner, 2026-12-05: "node tooltip should be closing on click on the
+   * agent node and on esc key".
+   */
+  it('a click on a circle closes its tooltip, and so does Esc; pointing anew shows it again', async () => {
+    const page = await open();
+    const lead = node(page, 'team:lead');
+    const worker = node(page, 'team:worker');
+    const esc = () =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    pointer(lead, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)[0]).toBe('machine-a/team:lead');
+    // a click: down and up in one place
+    pointer(lead, 'pointerdown', [100, 100]);
+    pointer(lead, 'pointerup', [100, 100]);
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    // the circle is no drag's: it was not moved
+    expect(lead.getAttribute('data-pinned')).toBeNull();
+    // what is not joined to it stays dimmed while the pointer is on it
+    expect(
+      page.querySelectorAll('svg.graph-drawing .node.dimmed').length,
+    ).toBeGreaterThan(0);
+    // moving on over the circle does not bring it back
+    pointer(lead, 'pointermove', [101, 100]);
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    // leaving and pointing at it anew does
+    pointer(lead, 'pointerleave');
+    pointer(lead, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)[0]).toBe('machine-a/team:lead');
+    // Esc closes it too, and another circle's shows
+    esc();
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    pointer(lead, 'pointerleave');
+    pointer(worker, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)[0]).toBe('laptop/team:worker');
+    // a drag is no click: the tooltip is back once the circle is dropped
+    pointer(worker, 'pointerdown', [200, 200]);
+    pointer(worker, 'pointermove', [260, 240]);
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    pointer(worker, 'pointerup', [260, 240]);
+    await settle(fixture);
+    expect(tip(page)[0]).toBe('laptop/team:worker');
+    pointer(worker, 'pointerleave');
+    // a line's tooltip closes with Esc, and comes back at the next line
+    const one = line(page, 'team:lead', 'team:worker');
+    pointer(one, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)).toHaveLength(2);
+    esc();
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    // the pointer moves on over the same line: still closed
+    pointer(one, 'pointermove', [5, 5]);
+    await settle(fixture);
+    expect(page.querySelector('.graph-tip')).toBeNull();
+    pointer(one, 'pointerleave');
+    pointer(one, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)).toHaveLength(2);
+    // Esc with no tooltip does nothing
+    pointer(one, 'pointerleave');
+    await settle(fixture);
+    esc();
+    await settle(fixture);
+    pointer(lead, 'pointerenter');
+    await settle(fixture);
+    expect(tip(page)[0]).toBe('machine-a/team:lead');
+  });
+
+  /*
    * The owner, 2026-12-05: "make graph zoomable".
    */
   it('the wheel zooms the drawing around the pointer, a drag of its ground moves it, and Reset Zoom shows all again', async () => {
@@ -577,6 +655,103 @@ describe('GraphPage', () => {
     expect(svg.getAttribute('viewBox')).toBe('0 0 980 552');
     expect(svg.classList).not.toContain('zoomed');
     expect(page.querySelector('#graph-zoom-reset')).toBeNull();
+  });
+
+  /*
+   * The review of 1.4.1. A circle that lies outside of what shows had its
+   * tooltip outside too; a drag began only after 4 of the drawing's units,
+   * which is 32 pixels at 8 times; and a control must show all again.
+   */
+  it('while zoomed a tooltip stays in what shows, a drag starts after 4 pixels of the page, and a control shows all again', async () => {
+    const page = await open();
+    const svg = page.querySelector('svg.graph-drawing')!;
+    // as near as it goes, at the drawing's corner
+    for (let i = 0; i < 20; i++)
+      svg.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -300,
+          clientX: 0,
+          clientY: 0,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 122.5 69');
+    // the lead lies outside of that corner: its tooltip stands at the
+    // edge of what shows
+    pointer(node(page, 'team:lead'), 'pointerenter');
+    await settle(fixture);
+    const box = page.querySelector('.graph-tip') as HTMLElement;
+    for (const at of [box.style.left, box.style.top]) {
+      expect(Number.parseFloat(at)).toBeGreaterThanOrEqual(0);
+      expect(Number.parseFloat(at)).toBeLessThanOrEqual(100);
+    }
+    pointer(node(page, 'team:lead'), 'pointerleave');
+    // 3 pixels are no drag, 6 are, however near it is
+    const worker = node(page, 'team:worker');
+    pointer(worker, 'pointerdown', [100, 100]);
+    pointer(worker, 'pointermove', [103, 100]);
+    await settle(fixture);
+    expect(worker.classList).not.toContain('held');
+    pointer(worker, 'pointermove', [106, 100]);
+    await settle(fixture);
+    expect(worker.classList).toContain('held');
+    pointer(worker, 'pointerup', [106, 100]);
+    await settle(fixture);
+    // another Size lays all out again: all of it shows
+    choose(page.querySelector('#graph-size')!, 'sent');
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 980 552');
+    expect(page.querySelector('#graph-zoom-reset')).toBeNull();
+  });
+
+  /*
+   * The review of 1.4.1. The drawing is as wide as the page, so on a page
+   * that scrolls the wheel must give the page its way back up; and a pinch
+   * on a trackpad comes as a wheel with Ctrl and small steps.
+   */
+  it('the wheel scrolls a scrolled page back before it zooms; with Ctrl, and a pinch, it zooms and never the page', async () => {
+    const page = await open();
+    const svg = page.querySelector('svg.graph-drawing')!;
+    const wheel = (deltaY: number, ctrlKey = false) => {
+      const event = new WheelEvent('wheel', {
+        deltaY,
+        ctrlKey,
+        clientX: 490,
+        clientY: 276,
+        bubbles: true,
+        cancelable: true,
+      });
+      svg.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const whole = '0 0 980 552';
+    Object.defineProperty(window, 'scrollY', {
+      value: 120,
+      configurable: true,
+    });
+    try {
+      // the page is scrolled down: the wheel up is the page's
+      expect(wheel(-100)).toBe(false);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(whole);
+      // a pinch: Ctrl and a tenth of a notch; it zooms wherever the page is
+      expect(wheel(-10, true)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe('81.67 46 816.67 460');
+      // once it is zoomed the wheel is the drawing's, both ways
+      expect(wheel(100)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(whole);
+    } finally {
+      delete (window as { scrollY?: number }).scrollY;
+    }
+    // a pinch out with all of it showing: nothing to zoom, and the
+    // browser does not zoom the page instead
+    expect(wheel(10, true)).toBe(true);
+    await settle(fixture);
+    expect(svg.getAttribute('viewBox')).toBe(whole);
   });
 
   /*

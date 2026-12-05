@@ -2129,7 +2129,8 @@ and Graph tabs are days in the server's zone.
 - **The messages place the circles.** Two that write a lot stand close, so a team shows as a cluster. The same
   messages give the same picture. It comes to rest in a second and a half.
 - **Point at a circle** for its ID, its machine, what it sent and received, and what it spent in the period. What
-  is not joined to it is dimmed. Point at a line for the count each way.
+  is not joined to it is dimmed. A click on the circle, or the Esc key, closes the tooltip. Point at a line for the
+  count each way.
 - **Drag a circle** to move it. It stays where you drop it, and the others give way. A double click lets it go.
 - **It loads again every 10 seconds, and every circle keeps its place.** The picture moves again only when an agent
   or a line came or went. **Refresh** loads now and lays all out again, the circles that you dropped too.
@@ -2148,9 +2149,11 @@ and Graph tabs are days in the server's zone.
   kept (`server.history_days`).
 - The **Unregistered** box, off by default, adds the IDs that are not registered now, with a dashed outline: an
   agent that unregistered, or the old ID of one that was renamed.
-- **Zoom:** turn the mouse wheel over the drawing, or pinch, to zoom in around the pointer. Drag the ground of a
-  zoomed drawing to move what shows. **Reset Zoom** shows all of it again. The drawing takes the whole width of
-  the page.
+- **Zoom:** turn the mouse wheel over the drawing, or pinch on a trackpad, to zoom in around the pointer. Drag
+  the ground of a zoomed drawing to move what shows. **Reset Zoom** shows all of it again. Where the page scrolls,
+  the wheel scrolls it back to its top before it zooms; hold Ctrl to zoom anywhere.
+- **The drawing takes the whole width of the page** and is laid out for the window: when the window's width
+  changes, all is laid out again, the circles that you dropped too.
 - The filter, the days, the box and the size are kept in the address.
 - **Colours** go by the first part of an ID: `team:lead` and `team:worker` share one. A group keeps its colour
   whatever else shows. The legend is above the drawing.

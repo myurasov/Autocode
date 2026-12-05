@@ -7402,6 +7402,22 @@ test.describe("Graph", () => {
       .locator("circle")
       .boundingBox())!
     expect(over.y + over.height).toBeLessThanOrEqual(circle.y)
+    // a click on the circle closes its tooltip (the owner, 2026-12-05:
+    // "node tooltip should be closing on click on the agent node and on esc
+    // key"); what is not joined stays dimmed, and the circle is not pinned
+    await node(page, "graph:worker").locator("circle").click()
+    await expect(tip).toHaveCount(0)
+    await expect(node(page, "owner")).toHaveCSS("opacity", "0.08")
+    await expect(node(page, "graph:worker")).not.toHaveAttribute(
+      "data-pinned",
+      "1",
+    )
+    // pointing at it anew shows it again, and Esc closes it
+    await page.mouse.move(0, 0)
+    await node(page, "graph:worker").locator("circle").hover()
+    await expect(tip).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(tip).toHaveCount(0)
     await page.mouse.move(0, 0)
     await expect(tip).toHaveCount(0)
     await expect(node(page, "owner")).toHaveCSS("opacity", "1")
@@ -7677,8 +7693,13 @@ test.describe("Graph", () => {
     expect(after.width).toBeCloseTo(before.width * 1.2, 0)
     expect(Math.abs(after.x - before.x)).toBeLessThan(2)
     expect(Math.abs(after.y - before.y)).toBeLessThan(2)
-    // the page did not scroll with it
-    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    // the box around the drawing cuts no tooltip off (the review of
+    // 1.4.1: a tooltip near the top stood out of it and was cut)
+    expect(
+      await page
+        .locator(".graph-web")
+        .evaluate((e) => getComputedStyle(e).overflow),
+    ).toBe("visible")
     // a drag of the ground moves what shows, as far as the drawing goes
     const view = async () =>
       (await svg.getAttribute("viewBox"))!.split(" ").map(Number)
@@ -7703,6 +7724,54 @@ test.describe("Graph", () => {
     await expect(svg).toHaveAttribute("viewBox", whole)
     await expect(svg).not.toHaveClass(/\bzoomed\b/)
     await expect(page.locator("#graph-zoom-reset")).toHaveCount(0)
+    // a window a little lower keeps the picture (a phone's address bar, a
+    // find bar); another width lays all out again in the new room
+    const laid = await places(page)
+    await page.setViewportSize({ width: 1800, height: 950 })
+    await page.waitForTimeout(500)
+    await expect(svg).toHaveAttribute("viewBox", whole)
+    expect(await places(page)).toEqual(laid)
+    await page.setViewportSize({ width: 1400, height: 950 })
+    const narrow = (await page.locator("#frame").boundingBox())!
+    await expect(svg).toHaveAttribute(
+      "viewBox",
+      new RegExp(`^0 0 ${Math.round(narrow.width - 42)} \\d+$`),
+    )
+    await expect(svg).toHaveAttribute("data-settled", "1")
+    expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+  })
+
+  /*
+   * The review of 1.4.1: the drawing is as wide as the page, so where the
+   * page scrolls the wheel must scroll it back up before it zooms.
+   */
+  test("on a page that scrolls the wheel scrolls it down and back up, and zooms only at its top", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 500 })
+    await openGraph(page, ONLY)
+    const svg = drawing(page)
+    const box = (await svg.boundingBox())!
+    const scrolled = () => page.evaluate(() => window.scrollY)
+    // the drawing is higher than this window leaves: the page scrolls
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight - window.innerHeight,
+      ),
+    ).toBeGreaterThan(150)
+    await page.mouse.move(box.x + 200, box.y + 20)
+    // farther, with all of it showing: the page's
+    await page.mouse.wheel(0, 100)
+    await expect.poll(scrolled).toBeGreaterThan(50)
+    await expect(svg).not.toHaveClass(/\bzoomed\b/)
+    // back up: the page's too, it does not zoom
+    await page.mouse.wheel(0, -100)
+    await expect.poll(scrolled).toBe(0)
+    await expect(svg).not.toHaveClass(/\bzoomed\b/)
+    // at the page's top the wheel zooms
+    await page.mouse.wheel(0, -100)
+    await expect(svg).toHaveAttribute("data-zoom", "1.20")
+    expect(await scrolled()).toBe(0)
   })
 
   test("it fits the window at 1280 and 1024 px with everything on show, and every tooltip stays inside the frame", async ({

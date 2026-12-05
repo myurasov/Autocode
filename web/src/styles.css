@@ -1482,8 +1482,9 @@ tr.highlight {
  * the page's panel, and what must look empty (an ID that is gone, the halo
  * of a name) is the panel's colour. It takes the whole width of the page's
  * content ("taking 100% content width available"), a pixel to each of its
- * units, and can be zoomed ("make graph zoomable"): what is outside of
- * what shows is cut off at its edge.
+ * units, and can be zoomed ("make graph zoomable"): the SVG itself cuts
+ * off what is outside of what shows. Its box cuts nothing off: a tooltip
+ * near the top stands out over the line above (the review of 1.4.1).
  */
 /* The line that counts what shows ("add 15px top margin to graph summary"). */
 .graph-summary {
@@ -1492,7 +1493,6 @@ tr.highlight {
 .graph-web {
   position: relative;
   margin: 0.4rem 0 0;
-  overflow: hidden;
 }
 svg.graph-drawing {
   display: block;
