@@ -334,6 +334,8 @@ export function within(z: Zoom, width: number, height: number): Zoom {
 const ROOM_LEAST = 480;
 const ROOM_UNDER = 114;
 const RESIZE_DELAY_MS = 200;
+// A wheel that scrolled the page back up is the page's for this long.
+const WHEEL_RUN_MS = 400;
 
 // The window's size; none without a browser.
 const windowSize = (): [number, number] | null =>
@@ -534,8 +536,13 @@ export class GraphPage {
     const id = this.focus();
     const n = id ? d.nodes.find((x) => x.id === id) : undefined;
     if (n) {
-      const below = high(n.y - n.r);
-      const y = below ? n.y + n.r + 2 + 14 * n.lines.length : n.y - n.r;
+      const under = n.y + n.r + 2 + 14 * n.lines.length;
+      // under the circle where its top is too near the top of what shows;
+      // not where its name lies under the bottom of it too (a zoomed
+      // circle larger than what shows): under the drawing the page's
+      // frame would cut the tooltip, above it there is room
+      const below = high(n.y - n.r) && ((under - z.y) * z.k) / d.height < 1;
+      const y = below ? under : n.y - n.r;
       return {
         left: across(n.x) * 100,
         top: down(y) * 100,
@@ -607,6 +614,8 @@ export class GraphPage {
   // and the window's size then.
   private laidIn: Room | undefined;
   private laidAt: [number, number] | null = null;
+  // When the wheel was last left to a page that was scrolled down.
+  private pageWheel = 0;
   // The ground the pointer went down on: where, and what showed then.
   private pan: { x: number; y: number; from: Zoom } | null = null;
   private sizing?: ReturnType<typeof setTimeout>;
@@ -679,11 +688,20 @@ export class GraphPage {
   private room(count: number): Room | undefined {
     const at = this.line()?.nativeElement.getBoundingClientRect();
     if (!at || at.width < 1 || typeof window === 'undefined') return undefined;
-    const width = Math.max(ROOM_LEAST, Math.floor(at.width));
-    const need = (WIDTH * height(count)) / width;
+    const wide = Math.max(ROOM_LEAST, Math.floor(at.width));
+    const need = (WIDTH * height(count)) / wide;
     // from the top of the page, so that scrolling it changes nothing
     const free = window.innerHeight - (at.bottom + window.scrollY) - ROOM_UNDER;
-    return { width, height: Math.floor(Math.max(ROOM_LEAST / 2, need, free)) };
+    // the page's scrollbar goes when the new drawing fits the window: the
+    // drawing is as much wider (the second look of the review of 1.4.1)
+    const bar =
+      free >= need
+        ? Math.max(0, window.innerWidth - document.documentElement.clientWidth)
+        : 0;
+    return {
+      width: wide + bar,
+      height: Math.floor(Math.max(ROOM_LEAST / 2, need, free)),
+    };
   }
 
   protected async refresh(): Promise<void> {
@@ -1052,20 +1070,35 @@ export class GraphPage {
    * the drawing is as wide as the page): with all of the drawing showing,
    * a wheel that asks for farther scrolls the page, and so does one that
    * asks for nearer while the page is scrolled down, so it comes back up
-   * first. With Ctrl or the command key the wheel is the drawing's
-   * wherever the page is. A pinch on a trackpad comes as a wheel with Ctrl
-   * and small steps: it counts tenfold, and never zooms the page.
+   * first, and what the wheel sends within 400 ms after that is the page's
+   * too. With Ctrl or the command key the wheel is the drawing's wherever
+   * the page is. A pinch on a trackpad comes as a wheel with Ctrl and
+   * small steps: it counts tenfold, and never zooms the page.
    */
   protected wheel(event: WheelEvent): void {
     const d = this.drawn();
     if (!d || !event.deltaY) return;
     const z = this.zoom();
     const held = event.ctrlKey || event.metaKey;
-    const scrolled = typeof window !== 'undefined' && window.scrollY > 0;
-    if (!held && z.k <= 1 && (event.deltaY > 0 || scrolled)) return;
+    if (!held && z.k <= 1) {
+      if (event.deltaY > 0) return;
+      // nearer while the page is scrolled down is the page's, and so is
+      // what comes right after: a flick's momentum runs on at the page's
+      // top, and must not turn into a zoom
+      const scrolled = typeof window !== 'undefined' && window.scrollY > 0;
+      const now = Date.now();
+      if (scrolled || now - this.pageWheel < WHEEL_RUN_MS) {
+        this.pageWheel = now;
+        return;
+      }
+    }
     event.preventDefault();
     const [x, y] = this.where(event);
-    const delta = event.deltaY * (event.ctrlKey ? 10 : 1);
+    // a pinch comes in small steps of pixels; a mouse's notch with Ctrl
+    // held is a notch
+    const pinch =
+      event.ctrlKey && event.deltaMode === 0 && Math.abs(event.deltaY) < 50;
+    const delta = event.deltaY * (pinch ? 10 : 1);
     // a line of a mouse's wheel is a notch; a trackpad sends pixels
     const notches = event.deltaMode === 1 ? delta / 3 : delta / 100;
     const by = ZOOM_STEP ** -Math.max(-3, Math.min(3, notches));

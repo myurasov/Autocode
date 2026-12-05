@@ -1302,8 +1302,8 @@ describe('HelpPage', () => {
         'the smallest size',
       'Turn the mouse wheel over the drawing, or pinch on a trackpad, ' +
         'to zoom in around the pointer',
-      'hold Ctrl to zoom anywhere',
-      'when its width changes, all is laid out again',
+      'hold Ctrl (⌘ on a Mac) to zoom anywhere',
+      'when its width changes, or its height by much, all is laid out again',
       'Reset Zoom shows all of it again',
       'The amount stands under its name',
       'the runs it paid for',

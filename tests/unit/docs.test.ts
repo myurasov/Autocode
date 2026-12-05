@@ -1227,7 +1227,8 @@ test("the reference describes the Graph tab, third among the tabs, and the READM
     "**With Cost** a circle's width is in proportion to what the agent " +
       "spent in the period: twice the spend is twice as wide.",
     "**Reset Zoom** shows all of it again.",
-    "hold Ctrl to zoom anywhere.",
+    "hold Ctrl (⌘ on a Mac) to zoom anywhere.",
+    "changes, or its height by much, all is laid out again",
     "**The drawing takes the whole width of the page** and is laid out " +
       "for the window",
     "The legend is above the drawing.",

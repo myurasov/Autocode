@@ -595,14 +595,18 @@ describe('GraphPage', () => {
     pointer(one, 'pointerenter');
     await settle(fixture);
     expect(tip(page)).toHaveLength(2);
-    // Esc with no tooltip does nothing
     pointer(one, 'pointerleave');
+    // Esc while a circle is dragged closes nothing (no tooltip shows
+    // then): the tooltip is back once the circle is dropped
+    pointer(worker, 'pointerenter');
+    pointer(worker, 'pointerdown', [300, 300]);
+    pointer(worker, 'pointermove', [340, 330]);
     await settle(fixture);
     esc();
     await settle(fixture);
-    pointer(lead, 'pointerenter');
+    pointer(worker, 'pointerup', [340, 330]);
     await settle(fixture);
-    expect(tip(page)[0]).toBe('machine-a/team:lead');
+    expect(tip(page)[0]).toBe('laptop/team:worker');
   });
 
   /*
@@ -707,6 +711,42 @@ describe('GraphPage', () => {
   });
 
   /*
+   * The second look of the review of 1.4.1. With Size Cost the biggest
+   * spender's circle is 88 across: at 8 times it is larger than what
+   * shows. Its top is cut and its name lies under the bottom, and the
+   * tooltip went under the drawing, where the page's frame cut it. It
+   * stands above, at the top's edge, where the page has room.
+   */
+  it('a zoomed circle larger than what shows has its tooltip above, at the top edge, not under the drawing', async () => {
+    const page = await open(view(), '/?size=cost');
+    const svg = page.querySelector('svg.graph-drawing')!;
+    expect(r(page, 'team:lead')).toBe(44);
+    // as near as it goes, around the lead: it stays under the pointer
+    const [x, y] = place(page, 'team:lead');
+    for (let i = 0; i < 20; i++)
+      svg.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -300,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await settle(fixture);
+    expect(svg.getAttribute('data-zoom')).toBe('8.00');
+    // what shows is 69 high: the circle's top is above it, its name below
+    const top = Number(svg.getAttribute('viewBox')!.split(' ')[1]);
+    expect(y - 44).toBeLessThan(top);
+    expect(y + 44 + 2 + 2 * 14).toBeGreaterThan(top + 69);
+    pointer(node(page, 'team:lead'), 'pointerenter');
+    await settle(fixture);
+    const box = page.querySelector('.graph-tip') as HTMLElement;
+    expect(box.classList).not.toContain('below');
+    expect(Number.parseFloat(box.style.top)).toBe(0);
+  });
+
+  /*
    * The review of 1.4.1. The drawing is as wide as the page, so on a page
    * that scrolls the wheel must give the page its way back up; and a pinch
    * on a trackpad comes as a wheel with Ctrl and small steps.
@@ -727,25 +767,52 @@ describe('GraphPage', () => {
       return event.defaultPrevented;
     };
     const whole = '0 0 980 552';
-    Object.defineProperty(window, 'scrollY', {
-      value: 120,
-      configurable: true,
-    });
+    const nearer = '81.67 46 816.67 460';
+    const scrolledTo = (value: number) =>
+      Object.defineProperty(window, 'scrollY', { value, configurable: true });
+    const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(1_000_000);
+    scrolledTo(120);
     try {
       // the page is scrolled down: the wheel up is the page's
       expect(wheel(-100)).toBe(false);
       await settle(fixture);
       expect(svg.getAttribute('viewBox')).toBe(whole);
-      // a pinch: Ctrl and a tenth of a notch; it zooms wherever the page is
-      expect(wheel(-10, true)).toBe(true);
+      // (the second look) the page comes to its top and the wheel runs
+      // on, a flick's momentum: still the page's, it does not zoom
+      scrolledTo(0);
+      clock.mockReturnValue(1_000_200);
+      expect(wheel(-100)).toBe(false);
+      clock.mockReturnValue(1_000_500);
+      expect(wheel(-100)).toBe(false);
       await settle(fixture);
-      expect(svg.getAttribute('viewBox')).toBe('81.67 46 816.67 460');
+      expect(svg.getAttribute('viewBox')).toBe(whole);
+      // after a pause the wheel at the page's top zooms
+      clock.mockReturnValue(1_001_000);
+      expect(wheel(-100)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(nearer);
       // once it is zoomed the wheel is the drawing's, both ways
       expect(wheel(100)).toBe(true);
       await settle(fixture);
       expect(svg.getAttribute('viewBox')).toBe(whole);
+      // scrolled down again: a pinch (Ctrl and a tenth of a notch) zooms
+      // wherever the page is
+      scrolledTo(120);
+      expect(wheel(-10, true)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(nearer);
+      expect(wheel(10, true)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(whole);
+      // (the second look) Ctrl with a mouse's wheel is a notch, not ten
+      expect(wheel(-100, true)).toBe(true);
+      await settle(fixture);
+      expect(svg.getAttribute('viewBox')).toBe(nearer);
+      expect(wheel(100, true)).toBe(true);
     } finally {
-      delete (window as { scrollY?: number }).scrollY;
+      scrolledTo(0);
+      clock.mockRestore();
     }
     // a pinch out with all of it showing: nothing to zoom, and the
     // browser does not zoom the page instead

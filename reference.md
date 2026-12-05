@@ -2151,9 +2151,9 @@ and Graph tabs are days in the server's zone.
   agent that unregistered, or the old ID of one that was renamed.
 - **Zoom:** turn the mouse wheel over the drawing, or pinch on a trackpad, to zoom in around the pointer. Drag
   the ground of a zoomed drawing to move what shows. **Reset Zoom** shows all of it again. Where the page scrolls,
-  the wheel scrolls it back to its top before it zooms; hold Ctrl to zoom anywhere.
+  the wheel scrolls it back to its top before it zooms; hold Ctrl (⌘ on a Mac) to zoom anywhere.
 - **The drawing takes the whole width of the page** and is laid out for the window: when the window's width
-  changes, all is laid out again, the circles that you dropped too.
+  changes, or its height by much, all is laid out again, the circles that you dropped too.
 - The filter, the days, the box and the size are kept in the address.
 - **Colours** go by the first part of an ID: `team:lead` and `team:worker` share one. A group keeps its colour
   whatever else shows. The legend is above the drawing.

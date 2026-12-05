@@ -7763,12 +7763,17 @@ test.describe("Graph", () => {
     // farther, with all of it showing: the page's
     await page.mouse.wheel(0, 100)
     await expect.poll(scrolled).toBeGreaterThan(50)
-    await expect(svg).not.toHaveClass(/\bzoomed\b/)
     // back up: the page's too, it does not zoom
     await page.mouse.wheel(0, -100)
     await expect.poll(scrolled).toBe(0)
     await expect(svg).not.toHaveClass(/\bzoomed\b/)
-    // at the page's top the wheel zooms
+    // the wheel runs on at the page's top (a flick's momentum): still no
+    // zoom (the second look of the review of 1.4.1)
+    await page.mouse.wheel(0, -100)
+    await page.waitForTimeout(150)
+    await expect(svg).not.toHaveClass(/\bzoomed\b/)
+    // after a pause the wheel at the page's top zooms
+    await page.waitForTimeout(600)
     await page.mouse.wheel(0, -100)
     await expect(svg).toHaveAttribute("data-zoom", "1.20")
     expect(await scrolled()).toBe(0)
