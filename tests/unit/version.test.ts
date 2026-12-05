@@ -46,8 +46,13 @@ describe("the version", () => {
     // errors now as 1.4.0-rc1 on all machines", then "actually
     // 1.4.0-alpha1"): what 1.4.0 has so far, on his machines before the
     // release
-    expect(RELEASE).toBe("1.4.0-alpha1")
-    expect(versionOf(RELEASE, "114")).toBe("1.4.0-alpha1-build114")
+    // 1.4.0 (the owner, 2026-12-05: "ok, now proceed to full 1.4.0, publish
+    // release when done"): the Graph tab, the owner's change of an agent's
+    // model and effort, the recovery, a job's runs under its row
+    expect(RELEASE).toBe("1.4.0")
+    expect(versionOf(RELEASE, "116")).toBe("1.4.0-build116")
+    // a name after the numbers, as the alpha had
+    expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
     expect(versionOf("0.1.0", "")).toBe("0.1.0-dev")
     expect(versionOf("0.1.0")).toBe("0.1.0-dev")
