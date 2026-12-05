@@ -49,8 +49,12 @@ describe("the version", () => {
     // 1.4.0 (the owner, 2026-12-05: "ok, now proceed to full 1.4.0, publish
     // release when done"): the Graph tab, the owner's change of an agent's
     // model and effort, the recovery, a job's runs under its row
-    expect(RELEASE).toBe("1.4.0")
-    expect(versionOf(RELEASE, "116")).toBe("1.4.0-build116")
+    // 1.4.1 (the owner, 2026-12-05, of the Graph tab after his look at
+    // it: "looks good, release 1.4.1"): the drawing takes the whole width
+    // and can be zoomed, the legend stands under the summary, a spend is
+    // as wide as its dollars, a tooltip names an agent as MACHINE/ID
+    expect(RELEASE).toBe("1.4.1")
+    expect(versionOf(RELEASE, "119")).toBe("1.4.1-build119")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
