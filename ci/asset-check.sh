@@ -159,7 +159,8 @@ says_version() {
   if [ -n "$expect" ]; then
     [ "$said" = "$expect" ]
   else
-    grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-(build[0-9]+|dev)$' <<<"$said"
+    grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+[0-9]*)?-(build[0-9]+|dev)$' \
+      <<<"$said"
   fi
 }
 check "it starts and prints its version (${expect:-$said})" says_version ||

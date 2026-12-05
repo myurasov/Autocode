@@ -42,8 +42,12 @@ describe("the version", () => {
     // release carries the binaries, and the docs and Help say so
     // 1.3.2 (the owner, 2026-11-30: "implement now web ui auto-refresh
     // when new autocode version is available"): the page reloads itself
-    expect(RELEASE).toBe("1.3.3")
-    expect(versionOf(RELEASE, "113")).toBe("1.3.3-build113")
+    // 1.4.0-alpha1 (the owner, 2026-12-05: "deploy recovery from such
+    // errors now as 1.4.0-rc1 on all machines", then "actually
+    // 1.4.0-alpha1"): what 1.4.0 has so far, on his machines before the
+    // release
+    expect(RELEASE).toBe("1.4.0-alpha1")
+    expect(versionOf(RELEASE, "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
     expect(versionOf("0.1.0", "")).toBe("0.1.0-dev")
     expect(versionOf("0.1.0")).toBe("0.1.0-dev")

@@ -140,7 +140,8 @@ describe("web UI files", () => {
     // the version in the page is the one the API says
     const info = (await (await fetch(`${url}/v1/info`)).json()) as any
     expect(info.version).toBe(VERSION)
-    expect(VERSION).toMatch(/^\d+\.\d+\.\d+-(dev|build\d+)$/)
+    // a release before the release has a name after the numbers: 1.4.0-alpha1
+    expect(VERSION).toMatch(/^\d+\.\d+\.\d+(-[a-z]+\d*)?-(dev|build\d+)$/)
     // asked for its headers only, the page answers the same way
     const head = await fetch(`${url}/`, { method: "HEAD" })
     expect(head.status).toBe(200)
