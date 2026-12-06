@@ -552,6 +552,36 @@ export class AgentsPage {
   }
 
   /*
+   * A Model cell's tooltip: the model's name and which model answered,
+   * and under them what a click on the cell does (not for an agent that
+   * is gone).
+   */
+  protected modelTitle(agent: Agent): string | null {
+    const tip = modelTip(
+      agent.model_name,
+      agent.answered_model,
+      agent.requested_model,
+    );
+    if (agent.registered === false) return tip;
+    return [tip, 'Click to set the model and effort']
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /*
+   * A click (or Enter) on an agent's Model cell opens the Model... form,
+   * or closes it (the owner, 2026-12-06: "i want model selection to
+   * appear on click on model cell on agents tab"), as a click on a
+   * description edits it. Not for an agent that is gone, and not while
+   * Set waits for the server: a refusal is written into the form.
+   */
+  protected clickModel(agent: Agent, event?: Event): void {
+    if (agent.registered === false || this.busy()) return;
+    event?.preventDefault();
+    this.toggleModel(agent);
+  }
+
+  /*
    * Model...: opens the form under the agent's row and asks the agent's
    * machine for OpenCode's models, or closes the form when it is this
    * agent's that is open. The rows stay where they are meanwhile, as for a
@@ -630,11 +660,23 @@ export class AgentsPage {
   }
 
   protected closeModel(): void {
+    const id = this.modelFor();
+    // the focus was in the form: it goes back to the agent's Model cell,
+    // so the keyboard goes on from there (as after a description's edit)
+    const inside = !!document.activeElement?.closest('tr.model-form');
     this.modelFor.set(null);
     this.modelError.set('');
     // a list still on its way is for nobody
     this.modelAsk++;
     this.release();
+    if (!id || !inside) return;
+    setTimeout(() => {
+      document
+        .querySelector<HTMLElement>(
+          `tr[data-agent="${CSS.escape(id)}"] td.model`,
+        )
+        ?.focus();
+    });
   }
 
   /*

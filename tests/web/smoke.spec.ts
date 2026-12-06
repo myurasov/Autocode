@@ -4014,7 +4014,22 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     // Escape in a list that is not open closes the form
     await effort.press("Escape")
     await expect(form).toHaveCount(0)
-    await row.getByRole("button", { name: "Model..." }).click()
+    // a click on the agent's Model cell opens the form too (the owner,
+    // 2026-12-06: "i want model selection to appear on click on model
+    // cell on agents tab"), and the cell says so
+    const cell = row.locator("td.model")
+    await expect(cell).toHaveCSS("cursor", "pointer")
+    await expect(cell).toHaveAttribute(
+      "title",
+      "Click to set the model and effort",
+    )
+    await cell.click()
+    await answerModels()
+    await expect(model).toHaveValue("fake/main")
+    // the cell again closes it; Enter on the cell opens it
+    await cell.click()
+    await expect(form).toHaveCount(0)
+    await cell.press("Enter")
     await answerModels()
     await expect(model).toHaveValue("fake/main")
     // Enter in a list is the list's own key (Chromium opens the list on

@@ -481,8 +481,8 @@ The agent stays what it is: the same session, status and context. Everything tha
 An agent runs on the model and the effort that its OpenCode session is set to. You set both from Autocode, while
 the agent works or rests, without opening its session:
 
-- **Web UI:** **Model...** in the agent's row on the Agents tab (see [Tabs](#tabs)). It lists the models that
-  OpenCode has on the agent's machine, and each model's efforts.
+- **Web UI:** **Model...** in the agent's row on the Agents tab, or a click on its Model cell (see
+  [Tabs](#tabs)). It lists the models that OpenCode has on the agent's machine, and each model's efforts.
 - **CLI:** `autocode model AGENT [MODEL] [--effort EFFORT]`.
 - **An agent,** when you give it the file that holds the admin token: `autocode_me action=model`, below.
 
@@ -2164,9 +2164,10 @@ and Graph tabs are days in the server's zone.
   working agent is active now.
 - **Status details.** A paused agent's tooltip says who paused it. An agent in `error` shows its error and one of
   `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
-- **In a row:** click the description to edit it; **Pause**, **Resume**, **Retry**, **Model...**, **New Token**,
-  **Unregister**.
-- **Model...** opens a small form under the row, with the agent's model and effort as they are.
+- **In a row:** click the description to edit it; click the model to set it; **Pause**, **Resume**, **Retry**,
+  **Model...**, **New Token**, **Unregister**.
+- **Model...**, or a click on the agent's Model cell, opens a small form under the row, with the agent's model and
+  effort as they are.
   - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
     agent's session is set to is chosen.
   - **Effort** is a list of the efforts that the chosen model offers. **(default)** stands before them: no effort

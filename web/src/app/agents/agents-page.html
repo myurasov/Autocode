@@ -179,11 +179,15 @@
             answered (1.1.0-rc7): in the tooltip, and under the model when
             it is not the one asked for.
           -->
+          <!-- a click (or Enter) opens the Model... form (the owner,
+               2026-12-06), as one on a description edits it -->
           <td
             class="model"
-            [attr.title]="
-              modelTip(a.model_name, a.answered_model, a.requested_model)
-            "
+            [class.editable]="a.registered !== false"
+            [attr.tabindex]="a.registered !== false ? 0 : null"
+            [attr.title]="modelTitle(a)"
+            (click)="clickModel(a)"
+            (keydown.enter)="clickModel(a, $event)"
           >
             @if (a.model) {
               <!-- its effort, the model's variant, after an @ (1.4.0) -->

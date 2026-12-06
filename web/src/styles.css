@@ -1722,6 +1722,21 @@ table.agents td.desc.editable:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: -2px;
 }
+/*
+ * An agent's Model cell opens the Model... form on a click (the owner,
+ * 2026-12-06: "i want model selection to appear on click on model cell on
+ * agents tab"): the cell says so as the pointer goes over it.
+ */
+table.agents td.model.editable {
+  cursor: pointer;
+}
+table.agents td.model.editable:hover {
+  background: var(--softer);
+}
+table.agents td.model.editable:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
 /* While it edits, Save and Cancel go under the field: the column keeps its
    width, so the table still fits 1280 px. */
 table.agents td.desc .inline-edit {

@@ -84,6 +84,9 @@ const AGENTS: Agent[] = [
   },
 ];
 
+// What a model cell's tooltip says of a click on it (2026-12-06).
+const SET_HINT = 'Click to set the model and effort';
+
 describe('AgentsPage', () => {
   let http: HttpTestingController;
   let fixture: ComponentFixture<AgentsPage>;
@@ -156,7 +159,7 @@ describe('AgentsPage', () => {
     const row = page.querySelector('tr[data-agent="kaggle:lead"]')!;
     // the model as "provider/model", its provider in grey (the owner,
     // 2026-11-17: "i want it like so: provider-slug-in-grey/model-slug");
-    // no tooltip, as OpenCode has no name for it
+    // no name in the tooltip, as OpenCode has none for it
     const model = row.querySelector('td.model')!;
     // its effort, the model's variant, after the model and an @ (1.4.0;
     // the owner, 2026-12-05: "i want model effotrts on all tabs to be
@@ -175,7 +178,7 @@ describe('AgentsPage', () => {
     expect(model.querySelector('code .effort')!.classList).not.toContain(
       'muted',
     );
-    expect(model.getAttribute('title')).toBeNull();
+    expect(model.getAttribute('title')).toBe(SET_HINT);
     expect(row.querySelector('td.effort')).toBeNull();
     // a click on Spend opens the Costs tab with this agent's row highlighted
     const spend = row.querySelector('td.spend')!;
@@ -249,21 +252,21 @@ describe('AgentsPage', () => {
     const cell = (id: string) =>
       page.querySelector(`tr[data-agent="${id}"] td.model`)!;
     expect(cell('a:same').getAttribute('title')).toBe(
-      'Fable 5.2; answered by claude-fable-5-2',
+      `Fable 5.2; answered by claude-fable-5-2\n${SET_HINT}`,
     );
     expect(cell('a:same').querySelector('.answered')).toBeNull();
     expect(cell('a:other').getAttribute('title')).toBe(
       'Fable 5.2; answered by claude-opus-4-8, not by claude-fable-5-2, ' +
-        'which was asked for',
+        `which was asked for\n${SET_HINT}`,
     );
     expect(text(cell('a:other').querySelector('.answered'))).toBe(
       'answered by claude-opus-4-8',
     );
     expect(cell('a:old').getAttribute('title')).toBe(
-      'Fable 5.2; answered by claude-fable-5-2',
+      `Fable 5.2; answered by claude-fable-5-2\n${SET_HINT}`,
     );
     expect(cell('a:old').querySelector('.answered')).toBeNull();
-    expect(cell('a:none').getAttribute('title')).toBe('Fable 5.2');
+    expect(cell('a:none').getAttribute('title')).toBe(`Fable 5.2\n${SET_HINT}`);
     expect(text(cell('a:none'))).toBe('claude-agent/fable@high (5.2)');
   });
 
@@ -293,9 +296,11 @@ describe('AgentsPage', () => {
       'claude-agent/',
     );
     expect(text(cell('a:named').querySelector('.slug'))).toBe('fable');
-    expect(cell('a:named').getAttribute('title')).toBe('Fable 5.2');
+    expect(cell('a:named').getAttribute('title')).toBe(
+      `Fable 5.2\n${SET_HINT}`,
+    );
     expect(text(cell('a:plain'))).toBe('zeta/alpha-1@high');
-    expect(cell('a:plain').getAttribute('title')).toBeNull();
+    expect(cell('a:plain').getAttribute('title')).toBe(SET_HINT);
     // only that provider's, and only with a name that has a version
     expect(modelVersion('claude-agent/fable', 'Fable 5.2')).toBe('5.2');
     expect(modelVersion('claude-agent/opus', 'Opus 5.5 (1M context)')).toBe(
@@ -1758,6 +1763,91 @@ describe('AgentsPage', () => {
       await settle(fixture);
       expect(form(page)).toBeNull();
       expect(page.querySelector('.toolbar .errmsg')).toBeNull();
+    });
+
+    /*
+     * The owner, 2026-12-06, at his look at the lists: "i want model
+     * selection to appear on click on model cell on agents tab". As a click
+     * on a description edits it (2026-11-17). The Model... button stays:
+     * he did not say "instead of" this time.
+     */
+    it('a click on the Model cell, or Enter on it, opens the form too, and closes it; the cell says so; not for a gone agent, and not while Set waits; the focus goes back to the cell when the form closes', async () => {
+      const gone: Agent = {
+        ...AGENTS[0]!,
+        id: 'kaggle:gone',
+        registered: false,
+        model_name: 'Opus 5.5',
+      };
+      const page = await open([...AGENTS, gone]);
+      const cell = (id: string) =>
+        row(page, id).querySelector('td.model') as HTMLElement;
+      const lead = cell('kaggle:lead');
+      expect(lead.classList).toContain('editable');
+      expect(lead.getAttribute('tabindex')).toBe('0');
+      expect(lead.getAttribute('title')).toBe(SET_HINT);
+      lead.click();
+      await settle(fixture);
+      expect(row(page, 'kaggle:lead').nextElementSibling).toBe(
+        form(page, 'kaggle:lead'),
+      );
+      asked('kaggle:lead').flush(LIST);
+      await settle(fixture);
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'effort').value).toBe('high');
+      // the button says the form is open, however it was opened
+      expect(
+        button(row(page, 'kaggle:lead'), 'Model...')!.getAttribute(
+          'aria-expanded',
+        ),
+      ).toBe('true');
+      // the cell again closes it
+      lead.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // Enter on the cell, for the keyboard; an agent with no model too
+      const worker = cell('kaggle:worker');
+      expect(text(worker)).toBe('—');
+      expect(worker.classList).toContain('editable');
+      press(worker, 'Enter');
+      await settle(fixture);
+      asked('kaggle:worker').flush({ ...LIST, model: null, effort: null });
+      await settle(fixture);
+      expect(form(page, 'kaggle:worker')).not.toBeNull();
+      // Escape in a list: the form goes, and the focus is on the cell
+      press(field(page, 'model'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(document.activeElement).toBe(worker);
+      // a gone agent: its model's name alone, and nothing opens
+      const left = cell('kaggle:gone');
+      expect(left.classList).not.toContain('editable');
+      expect(left.getAttribute('tabindex')).toBeNull();
+      expect(left.getAttribute('title')).toBe('Opus 5.5');
+      left.click();
+      press(left, 'Enter');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      http.expectNone((r) => r.url.endsWith('/models'));
+      // while Set waits for the agent's machine, the cell does not close
+      // the form: a refusal has its place there
+      await openList(page, 'kaggle:lead', LIST);
+      button(form(page)!, 'Set')!.click();
+      await settle(fixture);
+      lead.click();
+      press(lead, 'Enter');
+      await settle(fixture);
+      expect(form(page, 'kaggle:lead')).not.toBeNull();
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Alead/model'),
+        409,
+        'model_refused',
+        'no',
+      );
+      await settle(fixture);
+      expect(text(form(page)!.querySelector('.errmsg'))).toBe('no');
+      lead.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
     });
 
     it('the typed fields (no list): the form opens under the row, filled with what the agent has; the suggestions are the models of the agents on the page', async () => {

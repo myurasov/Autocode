@@ -1748,8 +1748,9 @@ describe('HelpPage', () => {
     const page = await open();
     const agents = section(page, 'web-agents');
     for (const part of [
-      "Model... opens a small form under the row, with the agent's model " +
-        'and effort',
+      // 2026-12-06: a click on the Model cell opens it too
+      "Model..., or a click on the agent's Model cell, opens a small form " +
+        "under the row, with the agent's model and effort",
       'Set sends them',
       'the row shows the new ones',
       "the refusal's words show in the form, which stays open",
