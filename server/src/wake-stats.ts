@@ -94,6 +94,22 @@ export class WakeStats {
   }
 
   /*
+   * A turn that counted for a prompt's wakes was not that prompt's (1.4.3:
+   * the resume prompt that the plugin did not type, since its session
+   * worked already): taken off again, on the day it was counted.
+   */
+  turnNot(injection: string) {
+    const cause = this.cause(injection)
+    for (const name of cause?.wakes ?? [])
+      this.db
+        .query(
+          "UPDATE wake_stats SET turns = MAX(turns - 1, 0) " +
+            "WHERE agent_id = ? AND name = ? AND day = ?",
+        )
+        .run(cause!.agent, name, this.day())
+  }
+
+  /*
    * A model step of a session, counted once by the caller: it belongs to
    * the wakes of the prompt that started the session's last turn, in equal
    * shares. A turn the owner started has no such prompt. `reload`: of a

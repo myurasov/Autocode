@@ -433,12 +433,23 @@ export async function startServer(
    * turns and steps are the cause `run` of the agent it counts for.
    */
   const costParts = new CostParts(db, (at) => costs.day(at), now)
-  const runOf = (session: string) =>
-    (
+  /*
+   * The run whose session this is: also once the run ended and its agent
+   * went (its last step comes after its finish). Not once somebody
+   * registered that session as an agent (a failed run's session is kept,
+   * and the owner may go on in it): from then on it is that agent's (the
+   * review before 1.4.3: a change of such an agent's model was dropped).
+   */
+  const runOf = (session: string) => {
+    const run = (
       db.query("SELECT id FROM runs WHERE session_id = ?").get(session) as {
         id: string
       } | null
     )?.id
+    if (run === undefined) return undefined
+    const agent = agents.agentOfSession(session)
+    return agent === undefined || agent === run ? run : undefined
+  }
   const turnKind = (session: string) =>
     (
       db.query("SELECT turn_kind FROM sessions WHERE id = ?").get(session) as {

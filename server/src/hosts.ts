@@ -843,13 +843,15 @@ export class Hosts {
       )
       .run(this.now(), cause, kind, unstarted ? 1 : 0, session)
     if (!res.changes) return
-    try {
-      this.onTurnStarted(session, cause, kind)
-    } catch {}
+    // the model first: what the turn's start tells the agent (a change of
+    // its model that waited, 1.4.3) is told against the model it runs on
     if (model)
       try {
         this.onTurnModel(model)
       } catch {}
+    try {
+      this.onTurnStarted(session, cause, kind)
+    } catch {}
   }
 
   /*

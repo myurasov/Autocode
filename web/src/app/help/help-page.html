@@ -764,10 +764,11 @@ autocode settings set agent.compact_at \
         Model... in the agent's row, or in its OpenCode session.
       </li>
       <li>
-        A turn that was cut because OpenCode restarted is resumed, once:
+        A turn that was cut because OpenCode restarted is resumed:
         OpenCode's background service goes on with it by itself, and where
         OpenCode does not, <code>[autocode] resume</code> tells the agent
-        to continue where it left off. Never both.
+        to continue where it left off. Autocode does not type that prompt
+        into a session that already runs a turn.
       </li>
       <li>
         After a power cut or a reboot of the server's machine, Autocode

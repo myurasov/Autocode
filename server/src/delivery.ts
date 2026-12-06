@@ -447,6 +447,17 @@ export class Delivery {
     this.db
       .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
       .run(this.now(), NOT_TYPED, inj.id)
+    // heard starting while the prompt was on its way, that turn counted
+    // as this prompt's, and so as a turn of each wake in it: it is
+    // nobody's, as when its start was not heard
+    const counted =
+      this.db
+        .query(
+          "UPDATE sessions SET turn_cause = NULL, turn_kind = 'other' " +
+            "WHERE id = ? AND turn_cause = ?",
+        )
+        .run(inj.session_id, inj.id).changes > 0
+    if (counted) this.stats?.turnNot(inj.id)
     this.hosts.working(inj.session_id)
     this.requeue(inj)
     this.costs?.resumeNotTyped(inj.agent_id)

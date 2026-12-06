@@ -213,7 +213,7 @@ export class Costs {
    * agent's runs of a month may be thousands): a run that works, one with
    * a cost row of today, or one that started or ended in the last two
    * days; which of those were today is settled here, in the server's
-   * zone. The runs have no index on bill_to: the table is read.
+   * zone. The runs have an index on bill_to since 1.4.3 (migration 37).
    */
   runsToday(agent: string): RunToday[] {
     const day = this.day()

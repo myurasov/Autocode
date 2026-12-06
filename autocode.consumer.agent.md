@@ -92,10 +92,11 @@ yours runs, they go into it at once, at its next step (after the tool
 call or model step that runs now), as `[autocode] 1 message, during
 your turn`. Take them into account and go on with your work.
 
-A turn cut off because your OpenCode restarted is resumed once, by
-one of two prompts: `[autocode] resume`, or OpenCode's own line that
-the server restarted while you were working. Either way: continue
-where you left off, without repeating what is done.
+A turn cut off because your OpenCode restarted is resumed by one of
+two prompts: `[autocode] resume`, or OpenCode's own line that the
+server restarted while you were working. Either way: continue where
+you left off, without repeating what is done. Should the other one
+come after you went on already, there is nothing to do again.
 
 `[autocode] compaction next`: your session is compacted when this turn
 ends (its context passed `agent.compact_at`). It comes as soon as it does,

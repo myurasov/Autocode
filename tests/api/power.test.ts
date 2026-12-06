@@ -254,7 +254,7 @@ describe("a turn running at the cut", () => {
     expect("resume" in wake.payload).toBe(false)
   })
 
-  test("the plugin did not type the resume prompt, its session worked already: the turn counts as going on, nothing failed, what the prompt carried comes after that turn as itself, and no resume comes again", async () => {
+  test("the plugin did not type the resume prompt, its session worked already: the turn counts as going on, nothing failed, the wake that the prompt carried comes after that turn as itself, and no resume comes again", async () => {
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "in 2m" })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await powerCycle(5 * MIN)
@@ -288,6 +288,87 @@ describe("a turn running at the cut", () => {
     expect(got[0]).toStartWith('[autocode] wake "w"')
     expect((await kinds("turn.resumed")).length).toBe(1)
     expect((await kinds("turn.cut")).length).toBe(1)
+  })
+
+  // The review before 1.4.3: a message does not wait for the turn's end.
+  test("a message that rode in the resume prompt goes into the turn that went on; a wake waits for its end", async () => {
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "in 2m" })
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(5 * MIN)
+    await owner("POST", "/v1/messages", { to: "team:a", text: "Read me." })
+    await pass()
+    await back()
+    const [resume] = await resumeNow()
+    expect(resume.payload.text).toStartWith(
+      '[autocode] resume, wake "w", 1 message',
+    )
+    await done(resume.id, NOT_TYPED)
+    t.server.tick()
+    // the message: into the running turn, once
+    const into = (await next()).filter((i) => i.type === "inject")
+    expect(into.map((i) => i.payload.delivery)).toEqual(["steer"])
+    expect(into[0].payload.text).toStartWith(
+      "[autocode] 1 message, during your turn",
+    )
+    expect(into[0].payload.text).toContain("Read me.")
+    await done(into[0].id, { injected: true })
+    expect(await prompts()).toEqual([])
+    // the wake: after the turn, as itself
+    await events([
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    const got = await promptsAfterWait()
+    expect(got.length).toBe(1)
+    expect(got[0]).toStartWith('[autocode] wake "w"')
+    expect(got[0]).not.toContain("Read me.")
+  })
+
+  /*
+   * The review before 1.4.3: the turn that went on is not the resume
+   * prompt's, so it is none of the wakes' that rode in that prompt, also
+   * when its start was heard while the prompt was on its way (it counted
+   * as that prompt's turn then). The wake that comes after it has its own
+   * turn, once.
+   */
+  test("the turn that went on is not counted for a wake that rode in the prompt that was not typed", async () => {
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1h" })
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(2 * HOUR)
+    await pass()
+    await back()
+    const [resume] = await resumeNow()
+    expect(resume.payload.text).toStartWith('[autocode] resume, wake "w"')
+    const cost = (usd: number, step: string) => ({
+      type: "cost",
+      session: "ses_a",
+      usd,
+      context: 1000,
+      limit: 200_000,
+      model: "hub/opus",
+      step,
+    })
+    const week = async () =>
+      (await owner("GET", "/v1/agents/team:a/wakes")).body.wakes.find(
+        (w: any) => w.name === "w",
+      ).week
+    // the start is heard while the prompt is on its way
+    await events([{ type: "turn.started", session: "ses_a" }])
+    await done(resume.id, NOT_TYPED)
+    t.server.tick()
+    await events([cost(0.25, "st_went_on")])
+    await events([
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(await week()).toMatchObject({ turns: 0, usd: 0 })
+    // the wake comes as itself and has its own turn
+    const got = await promptsAfterWait()
+    expect(got[0]).toStartWith('[autocode] wake "w"')
+    await events([{ type: "turn.started", session: "ses_a" }])
+    await events([
+      cost(0.1, "st_wake"),
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(await week()).toMatchObject({ turns: 1, usd: 0.1 })
   })
 
   test("the start of the turn that went on is heard before the plugin's answer: the same, said once", async () => {

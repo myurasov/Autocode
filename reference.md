@@ -1297,7 +1297,7 @@ service there.
 
 | What happened | On the server's own machine | On any other machine |
 |---|---|---|
-| OpenCode restarted under a running turn | the turn is cut, and resumed once: by OpenCode's background service itself, else by Autocode's resume prompt: see below | the same |
+| OpenCode restarted under a running turn | the turn is cut, and resumed: by OpenCode's background service itself, else by Autocode's resume prompt: see below | the same |
 | the background service is gone | Autocode starts it again when one of its hosts has something unfinished. History shows `opencode.restarted` | nothing: its hosts show offline. Start it yourself |
 | another OpenCode is gone: an `opencode serve`, or a private OpenCode server | one Inbox alert per host, when the server has work for it: start it yourself | nothing: its hosts show offline. Start it yourself |
 | OpenCode unloaded a folder | Autocode loads it again when the host has something unfinished, if the background service had it. History shows `host.load` | the host stays offline until the folder is used |
@@ -1305,7 +1305,7 @@ service there.
 - **Something unfinished** is any of these, for an agent of the host: a wake or a message that waits; a retry
   that is due; a turn that was running when the host went; a prompt or a wake's check that Autocode handed to the
   host and that the host has not finished.
-- **A turn that a restart cut is resumed once**, by one of two:
+- **A turn that a restart cut is resumed**, by one of two:
   - **OpenCode's background service goes on with it itself** when it is back, with a line of its own: "The server
     restarted while you were working. Continue from where you left off without repeating completed work." Seen
     with OpenCode 2.3.0 and 2.4.5, after a restart of the service and after a power cut. Autocode then types
@@ -1313,10 +1313,14 @@ service there.
   - **Otherwise Autocode types a resume prompt.** An `opencode serve` does not go on with a cut turn. History
     shows `turn.cut`, and once that OpenCode is back Autocode types `[autocode] resume`: "Your last turn was cut
     off (its OpenCode server restarted). Continue where you left off." History shows `turn.resumed`.
-  - **Never both.** Autocode waits 5 seconds before it types: a turn that starts in the session meanwhile takes
-    the prompt back, and History shows `turn.uncut`. After that, the plugin does not type the resume prompt into
-    a session that runs a turn already: History shows `turn.uncut` with `resume: not typed`, and what waited for
-    the agent comes after that turn. A plugin older than 1.4.3 types it.
+  - **Autocode's prompt does not come on top of a turn that goes on.** Autocode waits 5 seconds before it
+    types: a turn that starts in the session meanwhile takes the prompt back, and History shows `turn.uncut`.
+    After that, the plugin does not type the resume prompt into a session that runs a turn already: History
+    shows `turn.uncut` with `resume: not typed`; messages that waited for the agent go into that turn, and its
+    wakes come after it. A plugin older than 1.4.3 types the prompt.
+  - **Where both can still come:** a turn that OpenCode resumed and that had ended before the plugin ran gets
+    Autocode's prompt after it; and an OpenCode that does not tell the plugin which sessions run a turn gets the
+    prompt typed as before.
 - **How Autocode starts the background service.** As your own shells started it. A plugin that runs in the
   background service writes down which OpenCode binary that service is and which environment it has, in
   `~/.autocode/opencode-service.json` (mode 0600; the file stays on that machine). Autocode starts that binary
@@ -1344,7 +1348,7 @@ the machine is on again, Autocode brings the agents back by itself. Nobody has t
 |---|---|
 | the server | It starts by itself, if `autocode install` set it up and lingering is on (see [Install the Server](#install-the-server)). Agents, wakes, messages, locks and settings are all there |
 | OpenCode's background service | It does not start at a boot. Autocode starts it for every host with something unfinished, as described above. History shows `opencode.restarted` |
-| a turn that was running | It goes on, also when nothing else waited for that agent. OpenCode's background service resumes it itself, with a prompt of its own ("The server restarted while you were working."). When OpenCode does not, Autocode types `[autocode] resume`. One of the two, never both. The agent's idle wakes count from the end of the resumed turn |
+| a turn that was running | It goes on, also when nothing else waited for that agent. OpenCode's background service resumes it itself, with a prompt of its own ("The server restarted while you were working."). When OpenCode does not, Autocode types `[autocode] resume`, though not into a session that already runs a turn. The agent's idle wakes count from the end of the resumed turn |
 | a prompt that was on its way | It reaches its session when OpenCode is back. One whose turn had just started may come twice |
 | a wake's check that was running | It runs again when OpenCode is back. The time that the machine was off does not count against its time limit |
 | a wake whose runs fell due meanwhile | It runs once, not once for each run that was missed. Its next run counts from then |
@@ -2594,8 +2598,8 @@ Each backup replaces the last one. Without `sqlite3`, do step 1 with the server 
 ## Operate
 
 A restart of OpenCode is part of several procedures here: `opencode service restart` for the background service.
-It closes open TUIs and cuts the turns that run on that machine; the agents' turns are resumed, each once: by
-OpenCode's background service itself, else by Autocode's resume prompt.
+It closes open TUIs and cuts the turns that run on that machine; the agents' turns are resumed: by OpenCode's
+background service itself, else by Autocode's resume prompt.
 
 ### Upgrade
 

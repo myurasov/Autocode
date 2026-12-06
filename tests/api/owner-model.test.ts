@@ -11,6 +11,8 @@
  */
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { cpSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   ack,
@@ -449,6 +451,88 @@ describe("the agent is told at every change of its model", () => {
       const second = (await typed()).join("\n")
       expect(second).toContain("Two.")
       expect(second).not.toContain("your model changed")
+    })
+
+    /*
+     * The review before 1.4.3. The change that waits is told against the
+     * model the turn runs on: a session that the owner set back in
+     * OpenCode starts its turn on the model the agent knew, and that
+     * start said the model only after the notice had gone.
+     */
+    test("the session was set back in OpenCode before its next turn: the turn starts on the model the agent knew, and nothing is told", async () => {
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      expect(await typed()).toEqual([])
+      await report(t, HOST, [
+        {
+          type: "turn.started",
+          session: "ses_a",
+          by: "user",
+          model: "hub/opus",
+          limit: 200_000,
+        },
+      ])
+      expect(await typed()).toEqual([])
+      expect(
+        (await call(t.url, session, "GET", "/v1/me/messages")).body.messages,
+      ).toEqual([])
+      expect(await agent()).toMatchObject({ model: "hub/opus" })
+      // and a turn that starts on the new model is told
+      await report(t, HOST, [
+        { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+      ])
+      t.clock.advance(3 * HOURS + 1)
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      await report(t, HOST, [
+        {
+          type: "turn.started",
+          session: "ses_a",
+          by: "user",
+          model: "hub/sonnet",
+          limit: 200_000,
+        },
+      ])
+      expect((await typed()).join("\n")).toContain(
+        AWAY("hub/opus", "hub/sonnet"),
+      )
+    })
+
+    test("the change that waits is kept in the database: a server that restarted meanwhile tells it at the next prompt", async () => {
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      expect(await typed()).toEqual([])
+      // a new server on the same data, some time later
+      const dir = mkdtempSync(join(tmpdir(), "autocode-told-"))
+      try {
+        cpSync(t.dataDir, dir, { recursive: true })
+        const clock = t.clock
+        await t.stop()
+        clock.advance(HOURS)
+        t = await testServer({ dataDir: dir, clock })
+        await hello(t, HOST)
+        expect(await typed()).toEqual([])
+        await owner("POST", "/v1/messages", { to: "team:a", text: "Go on." })
+        const [prompt = "", ...more] = await typed()
+        expect(more).toEqual([])
+        expect(prompt).toContain(AWAY("hub/opus", "hub/sonnet"))
+        expect(prompt).toContain("Go on.")
+      } finally {
+        await t.stop()
+        rmSync(dir, { recursive: true, force: true })
+        // the file's afterEach stops it again: a fresh one to stop
+        t = await testServer()
+      }
+    })
+
+    test("a rename meanwhile: the change that waits is told under the new ID", async () => {
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      const renamed = await owner("POST", "/v1/agents/team:a/rename", {
+        id: "team:b",
+      })
+      expect(renamed.status).toBe(200)
+      expect(await typed()).toEqual([])
+      await owner("POST", "/v1/messages", { to: "team:b", text: "Go on." })
+      const prompt = (await typed()).join("\n")
+      expect(prompt).toContain(AWAY("hub/opus", "hub/sonnet"))
+      expect(prompt.match(/your model changed/g)).toHaveLength(1)
     })
 
     test("an agent in the error state is told at once all the same, with its retry", async () => {
@@ -1297,6 +1381,56 @@ describe("who may, and for whom", () => {
       } finally {
         db.close()
       }
+    })
+
+    /*
+     * The review before 1.4.3. A failed run's session is kept; the owner
+     * goes on in it and registers it as an agent. From then on the session
+     * is that agent's: its steps, its turns, and a change of its model,
+     * which the first cut of 1.4.3 dropped (the session still counted as
+     * the run's, whose agent was gone).
+     */
+    test("an agent registered in the session that a failed run left: its steps are its own, and a change of its model is recorded and told", async () => {
+      // the run runs out of its time: failed, its session kept
+      t.clock.advance(61 * 60_000)
+      t.server.tick()
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await report(t, HOST, [
+        { type: "turn.ended", session: "ses_run", outcome: "interrupted" },
+      ])
+      expect((await owner("GET", `/v1/runs/${run}`)).body.run.state).toBe(
+        "failed",
+      )
+      await registered(t, HOST, "ses_run", "team:x")
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      // it works: a turn of its own, whose step says its model
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_run", by: "user" },
+        step({ session: "ses_run", model: "fake/main", effort: "high" }),
+      ])
+      expect(await agent("team:x")).toMatchObject({
+        model: "fake/main",
+        effort: "high",
+      })
+      const { reply } = await change(
+        { model: "fake/other" },
+        SET("fake/other", "default"),
+        true,
+        "/v1/agents/team:x/model",
+      )
+      expect(reply.status).toBe(200)
+      expect(reply.body.agent).toMatchObject({
+        id: "team:x",
+        model: "fake/other",
+      })
+      expect((await changes()).at(-1)).toEqual([
+        "team:x",
+        expect.objectContaining({ model: "fake/other", by: "owner" }),
+      ])
+      // told, into its running turn
+      expect((await typed()).join("\n")).toContain(
+        "The owner changed your model from fake/main to fake/other",
+      )
     })
   })
 
