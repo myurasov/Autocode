@@ -11,7 +11,7 @@ shows its numbers. Then the Costs tab: each agent's spend beside its daily cap; 
 and Messages.](media/demo.gif)](https://myurasov.github.io/Autocode/)
 
 **[Try the demo](https://myurasov.github.io/Autocode/)** in your browser: Autocode's web UI with an invented setup,
-12 agents on 3 machines that run one person's home life and their engineering project. There is nothing to install,
+18 agents on 3 machines that run one person's home life and their engineering project. There is nothing to install,
 and every click stays in the page.
 
 If Autocode is useful to you, a star on GitHub helps other OpenCode users find it.
