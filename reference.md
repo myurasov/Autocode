@@ -1487,9 +1487,16 @@ If the model's window is not known, a share counts as its `max`, or as 500,000 t
 
 **Where the window comes from.** OpenCode's list of models says it, and Autocode asks again as each turn starts.
 That list can be wrong for a while: for a model of the Claude Agent provider it has said 200,000 tokens where
-the model holds 1,000,000. So Autocode does not believe a window that is smaller than the context the session
-already holds: it keeps the window it knew, or counts the window as not known. To be independent of the window,
-set the threshold in tokens (`500000`).
+the model holds 1,000,000. So Autocode does not believe every answer:
+
+- **A window smaller than what a session holds is not taken.** A session cannot hold more than its model's
+  window, so a window below the context of this session, or of any other agent's session on the same model on
+  this server, is wrong. Autocode keeps the window it knew, or counts the window as not known.
+- **One answer does not lower a model's window.** For the model the agent already has, a smaller window is taken
+  only when two turn starts in a row say it. A larger window is taken at once, and so is another model's when the
+  agent changes models.
+- **What this cannot catch:** a wrong window that no session on the model has outgrown, said at two turn starts
+  in a row. To be independent of the window, set the threshold in tokens (`500000`).
 
 **By model.** A provider may charge more per step above some context size for one model only. So the value may
 carry thresholds for models after its default:
