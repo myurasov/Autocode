@@ -283,7 +283,8 @@ export class AgentsPage {
     }
     return [...groups].map(([provider, models]) => ({ provider, models }));
   });
-  // The chosen model's efforts; "none" (its default) stands before them.
+  // The chosen model's efforts; "(default)", no effort, stands before
+  // them (not "none": a model may have an effort of that name).
   protected readonly effortOptions = computed(
     () =>
       this.modelList().find((m) => m.id === this.modelDraft())?.efforts ?? [],
@@ -578,7 +579,7 @@ export class AgentsPage {
    * model chosen is the one the session is set to in OpenCode now (the
    * owner may have switched it there since the agent's last step), else
    * the one the page has. Its effort is chosen when the model offers it:
-   * one it does not offer (OpenCode's "default" too) is none.
+   * one it does not offer (OpenCode's "default" too) is no effort.
    */
   private async readModels(agent: Agent, ask: number): Promise<void> {
     const mine = () => ask === this.modelAsk && this.modelFor() === agent.id;

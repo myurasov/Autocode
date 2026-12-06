@@ -1426,7 +1426,7 @@ describe('AgentsPage', () => {
      * configyured efforts for this model"). Which models there are only the
      * agent's machine knows: the form asks for them each time it opens.
      */
-    it("asks the agent's machine for OpenCode's models, and says so meanwhile; then Model is a list by provider with the session's own model chosen, and Effort a list of that model's efforts, none first", async () => {
+    it("asks the agent's machine for OpenCode's models, and says so meanwhile; then Model is a list by provider with the session's own model chosen, and Effort a list of that model's efforts after '(default)'", async () => {
       const page = await open();
       await click(page, 'kaggle:lead');
       const opened = form(page, 'kaggle:lead')!;
@@ -1475,7 +1475,7 @@ describe('AgentsPage', () => {
       const effort = field(page, 'effort');
       expect(effort.tagName).toBe('SELECT');
       expect(options(effort)).toEqual([
-        ['', 'none'],
+        ['', '(default)'],
         ['low', 'low'],
         ['high', 'high'],
         ['max', 'max'],
@@ -1510,13 +1510,13 @@ describe('AgentsPage', () => {
       http.expectNone((r) => r.url.endsWith('/model'));
     });
 
-    it('another model keeps the effort when it offers it, else none; Set sends what is chosen, and Enter in a list does not (there it takes an entry)', async () => {
+    it('another model keeps the effort when it offers it, else the default; Set sends what is chosen, and Enter in a list does not (there it takes an entry)', async () => {
       const page = await open();
       await openList(page, 'kaggle:lead', LIST);
       choose(field(page, 'model'), 'claude-agent/fable');
       await settle(fixture);
       expect(options(field(page, 'effort'))).toEqual([
-        ['', 'none'],
+        ['', '(default)'],
         ['low', 'low'],
         ['high', 'high'],
       ]);
@@ -1524,7 +1524,7 @@ describe('AgentsPage', () => {
       choose(field(page, 'model'), 'prov/sonnet');
       await settle(fixture);
       expect(options(field(page, 'effort'))).toEqual([
-        ['', 'none'],
+        ['', '(default)'],
         ['low', 'low'],
       ]);
       expect(field(page, 'effort').value).toBe('');
@@ -1542,7 +1542,7 @@ describe('AgentsPage', () => {
       expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
         'prov/sonnet@low',
       );
-      // a model with no efforts: none alone
+      // a model with no efforts: its default alone
       await openList(page, 'kaggle:lead', {
         ...LIST,
         model: 'prov/sonnet',
@@ -1552,7 +1552,32 @@ describe('AgentsPage', () => {
       expect(field(page, 'effort').value).toBe('low');
       choose(field(page, 'model'), 'claude-agent/opus');
       await settle(fixture);
-      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      expect(options(field(page, 'effort'))).toEqual([['', '(default)']]);
+      /*
+       * A model with an effort of its own called "none" (seen on the
+       * owner's machine at the first look, 2026-12-06: the list then said
+       * "none" twice): it is not the entry for no effort, which is why
+       * that one says "(default)".
+       */
+      await click(page, 'kaggle:lead');
+      await openList(page, 'kaggle:lead', {
+        models: [
+          { id: 'local/glm', name: null, efforts: ['none', 'low', 'high'] },
+        ],
+        model: 'local/glm',
+        effort: 'none',
+      });
+      expect(options(field(page, 'effort'))).toEqual([
+        ['', '(default)'],
+        ['none', 'none'],
+        ['low', 'low'],
+        ['high', 'high'],
+      ]);
+      expect(field(page, 'effort').value).toBe('none');
+      await click(page, 'kaggle:lead');
+      await openList(page, 'kaggle:lead', LIST);
+      choose(field(page, 'model'), 'claude-agent/opus');
+      await settle(fixture);
       // Enter in an open list takes the entry: it must not send as well
       press(field(page, 'model'), 'Enter');
       press(field(page, 'effort'), 'Enter');
@@ -1605,7 +1630,7 @@ describe('AgentsPage', () => {
       ]);
       expect(first.parentElement).toBe(model);
       expect(model.value).toBe('gone/model');
-      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      expect(options(field(page, 'effort'))).toEqual([['', '(default)']]);
       // it stays to go back to
       choose(model, 'prov/sonnet');
       await settle(fixture);
@@ -1626,7 +1651,7 @@ describe('AgentsPage', () => {
       });
       expect(options(field(page, 'model'))[0]).toEqual(['', 'Choose a model']);
       expect(field(page, 'model').value).toBe('');
-      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      expect(options(field(page, 'effort'))).toEqual([['', '(default)']]);
       choose(field(page, 'model'), 'prov/sonnet');
       await settle(fixture);
       choose(field(page, 'effort'), 'low');

@@ -1757,6 +1757,8 @@ describe('HelpPage', () => {
       "Model is a list of the models that OpenCode has on the agent's " +
         'machine, by provider',
       'Effort is a list of the efforts that the chosen model offers',
+      '"(default)" stands before them: no effort is set, and the model ' +
+        'runs with its default',
       'The lists are read each time the form opens',
       'When the list cannot be read, you type the model and the effort',
       'an empty Effort is none',

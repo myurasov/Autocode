@@ -2169,7 +2169,8 @@ and Graph tabs are days in the server's zone.
 - **Model...** opens a small form under the row, with the agent's model and effort as they are.
   - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
     agent's session is set to is chosen.
-  - **Effort** is a list of the efforts that the chosen model offers. **none** is the model's default.
+  - **Effort** is a list of the efforts that the chosen model offers. **(default)** stands before them: no effort
+    is set, and the model runs with its default.
   - **The lists are read each time the form opens:** the page asks the agent's machine, and says so meanwhile.
   - **When the list cannot be read,** you type the model and the effort, and the form says why. This happens when
     the Autocode plugin on that machine is older than the lists, or when the machine does not answer. Typed, an

@@ -3980,7 +3980,7 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     const model = form.getByLabel("Model")
     const effort = form.getByLabel("Effort")
     // two lists: the models by provider, the session's own chosen, and
-    // that model's efforts with none first
+    // that model's efforts after "(default)", which is no effort
     await expect(model).toHaveJSProperty("tagName", "SELECT")
     await expect(model).toHaveValue("fake/main")
     await expect(model).toBeFocused()
@@ -4001,7 +4001,11 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     ])
     await expect(effort).toHaveJSProperty("tagName", "SELECT")
     await expect(effort).toHaveValue("high")
-    await expect(effort.locator("option")).toHaveText(["none", "low", "high"])
+    await expect(effort.locator("option")).toHaveText([
+      "(default)",
+      "low",
+      "high",
+    ])
     await expect(form.locator("input, datalist")).toHaveCount(0)
     const under = await form.evaluate(
       (tr) => tr.previousElementSibling?.getAttribute("data-agent") ?? "",
@@ -4023,12 +4027,12 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
       form.getByRole("button", { name: "Set", exact: true }),
     ).toBeEnabled()
     expect(await waiting("model")).toEqual([])
-    // another model: an effort it does not offer becomes none
+    // another model: an effort it does not offer becomes its default
     await model.selectOption("other/big")
     await expect(effort).toHaveValue("")
-    await expect(effort.locator("option")).toHaveText(["none"])
+    await expect(effort.locator("option")).toHaveText(["(default)"])
     await model.selectOption("fake/other")
-    await expect(effort.locator("option")).toHaveText(["none", "low"])
+    await expect(effort.locator("option")).toHaveText(["(default)", "low"])
     await effort.selectOption("low")
     const set = form.getByRole("button", { name: "Set", exact: true })
     await set.click()

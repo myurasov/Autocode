@@ -323,9 +323,10 @@
           Model... (1.4.0): the agent's model and effort. Both are lists
           of what OpenCode has on the agent's machine (the owner,
           2026-12-06): the models by provider, with the session's own
-          chosen, and the chosen model's efforts, "none" first. The machine
-          is asked each time the form opens, and the form says so
-          meanwhile. When the list cannot be had, the two typed fields of
+          chosen, and the chosen model's efforts after "(default)": no
+          effort, the model's default (a model may have an effort of its
+          own called "none"). The machine is asked each time the form
+          opens, and the form says so meanwhile. When the list cannot be had, the two typed fields of
           1.4.0 stand in, with the reason. Set sends what is chosen; the
           server answers once the agent's machine has set it in OpenCode,
           and the row above shows the new ones. A refusal's words show
@@ -410,7 +411,7 @@
                         (keydown.escape)="cancelModel()"
                       >
                         <option value="" [selected]="effortDraft() === ''">
-                          none
+                          (default)
                         </option>
                         @for (e of effortOptions(); track e) {
                           <option [value]="e" [selected]="e === effortDraft()">
