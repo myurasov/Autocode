@@ -874,6 +874,56 @@ describe("review of 0f", () => {
     expect(reply.runs).toEqual(["ses_run1"])
   })
 
+  /*
+   * 1.4.2: OpenCode 2.4.5 follows a turn that failed on a rate limit with
+   * an empty turn of its own that ends "succeeded" at once. The plugin
+   * sends the session's last text with it: a text from before the failure.
+   */
+  test("an empty turn after a run's failed one does not end the run with a text from before the failure", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "failed",
+        error: "provider.rate-limit",
+      },
+    ])
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "succeeded",
+        reply: "I will read the mail now.",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
+    expect(
+      (await owner("GET", "/v1/agents/mail:2026-10-28T12:00")).body.agent,
+    ).toMatchObject({ status: "error" })
+    // its retry comes, the model answers: the run ends with that reply
+    t.clock.advance(MIN)
+    const retry = (await sent()).find((i) => i.type === "inject")
+    expect(retry.payload.text).toStartWith("[autocode] retry 1")
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "succeeded",
+        reply: "Done: three mails.",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({
+      state: "succeeded",
+      result: "Done: three mails.",
+    })
+  })
+
   test("a run whose turns fail and are not retried fails", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("POST", "/v1/jobs/mail/run")

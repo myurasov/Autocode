@@ -185,6 +185,104 @@ describe("the error state", () => {
   })
 })
 
+/*
+ * 1.4.2 (the owner, 2026-12-05: an agent "is errored out with "Error:
+ * Provider request failed with HTTP 429 ...", but it is not detected"). OpenCode 2.4.5 follows a turn that failed on a rate limit with
+ * a turn of its own, milliseconds later, that ends "succeeded" at once:
+ * nothing started it, and the model is not asked in it. Autocode took it
+ * for the recovery.
+ */
+describe("an empty turn after a failed one", () => {
+  const step = () =>
+    report(t, HOST, [
+      { type: "cost", session: "ses_a", usd: 0.01, context: 1000 },
+    ])
+  const turns = async () =>
+    (await kinds("turn.ended")).map((h: any) => h.data).reverse()
+
+  test("a turn that nothing started and in which no step ran is not the recovery: the error state, its retry and its alert stay", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "user" },
+    ])
+    await step()
+    await fail("provider.rate-limit")
+    // OpenCode's own turn: started by nothing, over at once
+    await started()
+    await ended("succeeded")
+    expect(await agent()).toMatchObject({
+      status: "error",
+      last_outcome: "failed",
+      error: {
+        type: "provider.rate-limit",
+        retries: 0,
+        next_retry: "2026-10-28T12:01:00.000Z",
+        retryable: true,
+      },
+    })
+    expect(await kinds("agent.recovered")).toEqual([])
+    // History has both ends, the second one marked
+    expect(await turns()).toEqual([
+      { outcome: "failed", error: "provider.rate-limit" },
+      { outcome: "succeeded", empty: true },
+    ])
+    // the retry comes when it was planned, and fails the same way: the
+    // retries ran out, with an alert that the empty turn leaves open
+    t.clock.advance(MIN)
+    const [retry] = await tick()
+    expect(retry).toStartWith("[autocode] retry 1 of 1\n\n")
+    expect(retry).toContain("Your last turn failed: provider.rate-limit (at ")
+    await started()
+    await fail("provider.rate-limit")
+    await started()
+    await ended("succeeded")
+    expect((await agent()).status).toBe("error")
+    expect((await alerts()).length).toBe(1)
+  })
+
+  test("a turn that nothing started, with a step of the model in it, is the recovery", async () => {
+    await fail("provider.rate-limit")
+    await started()
+    await step()
+    await ended("succeeded")
+    const ok = await agent()
+    expect(ok.status).toBe("idle")
+    expect(ok.error).toBeUndefined()
+    expect((await kinds("agent.recovered")).length).toBe(1)
+    expect((await turns()).at(-1)).toEqual({ outcome: "succeeded" })
+  })
+
+  test("a turn that somebody started is the recovery, with no step counted too: a typed prompt, a notice of OpenCode's", async () => {
+    for (const by of ["user", "notice"]) {
+      await fail("provider.rate-limit")
+      expect((await agent()).status).toBe("error")
+      await report(t, HOST, [{ type: "turn.started", session: "ses_a", by }])
+      await ended("succeeded")
+      expect((await agent()).status).toBe("idle")
+    }
+    expect((await kinds("agent.recovered")).length).toBe(2)
+  })
+
+  test("the same turn later than ten seconds after the failure, or after a turn that succeeded, is a turn as ever", async () => {
+    await fail("provider.rate-limit")
+    t.clock.advance(11 * SEC)
+    await started()
+    await ended("succeeded")
+    expect((await agent()).status).toBe("idle")
+    expect((await kinds("agent.recovered")).length).toBe(1)
+    // after a turn that succeeded: nothing to mark
+    await started()
+    await ended("succeeded")
+    expect(await agent()).toMatchObject({
+      status: "idle",
+      last_outcome: "succeeded",
+    })
+    expect((await turns()).at(-1)).toEqual({ outcome: "succeeded" })
+  })
+})
+
 describe("holding", () => {
   test("while in error, wakes and messages wait and come with the retry", async () => {
     await fail()

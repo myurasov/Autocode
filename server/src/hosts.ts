@@ -86,6 +86,13 @@ export function refusedAsOld(h: {
   return h.instance === "" && opencodeTooOld(h.opencode_version ?? "")
 }
 
+/*
+ * How long after a session's failed turn a turn that nothing started is
+ * taken for OpenCode's own, empty one (1.4.2): seen live 2 and 51 ms after
+ * the failure. A turn that starts later is somebody's.
+ */
+export const EMPTY_AFTER_MS = 10_000
+
 export class Hosts {
   // Raised when the consumer token is replaced: polls opened with the old one
   // end (the review before 1.0.0).
@@ -98,13 +105,15 @@ export class Hosts {
   // Called when a registered agent's turn ends (the retries, tier 0b3).
   // `reply`: the turn's last text (tier 0f: a run's result); `background`:
   // how many of its Subagents still work (OpenCode 2.3 runs them in the
-  // background; a run does not end while any does)
+  // background; a run does not end while any does); `empty`: a turn that
+  // nothing started and in which the model was not asked (1.4.2)
   onTurnEnded: (
     agent: string,
     outcome: string,
     error: string | null,
     reply: string | null,
     background: number,
+    empty: boolean,
   ) => void = () => {}
   // The host's sessions that are runs of jobs now (tier 0f).
   runsOf: (host: string) => string[] = () => []
@@ -717,13 +726,15 @@ export class Hosts {
      */
     const before = this.db
       .query(
-        "SELECT inject_pending_at, turn_cause, turn_kind FROM sessions " +
-          "WHERE id = ? AND deleted_at IS NULL",
+        "SELECT inject_pending_at, turn_cause, turn_kind, last_outcome, " +
+          "idle_since FROM sessions WHERE id = ? AND deleted_at IS NULL",
       )
       .get(session) as {
       inject_pending_at: number | null
       turn_cause: string | null
       turn_kind: string | null
+      last_outcome: string | null
+      idle_since: number | null
     } | null
     const pending = before?.inject_pending_at
     const named =
@@ -796,6 +807,16 @@ export class Hosts {
       )
       .run(this.now(), cause, kind, session)
     if (!res.changes) return
+    // a turn that nothing started, right after a failed one (emptyTurn)
+    if (
+      prompted === null &&
+      (by === undefined || by === null) &&
+      before?.last_outcome === "failed" &&
+      typeof before.idle_since === "number" &&
+      this.now() - before.idle_since <= EMPTY_AFTER_MS
+    )
+      this.unstarted.add(session)
+    else this.unstarted.delete(session)
     try {
       this.onTurnStarted(session, cause, kind)
     } catch {}
@@ -803,6 +824,36 @@ export class Hosts {
       try {
         this.onTurnModel(model)
       } catch {}
+  }
+
+  /*
+   * The sessions whose running turn started within EMPTY_AFTER_MS of their
+   * failed turn's end, with nothing that the server knows to start it: no
+   * prompt of Autocode's was on its way, and the plugin named no starter
+   * (a typed prompt, a notice of OpenCode's, a compaction). In memory: a
+   * turn that spans a restart of the server is a turn as ever.
+   */
+  private readonly unstarted = new Set<string>()
+
+  /*
+   * Whether the turn that ends "succeeded" is empty (1.4.2; the owner,
+   * 2026-12-05: "... errored out with "Error: Provider request failed with
+   * HTTP 429 ...", but it is not detected"). OpenCode 2.4.5 follows a turn
+   * that failed on a rate limit with a turn of its own, milliseconds
+   * later, that ends "succeeded" at once: nothing started it, and the
+   * model is not asked in it. Such a turn says nothing: not that the agent
+   * recovered, and not what a run's reply is. Empty: it started right
+   * after the session's failed turn, nothing started it, and no step of
+   * the session was counted in it (turn_steps is 0 only then:
+   * cost-parts.ts).
+   */
+  private emptyTurn(session: string, outcome: string): boolean {
+    const nothing = this.unstarted.delete(session)
+    if (!nothing || outcome !== "succeeded") return false
+    const row = this.db
+      .query("SELECT turn_steps FROM sessions WHERE id = ?")
+      .get(session) as { turn_steps: number } | null
+    return row?.turn_steps === 0
   }
 
   private turnEnded(
@@ -814,13 +865,23 @@ export class Hosts {
     background = 0,
   ) {
     if (!this.fresh(session, at, "ended")) return
-    const res = this.db
-      .query(
-        `UPDATE sessions SET busy = 0, idle_since = ?, last_outcome = ?,
-           last_error = ?, inject_pending_at = NULL
-         WHERE id = ? AND deleted_at IS NULL`,
-      )
-      .run(this.now(), outcome, error, session)
+    const empty = this.emptyTurn(session, outcome)
+    // an empty turn leaves what the turn before it came to
+    const res = empty
+      ? this.db
+          .query(
+            `UPDATE sessions SET busy = 0, idle_since = ?,
+               inject_pending_at = NULL
+             WHERE id = ? AND deleted_at IS NULL`,
+          )
+          .run(this.now(), session)
+      : this.db
+          .query(
+            `UPDATE sessions SET busy = 0, idle_since = ?, last_outcome = ?,
+               last_error = ?, inject_pending_at = NULL
+             WHERE id = ? AND deleted_at IS NULL`,
+          )
+          .run(this.now(), outcome, error, session)
     if (!res.changes) return
     try {
       this.onSessionTurnEnded(session)
@@ -839,9 +900,10 @@ export class Hosts {
           ...(error ? { error } : {}),
           // its Subagents that still work in the background
           ...(background ? { background } : {}),
+          ...(empty ? { empty: true } : {}),
         },
       })
-      this.onTurnEnded(agent, outcome, error, reply, background)
+      this.onTurnEnded(agent, outcome, error, reply, background, empty)
     }
   }
 

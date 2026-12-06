@@ -492,8 +492,10 @@ export async function startServer(
     if (agent) costs.answered(agent, event.model, event.requested)
   }
   costs.instruction = (id) => hosts.instruction(id)
-  hosts.onTurnEnded = (agent, outcome, error, reply, background) => {
-    retries.turnEnded(agent, outcome, error)
+  hosts.onTurnEnded = (agent, outcome, error, reply, background, empty) => {
+    // an empty turn (1.4.2: nothing started it, the model was not asked)
+    // is no recovery, and has no reply of its own for a run
+    if (!empty) retries.turnEnded(agent, outcome, error)
     costs.uncut(agent)
     costs.turnEnded(agent, outcome)
     /*
@@ -518,7 +520,11 @@ export async function startServer(
           .get(agent) as any
       )?.inject_pending_at ||
       asks.of(agent).length > 0
-    jobs.turnEnded(agent, outcome === "succeeded" ? reply : null, pending)
+    jobs.turnEnded(
+      agent,
+      outcome === "succeeded" && !empty ? reply : null,
+      pending,
+    )
   }
   /*
    * The Inbox's agent filter (the owner, 2026-11-17), ?match= an agent
