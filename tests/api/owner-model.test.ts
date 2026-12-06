@@ -1412,6 +1412,9 @@ describe("who may, and for whom", () => {
         model: "fake/main",
         effort: "high",
       })
+      // its dollars too: the agent's, not the run's of the session's past
+      expect((await agent("team:x")).cost.today_usd).toBe(0.01)
+      expect((await owner("GET", `/v1/runs/${run}`)).body.run.cost).toBe(0.01)
       const { reply } = await change(
         { model: "fake/other" },
         SET("fake/other", "default"),

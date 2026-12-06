@@ -458,6 +458,14 @@ export class Delivery {
         )
         .run(inj.session_id, inj.id).changes > 0
     if (counted) this.stats?.turnNot(inj.id)
+    // and what that turn started meanwhile (a Subagent, a command): its
+    // steps and its notice's turn are nobody's either
+    this.db
+      .query(
+        "UPDATE turn_work SET cause = NULL, kind = 'other' " +
+          "WHERE session_id = ? AND cause = ?",
+      )
+      .run(inj.session_id, inj.id)
     this.hosts.working(inj.session_id)
     this.requeue(inj)
     this.costs?.resumeNotTyped(inj.agent_id)

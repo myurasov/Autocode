@@ -434,21 +434,22 @@ export async function startServer(
    */
   const costParts = new CostParts(db, (at) => costs.day(at), now)
   /*
-   * The run whose session this is: also once the run ended and its agent
-   * went (its last step comes after its finish). Not once somebody
-   * registered that session as an agent (a failed run's session is kept,
-   * and the owner may go on in it): from then on it is that agent's (the
-   * review before 1.4.3: a change of such an agent's model was dropped).
+   * The run whose session this is: while the run works, whoever is
+   * registered there (a run that registers under another ID stays its
+   * payer's), and once it ended and its agent went (its last step comes
+   * after its finish). Not an ended run's session while another agent is
+   * registered in it: a failed run's session is kept, the owner may go on
+   * in it and register it, and it is that agent's then (the review before
+   * 1.4.3: a change of such an agent's model was dropped).
    */
   const runOf = (session: string) => {
-    const run = (
-      db.query("SELECT id FROM runs WHERE session_id = ?").get(session) as {
-        id: string
-      } | null
-    )?.id
-    if (run === undefined) return undefined
+    const run = db
+      .query("SELECT id, state FROM runs WHERE session_id = ?")
+      .get(session) as { id: string; state: string } | null
+    if (!run) return undefined
+    if (run.state === "starting" || run.state === "running") return run.id
     const agent = agents.agentOfSession(session)
-    return agent === undefined || agent === run ? run : undefined
+    return agent === undefined || agent === run.id ? run.id : undefined
   }
   const turnKind = (session: string) =>
     (

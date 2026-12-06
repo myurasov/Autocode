@@ -96,7 +96,8 @@ export class WakeStats {
   /*
    * A turn that counted for a prompt's wakes was not that prompt's (1.4.3:
    * the resume prompt that the plugin did not type, since its session
-   * worked already): taken off again, on the day it was counted.
+   * worked already): taken off again, seconds later, from the day that
+   * is now (across the server's midnight nothing is taken off).
    */
   turnNot(injection: string) {
     const cause = this.cause(injection)

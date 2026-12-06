@@ -351,11 +351,15 @@ describe("a turn running at the cut", () => {
       (await owner("GET", "/v1/agents/team:a/wakes")).body.wakes.find(
         (w: any) => w.name === "w",
       ).week
-    // the start is heard while the prompt is on its way
+    // the start is heard while the prompt is on its way, and the turn
+    // starts a Subagent before the plugin's answer is taken
     await events([{ type: "turn.started", session: "ses_a" }])
+    await events([{ type: "work.started", session: "ses_a", ref: "ses_sub" }])
     await done(resume.id, NOT_TYPED)
     t.server.tick()
     await events([cost(0.25, "st_went_on")])
+    // the Subagent's step is its work's: the turn's that started it
+    await events([{ ...cost(0.5, "st_sub"), sub: "ses_sub" }])
     await events([
       { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
     ])
