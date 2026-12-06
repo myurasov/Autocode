@@ -889,15 +889,65 @@ describe("a change that is not made", () => {
         "answer in 15 seconds: it may still be made; the agent's next " +
         "step shows its model",
     })
-    // its late answer changes nothing here; the step that follows does
-    await ack(t, HOST, instruction.id, SET("hub/sonnet", "low"))
     expect(await agent()).toMatchObject({ model: "hub/opus", effort: "high" })
+    /*
+     * Its late answer is recorded where it comes in (1.4.3), as the
+     * owner's change: until then (1.4.0 to 1.4.2) only the agent's next
+     * step said the new model, and History never said whose change it was.
+     */
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", "low"))
+    expect(await agent()).toMatchObject({ model: "hub/sonnet", effort: "low" })
+    expect(await changes()).toEqual([
+      [
+        "team:a",
+        {
+          model: "hub/sonnet",
+          effort: "low",
+          was_model: "hub/opus",
+          was_effort: "high",
+          by: "owner",
+        },
+      ],
+    ])
+    // the step that follows confirms it: History says nothing more
     await report(t, HOST, [
       { type: "turn.started", session: "ses_a" },
       step({ model: "hub/sonnet", effort: "low" }),
       { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
     ])
-    expect(await agent()).toMatchObject({ model: "hub/sonnet", effort: "low" })
+    expect((await changes()).length).toBe(1)
+  })
+
+  test("a late answer is recorded, so a change back to the old model before the agent's next step is told too", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet" })
+    const instruction = await asked()
+    t.clock.advance(15_000)
+    expect((await open).status).toBe(504)
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", null))
+    // back to the model it had, with no step between
+    await change({ model: "hub/opus" }, SET("hub/opus", null))
+    const prompts = (await typed()).join("\n")
+    expect(prompts).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+    expect(prompts).toContain(TOLD(" from hub/sonnet", "hub/opus"))
+    expect((await changes()).map((c: any) => c[1].model)).toEqual([
+      "hub/sonnet",
+      "hub/opus",
+    ])
+  })
+
+  test("a late answer that says an effort alone is recorded too, and tells nothing", async () => {
+    const open = owner("POST", PATH, { effort: "max" })
+    const instruction = await asked()
+    t.clock.advance(15_000)
+    expect((await open).status).toBe(504)
+    await ack(t, HOST, instruction.id, SET("hub/opus", "max"))
+    expect(await agent()).toMatchObject({ model: "hub/opus", effort: "max" })
+    expect((await changes())[0][1]).toMatchObject({
+      effort: "max",
+      was_effort: "high",
+      by: "owner",
+    })
+    expect(await typed()).toEqual([])
   })
 
   /*

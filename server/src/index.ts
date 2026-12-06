@@ -547,9 +547,13 @@ export async function startServer(
         agent,
       )
   }
-  // the plugin's answer to the owner's change came in (also a late one,
-  // after the owner's call ended); the server's own record follows it
-  hosts.onModelSet = (session, model, effort, interrupted) => {
+  /*
+   * The plugin's answer to the owner's change came in (also a late one,
+   * after the owner's call ended: 1.4.3). The change is recorded here, as
+   * the owner's, and the agent is told here.
+   */
+  hosts.onModelSet = (session, change) => {
+    const { interrupted } = change
     const run = runOf(session)
     const agent = run ?? agents.agentOfSession(session)
     if (!agent) return
@@ -559,9 +563,21 @@ export async function startServer(
     // a run that ended meanwhile (a late answer): nobody is left to tell
     if (!row) return
     const from = row.model
+    // as OpenCode says it after the change; an answer without it: as
+    // asked, an effort alone on the model the server last saw
+    const model = change.model ?? change.asked ?? from
+    // no model known at all: the agent's next step says it
+    if (!model) return
+    costs.modelSet(agent, model, change.effort, {
+      by: "owner",
+      ...(interrupted ? { interrupted: true } : {}),
+    })
+    // an effort alone tells nothing: the model stays
+    if (!change.asked && !interrupted) return
+    const effort = change.effort
     // the model the server knew for it already, and no turn was stopped:
     // nothing changed for the agent
-    if (!interrupted && (!model || model === from)) return
+    if (!interrupted && model === from) return
     /*
      * A run that is well is not told (the last review): a notice that
      * still waits when the run's last turn ends holds the run open, and
@@ -570,7 +586,7 @@ export async function startServer(
     if (run && !interrupted && !retries.errorOf(run)) return
     modelChanged(agent, {
       from,
-      to: model ?? from ?? "its new one",
+      to: model,
       effort,
       interrupted,
     })
@@ -2293,11 +2309,6 @@ export async function startServer(
             db,
             hosts,
             now,
-            set: (agent, model, effort, interrupted) =>
-              costs.modelSet(agent, model, effort, {
-                by: "owner",
-                ...(interrupted ? { interrupted: true } : {}),
-              }),
             closing: () => closing,
           },
           id,

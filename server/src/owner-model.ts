@@ -47,14 +47,6 @@ export interface OwnerModelDeps {
   db: Database
   hosts: Hosts
   now: () => number
-  // the agent's model and effort are these now (costs.modelSet);
-  // `interrupted`: the plugin stopped a turn that was retrying (1.4.2)
-  set: (
-    agent: string,
-    model: string,
-    effort: string | null,
-    interrupted: boolean,
-  ) => void
   // the server stops: a wait ends
   closing: () => boolean
 }
@@ -125,13 +117,12 @@ export async function ownerSetsModel(
   const want = asked(body)
   const row = d.db
     .query(
-      `SELECT a.session_id, a.model, s.host_id, s.deleted_at, h.online
+      `SELECT a.session_id, s.host_id, s.deleted_at, h.online
        FROM agents a JOIN sessions s ON s.id = a.session_id
        JOIN hosts h ON h.id = s.host_id WHERE a.id = ?`,
     )
     .get(id) as {
     session_id: string
-    model: string | null
     host_id: string
     deleted_at: number | null
     online: number
@@ -238,14 +229,6 @@ export async function ownerSetsModel(
       state.ok && answer?.unknown === true ? "model_unknown" : "model_refused"
     throw new AutocodeError(code, why.slice(0, 300), 409)
   }
-  // as OpenCode says them after the change; an answer without them: as
-  // asked, an effort alone on the model the server last saw
-  const said = text(answer.model, 200)
-  const model = said ?? want.model ?? row.model
-  // no model known at all: the agent's next step says it
-  if (!model) return
-  const now = said ? (text(answer.effort, 100) ?? null) : effort
-  // (the agent was told where the plugin's answer came in: hosts.ts,
-  // modelSet)
-  d.set(id, model, now, answer.interrupted === true)
+  // made: the server recorded it, and told the agent, where the plugin's
+  // answer came in (hosts.ts modelSet; index.ts)
 }

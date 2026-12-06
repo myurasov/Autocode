@@ -1279,19 +1279,27 @@ export class Hosts {
 
   /*
    * The plugin answered the owner's `model` instruction: it set the
-   * session's model (1.4.2: the agent is told at every change of its
-   * model). `interrupted`: it also stopped the session's turn, which was in
-   * OpenCode's retries on the model it had. Told here, where the answer is
+   * session's model, its effort, or both (1.4.2: the agent is told at
+   * every change of its model; 1.4.3: the change is recorded here too).
+   * `interrupted`: it also stopped the session's turn, which was in
+   * OpenCode's retries on the model it had. Here, where the answer is
    * recorded, and not where the owner's call waits for it (the review of
    * the change): that call may be gone by now, and the model is set, and
-   * the turn stopped, all the same. An effort alone tells nothing.
+   * the turn stopped, all the same.
    */
   onModelSet: (
     session: string,
-    // null: neither the plugin nor the owner said one
-    model: string | null,
-    effort: string | null,
-    interrupted: boolean,
+    change: {
+      // the model the owner asked for; null: an effort alone
+      asked: string | null
+      // the session's model after the change, as the plugin answered it;
+      // null: it did not say
+      model: string | null
+      // the effort after the change: the plugin's word for it when it
+      // said the model, else what the owner asked for; null: none
+      effort: string | null
+      interrupted: boolean
+    },
   ) => void = () => {}
 
   private modelSet(event: any) {
@@ -1305,19 +1313,19 @@ export class Hosts {
       const session = payload?.session
       // not the recovery's own setting of a model
       if (typeof session !== "string" || payload.recover === true) return
-      const said = (v: unknown) => (typeof v === "string" && v ? v : null)
-      const interrupted = event.result.interrupted === true
-      const asked = said(payload.model)
-      // an effort alone: the model stays (the plugin answers the session's)
-      if (!asked && !interrupted) return
-      const model = said(event.result.model)
-      this.onModelSet(
-        session,
-        model ?? asked,
+      // a model or an effort, when it is one
+      const said = (v: unknown, max: number) =>
+        typeof v === "string" && v && v.length <= max ? v : null
+      const model = said(event.result.model, 200)
+      this.onModelSet(session, {
+        asked: said(payload.model, 200),
+        model,
         // as OpenCode says it after the change; else as asked
-        model ? said(event.result.effort) : said(payload.effort),
-        interrupted,
-      )
+        effort: model
+          ? said(event.result.effort, 100)
+          : said(payload.effort, 100),
+        interrupted: event.result.interrupted === true,
+      })
     } catch {}
   }
 
