@@ -72,6 +72,19 @@ const SET = (model: string, effort: string | null) => ({
   effort,
 })
 
+// The prompts that wait for the machine: their texts.
+const typed = async () => {
+  t.server.tick()
+  return (await instructions(t, HOST))
+    .filter((i: any) => i.type === "inject")
+    .map((i: any) => String(i.payload.text))
+}
+// What an agent that was neither stuck nor failed is told.
+const TOLD = (from: string, to: string) =>
+  `The owner changed your model${from} to ${to}. It holds from your next ` +
+  "model call on. Nothing else changed: carry on with what you were " +
+  "doing, or end your turn if nothing is left to do."
+
 // The agent's session runs a step on a model with an effort.
 const step = (more: Record<string, unknown> = {}) => ({
   type: "cost",
@@ -135,16 +148,6 @@ describe("the owner changes an agent's model and effort", () => {
         },
       ],
     ])
-  })
-
-  test("the agent gets no notice: nothing is queued for it and no prompt goes out", async () => {
-    await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
-    t.server.tick()
-    expect(await instructions(t, HOST)).toEqual([])
-    expect(
-      (await call(t.url, session, "GET", "/v1/me/messages")).body.messages,
-    ).toEqual([])
-    expect((await owner("GET", "/v1/inbox")).body.items).toEqual([])
   })
 
   test("the model and effort recorded are the ones the plugin answered: OpenCode's own words for them", async () => {
@@ -300,14 +303,114 @@ describe("the owner changes an agent's model and effort", () => {
  * new model", with what his session showed after the switch: "Retrying in
  * 7s · attempt 3 · Model capacity reached for ..." on the old model).
  */
-describe("a change of model un-sticks the agent", () => {
-  // The prompts that wait for the machine, their first lines and texts.
-  const typed = async () => {
+/*
+ * 1.4.2; the owner, 2026-12-05, asked whether an agent should be told on
+ * every model switch or only when it was stuck or had failed: "every".
+ * Until then (1.4.0, 1.4.1) the agent got no notice.
+ */
+describe("the agent is told at every change of its model", () => {
+  test("an agent that is idle and well: the notice comes as a prompt of its own, and names the old and the new model", async () => {
+    await change({ model: "hub/sonnet" }, SET("hub/sonnet", "default"))
+    const [prompt = "", ...more] = await typed()
+    expect(more).toEqual([])
+    expect(prompt.split("\n")[0]).toBe("[autocode] your model changed")
+    expect(prompt).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+    // Autocode's own notice, not something for the owner
+    expect((await owner("GET", "/v1/inbox")).body.items).toEqual([])
+  })
+
+  test("an effort is named with the model", async () => {
+    await change(
+      { model: "hub/sonnet", effort: "low" },
+      SET("hub/sonnet", "low"),
+    )
+    expect((await typed())[0]).toContain(
+      TOLD(" from hub/opus", "hub/sonnet (effort low)"),
+    )
+  })
+
+  test("an agent whose turn runs: the notice is steered into the turn, which goes on", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
     t.server.tick()
-    return (await instructions(t, HOST))
-      .filter((i: any) => i.type === "inject")
-      .map((i: any) => String(i.payload.text))
-  }
+    const prompts = (await instructions(t, HOST)).filter(
+      (i: any) => i.type === "inject",
+    )
+    expect(prompts.map((i: any) => i.payload.delivery)).toEqual(["steer"])
+    const text = String(prompts[0].payload.text)
+    expect(text.split("\n")[0]).toBe(
+      "[autocode] your model changed, during your turn",
+    )
+    expect(text).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+    expect((await agent()).status).toBe("working")
+  })
+
+  test("an agent whose model the server did not know yet: the notice names the new one only", async () => {
+    await registered(t, HOST, "ses_b", "team:b")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await change(
+      { model: "hub/sonnet" },
+      SET("hub/sonnet", null),
+      true,
+      "/v1/agents/team:b/model",
+    )
+    expect((await typed())[0]).toContain(TOLD("", "hub/sonnet"))
+  })
+
+  test("a paused agent is told when it is resumed", async () => {
+    await owner("POST", "/v1/agents/team:a/pause")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+    expect(await typed()).toEqual([])
+    await owner("POST", "/v1/agents/team:a/resume")
+    expect((await typed())[0]).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+  })
+
+  test("an effort alone is not told, and neither is the model the agent already had", async () => {
+    await change({ effort: "max" }, SET("hub/opus", "max"))
+    await change({ model: "hub/opus", effort: "low" }, SET("hub/opus", "low"))
+    expect(await typed()).toEqual([])
+    expect(
+      (await call(t.url, session, "GET", "/v1/me/messages")).body.messages,
+    ).toEqual([])
+  })
+
+  test("an effort alone on a session that the owner switched in OpenCode since: not told (the plugin answers the session's model)", async () => {
+    await change({ effort: "max" }, SET("hub/switched", "max"))
+    expect(await typed()).toEqual([])
+  })
+
+  test("the owner's call ended before the plugin answered: the change was made, and the agent is told all the same", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet" })
+    const instruction = await asked()
+    t.clock.advance(15_000)
+    expect((await open).status).toBe(504)
+    // the hosts' pruning runs before the plugin's late answer
+    t.clock.advance(6_000)
+    t.server.tick()
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", null))
+    expect((await typed())[0]).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+  })
+
+  test("a change that the plugin refused, or failed at, tells nothing", async () => {
+    await change({ model: "hub/none" }, { changed: false, why: "not listed" })
+    await change({ model: "hub/none" }, "it broke", false)
+    expect(await typed()).toEqual([])
+  })
+
+  test("the plugin's answer comes twice: the agent is told once", async () => {
+    const open = owner("POST", PATH, { model: "hub/sonnet" })
+    const instruction = await asked()
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", null))
+    await ack(t, HOST, instruction.id, SET("hub/sonnet", null))
+    expect((await open).status).toBe(200)
+    const prompts = await typed()
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]?.match(/your model changed/g)).toHaveLength(1)
+  })
+})
+
+describe("a change of model un-sticks the agent", () => {
   const fails = () =>
     report(t, HOST, [
       { type: "turn.started", session: "ses_a", by: "user" },

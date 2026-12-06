@@ -504,14 +504,20 @@ autocode model kaggle:lead                                # print them as they a
 - **What would only fail is refused.** The plugin first reads what OpenCode offers in the agent's folder. A model
   that is not in that list is refused, and so is an effort that the model does not offer: the refusal names the
   efforts that it does offer (`model_refused`). When the list cannot be read, the plugin sets what you asked for.
-- **A turn that runs goes on.** Its next model call uses the new model. The agent gets no notice: a notice would
-  start a turn for nothing.
+- **A turn that runs goes on.** Its next model call uses the new model.
+- **The agent is told at every change of its model.** It gets the notice `[autocode] your model changed`, which
+  names the old and the new model.
+  - **An idle agent** gets it as a prompt of its own, like any message. That starts a turn, also for an agent
+    that was idle for long.
+  - **An agent whose turn runs** gets it inside that turn.
+  - **A paused agent** gets it when you resume it.
+  - **Not announced.** A change of the effort alone is not announced, and neither is setting the model that the
+    agent already had.
 - **An agent that was stuck on the old model goes on at once.** If its turn was in OpenCode's retries (the
   provider fails and OpenCode asks again: "Retrying in 7s" in its session), the turn is stopped. If the agent is
-  in `error`, its retry comes now, not an interval later. Either way the agent gets the notice
-  `[autocode] your model changed`: it names the old and the new model and says to continue where the agent left
-  off. History's `agent.model` says `interrupted` when a turn was stopped. An effort alone does none of this,
-  and a plugin older than 1.4.2 stops no turn.
+  in `error`, its retry comes now, not an interval later. The notice then says so, and to continue where the
+  agent left off. History's `agent.model` says `interrupted` when a turn was stopped. An effort alone does none
+  of this, and a plugin older than 1.4.2 stops no turn.
 - **What you see.** The agent's Model shows the new model and effort at once, as OpenCode says them: OpenCode 2.3.0
   says `default` of a model that was set without an effort. History gets `agent.model` with `by` set to `owner`.
   The agent's next step confirms them.
@@ -1749,7 +1755,7 @@ Headers you will see:
 | `[autocode] lock "gpu:0" granted` | a queued lock is now the agent's |
 | `[autocode] cost warning` | the agent reached `agent.cap_warn` of its daily cap |
 | `[autocode] your settings changed` | a setting that holds for the agent changed: you changed it, or a rename brought the agent under other rules |
-| `[autocode] your model changed` | you changed the agent's model while its turn retried on the old one, or after it had failed on it |
+| `[autocode] your model changed` | you changed the agent's model to another one |
 | `[autocode] compaction next` | the session will be compacted when this turn ends |
 | `[autocode] compaction done` | the session was compacted |
 | `[autocode] compaction failed` | a compaction that the agent asked for could not be done |

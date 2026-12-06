@@ -1765,16 +1765,20 @@ autocode job set daily-report --host HOST --model MODEL \
           </li>
           <li>
             A turn that runs goes on: its next model call uses the new
-            model. The agent gets no notice. History gets
-            <code>agent.model</code>, by the owner.
+            model. History gets <code>agent.model</code>, by the owner.
+          </li>
+          <li>
+            The agent is told at every change of its model: it gets the
+            notice <code>[autocode] your model changed</code>, which names
+            the old and the new model. An idle agent gets it as a prompt of
+            its own, which starts a turn. An agent whose turn runs gets it
+            inside that turn. A change of the effort alone is not announced.
           </li>
           <li>
             An agent that was stuck on the old model goes on at once. A turn
             that was in OpenCode's retries ("Retrying in 7s" in its session)
-            is stopped, and an agent in the error state is retried now.
-            Either way the agent gets the notice
-            <code>[autocode] your model changed</code>, which names the old
-            and the new model and says to continue.
+            is stopped, and an agent in the error state is retried now. The
+            notice then says so, and to continue.
           </li>
           <li>
             The command is

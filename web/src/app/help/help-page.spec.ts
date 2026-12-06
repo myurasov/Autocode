@@ -1754,7 +1754,8 @@ describe('HelpPage', () => {
       'An empty Effort is none',
       "A model that OpenCode does not list in the agent's folder is " +
         'refused, and so is an effort that the model does not offer',
-      'The agent gets no notice',
+      'The agent is told at every change of its model',
+      'A change of the effort alone is not announced',
       'autocode model AGENT [MODEL] [--effort EFFORT]',
       'History gets agent.model, by the owner',
     ])

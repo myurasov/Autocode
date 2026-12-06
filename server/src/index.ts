@@ -500,16 +500,17 @@ export async function startServer(
    * The owner changed an agent's model to another (1.4.2; the owner,
    * 2026-12-05: "when i switch model, agent shopuld cancel old model
    * retruies and receive a message about that so it starts work on new
-   * model"). An agent whose turn the plugin stopped (it was in OpenCode's
-   * retries on the old model) and one in the error state (its turn failed
-   * on the old model) are told, and go on at once: the first by the notice,
-   * a prompt of its own; the second by its retry, now, which carries the
-   * notice. Any other agent gets nothing: its next model call is the new
-   * model's.
+   * model"; asked whether at every switch or only for an agent that was
+   * stuck or had failed: "every"). The agent gets the notice, like any
+   * message: a prompt of its own when it is idle, steered into a turn
+   * that runs. An agent whose turn the plugin stopped (it was in
+   * OpenCode's retries on the old model) and one in the error state (its
+   * turn failed on the old model) go on at once: the first by the notice,
+   * whatever agent.min_interval; the second by its retry, now, which
+   * carries the notice.
    */
-  const unstick = (agent: string, change: ModelChange) => {
+  const modelChanged = (agent: string, change: ModelChange) => {
     const failed = retries.errorOf(agent)
-    if (!change.interrupted && !failed) return
     // the old model, where the server knew another than the new one
     const old = change.from && change.from !== change.to ? change.from : null
     const from = old ? ` from ${old}` : ""
@@ -518,16 +519,20 @@ export async function startServer(
       change.effort && change.effort !== "default"
         ? ` (effort ${change.effort})`
         : ""
-    const why = change.interrupted
+    const on = " Continue where you left off, on the new model."
+    const then = change.interrupted
       ? "Your turn was stopped while OpenCode retried a request" +
         (old ? ` to ${old}` : "") +
-        "."
-      : `Your last turn failed (${failed}).`
+        `.${on}`
+      : failed
+        ? `Your last turn failed (${failed}).${on}`
+        : "It holds from your next model call on. Nothing else changed: " +
+          "carry on with what you were doing, or end your turn if nothing " +
+          "is left to do."
     messages.notice(
       agent,
       MODEL_SUBJECT,
-      `The owner changed your model${from} to ${change.to}${effort}. ` +
-        `${why} Continue where you left off, on the new model.`,
+      `The owner changed your model${from} to ${change.to}${effort}. ${then}`,
     )
     // the error state holds what waits for the retry: the retry comes now
     if (failed)
@@ -536,12 +541,14 @@ export async function startServer(
       } catch {}
     // a stopped turn's notice is the owner's own doing: it does not wait
     // for agent.min_interval (the review of the change)
-    else
+    else if (change.interrupted)
       db.query("UPDATE agents SET last_injection_at = NULL WHERE id = ?").run(
         agent,
       )
   }
-  hosts.onModelStopped = (session, model, effort) => {
+  // the plugin's answer to the owner's change came in (also a late one,
+  // after the owner's call ended); the server's own record follows it
+  hosts.onModelSet = (session, model, effort, interrupted) => {
     const agent = runOf(session) ?? agents.agentOfSession(session)
     if (!agent) return
     const from =
@@ -550,11 +557,14 @@ export async function startServer(
           model: string | null
         } | null
       )?.model ?? null
-    unstick(agent, {
+    // the model the server knew for it already, and no turn was stopped:
+    // nothing changed for the agent
+    if (!interrupted && (!model || model === from)) return
+    modelChanged(agent, {
       from,
       to: model ?? from ?? "its new one",
       effort,
-      interrupted: true,
+      interrupted,
     })
   }
   hosts.onTurnEnded = (agent, outcome, error, reply, background, empty) => {
@@ -2280,7 +2290,6 @@ export async function startServer(
                 by: "owner",
                 ...(interrupted ? { interrupted: true } : {}),
               }),
-            changed: unstick,
             closing: () => closing,
           },
           id,

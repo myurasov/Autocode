@@ -592,7 +592,8 @@ test("the reference has the owner's change of an agent's model: its section, the
     "The token itself is never an argument",
     "An error names the file, never what it holds",
     "A model that is not in that list is refused",
-    "The agent gets no notice",
+    "The agent is told at every change of its model",
+    "A change of the effort alone is not announced",
     "the change is taken back",
   ])
     expect(text, part).toContain(part)

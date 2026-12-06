@@ -1072,7 +1072,7 @@ export class Hosts {
             ).changes > 0
         if (first) {
           this.accounted(event)
-          this.modelStopped(event)
+          this.modelSet(event)
         }
       } else if (
         event.type === "turn.started" &&
@@ -1272,32 +1272,45 @@ export class Hosts {
   }
 
   /*
-   * The plugin answered a `model` instruction and says that it stopped the
-   * session's turn, which was in OpenCode's retries on the model it had
-   * (1.4.2). Told here, where the answer is recorded, and not where the
-   * owner's call waits for it (the review of the change): that call may be
-   * gone by now, and the turn is stopped all the same.
+   * The plugin answered the owner's `model` instruction: it set the
+   * session's model (1.4.2: the agent is told at every change of its
+   * model). `interrupted`: it also stopped the session's turn, which was in
+   * OpenCode's retries on the model it had. Told here, where the answer is
+   * recorded, and not where the owner's call waits for it (the review of
+   * the change): that call may be gone by now, and the model is set, and
+   * the turn stopped, all the same. An effort alone tells nothing.
    */
-  onModelStopped: (
+  onModelSet: (
     session: string,
+    // null: neither the plugin nor the owner said one
     model: string | null,
     effort: string | null,
+    interrupted: boolean,
   ) => void = () => {}
 
-  private modelStopped(event: any) {
-    if (event.ok === false || event.result?.interrupted !== true) return
+  private modelSet(event: any) {
+    if (event.ok === false || event.result?.changed !== true) return
     const row = this.db
       .query("SELECT type, payload FROM instructions WHERE id = ?")
       .get(event.id) as { type: string; payload: string } | null
     if (row?.type !== "model") return
     try {
-      const session = JSON.parse(row.payload)?.session
-      if (typeof session !== "string") return
+      const payload = JSON.parse(row.payload)
+      const session = payload?.session
+      // not the recovery's own setting of a model
+      if (typeof session !== "string" || payload.recover === true) return
       const said = (v: unknown) => (typeof v === "string" && v ? v : null)
-      this.onModelStopped(
+      const interrupted = event.result.interrupted === true
+      const asked = said(payload.model)
+      // an effort alone: the model stays (the plugin answers the session's)
+      if (!asked && !interrupted) return
+      const model = said(event.result.model)
+      this.onModelSet(
         session,
-        said(event.result.model),
-        said(event.result.effort),
+        model ?? asked,
+        // as OpenCode says it after the change; else as asked
+        model ? said(event.result.effort) : said(payload.effort),
+        interrupted,
       )
     } catch {}
   }
