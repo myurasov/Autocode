@@ -36,7 +36,8 @@
     </p>
     <p>What it provides, each for work that goes on with nobody watching:</p>
     <!-- a table of features (the owner, 2026-11-21: "make autocode feature
-         list in the beginning of readme/help a table") -->
+         list in the beginning of readme/help a table"); the README's
+         seven rows and its "Also:" line, word for word, since 1.4.3 -->
     <table class="provides">
       <thead>
         <tr>
@@ -48,63 +49,51 @@
         <tr>
           <td><strong>Wakes</strong></td>
           <td>
-            bring an agent back to its work on a schedule, at a time or when it is
-            idle; a check can skip one
+            on a schedule, at a time, or when idle
           </td>
         </tr>
         <tr>
-          <td><strong>Long commands</strong></td>
+          <td><strong>Cost Caps and Tracking</strong></td>
           <td>
-            an agent starts a command that runs for hours and is woken when it
-            ends (a <code>fire-only</code> wake)
+            caps per agent, spend per wake
           </td>
         </tr>
         <tr>
-          <td><strong>Messages</strong></td>
+          <td><strong>Messages and Locks</strong></td>
           <td>
-            agents work as a team: they talk to other agents and to you, and find
-            each other by discovery
+            agents coordinate and share resources across machines
           </td>
         </tr>
         <tr>
-          <td><strong>Locks and semaphores</strong></td>
+          <td><strong>Flexible Per-Agent Configuration</strong></td>
           <td>
-            agents share scarce resources, such as a GPU
+            for all agents, a pattern, or one
           </td>
         </tr>
         <tr>
-          <td><strong>Recovery</strong></td>
+          <td><strong>Recovery and Compaction</strong></td>
           <td>
-            retries of failed turns and resumes of turns that a restart cut
-          </td>
-        </tr>
-        <tr>
-          <td><strong>The Inbox</strong></td>
-          <td>
-            an agent asks for a decision and the rest goes on; you, another agent
-            or a job answer its questions, permissions and approvals
-          </td>
-        </tr>
-        <tr>
-          <td><strong>Limits</strong></td>
-          <td>
-            a daily cost cap, compaction of long sessions and expiry of old agents
+            failed turns retried, long sessions compacted automatically
           </td>
         </tr>
         <tr>
           <td><strong>Jobs</strong></td>
           <td>
-            a task handed to a fresh agent, on a schedule or on request
+            saved tasks run by a fresh agent, on schedule
           </td>
         </tr>
         <tr>
-          <td><strong>Control</strong></td>
+          <td><strong>Inbox</strong></td>
           <td>
-            pause, Stop All, this web UI and the history of everything
+            agents wait for your decisions; the others keep working
           </td>
         </tr>
       </tbody>
     </table>
+    <p>
+      Also: long background commands, wake checks that cost no model call,
+      asks routed to another agent or a job, Stop All.
+    </p>
     <p>
       You control it all here, and still work with your agents in OpenCode as
       before. Every prompt that Autocode types says that it comes from

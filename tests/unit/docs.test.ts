@@ -129,6 +129,40 @@ test("README and Help list what Autocode provides; no needs table", () => {
   expect(help).not.toContain('<ul class="provides">')
 })
 
+/*
+ * 1.4.3 (the owner picked it from the open points, 2026-12-05): the Help
+ * page still had the nine rows and longer texts that the README had before
+ * 2026-12-03. One list now: the Help page says the README's rows, word
+ * for word, and its "Also:" line.
+ */
+test("the Help page's feature table is the README's: the same rows, the same words, and what else", () => {
+  const readme = read("README.md")
+  const parts = readme
+    .slice(readme.indexOf("What Autocode provides:"))
+    .split("\n\n")
+  const said = parts[1]!
+    .split("\n")
+    .slice(2)
+    .map((row) => {
+      const m = /^\| \*\*([^*]+)\*\* \| (.+) \|$/.exec(row)
+      return [m?.[1], m?.[2]]
+    })
+  expect(said.length).toBe(7)
+  const help = flat("web/src/app/help/help-page.html")
+  const table = help.slice(
+    help.indexOf('<table class="provides">'),
+    help.indexOf("</table>", help.indexOf('<table class="provides">')),
+  )
+  const rows = [
+    ...table.matchAll(
+      /<td><strong>([^<]+)<\/strong><\/td> <td>\s*(.*?)\s*<\/td>/g,
+    ),
+  ].map((m) => [m[1], m[2]])
+  expect(rows).toEqual(said)
+  // what else, right under the table
+  expect(help).toContain(`</table> <p> ${parts[2]} </p>`)
+})
+
 test("the reference lists every help topic, in the guide's order", () => {
   const line = /`topic=` one part: ([^.]+)\./.exec(flat("reference.md"))
   expect(line, "the topic list").not.toBeNull()

@@ -185,26 +185,29 @@ describe('HelpPage', () => {
     ).toEqual(['Feature', 'What It Does']);
     // each feature's name in bold, then what it does
     expect(table.querySelectorAll('tbody td:first-child strong').length).toBe(
-      9,
+      7,
     );
-    const provides = rows(table).map(([name, does]) => `${name}: ${does}`);
-    const features: [string, string[]][] = [
-      ['Wakes', ['schedule', 'idle', 'check can skip']],
-      // "Long commands", not "Background jobs": a job is an Autocode job
-      ['Long commands', ['fire-only', 'woken when it ends']],
-      ['Messages', ['other agents', 'discovery']],
-      ['Locks and semaphores', ['scarce']],
-      ['Recovery', ['retries', 'resumes']],
-      ['The Inbox', ['questions', 'permissions', 'approvals', 'another agent']],
-      ['Limits', ['daily cost cap', 'compaction', 'expiry']],
-      ['Jobs', ['fresh']],
-      ['Control', ['pause', 'Stop All', 'web UI', 'history']],
-    ];
-    expect(provides.length).toBe(features.length);
-    features.forEach(([name, words], i) => {
-      expect(provides[i], name).toMatch(new RegExp(`^${name}:`));
-      for (const w of words) expect(provides[i], `${name}: ${w}`).toContain(w);
-    });
+    // the README's seven rows, word for word (1.4.3; nine older rows with
+    // longer texts until then), and its line of what else there is
+    expect(rows(table)).toEqual([
+      ['Wakes', 'on a schedule, at a time, or when idle'],
+      ['Cost Caps and Tracking', 'caps per agent, spend per wake'],
+      [
+        'Messages and Locks',
+        'agents coordinate and share resources across machines',
+      ],
+      ['Flexible Per-Agent Configuration', 'for all agents, a pattern, or one'],
+      [
+        'Recovery and Compaction',
+        'failed turns retried, long sessions compacted automatically',
+      ],
+      ['Jobs', 'saved tasks run by a fresh agent, on schedule'],
+      ['Inbox', 'agents wait for your decisions; the others keep working'],
+    ]);
+    expect(what).toContain(
+      'Also: long background commands, wake checks that cost no model ' +
+        'call, asks routed to another agent or a job, Stop All.',
+    );
     // what it is, in plain words, comes before the list of what it provides
     expect(what.indexOf('It has two parts')).toBeLessThan(
       what.indexOf('What it provides'),
