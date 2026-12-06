@@ -185,12 +185,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.4.1-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.4.2-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.4.1/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.4.1-build1` runs the release `v1.4.1`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.4.2/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.4.2-build1` runs the release `v1.4.2`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +244,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.4.1-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.4.2-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +348,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.4.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.4.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1203,6 +1203,10 @@ Your last turn failed: provider.internal (...). Continue where you left off.
 
 - `agent.min_interval` does not apply to retries.
 - A turn that succeeds brings the agent out of `error`.
+- **An empty turn does not.** OpenCode 2.4.5 follows a turn that failed on a provider's rate limit (HTTP 429)
+  with a turn of its own that ends at once: nothing started it and the model is not asked in it. Autocode leaves
+  the agent in `error` with its retry planned, and a job's run does not end with it. History has the turn as
+  `turn.ended` with `empty: true`.
 - **With the default, Autocode retries without end and raises no alert.** `agent.retry_attempts` is 0: no limit. An
   agent whose provider stays down gets a retry prompt every minute.
 - **To be told,** set a limit: `autocode settings set agent.retry_attempts 10`. When the retries run out, an Inbox alert
@@ -1934,7 +1938,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |
 | `agent.error`, `agent.recovered` | a turn failed and the agent went into `error`; a turn succeeded again |
-| `turn.ended` | a turn ended: succeeded, failed or interrupted |
+| `turn.ended` | a turn ended: succeeded, failed or interrupted; `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran |
 | `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |

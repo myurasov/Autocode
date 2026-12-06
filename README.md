@@ -105,7 +105,7 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.4.1-build1`. The archive holds the
+It worked if the second line prints the release and its build, like `v1.4.2-build1`. The archive holds the
 binary, `autocode`, and its license files. `tar -xz autocode` unpacks the binary alone, so no file of yours is
 replaced.
 
@@ -185,7 +185,7 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 
 - Write the archive of `machine-b`'s kind in the `curl` line: a Mac takes `autocode-darwin-arm64.tar.gz`.
 - Every machine runs the same release as the server. If the server is not the newest release, write
-  `download/v1.4.1` in place of `latest/download`, with the server's release: the version that `autocode info`
+  `download/v1.4.2` in place of `latest/download`, with the server's release: the version that `autocode info`
   prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no binaries: upgrade the server first.
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.

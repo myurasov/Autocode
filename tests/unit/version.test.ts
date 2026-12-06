@@ -53,8 +53,12 @@ describe("the version", () => {
     // it: "looks good, release 1.4.1"): the drawing takes the whole width
     // and can be zoomed, the legend stands under the summary, a spend is
     // as wide as its dollars, a tooltip names an agent as MACHINE/ID
-    expect(RELEASE).toBe("1.4.1")
-    expect(versionOf(RELEASE, "119")).toBe("1.4.1-build119")
+    // 1.4.2 (the owner, 2026-12-05: an agent "errored out with "Error:
+    // Provider request failed with HTTP 429 ...", but it is not detected";
+    // "fold the fix in 1.4.2"): an empty turn that OpenCode starts after a
+    // failed one is no recovery
+    expect(RELEASE).toBe("1.4.2")
+    expect(versionOf(RELEASE, "123")).toBe("1.4.2-build123")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
