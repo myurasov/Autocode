@@ -512,7 +512,7 @@ autocode model kaggle:lead                                # print them as they a
   - **An agent whose turn runs** gets it inside that turn.
   - **A paused agent** gets it when you resume it.
   - **Not announced.** A change of the effort alone is not announced, and neither is setting the model that the
-    agent already had.
+    agent already had. A job's run is told only when it was stuck on the old model.
 - **An agent that was stuck on the old model goes on at once.** If its turn was in OpenCode's retries (the
   provider fails and OpenCode asks again: "Retrying in 7s" in its session), the turn is stopped. If the agent is
   in `error`, its retry comes now, not an interval later. The notice then says so, and to continue where the

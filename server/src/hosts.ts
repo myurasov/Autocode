@@ -1260,15 +1260,21 @@ export class Hosts {
     return instructionId
   }
 
-  // Keeps an instruction that the plugin fetched and has not answered for
-  // this long from now: its late answer still finds it (1.4.2).
+  /*
+   * Keeps an instruction that the plugin fetched and has not answered for
+   * this long from now: its late answer still finds it (1.4.2). It is not
+   * sent again meanwhile (the last review: a plugin that restarted would
+   * carry it out anew, over what the owner did since): its time of
+   * sending is put at its end, which pending() never reaches.
+   */
   keep(instructionId: string, ms: number) {
+    const until = this.now() + ms
     this.db
       .query(
-        "UPDATE instructions SET expires_at = ? WHERE id = ? " +
+        "UPDATE instructions SET expires_at = ?, sent_at = ? WHERE id = ? " +
           "AND acked_at IS NULL AND sent_at IS NOT NULL",
       )
-      .run(this.now() + ms, instructionId)
+      .run(until, until, instructionId)
   }
 
   /*

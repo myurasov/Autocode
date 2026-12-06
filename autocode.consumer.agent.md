@@ -581,9 +581,10 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
   an approval). It needs no answer.
 - `[autocode] your model changed` comes when the owner changed your
   model to another one. It names the old and the new model, which
-  holds from your next model call on. Nothing else changed: carry on
-  with what you were doing, or end your turn if nothing is left to do.
-  It needs no answer. When you were stuck on the old model (OpenCode
+  holds from your next model call on. Nothing else changed, and it
+  asks nothing of you: if you were in the middle of work, go on with
+  it; if you were waiting, end your turn and go on waiting. It needs
+  no answer. When you were stuck on the old model (OpenCode
   was asking its provider again and again, or your last turn had
   failed), the notice says so. Then your turn was stopped, or a retry
   comes with the notice: continue where you left off. Nothing of your

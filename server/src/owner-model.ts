@@ -31,8 +31,9 @@ export const MODEL_SUBJECT = "your model changed"
 export const MODEL_WAIT_MS = 15_000
 // How long an instruction that the plugin fetched and has not answered in
 // that time is kept for its late answer (1.4.2: the model may be set, and
-// a turn stopped, which the agent must be told).
-export const MODEL_KEEP_MS = 60_000
+// a turn stopped, which the agent must be told). Long, for a machine that
+// was cut off: a kept instruction is not sent again, and costs a row.
+export const MODEL_KEEP_MS = 600_000
 // How often the wait looks for it.
 const LOOK_MS = 50
 

@@ -9,7 +9,9 @@
  * instruction the plugin did not take in 15 seconds is taken back. Here the
  * server's part, with the plugin played over its channel.
  */
+import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { join } from "node:path"
 import {
   ack,
   call,
@@ -82,8 +84,9 @@ const typed = async () => {
 // What an agent that was neither stuck nor failed is told.
 const TOLD = (from: string, to: string) =>
   `The owner changed your model${from} to ${to}. It holds from your next ` +
-  "model call on. Nothing else changed: carry on with what you were " +
-  "doing, or end your turn if nothing is left to do."
+  "model call on. Nothing else changed, and this asks nothing of you: if " +
+  "you were in the middle of work, go on with it; if you were waiting, " +
+  "end your turn and go on waiting."
 
 // The agent's session runs a step on a model with an effort.
 const step = (more: Record<string, unknown> = {}) => ({
@@ -385,9 +388,19 @@ describe("the agent is told at every change of its model", () => {
     const instruction = await asked()
     t.clock.advance(15_000)
     expect((await open).status).toBe(504)
-    // the hosts' pruning runs before the plugin's late answer
-    t.clock.advance(6_000)
+    /*
+     * The last review: the instruction is kept for its late answer, and
+     * is not sent to the plugin again meanwhile (an unanswered one is,
+     * after 30 seconds): a plugin that restarted would carry it out anew,
+     * over a change the owner made since.
+     */
+    t.clock.advance(31_000)
     t.server.tick()
+    expect(await instructions(t, HOST)).toEqual([])
+    // minutes later (the machine was cut off): its answer is still taken
+    t.clock.advance(8 * 60_000)
+    t.server.tick()
+    expect(await instructions(t, HOST)).toEqual([])
     await ack(t, HOST, instruction.id, SET("hub/sonnet", null))
     expect((await typed())[0]).toContain(TOLD(" from hub/opus", "hub/sonnet"))
   })
@@ -991,6 +1004,137 @@ describe("who may, and for whom", () => {
     expect((await owner("GET", "/v1/jobs")).body.jobs[0]).toMatchObject({
       model: "fake/main",
       variant: "high",
+    })
+  })
+
+  /*
+   * The last review of 1.4.2: a notice that still waits when a run's last
+   * turn ends holds the run open, and the turn the notice then starts
+   * ("nothing left to do") became the run's result. A run that is well
+   * is not told; one that was stuck on the old model is, as an agent is.
+   */
+  describe("a job's run and the notice", () => {
+    let run: string
+    beforeEach(async () => {
+      await owner("PUT", "/v1/jobs/mail", {
+        host: HOST,
+        model: "fake/main",
+        variant: "high",
+        prompt: "Summarize the mail.",
+        trigger: "fire-only",
+      })
+      run = (await owner("POST", "/v1/jobs/mail/run", {})).body.run.id
+      for (const _ of [1, 2]) {
+        t.server.tick()
+        for (const i of await instructions(t, HOST))
+          await ack(
+            t,
+            HOST,
+            i.id,
+            i.type === "spawn" ? { session: "ses_run" } : { ok: true },
+          )
+      }
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_run" },
+        step({ session: "ses_run", model: "fake/main", effort: "high" }),
+      ])
+    })
+    const notices = async () =>
+      (await owner("GET", "/v1/history?kind=message.sent")).body.history
+        .filter((h: any) => h.data.subject === "your model changed")
+        .map((h: any) => h.agent)
+
+    test("a run that is well is not told: its turn ends the run with its own reply", async () => {
+      const { reply } = await change(
+        { model: "fake/other" },
+        SET("fake/other", "default"),
+        true,
+        `/v1/agents/${run}/model`,
+      )
+      expect(reply.body.agent).toMatchObject({ id: run, model: "fake/other" })
+      expect(await typed()).toEqual([])
+      expect(await notices()).toEqual([])
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run",
+          outcome: "succeeded",
+          reply: "Three mails, none urgent.",
+        },
+      ])
+      t.server.tick()
+      expect(await typed()).toEqual([])
+      expect((await owner("GET", `/v1/runs/${run}`)).body.run).toMatchObject({
+        state: "succeeded",
+        result: "Three mails, none urgent.",
+      })
+    })
+
+    test("a run whose turn the plugin stopped is told, and goes on", async () => {
+      const open = owner("POST", `/v1/agents/${run}/model`, {
+        model: "fake/other",
+      })
+      const instruction = await asked()
+      await report(t, HOST, [
+        { type: "turn.ended", session: "ses_run", outcome: "interrupted" },
+      ])
+      await ack(t, HOST, instruction.id, {
+        changed: true,
+        model: "fake/other",
+        effort: "default",
+        interrupted: true,
+      })
+      expect((await open).status).toBe(200)
+      const [prompt = "", ...more] = await typed()
+      expect(more).toEqual([])
+      expect(prompt).toContain(
+        "The owner changed your model from fake/main to fake/other. Your " +
+          "turn was stopped while OpenCode retried a request to fake/main. " +
+          "Continue where you left off, on the new model.",
+      )
+      expect(await notices()).toEqual([run])
+    })
+
+    test("the plugin's late answer for a run that ended meanwhile tells nobody", async () => {
+      const open = owner("POST", `/v1/agents/${run}/model`, {
+        model: "fake/other",
+      })
+      const instruction = await asked()
+      t.clock.advance(15_000)
+      expect((await open).status).toBe(504)
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run",
+          outcome: "succeeded",
+          reply: "Three mails, none urgent.",
+        },
+      ])
+      t.server.tick()
+      await ack(t, HOST, instruction.id, {
+        changed: true,
+        model: "fake/other",
+        effort: "default",
+        interrupted: true,
+      })
+      expect(await notices()).toEqual([])
+      expect(await typed()).toEqual([])
+      // no message is left for an ID that is gone
+      const db = new Database(join(t.dataDir, "autocode.db"), {
+        readonly: true,
+      })
+      try {
+        expect(
+          db
+            .query(
+              "SELECT COUNT(*) AS n FROM messages WHERE subject = " +
+                "'your model changed'",
+            )
+            .get(),
+        ).toEqual({ n: 0 })
+      } finally {
+        db.close()
+      }
     })
   })
 

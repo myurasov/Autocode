@@ -526,9 +526,10 @@ export async function startServer(
         `.${on}`
       : failed
         ? `Your last turn failed (${failed}).${on}`
-        : "It holds from your next model call on. Nothing else changed: " +
-          "carry on with what you were doing, or end your turn if nothing " +
-          "is left to do."
+        : "It holds from your next model call on. Nothing else changed, " +
+          "and this asks nothing of you: if you were in the middle of " +
+          "work, go on with it; if you were waiting, end your turn and go " +
+          "on waiting."
     messages.notice(
       agent,
       MODEL_SUBJECT,
@@ -549,17 +550,24 @@ export async function startServer(
   // the plugin's answer to the owner's change came in (also a late one,
   // after the owner's call ended); the server's own record follows it
   hosts.onModelSet = (session, model, effort, interrupted) => {
-    const agent = runOf(session) ?? agents.agentOfSession(session)
+    const run = runOf(session)
+    const agent = run ?? agents.agentOfSession(session)
     if (!agent) return
-    const from =
-      (
-        db.query("SELECT model FROM agents WHERE id = ?").get(agent) as {
-          model: string | null
-        } | null
-      )?.model ?? null
+    const row = db
+      .query("SELECT model FROM agents WHERE id = ?")
+      .get(agent) as { model: string | null } | null
+    // a run that ended meanwhile (a late answer): nobody is left to tell
+    if (!row) return
+    const from = row.model
     // the model the server knew for it already, and no turn was stopped:
     // nothing changed for the agent
     if (!interrupted && (!model || model === from)) return
+    /*
+     * A run that is well is not told (the last review): a notice that
+     * still waits when the run's last turn ends holds the run open, and
+     * the turn that the notice then starts gave the run its result.
+     */
+    if (run && !interrupted && !retries.errorOf(run)) return
     modelChanged(agent, {
       from,
       to: model ?? from ?? "its new one",
