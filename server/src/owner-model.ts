@@ -23,6 +23,10 @@ import type { Database } from "bun:sqlite"
 import { AutocodeError, onlyFields } from "@autocode/shared"
 import type { Hosts } from "./hosts.ts"
 
+// The subject of the notice an agent gets when its model became another
+// while it was stuck or had failed on the old one (1.4.2).
+export const MODEL_SUBJECT = "your model changed"
+
 // How long the owner's call waits for the plugin's answer.
 export const MODEL_WAIT_MS = 15_000
 // How often the wait looks for it.
@@ -38,10 +42,29 @@ export interface OwnerModelDeps {
   db: Database
   hosts: Hosts
   now: () => number
-  // the agent's model and effort are these now (costs.modelSet)
-  set: (agent: string, model: string, effort: string | null) => void
+  // the agent's model and effort are these now (costs.modelSet);
+  // `interrupted`: the plugin stopped a turn that was retrying (1.4.2)
+  set: (
+    agent: string,
+    model: string,
+    effort: string | null,
+    interrupted: boolean,
+  ) => void
+  // the model became another (1.4.2): an agent that was stuck or had
+  // failed on the old one is told, and goes on
+  changed?: (agent: string, change: ModelChange) => void
   // the server stops: a wait ends
   closing: () => boolean
+}
+
+// An agent's model as it became another by the owner's hand.
+export interface ModelChange {
+  // the model the server last knew for it; null: none
+  from: string | null
+  to: string
+  effort: string | null
+  // the plugin stopped the agent's turn, which was in OpenCode's retries
+  interrupted: boolean
 }
 
 // What the owner asked for: a model, an effort, or both.
@@ -194,6 +217,7 @@ export async function ownerSetsModel(
     effort?: unknown
     why?: unknown
     unknown?: unknown
+    interrupted?: unknown
   } | null
   if (!state.ok || answer?.changed !== true) {
     const why = state.ok
@@ -215,5 +239,9 @@ export async function ownerSetsModel(
   const model = said ?? want.model ?? row.model
   // no model known at all: the agent's next step says it
   if (!model) return
-  d.set(id, model, said ? (text(answer.effort, 100) ?? null) : effort)
+  const now = said ? (text(answer.effort, 100) ?? null) : effort
+  const interrupted = answer.interrupted === true
+  d.set(id, model, now, interrupted)
+  if (model !== row.model)
+    d.changed?.(id, { from: row.model, to: model, effort: now, interrupted })
 }

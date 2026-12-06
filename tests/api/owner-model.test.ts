@@ -294,6 +294,97 @@ describe("the owner changes an agent's model and effort", () => {
   })
 })
 
+/*
+ * 1.4.2 (the owner, 2026-12-05: "when i switch model, agent shopuld cancel
+ * old model retruies and receive a message about that so it starts work on
+ * new model", with what his session showed after the switch: "Retrying in
+ * 7s · attempt 3 · Model capacity reached for ..." on the old model).
+ */
+describe("a change of model un-sticks the agent", () => {
+  // The prompts that wait for the machine, their first lines and texts.
+  const typed = async () => {
+    t.server.tick()
+    return (await instructions(t, HOST))
+      .filter((i: any) => i.type === "inject")
+      .map((i: any) => String(i.payload.text))
+  }
+  const fails = () =>
+    report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "user" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.rate-limit",
+      },
+    ])
+
+  test("an agent in the error state: it is told, and its retry comes at once, not an interval later", async () => {
+    await fails()
+    expect((await agent()).status).toBe("error")
+    expect(await typed()).toEqual([])
+    await change({ model: "hub/other" }, SET("hub/other", null))
+    const [prompt = "", ...more] = await typed()
+    expect(more).toEqual([])
+    expect(prompt.split("\n")[0]).toBe("[autocode] retry 1, your model changed")
+    expect(prompt).toContain("Your last turn failed: provider.rate-limit (at ")
+    expect(prompt).toContain(
+      "The owner changed your model from hub/opus to hub/other. Your last " +
+        "turn failed (provider.rate-limit). Continue where you left off, " +
+        "on the new model.",
+    )
+    expect(
+      (await owner("GET", "/v1/history?kind=retry.requested")).body.history[0]
+        .data,
+    ).toEqual({ by: "owner" })
+  })
+
+  test("its turn was in OpenCode's retries and the plugin stopped it: it is told in a prompt of its own, which starts the turn on the new model", async () => {
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "user" },
+    ])
+    const open = owner("POST", PATH, { model: "hub/other", effort: "max" })
+    const instruction = await asked()
+    // the plugin: the model is set, the turn stopped and its end awaited
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_a", outcome: "interrupted" },
+    ])
+    await ack(t, HOST, instruction.id, {
+      changed: true,
+      model: "hub/other",
+      effort: "max",
+      interrupted: true,
+    })
+    expect((await open).status).toBe(200)
+    const [prompt = "", ...more] = await typed()
+    expect(more).toEqual([])
+    expect(prompt.split("\n")[0]).toBe("[autocode] your model changed")
+    expect(prompt).toContain(
+      "The owner changed your model from hub/opus to hub/other (effort " +
+        "max). Your turn was stopped while OpenCode retried a request to " +
+        "hub/opus. Continue where you left off, on the new model.",
+    )
+    expect((await changes()).at(-1)).toEqual([
+      "team:a",
+      {
+        model: "hub/other",
+        effort: "max",
+        was_model: "hub/opus",
+        was_effort: "high",
+        by: "owner",
+        interrupted: true,
+      },
+    ])
+  })
+
+  test("an effort alone un-sticks nothing: the agent in error keeps its retry's time and is told nothing", async () => {
+    await fails()
+    await change({ effort: "max" }, SET("hub/opus", "max"))
+    expect(await typed()).toEqual([])
+    expect((await agent()).error.retries).toBe(0)
+  })
+})
+
 describe("a model alone, an effort alone, neither", () => {
   test("a model without an effort gets none: the model's default", async () => {
     const { reply, payload } = await change(

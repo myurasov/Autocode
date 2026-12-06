@@ -427,6 +427,11 @@ export class Retries {
     return major > 1 || (major === 1 && minor >= 4)
   }
 
+  // The error an agent is in the error state with, or null.
+  errorOf(agent: string): string | null {
+    return this.row(agent)?.error ?? null
+  }
+
   // A turn of an agent's session ended: succeeded, failed or interrupted.
   turnEnded(agent: string, outcome: string, error: string | null) {
     const row = this.row(agent)

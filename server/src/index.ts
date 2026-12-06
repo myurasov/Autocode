@@ -47,7 +47,11 @@ import {
 } from "./loader.ts"
 import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
-import { ownerSetsModel } from "./owner-model.ts"
+import {
+  MODEL_SUBJECT,
+  type ModelChange,
+  ownerSetsModel,
+} from "./owner-model.ts"
 import { trimAliases } from "./rename.ts"
 import { Retries } from "./retries.ts"
 import { SETTINGS_SUBJECT, SettingsNotices } from "./settings-notice.ts"
@@ -492,6 +496,39 @@ export async function startServer(
     if (agent) costs.answered(agent, event.model, event.requested)
   }
   costs.instruction = (id) => hosts.instruction(id)
+  /*
+   * The owner changed an agent's model to another (1.4.2; the owner,
+   * 2026-12-05: "when i switch model, agent shopuld cancel old model
+   * retruies and receive a message about that so it starts work on new
+   * model"). An agent whose turn the plugin stopped (it was in OpenCode's
+   * retries on the old model) and one in the error state (its turn failed
+   * on the old model) are told, and go on at once: the first by the notice,
+   * a prompt of its own; the second by its retry, now, which carries the
+   * notice. Any other agent gets nothing: its next model call is the new
+   * model's.
+   */
+  const unstick = (agent: string, change: ModelChange) => {
+    const failed = retries.errorOf(agent)
+    if (!change.interrupted && !failed) return
+    const from = change.from ? ` from ${change.from}` : ""
+    const effort = change.effort ? ` (effort ${change.effort})` : ""
+    const why = change.interrupted
+      ? "Your turn was stopped while OpenCode retried a request" +
+        (change.from ? ` to ${change.from}` : "") +
+        "."
+      : `Your last turn failed (${failed}).`
+    messages.notice(
+      agent,
+      MODEL_SUBJECT,
+      `The owner changed your model${from} to ${change.to}${effort}. ` +
+        `${why} Continue where you left off, on the new model.`,
+    )
+    // the error state holds what waits for the retry: the retry comes now
+    if (failed)
+      try {
+        retries.request(agent, "owner")
+      } catch {}
+  }
   hosts.onTurnEnded = (agent, outcome, error, reply, background, empty) => {
     // an empty turn (1.4.2: nothing started it, the model was not asked)
     // is no recovery, and has no reply of its own for a run
@@ -2210,8 +2247,12 @@ export async function startServer(
             db,
             hosts,
             now,
-            set: (agent, model, effort) =>
-              costs.modelSet(agent, model, effort, { by: "owner" }),
+            set: (agent, model, effort, interrupted) =>
+              costs.modelSet(agent, model, effort, {
+                by: "owner",
+                ...(interrupted ? { interrupted: true } : {}),
+              }),
+            changed: unstick,
             closing: () => closing,
           },
           id,
