@@ -162,14 +162,20 @@
     ['owner', 'autocode', 'schedule'].includes(id)
       ? `<span class="agent-id">${agentIdHtml(id)}</span>`
       : agentLink(id);
-  function modelHtml(model) {
+  // A model as provider/model, the provider in grey; its effort (the
+  // model's variant) after a grey @ (1.4.0): provider/model@effort.
+  function modelHtml(model, effort = null) {
     const at = model.lastIndexOf('/');
     const provider = at < 0 ? '' : model.slice(0, at + 1);
     return (
       `<code><span class="provider muted">${breaksHtml(provider, '/-')}</span>` +
-      `<wbr><span class="slug">${breaksHtml(model.slice(at + 1), '-')}</span></code>`
+      `<wbr><span class="slug">${breaksHtml(model.slice(at + 1), '-')}</span>` +
+      (effort ? `<span class="at muted">@</span><span class="effort">${esc(effort)}</span>` : '') +
+      '</code>'
     );
   }
+  // A model with its effort as its cell shows them, for sorting by it.
+  const modelShown = (model, effort) => (model ? (effort ? `${model}@${effort}` : model) : '');
 
   /*
    * A small markdown: paragraphs with their line breaks, lists, bold and
@@ -941,7 +947,7 @@
     BASE, now, iso, W, ui, tick, later, serverOf, costDetails, splitSum, runsOf,
     esc, localTime, timeHtml, dayText, costText, versionText, count,
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
-    agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, markdown,
+    agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, modelShown, markdown,
     agentOf, hostOf, isAsk, kindOf, openAsks, waiting, matches, ruleMatches,
     resolve,
     capOf, statusOf, dotClass, log, send, inboxOpen, burst, hex,

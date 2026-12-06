@@ -75,7 +75,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.3.2-build1',
+    plugin_version: '1.4.1-build1',
     last_seen: seen ?? iso(base),
   }));
 
@@ -791,9 +791,19 @@ window.DEMO_WORLD = function buildWorld(base) {
     ],
   };
 
+  /*
+   * The models OpenCode lists in the agents' folders, with the efforts each
+   * one offers: what Model... on the Agents tab may set.
+   */
+  const models = [
+    [OPUS, ['low', 'medium', 'high', 'max']],
+    [SONNET, ['low', 'medium', 'high']],
+    [HAIKU, ['low', 'medium']],
+  ].map(([[id, name], efforts]) => ({ id, name, efforts }));
+
   return {
-    server: { id: 'home', version: '1.3.2-build1' },
+    server: { id: 'home', version: '1.4.1-build1' },
     hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, links,
-    history, settings,
+    history, settings, models,
   };
 };

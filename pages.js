@@ -10,7 +10,7 @@
   const {
     W, ui, now, esc, localTime, timeHtml, dayText, costText, versionText,
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
-    agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, markdown,
+    agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, modelShown, markdown,
     agentOf, hostOf, isAsk, kindOf, matches, resolve, capOf, statusOf,
     dotClass, nextOf, TRIGGER_HINT, costDetails, splitSum, runsOf,
   } = AC;
@@ -38,8 +38,8 @@
       by: 'active',
       columns: {
         id: text((a) => a.id), desc: text((a) => a.description),
-        status: text((a) => statusOf(a)), model: text((a) => a.model),
-        effort: text((a) => a.effort), spend: number((a) => a.cost.today_usd),
+        status: text((a) => statusOf(a)), model: text((a) => modelShown(a.model, a.effort)),
+        spend: number((a) => a.cost.today_usd),
         context: number((a) => a.cost.context), host: text((a) => a.host),
         folder: text((a) => a.directory), session: text((a) => a.session),
         registered: time((a) => a.registered_at), active: time((a) => a.last_active),
@@ -87,9 +87,10 @@
       by: 'name',
       columns: {
         name: text((j) => j.name), where: text((j) => `${j.machine} ${j.directory}`),
-        model: text((j) => j.model), effort: text((j) => j.variant),
+        model: text((j) => modelShown(j.model, j.variant)),
         trigger: text((j) => j.trigger), next: time((j) => jobNext(j), 'asc'),
         to: text((j) => j.to), last: time((j) => lastRun(j)?.started),
+        today: number((j) => costToday(j)),
         by: text((j) => j.created_by ?? 'owner'),
       },
     },
@@ -97,7 +98,7 @@
       by: 'started',
       columns: {
         run: text((r) => r.id), by: text((r) => r.by), state: text((r) => r.state),
-        model: text((r) => r.model ?? ''), effort: text((r) => r.variant ?? ''),
+        model: text((r) => modelShown(r.model, r.variant)),
         started: time((r) => r.started), ended: time((r) => r.ended),
         cost: number((r) => r.cost),
       },
@@ -231,7 +232,7 @@
       id, type: o.type ?? 'text', spellcheck: 'false', placeholder: o.placeholder,
       value: valueAt(model), 'data-model': model, 'data-enter': o.enter,
       'aria-label': o.label, class: o.cls, list: o.list, min: o.min, step: o.step,
-      title: o.title,
+      title: o.title, autocomplete: o.autocomplete,
     })}>`;
   const check = (id, model, label) =>
     `<label class="check" for="${id}"><input id="${id}" type="checkbox"` +
@@ -373,7 +374,7 @@
       `<a href="#/costs?agent=${encodeURIComponent(a.id)}">${numbers}</a></span>${bar}</td>`
     );
   }
-  function agentRow(a, target) {
+  function agentRow(a, target, options) {
     const status = statusOf(a);
     const live = a.registered !== false;
     const editing = ui.editing === a.id;
@@ -392,15 +393,18 @@
       : live
         ? `<td class="desc editable" tabindex="0" title="Click to edit the description" data-act="edit-desc" data-id="${esc(a.id)}">${esc(a.description)}</td>`
         : `<td class="desc">${esc(a.description)}</td>`;
+    const busy = ui.model?.busy ? ' disabled' : '';
     const buttons = !live
       ? ''
       : '<div class="row-buttons">' +
-        (e ? `<button type="button" data-act="retry" data-id="${esc(a.id)}" title="Retry the agent's failed turn now">Retry</button>` : '') +
+        (e ? `<button type="button" data-act="retry" data-id="${esc(a.id)}" title="Retry the agent's failed turn now"${busy}>Retry</button>` : '') +
         (a.paused
-          ? `<button type="button" data-act="resume" data-id="${esc(a.id)}" title="Let wakes and messages reach the agent again">Resume</button>`
-          : `<button type="button" data-act="pause" data-id="${esc(a.id)}" title="Type nothing into the agent's session for now">Pause</button>`) +
-        `<button type="button" data-act="rotate" data-id="${esc(a.id)}" title="Give the agent a new token">New Token</button>` +
-        `<button type="button" data-act="unregister" data-id="${esc(a.id)}">Unregister</button></div>`;
+          ? `<button type="button" data-act="resume" data-id="${esc(a.id)}" title="Let wakes and messages reach the agent again"${busy}>Resume</button>`
+          : `<button type="button" data-act="pause" data-id="${esc(a.id)}" title="Type nothing into the agent's session for now"${busy}>Pause</button>`) +
+        // its model and effort, in a form under the row (1.4.0)
+        `<button type="button" data-act="toggle-model" data-id="${esc(a.id)}" aria-expanded="${ui.model?.id === a.id}" title="Set the agent's model and effort"${busy}>Model...</button>` +
+        `<button type="button" data-act="rotate" data-id="${esc(a.id)}" title="Give the agent a new token"${busy}>New Token</button>` +
+        `<button type="button" data-act="unregister" data-id="${esc(a.id)}"${busy}>Unregister</button></div>`;
     const cls = [live ? '' : 'gone', a.id === target ? 'highlight' : ''].filter(Boolean).join(' ');
     return (
       `<tr data-agent="${esc(a.id)}"${cls ? ` class="${cls}"` : ''}${a.id === target ? ' aria-current="true"' : ''}>` +
@@ -408,8 +412,7 @@
       desc +
       `<td class="status"${attr({ title: pausedText(a) || null })}>` +
       `${live ? `<span class="dot ${dotClass(status)}"></span>` : ''}${status}${error}</td>` +
-      `<td class="model" title="${esc(a.model_name)}">${modelHtml(a.model)}</td>` +
-      `<td class="effort">${a.effort ? esc(a.effort) : dash}</td>` +
+      `<td class="model"${attr({ title: a.model_name || null })}>${a.model ? modelHtml(a.model, a.effort) : dash}</td>` +
       `<td class="spend"><a href="#/costs?agent=${encodeURIComponent(a.id)}" title="This agent's row on the Costs tab">` +
       `<span class="part">${costText(a.cost.today_usd)} today /</span> <span class="part">${costText(a.cost.total_usd)} total</span></a></td>` +
       contextCell(a) +
@@ -417,7 +420,35 @@
       `<td class="folder"><code>${breaksHtml(a.directory)}</code></td>` +
       `<td class="session id-like"><code>${idHtml(a.session)}</code></td>` +
       timeCell(a.registered_at) + timeCell(a.last_active) +
-      `<td class="actions">${buttons}</td></tr>`
+      `<td class="actions">${buttons}</td></tr>` +
+      (live && ui.model?.id === a.id ? modelForm(a, options) : '')
+    );
+  }
+  /*
+   * Model... (1.4.0): the agent's model and effort, filled with what it has.
+   * Set sends them; the row above shows the new ones once the agent's
+   * machine has set them. A refusal's words show here, and the form stays,
+   * also while Set waits. The Model field suggests the models the page has.
+   */
+  function modelForm(a, options) {
+    const f = ui.model;
+    const busy = f.busy ? ' disabled' : '';
+    const field = (id, model, placeholder, list) =>
+      input(id, model, { placeholder, list, enter: 'set-model', autocomplete: 'off' })
+        .replace('<input', `<input data-draft data-id="${esc(a.id)}"`);
+    return (
+      `<tr class="detail model-form" data-model-form="${esc(a.id)}"><td colspan="12">` +
+      '<div class="add-row"><div class="wide"><label for="agent-model">Model</label>' +
+      field('agent-model', 'model.model', 'provider/model', 'agent-models') +
+      `<datalist id="agent-models">${options.map((m) => `<option value="${esc(m)}"></option>`).join('')}</datalist>` +
+      '</div><div><label for="agent-effort">Effort</label>' +
+      field('agent-effort', 'model.effort', 'none') +
+      '</div><div class="go">' +
+      `<button type="button" data-act="set-model" data-id="${esc(a.id)}" title="Set them in the agent's OpenCode session"${busy}>Set</button>` +
+      `<button type="button" data-act="cancel-model"${busy}>Cancel</button>` +
+      '</div></div>' +
+      (f.error ? `<p class="errmsg" role="alert">${esc(f.error)}</p>` : '') +
+      '</td></tr>'
     );
   }
 
@@ -428,7 +459,24 @@
     const showGone = ui.boxes.gone || q.unregistered === '1';
     const all = [...W.agents, ...(showGone ? W.gone : [])];
     const shown = all.filter((a) => matches(pattern, a.id) || a.id === target);
-    const groups = byMachine(sorted('agents', shown), (a) =>
+    // an agent that is gone takes its Model... form with it
+    if (ui.model && !W.agents.some((a) => a.id === ui.model.id)) ui.model = null;
+    // the Model field's suggestions: the models the page already has, each once
+    const options = [...new Set(shown.map((a) => a.model).filter(Boolean))].sort();
+    /*
+     * While the Model... form is open the rows keep the order they had when
+     * it opened, so that a redraw does not move the row (another heading
+     * clicked sorts again).
+     */
+    const order = sorted('agents', shown);
+    const held = ui.model?.held;
+    const s = AC.sort.sortState('agents');
+    if (held && held.key === s.key && held.dir === s.dir) {
+      const place = new Map(held.ids.map((id, i) => [id, i]));
+      const at = (a) => place.get(a.id) ?? held.ids.length;
+      order.sort((x, y) => at(x) - at(y));
+    } else if (ui.model) ui.model.held = { key: s.key, dir: s.dir, ids: order.map((a) => a.id) };
+    const groups = byMachine(order, (a) =>
       a.host ? hostOf(a.host)?.machine : '');
     const body = groups
       .map(([machine, list]) => {
@@ -437,8 +485,8 @@
         const rows = ui.folds.has(key) ? [] : list;
         return (
           `<tbody data-machine="${esc(machine)}">` +
-          foldRow(key, 13, `<span>${idHtml(machine)}</span>`, list.length) +
-          rows.map((a) => agentRow(a, target)).join('') +
+          foldRow(key, 12, `<span>${idHtml(machine)}</span>`, list.length) +
+          rows.map((a) => agentRow(a, target, options)).join('') +
           '</tbody>'
         );
       })
@@ -460,13 +508,13 @@
       '<table class="agents"><thead><tr>' +
       th('agents', 'id', 'ID') + th('agents', 'desc', 'Description') +
       th('agents', 'status', 'Status') + th('agents', 'model', 'Model') +
-      th('agents', 'effort', 'Effort') + th('agents', 'spend', 'Spend') +
+      th('agents', 'spend', 'Spend') +
       th('agents', 'context', 'Context') + th('agents', 'host', 'Host') +
       th('agents', 'folder', 'Folder') + th('agents', 'session', 'Session') +
       th('agents', 'registered', 'Registered') + th('agents', 'active', 'Last Active') +
       '<th></th></tr></thead>' +
       (body ||
-        `<tbody><tr><td class="muted" colspan="13">${pattern ? `No agent matches ${esc(pattern)}.` : 'No agents yet.'}</td></tr></tbody>`) +
+        `<tbody><tr><td class="muted" colspan="12">${pattern ? `No agent matches ${esc(pattern)}.` : 'No agents yet.'}</td></tr></tbody>`) +
       '</table>' + footer()
     );
   }

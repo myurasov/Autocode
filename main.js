@@ -13,8 +13,8 @@
   const { natural, sortState } = AC.sort;
 
   const TABS = [
-    'hosts', 'agents', 'inbox', 'messages', 'locks', 'wakes', 'jobs', 'costs',
-    'history', 'settings', 'help',
+    'hosts', 'agents', 'graph', 'inbox', 'messages', 'locks', 'wakes', 'jobs',
+    'costs', 'history', 'settings', 'help',
   ];
   const TITLE = (t) => t[0].toUpperCase() + t.slice(1);
   const $ = (id) => document.getElementById(id);
@@ -79,6 +79,25 @@
     'weekly-costs': 'So far this week: every agent is under its cap but home:photos, which reached it this morning.',
     'notes-digest': 'No new notes since the last digest.',
   };
+  // A model's name as OpenCode's list has it, when the list has the model.
+  const modelName = (id) => W.models.find((m) => m.id === id)?.name ?? null;
+  /*
+   * What the agent's machine answers to Model...'s Set: why it refuses (a
+   * host that is not connected, a model its folder does not list, an effort
+   * the model does not offer), or '' when it sets them.
+   */
+  function modelRefusal(a, model, effort) {
+    if (!hostOf(a.host)?.online)
+      return `the host of ${a.id} (${a.host}) is not connected: its OpenCode does not run, or the agent's folder is not open in it`;
+    if (model && !/^[^/\s]+\/\S+$/.test(model)) return 'the model is provider/model, like openai/gpt-5';
+    if (/\s/.test(effort)) return 'the effort is a name of at most 100 characters, like high';
+    const name = model || a.model;
+    const listed = W.models.find((m) => m.id === name);
+    if (!listed) return `OpenCode does not list the model ${name} in this folder`;
+    if (effort && !listed.efforts.includes(effort))
+      return `the model ${name} does not offer the effort ${effort}; it offers: ${listed.efforts.join(', ')}`;
+    return '';
+  }
 
   const act = {
     refresh() {
@@ -193,6 +212,7 @@
           i.answer = { text: 'its agent unregistered' };
         }
       if (ui.editing === id) ui.editing = null;
+      if (ui.model?.id === id) ui.model = null;
       note('agents', `Unregistered ${id}.`);
     },
     'edit-desc'({ id }) {
@@ -209,6 +229,59 @@
     },
     'cancel-desc'() {
       ui.editing = null;
+    },
+    /*
+     * Model... (1.4.0): opens the form under the agent's row with what the
+     * agent has, or closes it when it is this agent's that is open.
+     */
+    'toggle-model'({ id }) {
+      if (ui.model?.busy) return;
+      if (ui.model?.id === id) {
+        ui.model = null;
+        return;
+      }
+      const a = agentOf(id);
+      ui.model = { id, model: a.model ?? '', effort: a.effort ?? '', error: '' };
+      ui.focus = 'agent-model';
+    },
+    // Cancel and Escape: not while Set waits (a refusal shows in the form).
+    'cancel-model'() {
+      if (!ui.model?.busy) ui.model = null;
+    },
+    /*
+     * Set: the model and effort as typed; an empty Model keeps the agent's,
+     * an empty Effort is none. The agent's machine sets them in OpenCode a
+     * moment later: then the row shows them, or the form the refusal.
+     */
+    'set-model'({ id }) {
+      const f = ui.model;
+      if (!f || f.busy || f.id !== id) return;
+      const a = agentOf(id);
+      const model = String(f.model ?? '').trim();
+      const effort = String(f.effort ?? '').trim();
+      f.busy = true;
+      f.error = '';
+      delete ui.notice.agents;
+      setTimeout(() => {
+        f.busy = false;
+        const why = modelRefusal(a, model, effort);
+        if (ui.model !== f) {
+          if (why) note('agents', why, true);
+        } else if (why) f.error = why;
+        if (!why) {
+          const was = { model: a.model, effort: a.effort };
+          const to = model || a.model;
+          if (to !== a.model) a.model_name = modelName(to);
+          a.model = to;
+          a.effort = effort || null;
+          log('agent.model', a, {
+            model: a.model, effort: a.effort, was_model: was.model, was_effort: was.effort, by: 'owner',
+          });
+          if (ui.model === f) ui.model = null;
+          note('agents', `Set the model of ${id} to ${AC.modelShown(a.model, a.effort)}.`);
+        }
+        render('action');
+      }, 1200);
     },
 
     // ----- inbox
@@ -612,6 +685,13 @@
       $('demo-nav').innerHTML = tabs;
       return;
     }
+    // The Graph is drawn once and then moves by itself (graph.js): only a
+    // change of its controls, Refresh or another tab draws it again.
+    if (page === 'graph' && shown === 'graph' && (why === 'tick' || why === 'input')) {
+      $('demo-nav').innerHTML = tabs;
+      return;
+    }
+    if (shown === 'graph' && page !== 'graph') AC.graph.stop();
     const active = document.activeElement;
     const focus =
       ui.focus ??
@@ -629,6 +709,7 @@
     $('frame').innerHTML =
       `<router-outlet></router-outlet><app-${page}-page>${AC.pages[page]()}</app-${page}-page>`;
     shown = page;
+    if (page === 'graph') AC.graph.drawBody();
     if (focus) {
       const el = $(focus);
       // a list is left as it is: one that keeps the focus looks open
@@ -692,6 +773,7 @@
       event.preventDefault();
       run(el.dataset.enter, el.dataset, el);
     } else if (event.key === 'Escape' && el.id === 'agent-desc') run('cancel-desc');
+    else if (event.key === 'Escape' && (el.id === 'agent-model' || el.id === 'agent-effort')) run('cancel-model');
     else if (
       (event.key === 'Enter' || event.key === ' ') &&
       el.getAttribute('role') === 'button' &&

@@ -30,6 +30,16 @@
   --tint: #e8436e;
   --pastel-purple: #d69ced;
   --pastel-orange: #f7b87a;
+  --g0: #18c;
+  --g1: #2a7;
+  --g2: #b80;
+  --g3: #a05bd0;
+  --g4: #777;
+  --g5: #c49;
+  --g6: #7a8a1a;
+  --g7: #d0603a;
+  --g8: #4a62d8;
+  --g9: #1a9c94;
   --bold: 500;
   --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23666' stroke-width='1.5'/></svg>");
 }
@@ -57,6 +67,16 @@ html.dark {
   --pastel-orange: #fbc890;
   --err: #e77;
   --accent-soft: #22301a;
+  --g0: #6cf;
+  --g1: #4c9;
+  --g2: #d9a03c;
+  --g3: #c39af0;
+  --g4: #9aa4ae;
+  --g5: #f08fc8;
+  --g6: #b5c24a;
+  --g7: #f08a66;
+  --g8: #7f9bff;
+  --g9: #5cc8c0;
   --chevron: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%239aa4ae' stroke-width='1.5'/></svg>");
   color-scheme: dark;
 }
@@ -366,7 +386,6 @@ td.model .answered {
   font-size: 0.9em;
 }
 table.agents td.desc {
-  min-width: 250px;
   overflow-wrap: anywhere;
 }
 td.time > span {
@@ -385,6 +404,7 @@ tr[app-fold] > th:focus-visible {
   outline-offset: -2px;
 }
 tr[app-fold] .chevron,
+tr.expands .chevron,
 details.panel > summary::before,
 button.details::before {
   content: "";
@@ -405,6 +425,7 @@ details.panel > summary::before {
   }
 }
 tr[app-fold].folded .chevron,
+tr.expands[aria-expanded="false"] .chevron,
 details.panel:not([open]) > summary::before,
 button.details[aria-expanded="false"]::before {
   transform: rotate(-90deg);
@@ -840,9 +861,7 @@ table.agents td.context a:hover {
   text-decoration: underline;
 }
 table.agents td.spend .part,
-table.agents td.context .part,
-table.agents td.effort,
-table.jobs td.effort {
+table.agents td.context .part {
   white-space: nowrap;
 }
 td.model code,
@@ -875,17 +894,15 @@ table.locks .when > span,
 table.locks .left {
   white-space: nowrap;
 }
-table.jobs .run-now {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin-bottom: calc(0.3rem - 1px);
+table.jobs td.actions .row-buttons {
+  white-space: nowrap;
 }
-table.jobs .run-now input[type="text"] {
-  width: 7rem;
+table.jobs td.today {
+  white-space: nowrap;
 }
-table.jobs .run-now button {
-  margin-right: 0;
+td.model code .at,
+td.model code .effort {
+  white-space: nowrap;
 }
 table.jobs .offline {
   display: block;
@@ -900,6 +917,78 @@ table.jobs td.next .when > span {
 }
 table.runs td.result {
   width: 30%;
+  min-width: 14rem;
+}
+table.runs td.reason {
+  min-width: 10rem;
+}
+tr.expands {
+  cursor: pointer;
+}
+tr.expands.sel > td {
+  background: var(--sel);
+}
+tr.expands.deleted > td {
+  color: var(--fg-dim);
+}
+tr.expands.deleted > td .muted {
+  margin-left: 0.5rem;
+}
+tr.detail > td {
+  background: var(--softer);
+  padding: 0.75rem 1rem 1rem;
+  cursor: default;
+}
+tr.detail h3 {
+  margin: 0.9rem 0 0.35rem;
+  font-size: 1rem;
+  font-weight: var(--bold);
+  color: var(--fg-label);
+}
+tr.detail h3:first-child {
+  margin-top: 0;
+}
+tr.detail table {
+  margin-top: 0;
+  background: var(--panel);
+}
+tr.detail p.none {
+  margin: 0;
+}
+tr.model-form .add-row {
+  margin-top: 0;
+  max-width: 52rem;
+}
+tr.model-form label {
+  margin-top: 0;
+}
+tr.model-form .add-row > div.go {
+  display: flex;
+  gap: 0.25rem;
+}
+tr.model-form .go button {
+  padding: 0.35rem 1.1rem;
+  margin-right: 0;
+}
+tr.model-form p.errmsg {
+  margin: 0.5rem 0 0;
+}
+tr.run-detail > td {
+  background: var(--soft);
+}
+pre.prompt {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-soft);
+  background: var(--code);
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+p.hint {
+  margin: 0.5rem 0 0;
 }
 table.runs td.id {
   min-width: 9rem;
@@ -920,6 +1009,29 @@ table.wakes td.check .limit {
 }
 table.wakes td.text {
   width: 28%;
+}
+table.wakes td.text,
+table.wakes td.check,
+table.messages td.text,
+table.history td.data {
+  min-width: 14rem;
+}
+table.messages td.subject,
+table.hosts td.folder,
+table.settings td.help {
+  min-width: 10rem;
+}
+table.inbox td.item {
+  min-width: 16rem;
+}
+table.wakes td.check {
+  width: 22%;
+}
+table.wakes td.next .when {
+  white-space: normal;
+}
+table.wakes td.next .when > span {
+  white-space: nowrap;
 }
 .more,
 .whole {
@@ -1008,6 +1120,137 @@ tr.highlight {
 .pair {
   display: inline-block;
   margin-right: 0.9rem;
+}
+.graph-summary {
+  margin-top: 15px;
+}
+.graph-web {
+  position: relative;
+  margin: 0.4rem 0 0;
+}
+svg.graph-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+svg.graph-drawing.zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+svg.graph-drawing.panning {
+  cursor: grabbing;
+}
+svg.graph-drawing text {
+  fill: var(--fg);
+  font:
+    12px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+svg.graph-drawing text.lab {
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+svg.graph-drawing text.more {
+  fill: var(--fg-strong);
+  font-weight: var(--bold);
+}
+svg.graph-drawing .node {
+  cursor: grab;
+  touch-action: none;
+}
+svg.graph-drawing .node.held {
+  cursor: grabbing;
+}
+svg.graph-drawing .link,
+svg.graph-drawing .hit {
+  fill: none;
+  stroke-linecap: round;
+}
+svg.graph-drawing .line {
+  opacity: 0.62;
+}
+svg.graph-drawing .line.lit {
+  opacity: 0.95;
+}
+svg.graph-drawing .line.dimmed {
+  opacity: 0.05;
+}
+svg.graph-drawing .node.dimmed {
+  opacity: 0.08;
+}
+.graph-tip {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -100%);
+  margin-top: -6px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  color: var(--fg-strong);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+.graph-tip.start {
+  transform: translate(-12px, -100%);
+}
+.graph-tip.end {
+  transform: translate(calc(-100% + 12px), -100%);
+}
+.graph-tip.below {
+  transform: translate(-50%, 0);
+  margin-top: 6px;
+}
+.graph-tip.below.start {
+  transform: translate(-12px, 0);
+}
+.graph-tip.below.end {
+  transform: translate(calc(-100% + 12px), 0);
+}
+.graph-tip > span {
+  display: block;
+}
+.graph-tip > span.id {
+  font-weight: var(--bold);
+}
+.graph-tip .dim {
+  color: var(--fg-dim);
+  font-weight: normal;
+}
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0.3rem 0 0;
+  color: var(--fg-dim);
+}
+.graph-legend .mark {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.graph-legend .mark.square {
+  border-radius: 0;
+  background: var(--fg-dim);
+}
+.graph-legend .mark.box {
+  border-radius: 0;
+  border: 2px solid var(--fg-dim);
+}
+.graph-legend .mark.dashed {
+  border: 2px dashed var(--fg-dim);
+}
+.graph-legend .mark.hollow {
+  border: 2px solid var(--fg-dim);
 }
 .toolbar {
   display: flex;
