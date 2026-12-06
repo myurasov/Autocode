@@ -1296,15 +1296,22 @@ export class Asks {
 
   open(): AskView[] {
     return (
-      this.db
-        .query("SELECT * FROM asks WHERE state = 'open' ORDER BY created_at")
-        .all() as any[]
-    ).map((r) => this.view(r))
+      (
+        this.db
+          // of one millisecond: in the order they were made (1.4.3)
+          .query(
+            "SELECT * FROM asks WHERE state = 'open' ORDER BY created_at, rowid",
+          )
+          .all() as any[]
+      ).map((r) => this.view(r))
+    )
   }
 
   all(): AskView[] {
     return (
-      this.db.query("SELECT * FROM asks ORDER BY created_at").all() as any[]
+      this.db
+        .query("SELECT * FROM asks ORDER BY created_at, rowid")
+        .all() as any[]
     ).map((r) => this.view(r))
   }
 

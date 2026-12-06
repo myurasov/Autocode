@@ -148,6 +148,40 @@ describe('Sorting', () => {
     ];
     expect(s.sort(rows).map((r) => r.id)).toEqual(['2', '4', '1', '3']);
   });
+
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05): two
+   * Inbox items of one millisecond had no fixed place when the newest
+   * come first: the tie kept the server's order, the older one first. A
+   * column may say what breaks its ties, the same way round as itself.
+   */
+  it("a column's then breaks a tie of its values, the same way round as the column", () => {
+    const s = new Sorting<{ id: string; at: string; n: number }>('then', {
+      columns: { at: { time: (r) => r.at, then: (r) => r.n } },
+      by: 'at',
+    });
+    const at = '2026-11-02T00:00:00.000Z';
+    const rows = [
+      { id: 'first', at, n: 0 },
+      { id: 'second', at, n: 1 },
+      { id: 'older', at: '2026-11-01T00:00:00.000Z', n: 2 },
+      { id: 'third', at, n: 3 },
+    ];
+    // newest first: of one moment, the one that came last
+    expect(s.sort(rows).map((r) => r.id)).toEqual([
+      'third',
+      'second',
+      'first',
+      'older',
+    ]);
+    s.click('at');
+    expect(s.sort(rows).map((r) => r.id)).toEqual([
+      'older',
+      'first',
+      'second',
+      'third',
+    ]);
+  });
 });
 
 @Component({

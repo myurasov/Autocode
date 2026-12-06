@@ -718,6 +718,35 @@ describe("the owner's inbox lists every kind", () => {
       "approval",
     ])
   })
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05): items
+   * of one millisecond have a fixed order. The asks had none of their own
+   * (the messages had: the order they were made in).
+   */
+  test("items of one millisecond: messages and alerts first, then the asks, each in the order they were made; with Closed too", async () => {
+    // the clock stands still: one millisecond for all of them
+    await as(a, "POST", "/v1/me/approvals", { text: "One?" })
+    await as(b, "POST", "/v1/me/approvals", { text: "Two?" })
+    await as(b, "POST", "/v1/messages", { to: "owner", text: "first" })
+    await as(a, "POST", "/v1/messages", { to: "owner", text: "second" })
+    const said = async (q = "") =>
+      (await owner("GET", `/v1/inbox${q}`)).body.items.map(
+        (i: any) => `${i.kind}:${i.agent}`,
+      )
+    const order = [
+      "message:team:lead",
+      "message:team:worker",
+      "approval:team:worker",
+      "approval:team:lead",
+    ]
+    const times = (await owner("GET", "/v1/inbox")).body.items.map(
+      (i: any) => i.created_at,
+    )
+    expect(new Set(times).size).toBe(1)
+    for (let n = 0; n < 3; n++) expect(await said()).toEqual(order)
+    expect(await said("?all=1")).toEqual(order)
+  })
+
   // The owner, 2026-11-17: "add filtering by agent name on inbox tab": an
   // agent pattern, as on the other tabs; an ask sent to another agent
   // matches that agent too; items without an agent match none.

@@ -4,8 +4,9 @@
  * should be roted by date, from recent to oldest (where it makes sesne)"): a
  * click on a heading sorts by that column, again reverses it; a new column
  * starts at its natural direction (times and numbers largest first, text A to
- * Z); empty values go last either way; ties keep their order. The choice is
- * kept per table in localStorage, like the folded groups.
+ * Z); empty values go last either way; ties keep their order, unless the
+ * column says what breaks them (1.4.3). The choice is kept per table in
+ * localStorage, like the folded groups.
  */
 
 import {
@@ -21,12 +22,14 @@ import {
 export type Dir = 'asc' | 'desc';
 
 // How a column reads its value from a row; first: the direction a click
-// starts with, when not its natural one (a time to come: soonest first).
+// starts with, when not its natural one (a time to come: soonest first);
+// then: what breaks a tie of its values, the same way round as the column
+// (two Inbox items of one millisecond: which was made first).
 export type Column<T> = (
   | { text: (row: T) => string | null | undefined }
   | { time: (row: T) => string | number | null | undefined }
   | { number: (row: T) => number | null | undefined }
-) & { first?: Dir };
+) & { first?: Dir; then?: (row: T) => number };
 
 export interface SortSpec<T> {
   columns: Record<string, Column<T>>;
@@ -116,7 +119,11 @@ export class Sorting<T> implements SortControl {
     const { key, dir } = this.state();
     const column = this.spec.columns[key];
     if (!column) return [...rows];
-    const keyed = rows.map((row) => ({ row, v: valueOf(column, row) }));
+    const keyed = rows.map((row) => ({
+      row,
+      v: valueOf(column, row),
+      then: column.then?.(row) ?? 0,
+    }));
     const sign = dir === 'asc' ? 1 : -1;
     keyed.sort((a, b) => {
       if (a.v === null || b.v === null)
@@ -125,7 +132,7 @@ export class Sorting<T> implements SortControl {
         typeof a.v === 'string' || typeof b.v === 'string'
           ? COLLATOR.compare(String(a.v), String(b.v))
           : a.v - b.v;
-      return sign * c;
+      return sign * (c || a.then - b.then);
     });
     return keyed.map((k) => k.row);
   }

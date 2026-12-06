@@ -526,6 +526,27 @@ describe('InboxPage', () => {
       });
     });
 
+    /*
+     * 1.4.3 (the owner picked it from the open points, 2026-12-05). The
+     * server lists the items oldest first, and two of one millisecond in
+     * the order they were made. Newest first, the tie kept that order: the
+     * older of the two stood first (a browser test failed on it several
+     * times: "Closed 26" was not at the head).
+     */
+    it('two items of one millisecond: the one made later stands first when the newest come first, and last the other way round', async () => {
+      const at = '2026-10-29T00:00:00.000Z';
+      const same = (id: string): InboxItem => ({
+        ...ITEMS[0]!,
+        id,
+        created_at: at,
+      });
+      // as the server lists them: in the order they were made
+      const page = await open([same('ib_a'), same('ib_b'), same('ib_c')]);
+      expect(ids(page)).toEqual(['ib_c', 'ib_b', 'ib_a']);
+      await sortBy(page, 'Time');
+      expect(ids(page)).toEqual(['ib_a', 'ib_b', 'ib_c']);
+    });
+
     it('with Closed on, the open items show past the 25 rows, at their place in the order', async () => {
       const closed = (n: number): InboxItem => ({
         ...ITEMS[0]!,
@@ -818,11 +839,12 @@ describe('InboxPage', () => {
           text(r.querySelector('td.kind')),
         ),
       ).toEqual([
-        // newest first; the asks came at one time, in their order
-        'Question',
-        'Question',
-        'Permission',
+        // newest first; the asks came at one time: the last made first
+        // (1.4.3)
         'Approval',
+        'Permission',
+        'Question',
+        'Question',
         'Alert',
         'Message',
       ]);
@@ -832,10 +854,10 @@ describe('InboxPage', () => {
           (td) => td.className,
         ),
       ).toEqual([
-        'kind kind-question',
-        'kind kind-question',
-        'kind kind-permission',
         'kind kind-approval',
+        'kind kind-permission',
+        'kind kind-question',
+        'kind kind-question',
         'kind kind-alert',
         'kind kind-message',
       ]);

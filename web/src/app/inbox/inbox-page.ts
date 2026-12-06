@@ -164,10 +164,22 @@ export class InboxPage {
   // The agent filter in the address, and as typed.
   protected readonly match = signal('');
   protected readonly pattern = signal('');
+  /*
+   * Each item's place in the server's list, which is oldest first, and for
+   * items of one millisecond the order they were made in: what breaks a
+   * tie of the time (1.4.3: newest first, the older of two such items
+   * stood first).
+   */
+  private readonly place = computed(
+    () => new Map(this.items().map((item, n) => [item.id, n])),
+  );
   // by a heading, newest first by default (the owner, 2026-11-17)
   protected readonly sorting = new Sorting<InboxItem>('inbox', {
     columns: {
-      time: { time: (i) => i.created_at },
+      time: {
+        time: (i) => i.created_at,
+        then: (i) => this.place().get(i.id) ?? 0,
+      },
       kind: { text: (i) => KINDS[kindOf(i)] ?? i.kind },
       agent: { text: (i) => i.agent },
     },
