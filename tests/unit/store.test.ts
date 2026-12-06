@@ -1001,6 +1001,77 @@ describe("store", () => {
     db.close()
   })
 
+  /*
+   * Migration 37 (1.4.3; the owner picked it from the open points,
+   * 2026-12-05). What the server kept in memory and lost at a restart is
+   * kept in the database: what a change of model leaves for an agent, and
+   * what tells OpenCode's empty turn after a failed one. With them, the
+   * model an agent was last told (the notice of a change of model waits
+   * for an agent that is not active), and an index for the runs' payer,
+   * which every view of an agent asks for.
+   */
+  test("migration 37 adds what was kept in memory, the model an agent was told and an index on the runs' payer; a database from before keeps its rows", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 36))
+    const columns = (db: ReturnType<typeof openStore>, table: string) =>
+      (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+        (c) => c.name,
+      )
+    const indexes = (db: ReturnType<typeof openStore>) =>
+      (db.query("PRAGMA index_list(runs)").all() as { name: string }[]).map(
+        (i) => i.name,
+      )
+    // a host and a session from before, with what their tables ask for
+    const fill = (table: string) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const values = must.map((c) => (c.type === "TEXT" ? "'x'" : "100"))
+      old.run(
+        `INSERT INTO ${table} (${must.map((c) => c.name).join(", ")}) ` +
+          `VALUES (${values.join(", ")})`,
+      )
+    }
+    fill("hosts")
+    fill("sessions")
+    const before = old.query("SELECT * FROM sessions").all() as any[]
+    expect(before.length).toBe(1)
+    expect(schemaVersion(old)).toBe(36)
+    for (const name of ["measured", "lowered", "model_told"])
+      expect(columns(old, "agents")).not.toContain(name)
+    expect(indexes(old)).not.toContain("runs_bill_to")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(37)
+    expect(columns(db, "agents")).toEqual(
+      expect.arrayContaining(["measured", "lowered", "model_told"]),
+    )
+    expect(columns(db, "sessions")).toEqual(
+      expect.arrayContaining(["failed_at", "turn_unstarted"]),
+    )
+    // the session from before: nothing failed, nothing unstarted
+    expect(db.query("SELECT * FROM sessions").all()).toEqual(
+      before.map((row) => ({ ...row, failed_at: null, turn_unstarted: 0 })),
+    )
+    expect(
+      (
+        db.query("PRAGMA index_info(runs_bill_to)").all() as {
+          name: string
+        }[]
+      ).map((c) => c.name),
+    ).toEqual(["bill_to"])
+    expect(indexes(db)).toEqual(
+      expect.arrayContaining(["runs_job", "runs_state"]),
+    )
+    db.close()
+  })
+
   test("who wrote to whom, as the Graph tab asks it, is read from that index alone: no message's text is read, and nothing is sorted", () => {
     const plan = (db: ReturnType<typeof openStore>) =>
       (

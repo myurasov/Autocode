@@ -242,6 +242,52 @@ describe("an empty turn after a failed one", () => {
     expect((await alerts()).length).toBe(1)
   })
 
+  /*
+   * 1.4.3: the failed turn's end, and that nothing started the turn after
+   * it, were kept in the server's memory: a restart of the server between
+   * the two turns, or inside the empty one, made it the recovery again.
+   */
+  test("the server restarts between the failed turn and OpenCode's empty one, and inside it: still no recovery", async () => {
+    await t.stop()
+    const dir = mkdtempSync(join(tmpdir(), "autocode-empty-"))
+    const restart = async () => {
+      const clock = t.clock
+      await t.stop()
+      t = await testServer({ dataDir: dir, clock })
+      await hello(t, HOST)
+    }
+    try {
+      t = await testServer({ dataDir: dir })
+      await hello(t, HOST)
+      await registered(t, HOST, "ses_a", "team:a")
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_a", by: "user" },
+      ])
+      await step()
+      await fail("provider.rate-limit")
+      await restart()
+      await started()
+      await restart()
+      await ended("succeeded")
+      expect(await agent()).toMatchObject({
+        status: "error",
+        last_outcome: "failed",
+        error: { type: "provider.rate-limit", retries: 0 },
+      })
+      expect(await kinds("agent.recovered")).toEqual([])
+      expect((await turns()).at(-1)).toEqual({
+        outcome: "succeeded",
+        empty: true,
+      })
+    } finally {
+      await t.stop()
+      rmSync(dir, { recursive: true, force: true })
+      // afterEach stops it again: a fresh one to stop
+      t = await testServer()
+    }
+  })
+
   test("a turn that nothing started, with a step of the model in it, is the recovery", async () => {
     await fail("provider.rate-limit")
     await started()

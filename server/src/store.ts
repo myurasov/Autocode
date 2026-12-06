@@ -970,6 +970,34 @@ export const MIGRATIONS: string[] = [
   `
   CREATE INDEX messages_from ON messages (from_id, to_id, created_at);
   `,
+  /*
+   * 37 (1.4.3; the owner picked these from the open points, 2026-12-05:
+   * "address 1, 2, 3 ..."). What the server kept in memory, and so lost at
+   * every restart (a deploy), is kept here:
+   * - agents.measured: when an agent's model became another since the
+   *   last step that said what it holds, the model that context was
+   *   measured on and the window the agent had then, as JSON {on, window}
+   *   (1.4.1: costs.ts);
+   * - agents.lowered: a smaller window that a turn's start said for the
+   *   model the agent has, not taken yet, as JSON {model, limit, at};
+   * - sessions.failed_at: when the session's turn failed, until a turn of
+   *   it ends another way; sessions.turn_unstarted: its running turn
+   *   started right after that with nothing to start it (1.4.2, OpenCode's
+   *   empty turn after a failed one: hosts.ts).
+   * With them agents.model_told: the model an agent was last told while a
+   * change of it waits for the agent's next turn (the notice does not wake
+   * an agent that is not active), as JSON {model}. And an index for the
+   * runs' payer: every view of an agent sums its runs' spend, and read the
+   * whole table for it (the review of 1.2.2, left then).
+   */
+  `
+  ALTER TABLE agents ADD COLUMN measured TEXT;
+  ALTER TABLE agents ADD COLUMN lowered TEXT;
+  ALTER TABLE agents ADD COLUMN model_told TEXT;
+  ALTER TABLE sessions ADD COLUMN failed_at INTEGER;
+  ALTER TABLE sessions ADD COLUMN turn_unstarted INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX runs_bill_to ON runs (bill_to);
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

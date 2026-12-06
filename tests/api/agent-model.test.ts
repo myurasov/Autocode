@@ -5,6 +5,9 @@
  * which was asked for.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   ack,
   call,
@@ -588,6 +591,133 @@ describe("the model that answered", () => {
       model: null,
       answered_model: null,
       requested_model: null,
+    })
+  })
+})
+
+/*
+ * 1.4.3 (the owner picked it from the open points, 2026-12-05). What a
+ * change of model leaves behind was kept in the server's memory (1.4.1):
+ * the model an agent's context was measured on with the window it had
+ * then, and a smaller window that a turn's start said once. A restart of
+ * the server (every deploy) and a rename lost it, and an unregistering
+ * did not clear it. It is the agent's row now.
+ */
+describe("what a change of model leaves is kept in the database", () => {
+  let dir: string
+  beforeEach(async () => {
+    // a data folder of the test's own, kept across the restart
+    await t.stop()
+    dir = mkdtempSync(join(tmpdir(), "autocode-kept-"))
+    t = await testServer({ dataDir: dir })
+    await hello(t, HOST)
+    await registered(t, HOST, "ses_a", "team:a")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+  })
+  afterEach(async () => {
+    await t.stop()
+    rmSync(dir, { recursive: true, force: true })
+    // the file's afterEach stops it again: a fresh one to stop
+    t = await testServer()
+  })
+  const restart = async () => {
+    const clock = t.clock
+    await t.stop()
+    t = await testServer({ dataDir: dir, clock })
+    await hello(t, HOST)
+  }
+  const fable = { model: "claude-agent/fable", model_name: "Fable 5.2" }
+  const costOf = async (id = "team:a") =>
+    (await owner("GET", `/v1/agents/${id}`)).body.agent.cost
+  const ended = (outcome = "succeeded") => ({
+    type: "turn.ended",
+    session: "ses_a",
+    outcome,
+  })
+  // 700,000 held of a window of 1,000,000, then another model that says
+  // no window: the share is still of the window the agent had
+  const moved = async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "90%" },
+    })
+    await report(t, HOST, [
+      started(),
+      step({ limit: 1_000_000, context: 700_000 }),
+      ended(),
+    ])
+    await report(t, HOST, [started({ model: "hub/big" }), ended()])
+    expect(await costOf()).toMatchObject({
+      context: 700_000,
+      context_limit: null,
+      compact_at: 900_000,
+    })
+  }
+
+  test("after a restart of the server a share is still of the window the agent had, until the new model's is said", async () => {
+    await moved()
+    await restart()
+    expect(await costOf()).toMatchObject({
+      context: 700_000,
+      context_limit: null,
+      compact_at: 900_000,
+    })
+    // the new model's window, when it is said, is what counts
+    await report(t, HOST, [started({ model: "hub/big", limit: 2_000_000 })])
+    expect(await costOf()).toMatchObject({
+      context_limit: 2_000_000,
+      compact_at: 1_800_000,
+    })
+  })
+
+  test("after a rename too", async () => {
+    await moved()
+    expect(
+      (await owner("POST", "/v1/agents/team:a/rename", { id: "team:b" }))
+        .status,
+    ).toBe(200)
+    expect(await costOf("team:b")).toMatchObject({
+      context: 700_000,
+      compact_at: 900_000,
+    })
+  })
+
+  test("an ID that is unregistered and registered again has nothing of it: no window is known, the cap holds", async () => {
+    await moved()
+    expect((await owner("DELETE", "/v1/agents/team:a")).status).toBe(200)
+    await registered(t, HOST, "ses_a", "team:a")
+    expect(await costOf()).toMatchObject({
+      context_limit: null,
+      compact_at: 500_000,
+    })
+  })
+
+  test("after a restart, what an agent held on the model it left still refutes nothing of the new one's window", async () => {
+    await report(t, HOST, [
+      started(fable),
+      step({ ...fable, limit: 1_000_000, context: 700_000 }),
+      ended(),
+    ])
+    await report(t, HOST, [started({ model: "hub/small" }), ended()])
+    await restart()
+    await report(t, HOST, [started({ model: "hub/small", limit: 128_000 })])
+    expect((await costOf()).context_limit).toBe(128_000)
+  })
+
+  test("a smaller window that a turn's start said before a restart counts as its first saying after it", async () => {
+    await report(t, HOST, [
+      started(fable),
+      step({ ...fable, limit: 1_000_000, context: 50_000 }),
+      ended(),
+    ])
+    await report(t, HOST, [started({ ...fable, limit: 200_000 }), ended()])
+    expect((await costOf()).context_limit).toBe(1_000_000)
+    t.clock.advance(10 * 60_000)
+    await restart()
+    // said again, ten minutes later: the model's window did become smaller
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await costOf()).toMatchObject({
+      context_limit: 200_000,
+      compact_at: 100_000,
     })
   })
 })

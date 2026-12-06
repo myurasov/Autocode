@@ -797,26 +797,28 @@ export class Hosts {
             "other")
           : unpromptedCause(by)
     } catch {}
+    // a turn that nothing started, right after a failed one (emptyTurn):
+    // nothing of Autocode's on its way, no starter named by the plugin
+    const failed = (
+      this.db
+        .query("SELECT failed_at FROM sessions WHERE id = ?")
+        .get(session) as { failed_at: number | null } | null
+    )?.failed_at
+    const unstarted =
+      prompted === null &&
+      !pending &&
+      (by === undefined || by === null) &&
+      typeof failed === "number" &&
+      this.eventTime(at) - failed <= EMPTY_AFTER_MS
     const res = this.db
       .query(
         "UPDATE sessions SET busy = 1, turn_started_at = ?, " +
           "inject_pending_at = NULL, turn_cause = ?, turn_kind = ?, " +
-          "turn_steps = 0 WHERE id = ? AND deleted_at IS NULL",
+          "turn_steps = 0, turn_unstarted = ? " +
+          "WHERE id = ? AND deleted_at IS NULL",
       )
-      .run(this.now(), cause, kind, session)
+      .run(this.now(), cause, kind, unstarted ? 1 : 0, session)
     if (!res.changes) return
-    // a turn that nothing started, right after a failed one (emptyTurn):
-    // nothing of Autocode's on its way, no starter named by the plugin
-    const failed = this.failedAt.get(session)
-    if (
-      prompted === null &&
-      !pending &&
-      (by === undefined || by === null) &&
-      failed !== undefined &&
-      this.eventTime(at) - failed <= EMPTY_AFTER_MS
-    )
-      this.unstarted.add(session)
-    else this.unstarted.delete(session)
     try {
       this.onTurnStarted(session, cause, kind)
     } catch {}
@@ -827,22 +829,20 @@ export class Hosts {
   }
 
   /*
-   * The sessions whose running turn started within EMPTY_AFTER_MS of their
-   * failed turn's end, with nothing that the server knows to start it: no
-   * prompt or compaction of Autocode's was on its way, and the plugin
-   * named no starter (a typed prompt, a notice of OpenCode's, a
-   * compaction). In memory: a turn that spans a restart of the server is a
-   * turn as ever.
+   * sessions.turn_unstarted: the session's running turn started within
+   * EMPTY_AFTER_MS of its failed turn's end, with nothing that the server
+   * knows to start it: no prompt or compaction of Autocode's was on its
+   * way, and the plugin named no starter (a typed prompt, a notice of
+   * OpenCode's, a compaction).
+   *
+   * sessions.failed_at: when the session's turn failed, until a turn of it
+   * ends another way: the failed end's own time, and an empty turn's after
+   * it (a chain of them). Not the session's idle time, which a machine's
+   * hello and a registration set too (the review of the fix).
+   *
+   * Both in the database since 1.4.3: in memory before, a restart of the
+   * server between the two turns made the empty one the recovery.
    */
-  private readonly unstarted = new Set<string>()
-
-  /*
-   * When each session's turn failed, until a turn of it ends another way:
-   * the failed end's own time, and an empty turn's after it (a chain of
-   * them). Not the session's idle time, which a machine's hello and a
-   * registration set too (the review of the fix).
-   */
-  private readonly failedAt = new Map<string, number>()
 
   // OpenCode's own time of an event, which the plugin sends with it; the
   // server's for an event without one. The two ends of OpenCode's empty
@@ -866,12 +866,14 @@ export class Hosts {
    * cost-parts.ts).
    */
   private emptyTurn(session: string, outcome: string): boolean {
-    const nothing = this.unstarted.delete(session)
-    if (!nothing || outcome !== "succeeded") return false
     const row = this.db
-      .query("SELECT turn_steps FROM sessions WHERE id = ?")
-      .get(session) as { turn_steps: number } | null
-    return row?.turn_steps === 0
+      .query("SELECT turn_steps, turn_unstarted FROM sessions WHERE id = ?")
+      .get(session) as { turn_steps: number; turn_unstarted: number } | null
+    return (
+      row?.turn_unstarted === 1 &&
+      outcome === "succeeded" &&
+      row.turn_steps === 0
+    )
   }
 
   private turnEnded(
@@ -884,25 +886,26 @@ export class Hosts {
   ) {
     if (!this.fresh(session, at, "ended")) return
     const empty = this.emptyTurn(session, outcome)
-    if (outcome === "failed" || empty)
-      this.failedAt.set(session, this.eventTime(at))
-    else this.failedAt.delete(session)
+    // when it failed, for the turn that may follow it; an empty turn's
+    // end counts on (a chain of them)
+    const failed = outcome === "failed" || empty ? this.eventTime(at) : null
     // an empty turn leaves what the turn before it came to
     const res = empty
       ? this.db
           .query(
             `UPDATE sessions SET busy = 0, idle_since = ?,
-               inject_pending_at = NULL
+               inject_pending_at = NULL, failed_at = ?, turn_unstarted = 0
              WHERE id = ? AND deleted_at IS NULL`,
           )
-          .run(this.now(), session)
+          .run(this.now(), failed, session)
       : this.db
           .query(
             `UPDATE sessions SET busy = 0, idle_since = ?, last_outcome = ?,
-               last_error = ?, inject_pending_at = NULL
+               last_error = ?, inject_pending_at = NULL, failed_at = ?,
+               turn_unstarted = 0
              WHERE id = ? AND deleted_at IS NULL`,
           )
-          .run(this.now(), outcome, error, session)
+          .run(this.now(), outcome, error, failed, session)
     if (!res.changes) return
     try {
       this.onSessionTurnEnded(session)

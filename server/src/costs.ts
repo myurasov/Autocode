@@ -52,6 +52,17 @@ export interface CostNotice {
 }
 
 const usd = (n: number) => `$${n.toFixed(2)}`
+
+// What a column keeps as JSON, when it is an object; else null.
+function parsed<T>(kept: string | null | undefined): T | null {
+  if (!kept) return null
+  try {
+    const value = JSON.parse(kept)
+    return value && typeof value === "object" ? (value as T) : null
+  } catch {
+    return null
+  }
+}
 // to a millionth of a dollar
 const round = (n: number) => Math.round(n * 1e6) / 1e6
 
@@ -428,7 +439,7 @@ export class Costs {
     const m = /^(\d+)%(?:\s+max\s+(\d+))?$/.exec(String(setting))
     if (!m) return null
     const cap = m[2] ? Number(m[2]) : null
-    const of = window || this.moved.get(agent)?.window
+    const of = window || this.measured(agent)?.window
     if (!of) return cap ?? MAX_COMPACT
     const share = Math.floor((of * Number(m[1])) / 100)
     return cap === null ? share : Math.min(share, cap)
@@ -535,7 +546,7 @@ export class Costs {
         )
         .run(context, window, window, other ? 1 : 0, context, agent)
       // what the agent holds was measured on this model now
-      if (model) this.moved.delete(agent)
+      if (model) this.keep(agent, "measured", null)
     }
     // the agent's model: its own session's last step (a Subagent's step,
     // with no context of the agent's, may run another model)
@@ -577,7 +588,7 @@ export class Costs {
       .run(model, model, model, effort, agent)
     if (was.model !== model) {
       this.move(agent, was.model, was.context_limit)
-      this.lowered.delete(agent)
+      this.keep(agent, "lowered", null)
     }
     if (!model.startsWith(`${ANSWERED_PROVIDER}/`))
       this.db
@@ -690,19 +701,37 @@ export class Costs {
    * recovery set it), with the model and the window they had at that step.
    * That context was measured on that model: it says nothing of another
    * one's window. And until the new model's window is said, a share is
-   * still of that window (threshold). In memory: after a restart such a
-   * context counts until the agent's next step, and the window is not
-   * known: never a wrong one.
+   * still of that window (threshold). In the agent's row
+   * (agents.measured) since 1.4.3: in memory before, it was lost at a
+   * restart of the server and at a rename, and an unregistering left it.
    */
-  private readonly moved = new Map<
-    string,
-    { on: string | null; window: number | null }
-  >()
+  private measured(
+    agent: string,
+  ): { on: string | null; window: number | null } | null {
+    return this.kept(agent, "measured")
+  }
+
+  // What the agent's row keeps as JSON in a column; null: nothing, or
+  // what is no object (a database edited by hand).
+  private kept<T>(agent: string, column: "measured" | "lowered"): T | null {
+    const row = this.db
+      .query(`SELECT ${column} AS kept FROM agents WHERE id = ?`)
+      .get(agent) as { kept: string | null } | null
+    return parsed<T>(row?.kept)
+  }
+
+  private keep(agent: string, column: "measured" | "lowered", value: unknown) {
+    this.db
+      .query(`UPDATE agents SET ${column} = ? WHERE id = ?`)
+      .run(value === null ? null : JSON.stringify(value), agent)
+  }
 
   // The first change since the agent's last step says what it was measured
   // on: one more change before a step changes neither.
   private move(agent: string, on: string | null, window: number | null) {
-    if (!this.moved.has(agent)) this.moved.set(agent, { on, window })
+    this.db
+      .query("UPDATE agents SET measured = ? WHERE id = ? AND measured IS NULL")
+      .run(JSON.stringify({ on, window }), agent)
   }
 
   // The largest context that a session on this model holds now, on this
@@ -711,23 +740,25 @@ export class Costs {
     if (!model) return 0
     const rows = this.db
       .query(
-        "SELECT id, context_tokens AS n FROM agents WHERE model = ? " +
+        "SELECT context_tokens AS n, measured FROM agents WHERE model = ? " +
           "AND context_tokens IS NOT NULL ORDER BY context_tokens DESC",
       )
-      .all(model) as { id: string; n: number }[]
-    const counts = (id: string) => {
-      const from = this.moved.get(id)
+      .all(model) as { n: number; measured: string | null }[]
+    const counts = (kept: string | null) => {
+      const from = parsed<{ on: string | null }>(kept)
       return !from || from.on === model
     }
-    return rows.find((row) => counts(row.id))?.n ?? 0
+    return rows.find((row) => counts(row.measured))?.n ?? 0
   }
 
   // The smaller window a turn's start said for the model an agent has,
-  // which was not taken, and when it first said it.
-  private readonly lowered = new Map<
-    string,
-    { model: string; limit: number; at: number }
-  >()
+  // which was not taken, and when it first said it (agents.lowered since
+  // 1.4.3: a restart of the server made the next saying the first again).
+  private lowered(
+    agent: string,
+  ): { model: string; limit: number; at: number } | null {
+    return this.kept(agent, "lowered")
+  }
 
   /*
    * Whether the window a turn's start says is taken (1.4.1; the owner,
@@ -754,24 +785,24 @@ export class Costs {
     // step between: what it holds counts (heldOn has it when it did not
     // move)
     const own =
-      this.moved.get(agent)?.on === model ? (was?.context_tokens ?? 0) : 0
+      this.measured(agent)?.on === model ? (was?.context_tokens ?? 0) : 0
     if (limit < Math.max(own, this.heldOn(model))) {
-      this.lowered.delete(agent)
+      this.keep(agent, "lowered", null)
       return false
     }
     const known = was && model === was.model ? was.context_limit : null
     if (known === null || limit >= known) {
-      this.lowered.delete(agent)
+      this.keep(agent, "lowered", null)
       return true
     }
-    const before = this.lowered.get(agent)
+    const before = this.lowered(agent)
     if (before?.model === model && before.limit === limit) {
       // said again too soon: the same wrong moment, perhaps
       if (this.now() - before.at < LOWER_AFTER_MS) return false
-      this.lowered.delete(agent)
+      this.keep(agent, "lowered", null)
       return true
     }
-    this.lowered.set(agent, { model, limit, at: this.now() })
+    this.keep(agent, "lowered", { model, limit, at: this.now() })
     return false
   }
 

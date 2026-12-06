@@ -291,8 +291,10 @@ export class Agents {
             "filter_step = 0, filter_compacting = 0, " +
             "filter_instruction = NULL, model_step = 0, " +
             "model_instruction = NULL, " +
-            // a new session of the ID: nothing of its settings is pending
-            "cut_at = NULL, settings_told = NULL WHERE id = ?",
+            // a new session of the ID: nothing of its settings is pending,
+            // and nothing of the old session's model is its own (1.4.3)
+            "cut_at = NULL, settings_told = NULL, measured = NULL, " +
+            "lowered = NULL, model_told = NULL WHERE id = ?",
         )
         .run(session, this.now(), id)
       /*
