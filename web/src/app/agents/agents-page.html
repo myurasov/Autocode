@@ -320,72 +320,145 @@
           </td>
         </tr>
         <!--
-          Model... (1.4.0): the agent's model and effort, filled with what
-          it has. Set sends them; the server answers once the agent's
-          machine has set them in OpenCode, and the row above shows the new
-          ones. A refusal's words show here, and the form stays, also while
-          Set waits for the answer. The Model field suggests the models the
-          page already has.
+          Model... (1.4.0): the agent's model and effort. Both are lists
+          of what OpenCode has on the agent's machine (the owner,
+          2026-12-06): the models by provider, with the session's own
+          chosen, and the chosen model's efforts, "none" first. The machine
+          is asked each time the form opens, and the form says so
+          meanwhile. When the list cannot be had, the two typed fields of
+          1.4.0 stand in, with the reason. Set sends what is chosen; the
+          server answers once the agent's machine has set it in OpenCode,
+          and the row above shows the new ones. A refusal's words show
+          here, and the form stays, also while Set waits for the answer.
+          Enter sends from a typed field only: in a list it is the key
+          that takes an entry.
         -->
         @if (modelFor() === a.id) {
           <tr class="detail model-form" [attr.data-model-form]="a.id">
             <td colspan="12">
-              <div class="add-row">
-                <div class="wide">
-                  <label for="agent-model">Model</label>
-                  <input
-                    data-draft
-                    id="agent-model"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    placeholder="provider/model"
-                    list="agent-models"
-                    [value]="modelDraft()"
-                    (input)="modelDraft.set($any($event.target).value)"
-                    (keydown.enter)="setModel(a)"
-                    (keydown.escape)="cancelModel()"
-                  />
-                  <datalist id="agent-models">
-                    @for (option of modelOptions(); track option) {
-                      <option [value]="option"></option>
+              @if (modelMode() === 'reading') {
+                <div class="add-row">
+                  <p class="reading muted" role="status">
+                    Reading OpenCode's models...
+                  </p>
+                  <div class="go">
+                    <button type="button" (click)="cancelModel()">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              } @else {
+                <div class="add-row">
+                  <div class="wide">
+                    <label for="agent-model">Model</label>
+                    @if (modelMode() === 'listed') {
+                      <select
+                        data-draft
+                        id="agent-model"
+                        (change)="chooseModel($any($event.target).value)"
+                        (keydown.escape)="cancelModel()"
+                      >
+                        @if (modelLone(); as lone) {
+                          <option
+                            [value]="lone.id"
+                            [selected]="lone.id === modelDraft()"
+                          >
+                            {{ lone.label }}
+                          </option>
+                        }
+                        @for (g of modelGroups(); track g.provider) {
+                          <optgroup [label]="g.provider">
+                            @for (m of g.models; track m.id) {
+                              <option
+                                [value]="m.id"
+                                [selected]="m.id === modelDraft()"
+                              >
+                                {{ m.label }}
+                              </option>
+                            }
+                          </optgroup>
+                        }
+                      </select>
+                    } @else {
+                      <input
+                        data-draft
+                        id="agent-model"
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="provider/model"
+                        list="agent-models"
+                        [value]="modelDraft()"
+                        (input)="modelDraft.set($any($event.target).value)"
+                        (keydown.enter)="setModel(a)"
+                        (keydown.escape)="cancelModel()"
+                      />
+                      <datalist id="agent-models">
+                        @for (option of modelOptions(); track option) {
+                          <option [value]="option"></option>
+                        }
+                      </datalist>
                     }
-                  </datalist>
+                  </div>
+                  <div>
+                    <label for="agent-effort">Effort</label>
+                    @if (modelMode() === 'listed') {
+                      <select
+                        data-draft
+                        id="agent-effort"
+                        (change)="effortDraft.set($any($event.target).value)"
+                        (keydown.escape)="cancelModel()"
+                      >
+                        <option value="" [selected]="effortDraft() === ''">
+                          none
+                        </option>
+                        @for (e of effortOptions(); track e) {
+                          <option [value]="e" [selected]="e === effortDraft()">
+                            {{ e }}
+                          </option>
+                        }
+                      </select>
+                    } @else {
+                      <input
+                        data-draft
+                        id="agent-effort"
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="none"
+                        [value]="effortDraft()"
+                        (input)="effortDraft.set($any($event.target).value)"
+                        (keydown.enter)="setModel(a)"
+                        (keydown.escape)="cancelModel()"
+                      />
+                    }
+                  </div>
+                  <div class="go">
+                    <button
+                      type="button"
+                      [disabled]="busy()"
+                      (click)="setModel(a)"
+                      title="Set them in the agent's OpenCode session"
+                    >
+                      Set
+                    </button>
+                    <!-- not while Set waits: a refusal shows in this form -->
+                    <button
+                      type="button"
+                      [disabled]="busy()"
+                      (click)="cancelModel()"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label for="agent-effort">Effort</label>
-                  <input
-                    data-draft
-                    id="agent-effort"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    placeholder="none"
-                    [value]="effortDraft()"
-                    (input)="effortDraft.set($any($event.target).value)"
-                    (keydown.enter)="setModel(a)"
-                    (keydown.escape)="cancelModel()"
-                  />
-                </div>
-                <div class="go">
-                  <button
-                    type="button"
-                    [disabled]="busy()"
-                    (click)="setModel(a)"
-                    title="Set them in the agent's OpenCode session"
-                  >
-                    Set
-                  </button>
-                  <!-- not while Set waits: a refusal shows in this form -->
-                  <button
-                    type="button"
-                    [disabled]="busy()"
-                    (click)="cancelModel()"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
+                @if (modelMode() === 'typed') {
+                  <p class="typed muted">
+                    OpenCode's models could not be listed, so the model and
+                    the effort are typed. The reason: {{ modelWhy() }}
+                  </p>
+                }
+              }
               @if (modelError()) {
                 <p class="errmsg" role="alert">{{ modelError() }}</p>
               }

@@ -9,7 +9,8 @@
  * scrolled into view once, kept across the refresh, a filter that would hide
  * it cleared, or a line that says it is not there; and an agent in the error
  * state: its status, what is going on with its retries, and Retry; and
- * Model..., the small form that sets an agent's model and effort (1.4.0).
+ * Model..., the small form that sets an agent's model and effort (1.4.0),
+ * with both as lists of what OpenCode has on the agent's machine.
  */
 
 import type { HttpTestingController } from '@angular/common/http/testing';
@@ -20,6 +21,7 @@ import {
   button,
   el,
   parts,
+  choose,
   press,
   settle,
   setup,
@@ -27,7 +29,7 @@ import {
   text,
   type,
 } from '../../testing/helpers';
-import type { Agent, AgentError, CostNumbers } from '../api';
+import type { Agent, AgentError, CostNumbers, ModelsList } from '../api';
 import { contains } from '../filter';
 import {
   contextBar,
@@ -1369,12 +1371,371 @@ describe('AgentsPage', () => {
       );
     const field = (page: HTMLElement, name: 'model' | 'effort') =>
       page.querySelector(`tr.model-form #agent-${name}`) as HTMLInputElement;
-    const openForm = async (page: HTMLElement, id: string) => {
+    // a click on an agent's Model...: it opens its form, or closes it
+    const click = async (page: HTMLElement, id: string) => {
       button(row(page, id), 'Model...')!.click();
       await settle(fixture);
     };
+    // the form's question to the agent's machine: which models are there
+    const asked = (id: string) =>
+      http.expectOne(`/v1/agents/${encodeURIComponent(id)}/models`);
+    const NO_LIST =
+      "the Autocode plugin of the agent's machine does not know how to " +
+      "list OpenCode's models: update it there (autocode plugin install)";
+    /*
+     * The form with the two typed fields of 1.4.0: what stands in when the
+     * list of the machine's models cannot be had (here: an older plugin).
+     * The tests of 1.4.0 below go on with these fields.
+     */
+    const openForm = async (page: HTMLElement, id: string) => {
+      await click(page, id);
+      apiError(asked(id), 409, 'models_unknown', NO_LIST);
+      await settle(fixture);
+    };
+    // the form with the lists: the machine answers its models
+    const openList = async (
+      page: HTMLElement,
+      id: string,
+      list: ModelsList,
+    ) => {
+      await click(page, id);
+      asked(id).flush(list);
+      await settle(fixture);
+    };
+    const options = (select: Element) =>
+      [...select.querySelectorAll('option')].map((o) => [o.value, text(o)]);
+    const LIST: ModelsList = {
+      models: [
+        { id: 'claude-agent/fable', name: 'Fable', efforts: ['low', 'high'] },
+        { id: 'claude-agent/opus', name: null, efforts: [] },
+        {
+          id: 'prov/claude-opus-5-5',
+          name: 'Opus 5.5',
+          efforts: ['low', 'high', 'max'],
+        },
+        { id: 'prov/sonnet', name: 'Sonnet 5.5 (1M)', efforts: ['low'] },
+      ],
+      model: 'prov/claude-opus-5-5',
+      effort: 'high',
+    };
 
-    it('a click on Model... opens the form under the row, filled with what the agent has; the suggestions are the models of the agents on the page', async () => {
+    /*
+     * The model and the effort as lists (the owner, 2026-12-06: "i want
+     * model selector to be dropdown list that has all models configured on
+     * oc on the machine where an agent lives, effort to be the list of
+     * configyured efforts for this model"). Which models there are only the
+     * agent's machine knows: the form asks for them each time it opens.
+     */
+    it("asks the agent's machine for OpenCode's models, and says so meanwhile; then Model is a list by provider with the session's own model chosen, and Effort a list of that model's efforts, none first", async () => {
+      const page = await open();
+      await click(page, 'kaggle:lead');
+      const opened = form(page, 'kaggle:lead')!;
+      expect(row(page, 'kaggle:lead').nextElementSibling).toBe(opened);
+      // while the machine is asked: no fields yet, and Cancel
+      const reading = opened.querySelector('p.reading')!;
+      expect(text(reading)).toBe("Reading OpenCode's models...");
+      expect(reading.getAttribute('role')).toBe('status');
+      expect(field(page, 'model')).toBeNull();
+      expect(field(page, 'effort')).toBeNull();
+      expect(button(opened, 'Set')).toBeUndefined();
+      expect(button(opened, 'Cancel')).toBeDefined();
+      const req = asked('kaggle:lead');
+      expect(req.request.method).toBe('GET');
+      req.flush(LIST);
+      await settle(fixture);
+      expect(opened.querySelector('p.reading')).toBeNull();
+      expect(
+        [...opened.querySelectorAll('label')].map((l) => [
+          text(l),
+          l.getAttribute('for'),
+        ]),
+      ).toEqual([
+        ['Model', 'agent-model'],
+        ['Effort', 'agent-effort'],
+      ]);
+      const model = field(page, 'model');
+      expect(model.tagName).toBe('SELECT');
+      // by provider; a model's name beside its ID, unless it says the same
+      expect(
+        [...model.querySelectorAll('optgroup')].map((g) => [
+          g.getAttribute('label'),
+          g.querySelectorAll('option').length,
+        ]),
+      ).toEqual([
+        ['claude-agent', 2],
+        ['prov', 2],
+      ]);
+      expect(options(model)).toEqual([
+        ['claude-agent/fable', 'claude-agent/fable'],
+        ['claude-agent/opus', 'claude-agent/opus'],
+        ['prov/claude-opus-5-5', 'prov/claude-opus-5-5 (Opus 5.5)'],
+        ['prov/sonnet', 'prov/sonnet (Sonnet 5.5 (1M))'],
+      ]);
+      expect(model.value).toBe('prov/claude-opus-5-5');
+      const effort = field(page, 'effort');
+      expect(effort.tagName).toBe('SELECT');
+      expect(options(effort)).toEqual([
+        ['', 'none'],
+        ['low', 'low'],
+        ['high', 'high'],
+        ['max', 'max'],
+      ]);
+      expect(effort.value).toBe('high');
+      // nothing is typed any more
+      expect(opened.querySelector('input')).toBeNull();
+      expect(opened.querySelector('datalist')).toBeNull();
+      expect(opened.querySelector('p.typed')).toBeNull();
+      expect(document.activeElement).toBe(model);
+      expect(button(opened, 'Set')).toBeDefined();
+      expect(button(opened, 'Cancel')).toBeDefined();
+      // closed and opened again: the machine is asked again
+      await click(page, 'kaggle:lead');
+      expect(form(page)).toBeNull();
+      await openList(page, 'kaggle:lead', {
+        ...LIST,
+        models: LIST.models.slice(2),
+      });
+      expect(options(field(page, 'model')).map((o) => o[0])).toEqual([
+        'prov/claude-opus-5-5',
+        'prov/sonnet',
+      ]);
+      // Escape in either list closes the form, and nothing is sent
+      press(field(page, 'model'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      await openList(page, 'kaggle:lead', LIST);
+      press(field(page, 'effort'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      http.expectNone((r) => r.url.endsWith('/model'));
+    });
+
+    it('another model keeps the effort when it offers it, else none; Set sends what is chosen, and Enter in a list does not (there it takes an entry)', async () => {
+      const page = await open();
+      await openList(page, 'kaggle:lead', LIST);
+      choose(field(page, 'model'), 'claude-agent/fable');
+      await settle(fixture);
+      expect(options(field(page, 'effort'))).toEqual([
+        ['', 'none'],
+        ['low', 'low'],
+        ['high', 'high'],
+      ]);
+      expect(field(page, 'effort').value).toBe('high');
+      choose(field(page, 'model'), 'prov/sonnet');
+      await settle(fixture);
+      expect(options(field(page, 'effort'))).toEqual([
+        ['', 'none'],
+        ['low', 'low'],
+      ]);
+      expect(field(page, 'effort').value).toBe('');
+      choose(field(page, 'effort'), 'low');
+      await settle(fixture);
+      button(form(page)!, 'Set')!.click();
+      await settle(fixture);
+      const req = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(req.request.body).toEqual({ model: 'prov/sonnet', effort: 'low' });
+      req.flush({
+        agent: { ...AGENTS[0], model: 'prov/sonnet', effort: 'low' },
+      });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(text(row(page, 'kaggle:lead').querySelector('td.model'))).toBe(
+        'prov/sonnet@low',
+      );
+      // a model with no efforts: none alone
+      await openList(page, 'kaggle:lead', {
+        ...LIST,
+        model: 'prov/sonnet',
+        effort: 'low',
+      });
+      expect(field(page, 'model').value).toBe('prov/sonnet');
+      expect(field(page, 'effort').value).toBe('low');
+      choose(field(page, 'model'), 'claude-agent/opus');
+      await settle(fixture);
+      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      // Enter in an open list takes the entry: it must not send as well
+      press(field(page, 'model'), 'Enter');
+      press(field(page, 'effort'), 'Enter');
+      await settle(fixture);
+      http.expectNone('/v1/agents/kaggle%3Alead/model');
+      button(form(page)!, 'Set')!.click();
+      const none = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(none.request.body).toEqual({
+        model: 'claude-agent/opus',
+        effort: '',
+      });
+      none.flush({
+        agent: { ...AGENTS[0], model: 'claude-agent/opus', effort: null },
+      });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+    });
+
+    it("what the session has in OpenCode now is chosen, not what the page last heard; a model the list lacks is added and marked; an effort the model does not offer is none; an agent without a model has 'Choose a model'", async () => {
+      const page = await open();
+      // the owner switched the session in OpenCode since its last step
+      await openList(page, 'kaggle:lead', {
+        ...LIST,
+        model: 'claude-agent/fable',
+        effort: 'low',
+      });
+      expect(field(page, 'model').value).toBe('claude-agent/fable');
+      expect(field(page, 'effort').value).toBe('low');
+      await click(page, 'kaggle:lead');
+      // OpenCode says no model for the session: the agent's own, as listed
+      await openList(page, 'kaggle:lead', {
+        ...LIST,
+        model: null,
+        effort: null,
+      });
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'effort').value).toBe('high');
+      await click(page, 'kaggle:lead');
+      // a model OpenCode no longer lists: first, outside the providers
+      await openList(page, 'kaggle:lead', {
+        ...LIST,
+        model: 'gone/model',
+        effort: 'max',
+      });
+      const model = field(page, 'model');
+      const first = model.querySelector('option')!;
+      expect([first.value, text(first)]).toEqual([
+        'gone/model',
+        "gone/model (not in OpenCode's list)",
+      ]);
+      expect(first.parentElement).toBe(model);
+      expect(model.value).toBe('gone/model');
+      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      // it stays to go back to
+      choose(model, 'prov/sonnet');
+      await settle(fixture);
+      expect(options(model)[0]![0]).toBe('gone/model');
+      await click(page, 'kaggle:lead');
+      // an effort the model does not offer (OpenCode's "default" too)
+      for (const effort of ['default', 'turbo']) {
+        await openList(page, 'kaggle:lead', { ...LIST, effort });
+        expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+        expect(field(page, 'effort').value).toBe('');
+        await click(page, 'kaggle:lead');
+      }
+      // neither OpenCode nor the page knows a model of the agent
+      await openList(page, 'kaggle:worker', {
+        ...LIST,
+        model: null,
+        effort: null,
+      });
+      expect(options(field(page, 'model'))[0]).toEqual(['', 'Choose a model']);
+      expect(field(page, 'model').value).toBe('');
+      expect(options(field(page, 'effort'))).toEqual([['', 'none']]);
+      choose(field(page, 'model'), 'prov/sonnet');
+      await settle(fixture);
+      choose(field(page, 'effort'), 'low');
+      await settle(fixture);
+      button(form(page)!, 'Set')!.click();
+      const req = http.expectOne('/v1/agents/kaggle%3Aworker/model');
+      expect(req.request.body).toEqual({ model: 'prov/sonnet', effort: 'low' });
+      req.flush({
+        agent: { ...AGENTS[1], model: 'prov/sonnet', effort: 'low' },
+      });
+      await settle(fixture);
+    });
+
+    it('when the list cannot be had, the two typed fields stand in, with the reason: the change itself may still work', async () => {
+      const page = await open([...AGENTS, OTHER]);
+      await click(page, 'kaggle:lead');
+      apiError(asked('kaggle:lead'), 409, 'models_unknown', NO_LIST);
+      await settle(fixture);
+      const opened = form(page, 'kaggle:lead')!;
+      expect(opened.querySelector('p.reading')).toBeNull();
+      expect(field(page, 'model').tagName).toBe('INPUT');
+      expect(field(page, 'effort').tagName).toBe('INPUT');
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'effort').value).toBe('high');
+      expect(document.activeElement).toBe(field(page, 'model'));
+      const why = opened.querySelector('p.typed')!;
+      expect(text(why)).toBe(
+        "OpenCode's models could not be listed, so the model and the " +
+          `effort are typed. The reason: ${NO_LIST}`,
+      );
+      // not a refusal of a change
+      expect(opened.querySelector('.errmsg')).toBeNull();
+      type(field(page, 'effort'), 'low');
+      button(opened, 'Set')!.click();
+      const req = http.expectOne('/v1/agents/kaggle%3Alead/model');
+      expect(req.request.body).toEqual({
+        model: 'prov/claude-opus-5-5',
+        effort: 'low',
+      });
+      req.flush({ agent: { ...AGENTS[0], effort: 'low' } });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // a machine that did not answer: the same, with the server's words
+      await click(page, 'kaggle:second');
+      apiError(
+        asked('kaggle:second'),
+        504,
+        'no_answer',
+        "the plugin of the agent's machine did not answer in 10 seconds",
+      );
+      await settle(fixture);
+      expect(field(page, 'model').tagName).toBe('INPUT');
+      expect(text(form(page)!.querySelector('p.typed'))).toBe(
+        "OpenCode's models could not be listed, so the model and the " +
+          "effort are typed. The reason: the plugin of the agent's machine " +
+          'did not answer in 10 seconds',
+      );
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+    });
+
+    it("a list that comes after its form closed, or after another agent's opened, changes nothing; a refresh neither asks again nor loses what was chosen", async () => {
+      const page = await open([...AGENTS, OTHER]);
+      await click(page, 'kaggle:lead');
+      const first = asked('kaggle:lead');
+      await click(page, 'kaggle:second');
+      const second = asked('kaggle:second');
+      first.flush({ ...LIST, model: 'prov/sonnet', effort: 'low' });
+      await settle(fixture);
+      // still the second agent's, still reading
+      expect(
+        form(page, 'kaggle:second')!.querySelector('p.reading'),
+      ).not.toBeNull();
+      expect(field(page, 'model')).toBeNull();
+      second.flush({ ...LIST, model: 'claude-agent/fable', effort: null });
+      await settle(fixture);
+      expect(field(page, 'model').value).toBe('claude-agent/fable');
+      expect(field(page, 'effort').value).toBe('');
+      choose(field(page, 'model'), 'prov/sonnet');
+      await settle(fixture);
+      // the page's refresh: the list stays, and the choice
+      button(page, 'Refresh')!.click();
+      load([...AGENTS, OTHER]);
+      await settle(fixture);
+      http.expectNone((r) => r.url.endsWith('/models'));
+      expect(field(page, 'model').value).toBe('prov/sonnet');
+      // Cancel while the machine is asked: its answer is for nobody
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      await click(page, 'kaggle:lead');
+      const late = asked('kaggle:lead');
+      button(form(page)!, 'Cancel')!.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      late.flush(LIST);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // nor does a late refusal open the typed fields
+      await click(page, 'kaggle:lead');
+      const refused = asked('kaggle:lead');
+      await click(page, 'kaggle:lead');
+      expect(form(page)).toBeNull();
+      apiError(refused, 409, 'models_unknown', NO_LIST);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(page.querySelector('.toolbar .errmsg')).toBeNull();
+    });
+
+    it('the typed fields (no list): the form opens under the row, filled with what the agent has; the suggestions are the models of the agents on the page', async () => {
       const gone: Agent = {
         ...AGENTS[1]!,
         id: 'kaggle:gone',
@@ -1427,7 +1788,7 @@ describe('AgentsPage', () => {
       expect(field(page, 'model').value).toBe('');
       expect(field(page, 'effort').value).toBe('');
       // Model... again closes it; so do Cancel and Escape
-      await openForm(page, 'kaggle:worker');
+      await click(page, 'kaggle:worker');
       expect(form(page)).toBeNull();
       await openForm(page, 'kaggle:second');
       expect(field(page, 'effort').value).toBe('');

@@ -481,7 +481,8 @@ The agent stays what it is: the same session, status and context. Everything tha
 An agent runs on the model and the effort that its OpenCode session is set to. You set both from Autocode, while
 the agent works or rests, without opening its session:
 
-- **Web UI:** **Model...** in the agent's row on the Agents tab (see [Tabs](#tabs)).
+- **Web UI:** **Model...** in the agent's row on the Agents tab (see [Tabs](#tabs)). It lists the models that
+  OpenCode has on the agent's machine, and each model's efforts.
 - **CLI:** `autocode model AGENT [MODEL] [--effort EFFORT]`.
 - **An agent,** when you give it the file that holds the admin token: `autocode_me action=model`, below.
 
@@ -2165,10 +2166,16 @@ and Graph tabs are days in the server's zone.
   `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
 - **In a row:** click the description to edit it; **Pause**, **Resume**, **Retry**, **Model...**, **New Token**,
   **Unregister**.
-- **Model...** opens a small form under the row, with the agent's model and effort as they are. The Model field
-  suggests the models that the page already has. **Set** sends them: an empty Effort is none, and an empty Model
-  leaves the model as it is. The row then shows the new ones. When the change is refused, the refusal's words show
-  in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
+- **Model...** opens a small form under the row, with the agent's model and effort as they are.
+  - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
+    agent's session is set to is chosen.
+  - **Effort** is a list of the efforts that the chosen model offers. **none** is the model's default.
+  - **The lists are read each time the form opens:** the page asks the agent's machine, and says so meanwhile.
+  - **When the list cannot be read,** you type the model and the effort, and the form says why. This happens when
+    the Autocode plugin on that machine is older than the lists, or when the machine does not answer. Typed, an
+    empty Effort is none, and an empty Model leaves the model as it is.
+  - **Set** sends what is chosen. The row then shows the new ones. When the change is refused, the refusal's words
+    show in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That
   box is off by default. It adds the agents that are gone, dimmed, with their spend.
 

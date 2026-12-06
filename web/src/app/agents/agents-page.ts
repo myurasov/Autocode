@@ -32,7 +32,13 @@ import {
   untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { type Agent, type AgentError, Api, errorText } from '../api';
+import {
+  type Agent,
+  type AgentError,
+  Api,
+  errorText,
+  type ListedModel,
+} from '../api';
 import { AgentId, Breaks, IdParts, TimeText } from '../breaks';
 import {
   contextBar,
@@ -126,6 +132,13 @@ export function matchesPattern(pattern: string, id: string): boolean {
 // "1 agent", "2 agents".
 function count(n: number, thing: string): string {
   return `${n} ${thing}${n === 1 ? '' : 's'}`;
+}
+
+// An entry of the Model... form's list of models.
+interface ModelOption {
+  // provider/model; '' for "Choose a model"
+  id: string;
+  label: string;
 }
 
 @Component({
@@ -223,14 +236,60 @@ export class AgentsPage {
   protected readonly draft = signal('');
   /*
    * Model... (1.4.0): the agent whose form is open (one at a time), what
-   * is typed into it, and why the last Set was refused.
+   * is chosen or typed in it, and why the last Set was refused.
    */
   protected readonly modelFor = signal<string | null>(null);
   protected readonly modelDraft = signal('');
   protected readonly effortDraft = signal('');
   protected readonly modelError = signal('');
-  // The Model field's suggestions: the models the page already has, each
-  // once (no list of OpenCode's is asked for).
+  /*
+   * The model and the effort as lists (the owner, 2026-12-06: "i want
+   * model selector to be dropdown list that has all models configured on
+   * oc on the machine where an agent lives, effort to be the list of
+   * configyured efforts for this model"). Which models there are only the
+   * agent's machine knows, so the form asks for them each time it opens:
+   * `reading` until the answer is there, then `listed` (the two lists), or
+   * `typed` when the list could not be had (an older plugin there, a host
+   * that went, no answer): the two typed fields of 1.4.0 stand in, with
+   * the reason, since the change itself may still work.
+   */
+  protected readonly modelMode = signal<'reading' | 'listed' | 'typed'>(
+    'reading',
+  );
+  protected readonly modelList = signal<ListedModel[]>([]);
+  // Why the list could not be had.
+  protected readonly modelWhy = signal('');
+  /*
+   * The entry before the providers': the session's model when OpenCode's
+   * list lacks it (it stays to go back to), or "Choose a model" when
+   * neither OpenCode nor the page knows one.
+   */
+  protected readonly modelLone = signal<ModelOption | null>(null);
+  // Which opening of the form a list is for: one that comes after its form
+  // went (closed, another agent's opened) is for nobody.
+  private modelAsk = 0;
+  // The listed models by provider (the first part of an ID), each with
+  // OpenCode's name of it unless that says what the ID does.
+  protected readonly modelGroups = computed(() => {
+    const groups = new Map<string, ModelOption[]>();
+    for (const m of this.modelList()) {
+      const cut = m.id.indexOf('/');
+      const provider = m.id.slice(0, cut);
+      const named =
+        m.name && m.name.toLowerCase() !== m.id.slice(cut + 1).toLowerCase();
+      const group = groups.get(provider) ?? [];
+      group.push({ id: m.id, label: named ? `${m.id} (${m.name})` : m.id });
+      groups.set(provider, group);
+    }
+    return [...groups].map(([provider, models]) => ({ provider, models }));
+  });
+  // The chosen model's efforts; "none" (its default) stands before them.
+  protected readonly effortOptions = computed(
+    () =>
+      this.modelList().find((m) => m.id === this.modelDraft())?.efforts ?? [],
+  );
+  // The typed Model field's suggestions: the models the page already has,
+  // each once.
   protected readonly modelOptions = computed(() =>
     [
       ...new Set(
@@ -492,9 +551,10 @@ export class AgentsPage {
   }
 
   /*
-   * Model...: opens the form under the agent's row with what the agent
-   * has, or closes it when it is this agent's that is open. The rows stay
-   * where they are meanwhile, as for a description.
+   * Model...: opens the form under the agent's row and asks the agent's
+   * machine for OpenCode's models, or closes the form when it is this
+   * agent's that is open. The rows stay where they are meanwhile, as for a
+   * description.
    */
   protected toggleModel(agent: Agent): void {
     if (this.modelFor() === agent.id) {
@@ -506,18 +566,73 @@ export class AgentsPage {
     this.modelDraft.set(agent.model ?? '');
     this.effortDraft.set(agent.effort ?? '');
     this.modelError.set('');
-    setTimeout(() => {
-      const field = document.querySelector<HTMLInputElement>(
-        'tr.model-form #agent-model',
+    this.modelMode.set('reading');
+    this.modelList.set([]);
+    this.modelLone.set(null);
+    this.modelWhy.set('');
+    void this.readModels(agent, ++this.modelAsk);
+  }
+
+  /*
+   * The lists of the form: what OpenCode has on the agent's machine. The
+   * model chosen is the one the session is set to in OpenCode now (the
+   * owner may have switched it there since the agent's last step), else
+   * the one the page has. Its effort is chosen when the model offers it:
+   * one it does not offer (OpenCode's "default" too) is none.
+   */
+  private async readModels(agent: Agent, ask: number): Promise<void> {
+    const mine = () => ask === this.modelAsk && this.modelFor() === agent.id;
+    try {
+      const list = await this.api.models(agent.id);
+      if (!mine()) return;
+      const model = list.model ?? agent.model ?? '';
+      const effort = (list.model ? list.effort : agent.effort) ?? '';
+      const found = list.models.find((m) => m.id === model);
+      this.modelList.set(list.models);
+      this.modelLone.set(
+        found
+          ? null
+          : model
+            ? { id: model, label: `${model} (not in OpenCode's list)` }
+            : { id: '', label: 'Choose a model' },
       );
+      this.modelDraft.set(model);
+      this.effortDraft.set(found?.efforts.includes(effort) ? effort : '');
+      this.modelMode.set('listed');
+    } catch (err) {
+      if (!mine()) return;
+      this.modelWhy.set(errorText(err));
+      this.modelMode.set('typed');
+    }
+    // the field to change first; not away from what is typed elsewhere
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLInputElement ||
+        at instanceof HTMLTextAreaElement ||
+        at instanceof HTMLSelectElement
+      )
+        return;
+      const field = document.querySelector<
+        HTMLInputElement | HTMLSelectElement
+      >('tr.model-form #agent-model');
       field?.focus();
-      field?.select();
+      if (field instanceof HTMLInputElement) field.select();
     });
+  }
+
+  // Another model: its efforts; the one chosen stays when it offers it.
+  protected chooseModel(id: string): void {
+    this.modelDraft.set(id);
+    if (!this.effortOptions().includes(this.effortDraft()))
+      this.effortDraft.set('');
   }
 
   protected closeModel(): void {
     this.modelFor.set(null);
     this.modelError.set('');
+    // a list still on its way is for nobody
+    this.modelAsk++;
     this.release();
   }
 
@@ -533,8 +648,9 @@ export class AgentsPage {
   }
 
   /*
-   * Set: the model and effort as typed. An empty Model leaves the agent's
-   * as it is; an empty Effort is none. The server answers once the agent's
+   * Set: the model and effort as chosen, or as typed. An empty Model
+   * leaves the agent's as it is; an empty Effort is none. Not while the
+   * lists are read. The server answers once the agent's
    * machine has set it: the row then shows what it runs on now. A refusal
    * (a model the folder does not have, an effort the model does not offer,
    * a host that is not connected) shows in the form, which stays open; a
@@ -542,7 +658,7 @@ export class AgentsPage {
    * beside Refresh, like any other action's.
    */
   protected async setModel(agent: Agent): Promise<void> {
-    if (this.busy()) return;
+    if (this.busy() || this.modelMode() === 'reading') return;
     const model = this.modelDraft().trim();
     const effort = this.effortDraft().trim();
     this.busy.set(true);

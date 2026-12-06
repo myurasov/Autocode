@@ -44,6 +44,24 @@ export interface AgentError {
   recovery?: 'retry' | 'compact' | null;
 }
 
+// A model that OpenCode has on an agent's machine (the Model... form).
+export interface ListedModel {
+  // provider/model
+  id: string;
+  // OpenCode's name of it; null: it has none
+  name: string | null;
+  // the efforts it offers (its variants); none: only its default
+  efforts: string[];
+}
+
+export interface ModelsList {
+  // sorted by ID
+  models: ListedModel[];
+  // the agent's session's own model and effort, as OpenCode says them now
+  model: string | null;
+  effort: string | null;
+}
+
 export interface Agent {
   id: string;
   // false for an unregistered agent (its spend kept), listed on request
@@ -744,6 +762,18 @@ export class Api {
         MODEL_TIMEOUT_MS,
       )
     ).agent;
+  }
+
+  /*
+   * The models that OpenCode has on an agent's machine, each with its
+   * efforts, and the model and effort the agent's session is set to now:
+   * the lists of the Model... form. The server asks the plugin of that
+   * machine, and answers within 10 seconds; a refusal carries the reason.
+   */
+  models(id: string): Promise<ModelsList> {
+    return this.call(
+      this.http.get<ModelsList>(`/v1/agents/${path(id)}/models`),
+    );
   }
 
   // The jobs (tier 0f), by name.

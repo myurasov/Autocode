@@ -209,6 +209,43 @@ describe('Api', () => {
     }
   });
 
+  /*
+   * The lists of the Model... form (the owner, 2026-12-06: "i want model
+   * selector to be dropdown list that has all models configured on oc on
+   * the machine where an agent lives, effort to be the list of configyured
+   * efforts for this model"): the server asks the agent's machine, and
+   * answers within 10 seconds, so the usual limit is enough.
+   */
+  it("reads the models of an agent's machine, each with its efforts, and the session's own; a refusal word for word", async () => {
+    signedIn();
+    const list = {
+      models: [
+        { id: 'prov/opus', name: 'Opus 5.5', efforts: ['low', 'high'] },
+        { id: 'prov/sonnet', name: null, efforts: [] },
+      ],
+      model: 'prov/opus',
+      effort: 'high',
+    };
+    const read = api.models('kaggle:lead');
+    const get = http.expectOne('/v1/agents/kaggle%3Alead/models');
+    expect(get.request.method).toBe('GET');
+    get.flush(list);
+    expect(await read).toEqual(list);
+
+    const refused = api.models('kaggle:lead');
+    apiError(
+      http.expectOne('/v1/agents/kaggle%3Alead/models'),
+      409,
+      'models_unknown',
+      "OpenCode on the agent's machine listed no model",
+    );
+    await expect(refused).rejects.toMatchObject({
+      status: 409,
+      code: 'models_unknown',
+      message: "OpenCode on the agent's machine listed no model",
+    });
+  });
+
   it('reads hosts and settings, one agent resolved, and patches settings', async () => {
     signedIn();
     const hosts = api.hosts();

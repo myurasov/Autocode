@@ -1743,10 +1743,27 @@ autocode job set daily-report --host HOST --model MODEL \
         Model... opens a small form under the row, with the agent's model
         and effort as they are. Set sends them, and the row shows the new
         ones once the agent's machine has set them in its OpenCode session.
-        The Model field suggests the models that the page already has. An
-        empty Effort is none: the model's default. An empty Model leaves the
-        model as it is.
         <ul>
+          <li>
+            Model is a list of the models that OpenCode has on the agent's
+            machine, by provider. The model that the agent's session is set
+            to is chosen.
+          </li>
+          <li>
+            Effort is a list of the efforts that the chosen model offers.
+            "none" is the model's default.
+          </li>
+          <li>
+            The lists are read each time the form opens: the page asks the
+            agent's machine, and says so meanwhile.
+          </li>
+          <li>
+            When the list cannot be read, you type the model and the effort,
+            and the form says why. This happens when the Autocode plugin on
+            that machine is older than the lists, or when the machine does
+            not answer. Typed, an empty Effort is none, and an empty Model
+            leaves the model as it is.
+          </li>
           <li>
             A model that OpenCode does not list in the agent's folder is
             refused, and so is an effort that the model does not offer. Then

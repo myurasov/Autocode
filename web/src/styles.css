@@ -1259,6 +1259,20 @@ tr.model-form .go button {
   padding: 0.35rem 1.1rem;
   margin-right: 0;
 }
+/* while the agent's machine is asked for its models: beside Cancel */
+tr.model-form p.reading {
+  flex: 1;
+  margin: 0;
+  align-self: center;
+  font-size: 0.85rem;
+}
+/* why the two fields are typed: the list could not be had */
+tr.model-form p.typed {
+  margin: 0.4rem 0 0;
+  max-width: 52rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
 tr.model-form p.errmsg {
   margin: 0.5rem 0 0;
 }

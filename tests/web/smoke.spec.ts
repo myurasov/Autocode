@@ -3883,18 +3883,64 @@ test("Agents: a click on a description edits it; Cancel and Escape go back, Save
  * The owner changes an agent's model and effort (1.4.0; the owner,
  * 2026-12-05: "make it possible to changer model/effort of the agent from
  * web ui, cli and plugin with admin token"). A row of the Agents tab has
- * Model...: a small form under the row, filled with what the agent has.
- * Here against the real server: the test's agent has a host that said
- * hello and runs no plugin, so nothing answers the change. The server
- * waits its 15 seconds and takes the change back; the page waits longer
- * than that, and the form shows the server's own words and stays open.
+ * Model...: a small form under the row. Its Model and Effort are lists of
+ * what OpenCode has on the agent's machine (the owner, 2026-12-06: "i want
+ * model selector to be dropdown list that has all models configured on oc
+ * on the machine where an agent lives, effort to be the list of configyured
+ * efforts for this model"). Here against the real server: the test's agent
+ * has a host that said hello and runs no plugin. The test answers the
+ * form's question for the models as the plugin would; nothing answers the
+ * change, so the server waits its 15 seconds and takes it back, and the
+ * form shows the server's own words and stays open. A question for the
+ * models that nothing answers leaves the two typed fields, with the reason.
  */
-test("Agents: Model... opens a form filled with the agent's model and effort; a change that the agent's machine does not answer shows the server's words in the form", async ({
+test("Agents: Model... lists the models of the agent's machine by provider and the chosen model's efforts; a change that the machine does not answer shows the server's words in the form; with no list the fields are typed", async ({
   page,
 }) => {
+  test.setTimeout(120_000)
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
   const id = "model:agent"
   const host = `${id}:host:1`
+  const waiting = async (type: string) => {
+    const next = await api.get(`/v1/hosts/${host}/next?wait=0&instance=i1`, {
+      headers: bearer(consumer),
+    })
+    expect(next.ok(), await next.text()).toBe(true)
+    return (await next.json()).instructions.filter((i: any) => i.type === type)
+  }
+  // the plugin of the agent's machine, played: its list of models
+  const answerModels = async () => {
+    let asked: any
+    await expect
+      .poll(async () => {
+        asked = (await waiting("models"))[0]
+        return asked?.payload
+      })
+      .toEqual({ session: "ses_modelagent" })
+    const done = await api.post(`/v1/hosts/${host}/events`, {
+      headers: bearer(consumer),
+      data: {
+        instance: "i1",
+        events: [
+          {
+            type: "ack",
+            id: asked.id,
+            ok: true,
+            result: {
+              models: [
+                { id: "other/big", name: "Big One", efforts: [] },
+                { id: "fake/main", name: "Main", efforts: ["low", "high"] },
+                { id: "fake/other", efforts: ["low"] },
+              ],
+              model: "fake/main",
+              effort: "high",
+            },
+          },
+        ],
+      },
+    })
+    expect(done.ok(), await done.text()).toBe(true)
+  }
   try {
     await ownAgent(api, id)
     // its session ran a step: the server knows its model and effort
@@ -3925,29 +3971,65 @@ test("Agents: Model... opens a form filled with the agent's model and effort; a 
     const form = page.locator(`table.agents tr.model-form`)
     await expect(form).toHaveCount(0)
     await row.getByRole("button", { name: "Model..." }).click()
-    // under its row, filled with what the agent has; the Model field
-    // suggests the models the page has
+    // under its row; the agent's machine is asked for its models
     await expect(form).toHaveAttribute("data-model-form", id)
+    await expect(form.locator("p.reading")).toHaveText(
+      "Reading OpenCode's models...",
+    )
+    await answerModels()
     const model = form.getByLabel("Model")
     const effort = form.getByLabel("Effort")
+    // two lists: the models by provider, the session's own chosen, and
+    // that model's efforts with none first
+    await expect(model).toHaveJSProperty("tagName", "SELECT")
     await expect(model).toHaveValue("fake/main")
     await expect(model).toBeFocused()
+    expect(
+      await model
+        .locator("optgroup")
+        .evaluateAll((groups) =>
+          groups.map((g) => [
+            g.getAttribute("label"),
+            [...g.querySelectorAll("option")].map((o) =>
+              (o.textContent ?? "").trim(),
+            ),
+          ]),
+        ),
+    ).toEqual([
+      ["fake", ["fake/main", "fake/other"]],
+      ["other", ["other/big (Big One)"]],
+    ])
+    await expect(effort).toHaveJSProperty("tagName", "SELECT")
     await expect(effort).toHaveValue("high")
-    await expect(form.locator("datalist option")).toHaveCount(1)
-    await expect(form.locator("datalist option")).toHaveAttribute(
-      "value",
-      "fake/main",
-    )
+    await expect(effort.locator("option")).toHaveText(["none", "low", "high"])
+    await expect(form.locator("input, datalist")).toHaveCount(0)
     const under = await form.evaluate(
       (tr) => tr.previousElementSibling?.getAttribute("data-agent") ?? "",
     )
     expect(under).toBe(id)
-    // Escape closes it, and nothing is sent
+    // Escape in a list that is not open closes the form
     await effort.press("Escape")
     await expect(form).toHaveCount(0)
     await row.getByRole("button", { name: "Model..." }).click()
-    await model.fill("fake/other")
-    await effort.fill("low")
+    await answerModels()
+    await expect(model).toHaveValue("fake/main")
+    // Enter in a list is the list's own key (Chromium opens the list on
+    // it, and takes an entry of an open one): it sends nothing. Leaving
+    // the list closes it again.
+    await model.press("Enter")
+    await model.evaluate((list: HTMLElement) => list.blur())
+    await expect(form.locator(".errmsg")).toHaveCount(0)
+    await expect(
+      form.getByRole("button", { name: "Set", exact: true }),
+    ).toBeEnabled()
+    expect(await waiting("model")).toEqual([])
+    // another model: an effort it does not offer becomes none
+    await model.selectOption("other/big")
+    await expect(effort).toHaveValue("")
+    await expect(effort.locator("option")).toHaveText(["none"])
+    await model.selectOption("fake/other")
+    await expect(effort.locator("option")).toHaveText(["none", "low"])
+    await effort.selectOption("low")
     const set = form.getByRole("button", { name: "Set", exact: true })
     await set.click()
     // while the server waits for the agent's machine
@@ -3959,20 +4041,34 @@ test("Agents: Model... opens a form filled with the agent's model and effort; a 
       { timeout: 30_000 },
     )
     await expect(refusal).toHaveAttribute("role", "alert")
-    // the form stays, with what was typed; the row is as it was
+    // the form stays, with what was chosen; the row is as it was
     await expect(model).toHaveValue("fake/other")
     await expect(effort).toHaveValue("low")
     await expect(set).toBeEnabled()
     await expect(row.locator("td.model")).toHaveText("fake/main@high")
     await expect(page.locator(".toolbar .errmsg")).toHaveCount(0)
     // nothing waits for the machine: it is not changed late
-    const next = await api.get(`/v1/hosts/${host}/next?wait=0&instance=i1`, {
-      headers: bearer(consumer),
-    })
-    expect(next.ok(), await next.text()).toBe(true)
-    expect(
-      (await next.json()).instructions.filter((i: any) => i.type === "model"),
-    ).toEqual([])
+    expect(await waiting("model")).toEqual([])
+    await form.getByRole("button", { name: "Cancel" }).click()
+    await expect(form).toHaveCount(0)
+    // nothing answers the question for the models: after the server's 10
+    // seconds the two typed fields stand in, with the reason
+    await row.getByRole("button", { name: "Model..." }).click()
+    await expect(form.locator("p.typed")).toHaveText(
+      "OpenCode's models could not be listed, so the model and the effort " +
+        "are typed. The reason: the plugin of the agent's machine did not " +
+        "answer in 10 seconds",
+      { timeout: 30_000 },
+    )
+    await expect(model).toHaveJSProperty("tagName", "INPUT")
+    await expect(model).toHaveValue("fake/main")
+    await expect(model).toBeFocused()
+    await expect(effort).toHaveValue("high")
+    await expect(form.locator("datalist option")).toHaveAttribute(
+      "value",
+      "fake/main",
+    )
+    expect(await waiting("models")).toEqual([])
     await form.getByRole("button", { name: "Cancel" }).click()
     await expect(form).toHaveCount(0)
   } finally {

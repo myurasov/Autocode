@@ -1753,8 +1753,13 @@ describe('HelpPage', () => {
       'Set sends them',
       'the row shows the new ones',
       "the refusal's words show in the form, which stays open",
-      'The Model field suggests the models that the page already has',
-      'An empty Effort is none',
+      // 2026-12-06: the model and the effort are lists
+      "Model is a list of the models that OpenCode has on the agent's " +
+        'machine, by provider',
+      'Effort is a list of the efforts that the chosen model offers',
+      'The lists are read each time the form opens',
+      'When the list cannot be read, you type the model and the effort',
+      'an empty Effort is none',
       "A model that OpenCode does not list in the agent's folder is " +
         'refused, and so is an effort that the model does not offer',
       'The agent is told at every change of its model',
@@ -1765,6 +1770,8 @@ describe('HelpPage', () => {
       expect(agents, part).toContain(part);
     // the effort is no longer OpenCode's alone to set
     expect(agents).not.toContain('You set it in OpenCode, not here');
+    // nor is the model typed with the page's own models as suggestions
+    expect(agents).not.toContain('The Model field suggests');
     const commands = rows(page.querySelector('table.commands'));
     const command = commands.find(
       (r) => r[0] === 'autocode model AGENT [MODEL] [--effort EFFORT]',
