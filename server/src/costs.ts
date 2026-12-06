@@ -104,10 +104,19 @@ export interface RunToday {
   ended: string | null
   today_usd: number
   cost: number
+  // the cap that holds for a run that works (1.4.3): its job's as it is
+  // now, the run's own once the job is deleted; null: none, or it ended
+  run_usd: number | null
 }
 
 // The most runs that an agent's status lists.
 export const RUNS_TODAY_MAX = 200
+
+// A run's cap as it holds now (jobs.ts, limits): its job's, and with the
+// job deleted the one the run started with.
+const RUN_CAP = `CASE WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.name = r.job)
+  THEN (SELECT j.run_usd FROM jobs j WHERE j.name = r.job)
+  ELSE r.run_usd END`
 
 export interface CostView {
   today_usd: number
@@ -220,7 +229,8 @@ export class Costs {
              COALESCE((SELECT c.usd FROM run_costs c
                WHERE c.run_id = r.id AND c.day = ?1), 0) AS today,
              COALESCE((SELECT SUM(c.usd) FROM run_costs c
-               WHERE c.run_id = r.id), 0) AS whole
+               WHERE c.run_id = r.id), 0) AS whole,
+             ${RUN_CAP} AS cap
            FROM runs r
            WHERE r.bill_to = ?2 AND r.state != 'skipped'
              AND (r.state IN ('starting', 'running')
@@ -250,7 +260,27 @@ export class Costs {
         ended: at(r.ended_at),
         today_usd: round(r.today),
         cost: round(r.whole),
+        run_usd:
+          r.state === "starting" || r.state === "running"
+            ? (r.cap ?? null)
+            : null,
       }))
+  }
+
+  /*
+   * For a run's own session (1.4.3): what the run spent so far and its
+   * cap. Its steps count for its payer, so its own spend showed none of
+   * them, and only the cap guarded it: past it the run is stopped when a
+   * turn of it ends. null: no run of that ID.
+   */
+  runOwn(
+    run: string,
+  ): { id: string; usd: number; run_usd: number | null } | null {
+    const row = this.db
+      .query(`SELECT r.id, ${RUN_CAP} AS cap FROM runs r WHERE r.id = ?`)
+      .get(run) as { id: string; cap: number | null } | null
+    if (!row) return null
+    return { id: row.id, usd: this.runCost(run), run_usd: row.cap ?? null }
   }
 
   // Of an agent's spend, its runs' (today, in total).

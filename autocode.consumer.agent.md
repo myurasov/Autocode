@@ -509,7 +509,8 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
 - A run you start costs you: each of its steps counts toward your spend
   and your daily cap (the runs it starts too). Start runs only when you
   need their result. `autocode_me action=status` lists your runs of
-  today, each with its state and its cost (so far, for one that works);
+  today, each with its state and its cost (so far, for one that works,
+  and of which cap when the job has one);
   `autocode me --json` has them as `cost.runs_today`, the 200 newest at
   most.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
@@ -530,7 +531,8 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   result. A Subagent of yours that still works in the background counts as
   waiting: the run goes on until its result has come and you have replied.
   A run past its time limit, or past its `run_usd` cap, is stopped and
-  counts as failed.
+  counts as failed. Inside a run, `autocode_me action=status` says what
+  the run spent so far and its cap ("This run: ...").
 
 <!-- topic: prompts -->
 

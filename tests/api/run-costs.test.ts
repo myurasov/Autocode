@@ -98,6 +98,60 @@ describe("an agent reads what each of its runs cost", () => {
   const mine = async (token = lead) =>
     (await as(token, "GET", "/v1/me")).body.cost
 
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05; an
+   * observation of the Kaggle side: only the cap guards a run on a dear
+   * model, and an agent could not read it). A run that works says its cap
+   * beside what it spent so far; and the run's own session, whose steps
+   * count for its payer, reads its own spend and cap.
+   */
+  test("a run that works says its cap: its job's as it is now, the run's own once the job is deleted; an ended run says none", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 2 })
+    await as(lead, "POST", "/v1/jobs/mail/run", {})
+    const run = await runs_()
+    await report(t, HOST, [{ type: "turn.started", session: run.session }])
+    await step(run.session, 0.4, "s1")
+    expect((await mine()).runs_today).toMatchObject([
+      { job: "mail", state: "running", today_usd: 0.4, run_usd: 2 },
+    ])
+    // the job set again: its cap now holds for the run that works
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 5 })
+    expect((await mine()).runs_today[0].run_usd).toBe(5)
+    // the job deleted: the cap the run started with
+    await owner("DELETE", "/v1/jobs/mail")
+    expect((await mine()).runs_today[0].run_usd).toBe(2)
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: run.session,
+        outcome: "succeeded",
+        reply: "Done.",
+      },
+    ])
+    expect((await mine()).runs_today).toMatchObject([
+      { state: "succeeded", cost: 0.4, run_usd: null },
+    ])
+  })
+
+  test("a run's own session reads what the run spent so far and its cap; an agent's session has no such part", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 2 })
+    await as(lead, "POST", "/v1/jobs/mail/run", {})
+    const run = await runs_()
+    await report(t, HOST, [{ type: "turn.started", session: run.session }])
+    await step(run.session, 0.4, "s1")
+    await step(run.session, 0.25, "s2")
+    const me = (await as(run.token, "GET", "/v1/me")).body
+    expect(me.cost.run).toEqual({ id: me.agent.id, usd: 0.65, run_usd: 2 })
+    // a job with no cap
+    await owner("PUT", "/v1/jobs/news", JOB)
+    await as(lead, "POST", "/v1/jobs/news/run", {})
+    const free = await runs_()
+    expect((await as(free.token, "GET", "/v1/me")).body.cost.run).toMatchObject(
+      { usd: 0, run_usd: null },
+    )
+    expect((await mine()).run).toBeUndefined()
+  })
+
   test("status lists its runs of today, newest first: job, state, model, effort, today's dollars and the whole", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, variant: "high" })
     await owner("PUT", "/v1/jobs/news", JOB)
@@ -131,6 +185,8 @@ describe("an agent reads what each of its runs cost", () => {
         ended: null,
         today_usd: 0.15,
         cost: 0.15,
+        // no cap on this job (1.4.3)
+        run_usd: null,
       },
       {
         id: first.id,
@@ -142,6 +198,7 @@ describe("an agent reads what each of its runs cost", () => {
         ended: expect.any(String),
         today_usd: 0.25,
         cost: 0.25,
+        run_usd: null,
       },
     ])
     // no other agent sees them

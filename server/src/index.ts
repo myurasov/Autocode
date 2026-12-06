@@ -1439,6 +1439,9 @@ export async function startServer(
                 inbox: inbox.of(agent),
                 cost: {
                   ...costs.view(agent),
+                  // a run's own session: what the run spent and its cap
+                  // (1.4.3)
+                  ...(costs.runOwn(agent) ? { run: costs.runOwn(agent) } : {}),
                   // its runs of today, each with its cost (1.2.2)
                   runs_today: costs.runsToday(agent),
                   // today's spend by kind and by what started the turn

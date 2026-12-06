@@ -1687,6 +1687,10 @@ what was spent. Which row is decided when the run starts:
     `cost.runs_today`, with `today_usd` and `cost` for each. Listed are the runs that spent something today,
     started or ended today, or still work: newest first, at most the 200 newest. Up to that number the
     `today_usd` add up to `runs_today_usd`. An agent sees only the runs whose cost counts for it.
+  - **A run that still works says its cap too** (`run_usd` in the list): what it spent so far, of how much.
+    The cap is the job's as it is now. A run past it is stopped when a turn of it ends.
+  - **Inside a run, the same status says what the run spent so far and its cap** (`cost.run`). A run's steps
+    count for the agent that pays, so the run's own spend shows none of them.
 - IDs that start with `job:` are reserved for the jobs' rows.
 
 ### Jobs That Agents Set

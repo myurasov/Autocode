@@ -446,6 +446,7 @@ export async function runMe(
       if (me.cost)
         lines.push(
           costLine(me.cost),
+          ...runOwnLine(me.cost),
           ...splitLines(me.cost),
           ...runLines(me.cost),
         )
@@ -1123,11 +1124,26 @@ function splitLines(k: any): string[] {
 // How many of an agent's runs of today status lists, the newest.
 const RUNS_SHOWN = 12
 
+// A run's own session (1.4.3): what the run spent so far, and its cap.
+// Its steps count for its payer: its own spend above shows none of them.
+function runOwnLine(k: any): string[] {
+  const run = k?.run
+  if (!run || typeof run.usd !== "number") return []
+  return [
+    `This run: ${dollars(run.usd)} so far` +
+      (typeof run.run_usd === "number"
+        ? ` of its ${dollars(run.run_usd)} cap (past it the run is stopped ` +
+          "and counts as failed)."
+        : " (no cap)."),
+  ]
+}
+
 /*
  * The agent's runs of today (1.2.2; the owner, 2026-11-29: "yes both"; an
  * older server says none): how many and their dollars of today, then a
  * line for each of the newest: its state, what it spent today, the whole
- * when that is more (a run that began before today), its model and effort.
+ * when that is more (a run that began before today), its model and effort;
+ * for a run that works, its cap (1.4.3).
  */
 function runLines(k: any): string[] {
   const runs: any[] = Array.isArray(k?.runs_today) ? k.runs_today : []
@@ -1136,10 +1152,15 @@ function runLines(k: any): string[] {
     const today = Number(r.today_usd) || 0
     const whole = Number(r.cost) || 0
     const working = r.state === "starting" || r.state === "running"
+    // the cap that holds for a run that works (1.4.3)
+    const cap =
+      working && typeof r.run_usd === "number"
+        ? `of its ${dollars(r.run_usd)} cap`
+        : ""
     const spent =
       whole - today >= 0.005
-        ? `${dollars(today)} today of ${dollars(whole)}`
-        : `${dollars(today)}${working ? " so far" : ""}`
+        ? `${dollars(today)} today of ${dollars(whole)}${cap ? `, ${cap}` : ""}`
+        : `${dollars(today)}${working ? " so far" : ""}${cap ? ` ${cap}` : ""}`
     const model = r.model
       ? `, on ${r.model}${r.variant ? ` (${r.variant})` : ""}`
       : ""

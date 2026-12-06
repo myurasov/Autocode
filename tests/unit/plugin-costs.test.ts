@@ -467,6 +467,69 @@ describe("status lists the agent's runs of today", () => {
     ...more,
   })
 
+  /*
+   * 1.4.3: a run that works says its cap beside what it spent so far, and
+   * a run's own status says what the run spent and its cap.
+   */
+  test("a run that works says its cap; an older server, and a run with none, say the spend alone", async () => {
+    const text = await runMe(
+      { action: "status" },
+      view([
+        run({
+          id: "a:b:build:2026-10-28T11:30",
+          state: "running",
+          ended: null,
+          today_usd: 0.4,
+          cost: 0.4,
+          run_usd: 2,
+        }),
+        // began yesterday, still works
+        run({
+          id: "a:b:scan:2026-10-27T23:50",
+          state: "running",
+          ended: null,
+          today_usd: 0.02,
+          cost: 0.75,
+          run_usd: 1,
+        }),
+        run({ id: "a:b:free:2026-10-28T11:40", state: "running", ended: null }),
+        // an ended run's cap is not said, whatever the server sends
+        run({ run_usd: 3 }),
+      ]) as any,
+    )
+    expect(text).toContain(
+      [
+        "- a:b:build:2026-10-28T11:30: running, $0.40 so far of its $2.00 " +
+          "cap, on hub/opus (high)",
+        "- a:b:scan:2026-10-27T23:50: running, $0.02 today of $0.75, of " +
+          "its $1.00 cap, on hub/opus (high)",
+        "- a:b:free:2026-10-28T11:40: running, $1.02 so far, on hub/opus " +
+          "(high)",
+        "- a:b:scan:2026-10-28T11:00: succeeded, $1.02, on hub/opus (high)",
+      ].join("\n"),
+    )
+  })
+
+  test("a run's own status says what the run spent so far and its cap", async () => {
+    // the server's answer with a run's own part
+    const own = (run_usd: number | null) => async () => {
+      const me: any = await view(undefined)()
+      me.cost.run = { id: "a:b:scan:2026-10-28T11:00", usd: 0.65, run_usd }
+      return me
+    }
+    expect(await runMe({ action: "status" }, own(2) as any)).toContain(
+      "This run: $0.65 so far of its $2.00 cap (past it the run is " +
+        "stopped and counts as failed).",
+    )
+    expect(await runMe({ action: "status" }, own(null) as any)).toContain(
+      "This run: $0.65 so far (no cap).",
+    )
+    // an agent's own status has no such line
+    expect(
+      await runMe({ action: "status" }, view(undefined) as any),
+    ).not.toContain("This run:")
+  })
+
   test("a line per run: state, today's dollars, the whole when it is more, the model and effort", async () => {
     const text = await runMe(
       { action: "status" },
