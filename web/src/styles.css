@@ -1293,6 +1293,15 @@ table.runs td.id {
   min-width: 9rem;
 }
 /*
+ * Under "Deleted jobs" the runs have a Job column: it keeps room for a
+ * job's name too (1.4.3: with no width of its own it shrank to its
+ * heading beside the Result and the Reason, and a name broke every two or
+ * three letters, which set the rows' height).
+ */
+table.runs td.job {
+  min-width: 9rem;
+}
+/*
  * Wakes: a text or a check as long as a sentence wraps anywhere it must (a
  * trigger wraps like any cell: the owner, 2026-11-03).
  */

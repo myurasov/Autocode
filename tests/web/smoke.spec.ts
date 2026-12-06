@@ -4788,6 +4788,60 @@ test("Jobs: the layout with jobs and runs at 1280 and 1024", async ({
   }
 })
 
+/*
+ * 1.4.3 (the owner picked it from the open points, 2026-12-05; found by
+ * the promoter's helper while porting the Jobs tab to the demo). Under
+ * "Deleted jobs" the runs' table has a Job column, which had no width of
+ * its own: beside the Result and the Reason it shrank to its heading, and
+ * a job's name broke every two or three letters ("tr / ip / - / fa / re /
+ * s"), which made each row tall.
+ */
+test("Jobs: under Deleted jobs a run's job name keeps room and is not broken letter by letter, at 1280 and 1024", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const name = `trip-fares-${Date.now()}`
+  try {
+    await setJob(api, name)
+    const res = await api.post(`/v1/jobs/${name}/run`, {
+      headers: bearer(admin),
+      data: { text: "For the deleted jobs' row." },
+    })
+    expect(res.status(), await res.text()).toBe(201)
+    await deleteJob(api, name)
+    await signIn(page, admin)
+    for (const width of [1280, 1024]) {
+      await page.setViewportSize({ width, height: 800 })
+      await openTab(page, "Jobs")
+      const deleted = page.locator('table.jobs tr.deleted[data-job="#deleted"]')
+      if ((await deleted.getAttribute("aria-expanded")) !== "true")
+        await deleted.locator("td.name").click()
+      const cell = page.locator(
+        'tr.detail[data-detail="#deleted"] table.runs tr[data-run] td.job',
+        { hasText: name },
+      )
+      await expect(cell).toHaveCount(1)
+      await expect(cell).toHaveCSS("min-width", "144px")
+      expect(
+        (await cell.boundingBox())!.width,
+        `${width}`,
+      ).toBeGreaterThanOrEqual(144)
+      // the name's lines: two at most (it may break after a hyphen)
+      const lines = await cell.locator("code").evaluate((code) => {
+        const range = document.createRange()
+        range.selectNodeContents(code)
+        const tops = [...range.getClientRects()].map((r) => Math.round(r.top))
+        return new Set(tops).size
+      })
+      expect(lines, `${width}`).toBeLessThanOrEqual(2)
+      // the page itself still does not scroll sideways
+      expect((await overflow(page)).page, `${width}`).toBe(0)
+    }
+  } finally {
+    await api.dispose()
+  }
+})
+
 async function refused(page: Page, token: string, says: string) {
   await page.goto("/")
   await page.getByLabel("Token").fill(token)
