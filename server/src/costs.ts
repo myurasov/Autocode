@@ -82,6 +82,8 @@ export interface CompactDue {
 
 // How long the resume prompt waits for OpenCode's own resume of a cut turn.
 export const RESUME_WAIT_MS = 5000
+// The resume prompt's word in a prompt's first line.
+export const RESUME = "resume"
 /*
  * How long after a turn's start said a smaller window for the model an
  * agent has the next start must say it again for it to be taken (1.4.1).
@@ -1236,9 +1238,11 @@ export class Costs {
 
   /*
    * A cut found less than RESUME_WAIT_MS ago: OpenCode may be resuming the
-   * turn itself (2.3.0 does after its server was killed under it); a turn
-   * that starts in the session takes the cut back (uncut), and nothing goes
-   * to the agent meanwhile.
+   * turn itself (its background service does, as it starts: 2.4.5 after a
+   * restart and after a power cut); a turn that starts in the session
+   * takes the cut back (uncut), and nothing goes to the agent meanwhile.
+   * A start that is not heard in that time is the plugin's to catch
+   * (1.4.3): it does not type the resume prompt into a session that works.
    */
   cutFresh(agent: string): boolean {
     const row = this.db
@@ -1411,7 +1415,7 @@ export class Costs {
       .get(agent) as any
     if (!row?.cut_at) return null
     return {
-      header: "resume",
+      header: RESUME,
       text:
         "Your last turn was cut off (its OpenCode server restarted). " +
         "Continue where you left off.",
@@ -1421,6 +1425,20 @@ export class Costs {
   resumed(agent: string) {
     this.db.query("UPDATE agents SET cut_at = NULL WHERE id = ?").run(agent)
     this.history.record("turn.resumed", { agent })
+  }
+
+  /*
+   * The resume prompt went, and the plugin did not type it (1.4.3): its
+   * session worked already when it came. OpenCode had gone on with the
+   * cut turn itself, and the server had not heard that turn start in
+   * time. Typed behind that turn, the prompt would have had the work done
+   * a second time.
+   */
+  resumeNotTyped(agent: string) {
+    this.history.record("turn.uncut", {
+      agent,
+      data: { resume: "not typed" },
+    })
   }
 
   // Agents whose session's last turn ended agent.expire_after ago.

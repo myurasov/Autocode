@@ -704,6 +704,22 @@ export default {
            * steer (messages into a running turn, the owner 2026-11-09): at
            * its next step
            */
+          /*
+           * The resume prompt of a cut turn (1.4.3) is not typed into a
+           * session that runs a turn already: OpenCode's background
+           * service goes on with such a turn by itself (2.4, a line of
+           * its own), and this prompt, typed behind it, would have the
+           * work done a second time. The server takes the answer as the
+           * turn going on. Where OpenCode cannot say which sessions work,
+           * the prompt is typed as before.
+           */
+          if (p.resume === true && api) {
+            const working = await activeSessions(api).catch(() => undefined)
+            if (working?.includes(session)) {
+              log(`resume ${session}: not typed, its turn goes on already`)
+              return { injected: false, working: true }
+            }
+          }
           // what Autocode types is never the turn a Stop All stops
           stopping.forget(session)
           await ctx.session.prompt({

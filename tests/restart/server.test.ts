@@ -159,41 +159,152 @@ test("an OpenCode restart keeps the same host and the agent's session", async ()
   ).toContain(`Registered as ${id}`)
 })
 
-// Tier 0e: a turn cut by OpenCode going away is resumed when it is back.
-test("a turn cut by an OpenCode restart is resumed with a resume prompt", async () => {
+/*
+ * Tier 0e: a turn cut by OpenCode going away is resumed when it is back.
+ * Two can do that (1.4.3; the owner picked it from the open points,
+ * 2026-12-05): OpenCode itself and Autocode's resume prompt. One of them
+ * acts on a session, never both: a turn that was resumed twice would do
+ * its work twice. OpenCode goes on with a cut turn only as the background
+ * service (`opencode serve --service`, 2.4; tests/power has that one, on a
+ * whole machine); the machines of this suite run a plain `opencode serve`,
+ * which never does, however it went away and wherever the turn was: here
+ * Autocode's prompt resumes the turn, once.
+ */
+const RESUMES = [
+  "[autocode] resume",
+  "The server restarted while you were working",
+]
+const count = (text: string, part: string) => text.split(part).length - 1
+
+// How OpenCode goes away under the turn: each is a list of docker commands.
+const WAYS: Record<string, string[][]> = {
+  // told to stop, killed a second later
+  "restarted (a second to stop)": [["restart", "--time=1"]],
+  // told to stop, with the time to do it
+  "restarted (20 s to stop)": [["restart", "--time=20"]],
+  // killed outright
+  killed: [["kill", "--signal=KILL"], ["start"]],
+}
+// Where the turn is when OpenCode goes: what the model answers, and how
+// many requests of the turn it got by then.
+const shell = (command: string) => ({
+  tool_calls: [{ name: "shell", arguments: { command } }],
+})
+const PLACES: Record<string, { steps: any[]; asked: number }> = {
+  "at its first step": { steps: [{ hang: true }], asked: 1 },
+  "after a step": { steps: [shell("echo one"), { hang: true }], asked: 2 },
+  "inside a command": { steps: [shell("sleep 300")], asked: 1 },
+}
+
+async function resumedOnce(way: string, place: string) {
   const agent = await agentStatus(id, "idle", 60_000)
   const fake = new FakeModel(node)
-  // the turn hangs in the model; OpenCode is killed under it
-  await fake.script([{ session: agent.session, hang: true }], true)
+  const mine = async (since: number) =>
+    (await fake.requests()).filter(
+      (r: any) =>
+        r.session === agent.session &&
+        r.kind === "primary" &&
+        Date.parse(r.at) > since,
+    )
+  const said = (r: any) => JSON.stringify(r.messages)
+  // the turn hangs where it is; OpenCode goes away under it
+  const began = Date.now()
+  await fake.script(
+    PLACES[place]!.steps.map((s) => ({ session: agent.session, ...s })),
+    true,
+  )
   const oc = new OpenCode(node)
   await oc.prompt(agent.session, "a long turn")
   await agentStatus(id, "working", 30_000)
-  expect(
-    (await docker(["restart", "--time=1", containerName(node)])).code,
-  ).toBe(0)
+  const before = await until(
+    async () => {
+      const got = await mine(began)
+      return got.length >= PLACES[place]!.asked ? got : undefined
+    },
+    { timeoutMs: 60_000, intervalMs: 500, what: "the turn to get there" },
+  )
+  // a command has started by then
+  await Bun.sleep(2000)
+  // the lines of earlier turns stay in the conversation: counted from here
+  const base = RESUMES.map((line) => count(said(before.at(-1)), line))
+  const restarted = Date.now()
+  for (const command of WAYS[way]!)
+    expect((await docker([...command, containerName(node)])).code).toBe(0)
   await until(() => new OpenCode(node).info().catch(() => undefined), {
     timeoutMs: 60_000,
     what: "OpenCode to answer",
   })
   await new OpenCode(node).loadLocation()
-  // OpenCode never resumes a cut turn; Autocode's prompt does
-  const resumed = await until(
+  const after = () => mine(restarted)
+  // the model is asked again, with a line that says the turn goes on
+  const again = await until(
     async () =>
-      (await fake.requests()).find(
-        (r: any) =>
-          r.session === agent.session &&
-          JSON.stringify(r.messages).includes("[autocode] resume"),
+      (await after()).find((r: any) =>
+        RESUMES.some((line) => said(r).includes(line)),
       ),
-    { timeoutMs: 120_000, intervalMs: 1000, what: "the resume prompt" },
+    { timeoutMs: 120_000, intervalMs: 1000, what: "the turn to be resumed" },
   )
-  expect(JSON.stringify(resumed.messages)).toContain(
-    "Your last turn was cut off",
+  // the turn's own prompt is still in what the model is sent
+  expect(said(again)).toContain("a long turn")
+  // that turn ends; then long enough for a second prompt to come: the
+  // resume prompt's wait (5 s), the server's tick and the plugin's poll
+  await until(
+    async () => {
+      const now = (await admin("GET", `/v1/agents/${id}`)).agent
+      return now?.status === "idle" &&
+        Date.parse(now.idle_since) > Date.parse(again.at)
+        ? now
+        : undefined
+    },
+    { timeoutMs: 120_000, intervalMs: 500, what: "the resumed turn to end" },
   )
-  const h = (
-    await admin(
-      "GET",
-      `/v1/history?kind=turn.cut&agent=${encodeURIComponent(id)}`,
-    )
-  ).history
-  expect(h.length).toBeGreaterThan(0)
-}, 300_000)
+  await Bun.sleep(15_000)
+  await agentStatus(id, "idle", 60_000)
+  const all = await after()
+  // the newest request has the whole conversation: one line in it, of one
+  // of the two kinds
+  const whole = said(all.at(-1))
+  const lines = RESUMES.map((line, i) => count(whole, line) - base[i]!)
+  expect(lines[0]! + lines[1]!, JSON.stringify(lines)).toBe(1)
+  // and the model was asked once since
+  expect(all.length).toBe(1)
+  const history = async (kind: string) =>
+    (
+      await admin(
+        "GET",
+        `/v1/history?kind=${kind}&agent=${encodeURIComponent(id)}`,
+      )
+    ).history.filter((h: any) => Date.parse(h.at) > restarted)
+  const [cut, resumed, uncut] = [
+    await history("turn.cut"),
+    await history("turn.resumed"),
+    await history("turn.uncut"),
+  ]
+  console.log(
+    `${way}, ${place}: by ${lines[0] ? "Autocode" : "OpenCode"}: turn.cut ` +
+      `${cut.length}, turn.resumed ${resumed.length}, turn.uncut ` +
+      `${uncut.length}`,
+  )
+  if (lines[0]) {
+    // Autocode's prompt: it found the cut, and nothing went on by itself
+    expect(said(again)).toContain("Your last turn was cut off")
+    expect(cut.length).toBe(1)
+    expect(resumed.length).toBe(1)
+    expect(uncut.length).toBe(0)
+  } else {
+    // OpenCode's own: a cut that Autocode found was taken back, before its
+    // resume prompt went or when the plugin did not type it
+    expect(uncut.length).toBe(cut.length)
+    expect(resumed.length).toBeLessThanOrEqual(cut.length)
+  }
+}
+
+// Three of the nine pairs (all nine were run once, with the same result).
+for (const [way, place] of [
+  ["restarted (a second to stop)", "at its first step"],
+  ["restarted (20 s to stop)", "inside a command"],
+  ["killed", "after a step"],
+] as const)
+  test(`a turn cut ${place} by an OpenCode that was ${way} is resumed once: by OpenCode itself or by Autocode's resume prompt, not by both`, async () => {
+    await resumedOnce(way, place)
+  }, 300_000)

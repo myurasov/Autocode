@@ -200,7 +200,7 @@ as in step 2.
 
 1. Restart OpenCode's background service so that it loads the plugin, also when no OpenCode window is open:
    `opencode service restart`. This closes OpenCode's open terminal windows and interrupts running turns. The
-   sessions stay, and Autocode resumes the agents among them.
+   sessions stay, and the agents' turns are resumed.
 2. Open OpenCode in any project folder: run `opencode` there.
 3. Run `autocode hosts`. It worked if it lists that machine and folder with `yes` under ONLINE. A folder is listed
    only after OpenCode has opened it. If it is still missing, see [Troubleshooting](reference.md#troubleshooting).

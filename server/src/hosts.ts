@@ -663,6 +663,30 @@ export class Hosts {
   }
 
   /*
+   * A session that the plugin found at work when a prompt for it came
+   * (1.4.3: the resume prompt of a turn that went on by itself, which the
+   * plugin does not type). While that prompt still counts as on its way,
+   * the turn's start was not heard: it counts as started now, like one
+   * found in the list of the sessions that work. Once a turn started or
+   * ended since, the session's state is that turn's.
+   */
+  working(session: string) {
+    const waited =
+      this.db
+        .query(
+          "UPDATE sessions SET busy = 0, inject_pending_at = NULL " +
+            "WHERE id = ? AND inject_pending_at IS NOT NULL " +
+            "AND deleted_at IS NULL",
+        )
+        .run(session).changes > 0
+    if (!waited) return
+    this.turnStarted(session)
+    this.db
+      .query("UPDATE sessions SET turn_steps = 1 WHERE id = ?")
+      .run(session)
+  }
+
+  /*
    * An event older than the last one applied to the session (by the plugin's
    * own clock, `at`) is out of order and changes nothing; one without a time
    * always applies. The same event again (a batch sent again after a lost

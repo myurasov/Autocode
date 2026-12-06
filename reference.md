@@ -315,7 +315,7 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
 1. **Check the output.** It says `plugin installed in ...` and `client config ... points at home`. Where it copied
    the binary, as on `machine-b`, it also says `autocode copied to ...`.
 2. **Restart OpenCode**, if it was running: `opencode service restart` for the background service. This closes open
-   TUIs and cuts the turns that run; Autocode resumes the agents' turns. An OpenCode that is started later needs no
+   TUIs and cuts the turns that run; the agents' turns are resumed. An OpenCode that is started later needs no
    restart.
 3. **Open a project folder in OpenCode:** start a TUI there, or send a prompt.
 4. **Check:** `autocode hosts` lists one line for that machine and folder, with `yes` under ONLINE. A folder is
@@ -1297,7 +1297,7 @@ service there.
 
 | What happened | On the server's own machine | On any other machine |
 |---|---|---|
-| OpenCode restarted under a running turn | the turn is cut. Autocode then types a resume prompt: see below | the same |
+| OpenCode restarted under a running turn | the turn is cut, and resumed once: by OpenCode's background service itself, else by Autocode's resume prompt: see below | the same |
 | the background service is gone | Autocode starts it again when one of its hosts has something unfinished. History shows `opencode.restarted` | nothing: its hosts show offline. Start it yourself |
 | another OpenCode is gone: an `opencode serve`, or a private OpenCode server | one Inbox alert per host, when the server has work for it: start it yourself | nothing: its hosts show offline. Start it yourself |
 | OpenCode unloaded a folder | Autocode loads it again when the host has something unfinished, if the background service had it. History shows `host.load` | the host stays offline until the folder is used |
@@ -1305,10 +1305,18 @@ service there.
 - **Something unfinished** is any of these, for an agent of the host: a wake or a message that waits; a retry
   that is due; a turn that was running when the host went; a prompt or a wake's check that Autocode handed to the
   host and that the host has not finished.
-- **A turn that a restart cut.** History shows `turn.cut`. Once that OpenCode is back, Autocode types a resume
-  prompt, `[autocode] resume`: "Your last turn was cut off (its OpenCode server restarted). Continue where you left
-  off." It waits 5 seconds first: an OpenCode that was killed, not restarted, resumes the turn itself. Autocode
-  then types nothing, and History shows `turn.uncut`.
+- **A turn that a restart cut is resumed once**, by one of two:
+  - **OpenCode's background service goes on with it itself** when it is back, with a line of its own: "The server
+    restarted while you were working. Continue from where you left off without repeating completed work." Seen
+    with OpenCode 2.4.5 after a restart of the service and after a power cut. Autocode then types nothing, and
+    History shows no cut.
+  - **Otherwise Autocode types a resume prompt.** An `opencode serve` does not go on with a cut turn. History
+    shows `turn.cut`, and once that OpenCode is back Autocode types `[autocode] resume`: "Your last turn was cut
+    off (its OpenCode server restarted). Continue where you left off." History shows `turn.resumed`.
+  - **Never both.** Autocode waits 5 seconds before it types: a turn that starts in the session meanwhile takes
+    the prompt back, and History shows `turn.uncut`. After that, the plugin does not type the resume prompt into
+    a session that runs a turn already: History shows `turn.uncut` with `resume: not typed`, and what waited for
+    the agent comes after that turn.
 - **How Autocode starts the background service.** As your own shells started it. A plugin that runs in the
   background service writes down which OpenCode binary that service is and which environment it has, in
   `~/.autocode/opencode-service.json` (mode 0600; the file stays on that machine). Autocode starts that binary
@@ -1336,7 +1344,7 @@ the machine is on again, Autocode brings the agents back by itself. Nobody has t
 |---|---|
 | the server | It starts by itself, if `autocode install` set it up and lingering is on (see [Install the Server](#install-the-server)). Agents, wakes, messages, locks and settings are all there |
 | OpenCode's background service | It does not start at a boot. Autocode starts it for every host with something unfinished, as described above. History shows `opencode.restarted` |
-| a turn that was running | It goes on, also when nothing else waited for that agent. OpenCode resumes a turn itself when it was killed under it, with a prompt of its own ("The server restarted while you were working."). When OpenCode does not, Autocode types `[autocode] resume`. The agent's idle wakes count from the end of the resumed turn |
+| a turn that was running | It goes on, also when nothing else waited for that agent. OpenCode's background service resumes it itself, with a prompt of its own ("The server restarted while you were working."). When OpenCode does not, Autocode types `[autocode] resume`. One of the two, never both. The agent's idle wakes count from the end of the resumed turn |
 | a prompt that was on its way | It reaches its session when OpenCode is back. One whose turn had just started may come twice |
 | a wake's check that was running | It runs again when OpenCode is back. The time that the machine was off does not count against its time limit |
 | a wake whose runs fell due meanwhile | It runs once, not once for each run that was missed. Its next run counts from then |
@@ -1959,7 +1967,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.error`, `agent.recovered` | a turn failed and the agent went into `error`; a turn succeeded again |
 | `turn.ended` | a turn ended: succeeded, failed or interrupted; `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran |
 | `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
-| `turn.uncut` | a turn that Autocode took for cut had ended by itself |
+| `turn.uncut` | a turn that Autocode took for cut had ended by itself, or went on by itself; `resume: not typed` when the resume prompt had been sent and the plugin did not type it, because the session ran a turn already |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason |
@@ -2586,7 +2594,8 @@ Each backup replaces the last one. Without `sqlite3`, do step 1 with the server 
 ## Operate
 
 A restart of OpenCode is part of several procedures here: `opencode service restart` for the background service.
-It closes open TUIs and cuts the turns that run on that machine; Autocode resumes the agents' turns.
+It closes open TUIs and cuts the turns that run on that machine; the agents' turns are resumed, each once: by
+OpenCode's background service itself, else by Autocode's resume prompt.
 
 ### Upgrade
 
@@ -2925,8 +2934,8 @@ offline 65 seconds after the server last heard from its plugin.
      [Replace a Leaked Token](#replace-a-leaked-token). No restart is needed for that.
 4. **Read the plugin's log** on that machine: `tail ~/.autocode/logs/plugin.log`.
 5. **Was OpenCode restarted after the first `autocode plugin install`?** If not, restart it:
-   `opencode service restart`. This closes open TUIs and cuts the turns that run there; Autocode resumes the agents'
-   turns.
+   `opencode service restart`. This closes open TUIs and cuts the turns that run there; the agents' turns are
+   resumed.
 
 The row of a host whose folder is gone leaves by itself, a day after the host was last heard from
 (`server.host_expire_after`). To remove it now: `autocode hosts rm HOST`.

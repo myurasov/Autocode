@@ -81,6 +81,10 @@ const modelRefused = new Set<string>()
 // the plugin's own list of models (ctx.model.list) cannot be read either
 let ownListFails = false
 
+// The sessions that run a turn now, as OpenCode's local API says them
+// (`undefined`: it does not answer that).
+let working: string[] | undefined
+
 /*
  * An OpenCode server's local API, as far as the plugin uses it: /api/info
  * (version and process ID, as @opencode/client's discovery reads it), a
@@ -141,6 +145,11 @@ function fakeApi(): FakeApi {
         found.status = "paused"
         return Response.json({ data: found })
       }
+      // the sessions that run a turn now: a map from each to its state
+      if (working && url.pathname === "/api/session/active")
+        return Response.json({
+          data: Object.fromEntries(working.map((s) => [s, { type: "busy" }])),
+        })
       // OpenCode's models for a folder, and a session's model set
       if (req.method === "GET" && url.pathname === "/api/model" && listed)
         return Response.json({
@@ -1031,6 +1040,64 @@ describe("the plugin in-process, tier 0b", () => {
       kind: "interrupt",
       input: { sessionID: "ses_inj", resume: false },
     })
+  })
+
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05): the
+   * resume prompt of a cut turn is not typed into a session that works
+   * already. OpenCode's background service goes on with such a turn by
+   * itself (2.4), and a prompt typed behind it would do the work again.
+   */
+  test("the resume prompt is not typed into a session that runs a turn already; into one that does not, and where OpenCode cannot say, it is; other prompts are typed as before", async () => {
+    const dir = join(root, "work-0b-resume")
+    const fake = await connected(() =>
+      startPlugin(dir, [
+        { id: "ses_res", directory: dir },
+        { id: "ses_rest", directory: dir },
+      ]),
+    )
+    const host = await hostOf(dir)
+    const typed = () =>
+      fake.calls.filter((c) => c.kind === "prompt").map((c) => c.input.id)
+    const resume = (session: string, n: number) => ({
+      session,
+      prompt_id: `msg_0123456789abcdef0123450${n}`,
+      text:
+        "[autocode] resume\n\nYour last turn was cut off (its OpenCode " +
+        "server restarted). Continue where you left off.",
+      resume: true,
+    })
+    try {
+      working = ["ses_res"]
+      const not = await instruct(host, "inject", resume("ses_res", 1))
+      expect(not).toMatchObject({
+        ok: true,
+        result: { injected: false, working: true },
+      })
+      expect(typed()).toEqual([])
+      // another session of the folder, at rest: typed
+      const rest = await instruct(host, "inject", resume("ses_rest", 2))
+      expect(rest).toMatchObject({ ok: true, result: { injected: true } })
+      expect(typed()).toEqual(["msg_0123456789abcdef01234502"])
+      // a prompt that is no resume waits behind the turn, as before
+      const wake = await instruct(host, "inject", {
+        session: "ses_res",
+        prompt_id: "msg_0123456789abcdef01234503",
+        text: '[autocode] wake "w"\n\nWake "w":\nGo.',
+      })
+      expect(wake).toMatchObject({ ok: true, result: { injected: true } })
+      // OpenCode does not say which sessions work: typed
+      working = undefined
+      const blind = await instruct(host, "inject", resume("ses_res", 4))
+      expect(blind).toMatchObject({ ok: true, result: { injected: true } })
+      expect(typed()).toEqual([
+        "msg_0123456789abcdef01234502",
+        "msg_0123456789abcdef01234503",
+        "msg_0123456789abcdef01234504",
+      ])
+    } finally {
+      working = undefined
+    }
   })
 
   test("a check runs in the folder with the session's values, a time limit and an output limit", async () => {

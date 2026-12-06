@@ -29,7 +29,7 @@ import {
   triggerEnd,
 } from "@autocode/shared"
 import { promptCause } from "./causes.ts"
-import type { CompactDue, CostView } from "./costs.ts"
+import { type CompactDue, type CostView, RESUME } from "./costs.ts"
 import type { History } from "./history.ts"
 import { type Hosts, refusedAsOld } from "./hosts.ts"
 import type { Loader } from "./loader.ts"
@@ -45,6 +45,8 @@ const COMPACT_NEXT = "compaction next"
 const CHECK_GRACE_MS = 120_000
 // How long an injected prompt may go without starting a turn.
 const NO_TURN_MS = 120_000
+// What a resume prompt that was not typed is kept with (1.4.3).
+const NOT_TYPED = "not typed: its session worked already"
 // How much message text one prompt carries (Phase 1): one message's limit,
 // so a single message always fits.
 const MESSAGES_PER_PROMPT = 32_000
@@ -150,6 +152,8 @@ export class Delivery {
     cutFresh(agent: string): boolean
     resumeNote(agent: string): { header: string; text: string } | null
     resumed(agent: string): void
+    // the resume prompt was not typed: its session worked already (1.4.3)
+    resumeNotTyped(agent: string): void
   }
 
   // What each wake costs (1.1.0): a check's skips are counted.
@@ -433,6 +437,22 @@ export class Delivery {
   }
 
   /*
+   * A resume prompt that the plugin did not type (1.4.3): its session ran
+   * a turn already when the prompt came, so the cut turn went on by itself
+   * (OpenCode's background service does that since 2.4) and the server
+   * had not heard it start. Nothing failed: that turn counts as started,
+   * what the prompt carried waits again, and History says it.
+   */
+  private notTyped(inj: any) {
+    this.db
+      .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
+      .run(this.now(), NOT_TYPED, inj.id)
+    this.hosts.working(inj.session_id)
+    this.requeue(inj)
+    this.costs?.resumeNotTyped(inj.agent_id)
+  }
+
+  /*
    * Injections the plugin answered; a failed one, or one the plugin never
    * fetched within a day (or whose agent moved on), puts its items back.
    */
@@ -481,7 +501,10 @@ export class Delivery {
     for (const inj of open) {
       const state = this.hosts.instruction(inj.instruction_id)
       if (state?.acked) {
-        this.close(inj, state.ok ? null : (state.error ?? "failed"))
+        const said = state.ok ? (state.result as any) : null
+        if (said?.injected === false && said.working === true)
+          this.notTyped(inj)
+        else this.close(inj, state.ok ? null : (state.error ?? "failed"))
         continue
       }
       const moved = !this.db
@@ -1032,6 +1055,9 @@ export class Delivery {
       prompt_id: id,
       text,
       ...(steer ? { delivery: "steer" } : {}),
+      // the resume prompt of a cut turn says that it is one (1.4.3): the
+      // plugin does not type it into a session that works already
+      ...(retry?.header === RESUME ? { resume: true } : {}),
     })
     if (!steer) this.costs?.injected(row.id)
     const carried = {

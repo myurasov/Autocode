@@ -210,6 +210,107 @@ describe("a turn running at the cut", () => {
     expect(await kinds("turn.resumed")).toEqual([])
   })
 
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05): two can
+   * resume a cut turn, OpenCode's background service itself (2.4: a line
+   * of its own, within a second) and Autocode's resume prompt. A start of
+   * that turn that the server hears within the wait takes the prompt back
+   * (the test above); one it does not hear (the plugin was not listening
+   * yet) left the prompt to be typed behind the turn that went on, and the
+   * work was done twice. So the resume prompt says that it is one, the
+   * plugin does not type it into a session that works already, and the
+   * server takes that answer as the turn going on by itself.
+   */
+  const resumeNow = async () => {
+    t.clock.advance(5000)
+    t.server.tick()
+    return (await next()).filter((i) => i.type === "inject")
+  }
+  const NOT_TYPED = { injected: false, working: true }
+  // the agent works on, in no error state
+  const working = async () => {
+    const agent = (await owner("GET", "/v1/agents/team:a")).body.agent
+    return agent.status === "working" && !agent.error
+  }
+
+  test("the resume prompt says that it is one; a wake's prompt does not", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(5 * MIN)
+    await pass()
+    await back()
+    const [resume] = await resumeNow()
+    expect(resume.payload).toMatchObject({ session: "ses_a", resume: true })
+    expect(resume.payload.text).toStartWith("[autocode] resume\n\n")
+    await done(resume.id, { injected: true })
+    await events([{ type: "turn.started", session: "ses_a" }])
+    await events([
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "in 1s" })
+    t.clock.advance(2000)
+    t.server.tick()
+    const [wake] = (await next()).filter((i) => i.type === "inject")
+    expect(wake.payload.text).toStartWith('[autocode] wake "w"')
+    expect("resume" in wake.payload).toBe(false)
+  })
+
+  test("the plugin did not type the resume prompt, its session worked already: the turn counts as going on, nothing failed, what the prompt carried comes after that turn as itself, and no resume comes again", async () => {
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "in 2m" })
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(5 * MIN)
+    await pass()
+    await back()
+    const [resume] = await resumeNow()
+    // the wake that fell due meanwhile rides in the resume prompt
+    expect(resume.payload.text).toStartWith('[autocode] resume, wake "w"')
+    await done(resume.id, NOT_TYPED)
+    t.server.tick()
+    expect(await working()).toBe(true)
+    // said in History as a turn that went on by itself, after the resume
+    // prompt went
+    expect((await kinds("turn.resumed")).length).toBe(1)
+    const uncut = await kinds("turn.uncut")
+    expect(uncut.length).toBe(1)
+    expect(uncut[0].data).toEqual({ resume: "not typed" })
+    expect(await kinds("injection.failed")).toEqual([])
+    // while that turn works nothing comes, and no prompt counts as one
+    // that started no turn
+    t.clock.advance(3 * MIN)
+    expect(await prompts()).toEqual([])
+    expect(await kinds("injection.no_turn")).toEqual([])
+    expect(await working()).toBe(true)
+    // the turn ends: the wake comes as itself, and no resume
+    await events([
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    const got = await promptsAfterWait()
+    expect(got.length).toBe(1)
+    expect(got[0]).toStartWith('[autocode] wake "w"')
+    expect((await kinds("turn.resumed")).length).toBe(1)
+    expect((await kinds("turn.cut")).length).toBe(1)
+  })
+
+  test("the start of the turn that went on is heard before the plugin's answer: the same, said once", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(5 * MIN)
+    await pass()
+    await back()
+    const [resume] = await resumeNow()
+    await events([{ type: "turn.started", session: "ses_a" }])
+    await done(resume.id, NOT_TYPED)
+    t.server.tick()
+    expect(await working()).toBe(true)
+    expect((await kinds("turn.uncut")).length).toBe(1)
+    expect(await kinds("injection.failed")).toEqual([])
+    await events([
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(await promptsAfterWait()).toEqual([])
+    expect((await owner("GET", "/v1/agents/team:a")).body.agent.status).toBe(
+      "idle",
+    )
+  })
+
   test("a quick cycle (back within offline-after): once the host counts as offline it is loaded, and the turn is resumed", async () => {
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
     await powerCycle(10_000)

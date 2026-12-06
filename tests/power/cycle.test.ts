@@ -118,6 +118,53 @@ async function resumedAfter(session: string, since: number, timeoutMs: number) {
   return again
 }
 
+/*
+ * One of the two resumed the turn, not both (1.4.3; the owner picked it
+ * from the open points, 2026-12-05): OpenCode's background service goes on
+ * with a turn that its end cut, with a line of its own, and Autocode has
+ * its resume prompt. Counted in what the model was sent after the cut, once
+ * a second prompt had the time to come (the resume prompt's wait of 5 s,
+ * the server's tick, the plugin's poll); the lines of earlier turns stay
+ * in the conversation and are taken off. Says who it was.
+ */
+const RESUMES = [
+  "[autocode] resume",
+  "The server restarted while you were working",
+]
+async function resumedOnce(session: string, since: number): Promise<string> {
+  const count = (r: any, part: string) =>
+    r ? JSON.stringify(r.messages).split(part).length - 1 : 0
+  const mine = (await fake.requests()).filter(
+    (r: any) => r.session === session && r.kind === "primary",
+  )
+  const before = mine.filter((r: any) => Date.parse(r.at) <= since).at(-1)
+  await Bun.sleep(15_000)
+  await status("idle", 120_000)
+  const after = (await fake.requests()).filter(
+    (r: any) =>
+      r.session === session && r.kind === "primary" && Date.parse(r.at) > since,
+  )
+  const lines = RESUMES.map(
+    (line) => count(after.at(-1), line) - count(before, line),
+  )
+  const kinds = ["turn.cut", "turn.resumed", "turn.uncut"]
+  const history: string[] = []
+  for (const kind of kinds)
+    history.push(
+      `${kind} ${
+        (await historyOf(kind, since)).filter((h) => h.agent === id).length
+      }`,
+    )
+  const by = lines[0] ? "Autocode" : "OpenCode"
+  console.log(
+    `resumed by ${by}: ${JSON.stringify(lines)}, ${after.length} ` +
+      `request(s); ${history.join(", ")}`,
+  )
+  expect(lines[0]! + lines[1]!, JSON.stringify(lines)).toBe(1)
+  expect(after.length).toBe(1)
+  return by
+}
+
 async function setWake(name: string, trigger: string, text: string) {
   await api("PUT", `/v1/agents/${enc(id)}/wakes/${name}`, { trigger, text })
 }
@@ -350,14 +397,37 @@ test("a power cut under a running turn, with nothing waiting: the turn is resume
   expect(JSON.stringify(again.messages)).toContain(`a long turn ${run}`)
   expect((await historyOf("opencode.restarted", cut)).length).toBe(1)
   // resumed once: by OpenCode or by Autocode's prompt, not by both
-  await Bun.sleep(5000)
-  const after = (await fake.requests()).filter(
-    (r: any) =>
-      r.session === before.session &&
-      r.kind === "primary" &&
-      Date.parse(r.at) > cut,
+  await resumedOnce(before.session, cut)
+}, 900_000)
+
+/*
+ * 1.4.3: what an update of OpenCode does on a machine. The background
+ * service is told to stop under a running turn and started again at once,
+ * with the Autocode service up all the while. Seen on the owner's machines
+ * with OpenCode 2.4.5: it went on with three such turns by itself, within
+ * a second.
+ */
+test("OpenCode's background service restarted under a running turn, the Autocode service up: the turn is resumed once", async () => {
+  const before = await settled()
+  await fake.script([{ session: before.session, hang: true }], true)
+  await setWake("long3", "in 1s", `a turn under a restart ${run}`)
+  await prompted(before.session, `a turn under a restart ${run}`, 60_000)
+  await status("working")
+  const [old] = await servicePids()
+  expect(old).toBeGreaterThan(0)
+  const cut = Date.now()
+  await sh(`kill -TERM ${old}`)
+  await until(async () => !(await servicePids()).includes(old!), {
+    timeoutMs: 30_000,
+    intervalMs: 250,
+    what: "the background service to stop",
+  })
+  await startService()
+  const again = await resumedAfter(before.session, cut, 300_000)
+  expect(JSON.stringify(again.messages)).toContain(
+    `a turn under a restart ${run}`,
   )
-  expect(after.length).toBe(1)
+  await resumedOnce(before.session, cut)
 }, 900_000)
 
 test("OpenCode up before the Autocode service (the owner opens it at once after the boot): the cut turn goes on, the plugin connects when the server answers, and the agent's next wake is delivered", async () => {
@@ -379,6 +449,8 @@ test("OpenCode up before the Autocode service (the owner opens it at once after 
     await ownerOpens()
     await serverAnswers(120_000)
     await resumedAfter(before.session, cut, 300_000)
+    // resumed once, also with the server late (1.4.3)
+    await resumedOnce(before.session, cut)
     // the plugin that could not reach the server at first is connected
     const h = await until(async () => ((await host())?.online ? host() : 0), {
       timeoutMs: 120_000,
