@@ -1070,7 +1070,10 @@ export class Hosts {
               event.id,
               id,
             ).changes > 0
-        if (first) this.accounted(event)
+        if (first) {
+          this.accounted(event)
+          this.modelStopped(event)
+        }
       } else if (
         event.type === "turn.started" &&
         typeof event.session === "string"
@@ -1255,6 +1258,48 @@ export class Hosts {
       )
     this.wake(id)
     return instructionId
+  }
+
+  // Keeps an instruction that the plugin fetched and has not answered for
+  // this long from now: its late answer still finds it (1.4.2).
+  keep(instructionId: string, ms: number) {
+    this.db
+      .query(
+        "UPDATE instructions SET expires_at = ? WHERE id = ? " +
+          "AND acked_at IS NULL AND sent_at IS NOT NULL",
+      )
+      .run(this.now() + ms, instructionId)
+  }
+
+  /*
+   * The plugin answered a `model` instruction and says that it stopped the
+   * session's turn, which was in OpenCode's retries on the model it had
+   * (1.4.2). Told here, where the answer is recorded, and not where the
+   * owner's call waits for it (the review of the change): that call may be
+   * gone by now, and the turn is stopped all the same.
+   */
+  onModelStopped: (
+    session: string,
+    model: string | null,
+    effort: string | null,
+  ) => void = () => {}
+
+  private modelStopped(event: any) {
+    if (event.ok === false || event.result?.interrupted !== true) return
+    const row = this.db
+      .query("SELECT type, payload FROM instructions WHERE id = ?")
+      .get(event.id) as { type: string; payload: string } | null
+    if (row?.type !== "model") return
+    try {
+      const session = JSON.parse(row.payload)?.session
+      if (typeof session !== "string") return
+      const said = (v: unknown) => (typeof v === "string" && v ? v : null)
+      this.onModelStopped(
+        session,
+        said(event.result.model),
+        said(event.result.effort),
+      )
+    } catch {}
   }
 
   // Takes back an instruction the plugin has not fetched; false once it has.

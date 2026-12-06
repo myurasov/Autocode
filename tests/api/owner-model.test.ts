@@ -378,6 +378,73 @@ describe("a change of model un-sticks the agent", () => {
     ])
   })
 
+  /*
+   * The review of the change. The plugin stops the turn whatever becomes
+   * of the owner's call: when that call was gone (he left the page; the
+   * plugin took 15 seconds), nobody told the agent, and its turn, which
+   * went on by itself before 1.4.2, stood stopped.
+   */
+  test("the owner's call ended before the plugin answered that it stopped the turn: the agent is told all the same", async () => {
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "user" },
+    ])
+    const open = owner("POST", PATH, { model: "hub/other" })
+    const instruction = await asked()
+    t.clock.advance(15_000)
+    expect((await open).status).toBe(504)
+    // the hosts' pruning runs before the plugin's late answer
+    t.clock.advance(6_000)
+    t.server.tick()
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_a", outcome: "interrupted" },
+    ])
+    await ack(t, HOST, instruction.id, {
+      changed: true,
+      model: "hub/other",
+      effort: "default",
+      interrupted: true,
+    })
+    const [prompt = "", ...more] = await typed()
+    expect(more).toEqual([])
+    expect(prompt.split("\n")[0]).toBe("[autocode] your model changed")
+    expect(prompt).toContain(
+      "The owner changed your model from hub/opus to hub/other. Your turn " +
+        "was stopped while OpenCode retried a request to hub/opus. Continue " +
+        "where you left off, on the new model.",
+    )
+  })
+
+  // The review: the plugin goes by the session's own model, the server by
+  // the one it last knew. The owner had switched the session in OpenCode.
+  test("the plugin stopped the turn and the server sees no other model: the agent is told all the same, and at once whatever agent.min_interval", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.min_interval": "30m" },
+    })
+    // a prompt of Autocode's a moment ago: the interval runs from it
+    await owner("POST", "/v1/messages", { to: "team:a", text: "hi" })
+    expect((await typed()).length).toBe(1)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    const open = owner("POST", PATH, { model: "hub/opus" })
+    const instruction = await asked()
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_a", outcome: "interrupted" },
+    ])
+    await ack(t, HOST, instruction.id, {
+      changed: true,
+      model: "hub/opus",
+      effort: "high",
+      interrupted: true,
+    })
+    expect((await open).status).toBe(200)
+    const [prompt = "", ...more] = await typed()
+    expect(more).toEqual([])
+    expect(prompt).toContain(
+      "The owner changed your model to hub/opus (effort high). Your turn " +
+        "was stopped while OpenCode retried a request. Continue where you " +
+        "left off, on the new model.",
+    )
+  })
+
   test("an effort alone un-sticks nothing: the agent in error keeps its retry's time and is told nothing", async () => {
     await fails()
     await change({ effort: "max" }, SET("hub/opus", "max"))

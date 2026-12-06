@@ -29,6 +29,10 @@ export const MODEL_SUBJECT = "your model changed"
 
 // How long the owner's call waits for the plugin's answer.
 export const MODEL_WAIT_MS = 15_000
+// How long an instruction that the plugin fetched and has not answered in
+// that time is kept for its late answer (1.4.2: the plugin may have
+// stopped a turn, which the agent must be told).
+export const MODEL_KEEP_MS = 60_000
 // How often the wait looks for it.
 const LOOK_MS = 50
 
@@ -191,6 +195,9 @@ export async function ownerSetsModel(
       // false: the plugin has it, and may still carry it out. A pruned one
       // cannot say whether the plugin had fetched it: the same is said
       const back = state ? d.hosts.cancel(instruction) : false
+      // the plugin has it: its late answer is still taken (hosts.ts,
+      // modelStopped)
+      if (state && !back) d.hosts.keep(instruction, MODEL_KEEP_MS)
       throw new AutocodeError(
         "no_answer",
         back
@@ -242,6 +249,7 @@ export async function ownerSetsModel(
   const now = said ? (text(answer.effort, 100) ?? null) : effort
   const interrupted = answer.interrupted === true
   d.set(id, model, now, interrupted)
-  if (model !== row.model)
+  // a turn that the plugin stopped was told where its answer came in
+  if (model !== row.model && !interrupted)
     d.changed?.(id, { from: row.model, to: model, effort: now, interrupted })
 }

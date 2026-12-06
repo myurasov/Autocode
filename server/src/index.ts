@@ -510,7 +510,9 @@ export async function startServer(
   const unstick = (agent: string, change: ModelChange) => {
     const failed = retries.errorOf(agent)
     if (!change.interrupted && !failed) return
-    const from = change.from ? ` from ${change.from}` : ""
+    // the old model, where the server knew another than the new one
+    const old = change.from && change.from !== change.to ? change.from : null
+    const from = old ? ` from ${old}` : ""
     // OpenCode says "default" of a model that was set with no effort
     const effort =
       change.effort && change.effort !== "default"
@@ -518,7 +520,7 @@ export async function startServer(
         : ""
     const why = change.interrupted
       ? "Your turn was stopped while OpenCode retried a request" +
-        (change.from ? ` to ${change.from}` : "") +
+        (old ? ` to ${old}` : "") +
         "."
       : `Your last turn failed (${failed}).`
     messages.notice(
@@ -532,6 +534,28 @@ export async function startServer(
       try {
         retries.request(agent, "owner")
       } catch {}
+    // a stopped turn's notice is the owner's own doing: it does not wait
+    // for agent.min_interval (the review of the change)
+    else
+      db.query("UPDATE agents SET last_injection_at = NULL WHERE id = ?").run(
+        agent,
+      )
+  }
+  hosts.onModelStopped = (session, model, effort) => {
+    const agent = runOf(session) ?? agents.agentOfSession(session)
+    if (!agent) return
+    const from =
+      (
+        db.query("SELECT model FROM agents WHERE id = ?").get(agent) as {
+          model: string | null
+        } | null
+      )?.model ?? null
+    unstick(agent, {
+      from,
+      to: model ?? from ?? "its new one",
+      effort,
+      interrupted: true,
+    })
   }
   hosts.onTurnEnded = (agent, outcome, error, reply, background, empty) => {
     // an empty turn (1.4.2: nothing started it, the model was not asked)

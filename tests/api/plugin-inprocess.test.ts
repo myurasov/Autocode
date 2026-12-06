@@ -2470,7 +2470,7 @@ describe("the plugin in-process, tier 0b", () => {
           assistantMessageID: "msg_over",
         }),
       )
-      await Bun.sleep(200)
+      await Bun.sleep(500)
       // the retrying one: stopped after the model is set; the plugin
       // answers once OpenCode has said the turn's end
       const answer = change(dir, "ses_rty", to, "high")
@@ -2478,6 +2478,13 @@ describe("the plugin in-process, tier 0b", () => {
         what: "the retrying turn to be stopped",
       })
       expect(sets("ses_rty").length).toBe(1)
+      // the answer waits for the turn's end: the server hears of that first
+      expect(
+        await Promise.race([
+          answer.then(() => "answered"),
+          Bun.sleep(300).then(() => "waits"),
+        ]),
+      ).toBe("waits")
       fake.emit(event("session.execution.interrupted", "ses_rty"))
       expect(await answer).toEqual({ ...set, interrupted: true })
       expect(stops()).toEqual([{ sessionID: "ses_rty", resume: false }])
@@ -2489,7 +2496,7 @@ describe("the plugin in-process, tier 0b", () => {
       // the model it has, stop nothing
       fake.emit(event("session.execution.started", "ses_rty"))
       fake.emit(retry("ses_rty"))
-      await Bun.sleep(200)
+      await Bun.sleep(500)
       expect(await change(dir, "ses_rty", undefined, "low")).toEqual({
         changed: true,
         model: to,
