@@ -1485,6 +1485,12 @@ of the session with a summary. Autocode starts it between turns, once the contex
 
 If the model's window is not known, a share counts as its `max`, or as 500,000 tokens.
 
+**Where the window comes from.** OpenCode's list of models says it, and Autocode asks again as each turn starts.
+That list can be wrong for a while: for a model of the Claude Agent provider it has said 200,000 tokens where
+the model holds 1,000,000. So Autocode does not believe a window that is smaller than the context the session
+already holds: it keeps the window it knew, or counts the window as not known. To be independent of the window,
+set the threshold in tokens (`500000`).
+
 **By model.** A provider may charge more per step above some context size for one model only. So the value may
 carry thresholds for models after its default:
 

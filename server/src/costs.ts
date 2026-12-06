@@ -483,13 +483,27 @@ export class Costs {
     )?.compacting
     // a step without the model's window keeps the last known one (the final
     // review: one such step had turned compaction off)
-    if (Number.isInteger(context) && context >= 0 && !compacting)
+    if (Number.isInteger(context) && context >= 0 && !compacting) {
+      /*
+       * A window smaller than what the step held is wrong (1.4.1; the
+       * owner, 2026-12-05: "why messages to ... state that
+       * "agent.compact_at" is 100,000??": OpenCode's list said 200,000 for
+       * a model of 1,000,000, and half of it compacted sessions at
+       * 100,000). A session cannot hold more than its model's window: such
+       * a window is not taken, and a known one that the step outgrew is
+       * forgotten, so the setting's cap holds until a right one comes.
+       */
+      const said = windowOf(event.limit)
+      const window = said !== null && said < context ? null : said
       this.db
         .query(
-          "UPDATE agents SET context_tokens = ?, " +
-            "context_limit = COALESCE(?, context_limit) WHERE id = ?",
+          "UPDATE agents SET context_tokens = ?, context_limit = CASE " +
+            "WHEN ? IS NOT NULL THEN ? " +
+            "WHEN context_limit < ? THEN NULL " +
+            "ELSE context_limit END WHERE id = ?",
         )
-        .run(context, windowOf(event.limit), agent)
+        .run(context, window, window, context, agent)
+    }
     // the agent's model: its own session's last step (a Subagent's step,
     // with no context of the agent's, may run another model)
     this.noteModel(agent, event, Number.isInteger(context))
@@ -638,7 +652,14 @@ export class Costs {
     const model = typeof event?.model === "string" ? event.model.trim() : ""
     if (!model || model.length > 200) return
     const limit = windowOf(event.limit)
-    if (limit !== null)
+    // not one that is smaller than the context of the session's last step:
+    // it cannot be right (1.4.1, as for a step's)
+    const held = (
+      this.db
+        .query("SELECT context_tokens FROM agents WHERE id = ?")
+        .get(agent) as { context_tokens: number | null } | null
+    )?.context_tokens
+    if (limit !== null && !(typeof held === "number" && limit < held))
       this.db
         .query("UPDATE agents SET context_limit = ? WHERE id = ?")
         .run(limit, agent)

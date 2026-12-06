@@ -192,6 +192,97 @@ describe("the model at a turn's start", () => {
   })
 })
 
+/*
+ * 1.4.1 (the owner, 2026-12-05: "why messages to ... state that
+ * "agent.compact_at" is 100,000??"). A plugin said a window of 200,000 for
+ * sessions on a model of 1,000,000 (OpenCode's list of the Claude Agent
+ * provider's models was wrong for a while), one of them holding 404,856
+ * tokens then, and half of that window compacted them at 100,000. A session
+ * cannot hold more than its model's window: a window smaller than the
+ * context the session holds is wrong, and is not taken.
+ */
+describe("a window smaller than the context the session holds", () => {
+  const fable = { model: "claude-agent/fable", model_name: "Fable 5.2" }
+  const cost = async () => (await agent()).cost
+
+  test("a step that held more than the window said with it keeps the window that was known", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 380_000 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 380_000,
+      context_limit: 1_000_000,
+      compact_at: 500_000,
+    })
+    await report(t, HOST, [
+      step({ ...fable, limit: 200_000, context: 404_856 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 404_856,
+      context_limit: 1_000_000,
+      compact_at: 500_000,
+    })
+  })
+
+  test("with no window known before, it stays not known: the setting's cap holds", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 200_000, context: 404_856 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 404_856,
+      context_limit: null,
+      compact_at: 500_000,
+    })
+  })
+
+  test("a known window that a step outgrew is forgotten", async () => {
+    // the turn starts on a model new to the agent: its window is taken
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect((await cost()).context_limit).toBe(200_000)
+    // its first step held twice as much: the window was wrong
+    await report(t, HOST, [
+      step({ ...fable, limit: 200_000, context: 404_856 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context_limit: null,
+      compact_at: 500_000,
+    })
+    // the right one is taken when it comes
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 405_000 }),
+    ])
+    expect((await cost()).context_limit).toBe(1_000_000)
+  })
+
+  test("a turn's start does not take a window smaller than the context of the last step", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 404_856 }),
+    ])
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await cost()).toMatchObject({
+      context_limit: 1_000_000,
+      compact_at: 500_000,
+    })
+    // one that fits is taken, at a start too
+    await report(t, HOST, [started({ ...fable, limit: 800_000 })])
+    expect((await cost()).context_limit).toBe(800_000)
+  })
+
+  test("a window that fits is taken as before: a smaller model's from its first step", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 150_000 }),
+    ])
+    await report(t, HOST, [
+      step({ model: "hub/small", limit: 200_000, context: 150_000 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 150_000,
+      context_limit: 200_000,
+      compact_at: 100_000,
+    })
+  })
+})
+
 describe("the model that answered", () => {
   const answered = (model: unknown, requested?: unknown) => ({
     type: "answered",

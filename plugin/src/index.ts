@@ -1092,18 +1092,26 @@ export default {
      * A model step's cost and context (tier 0e): a Subagent's counts for its
      * top-level session; the context is the top-level session's own.
      */
-    // each model's window, name and rates, from OpenCode's list
+    /*
+     * Each model's window, name and rates, from OpenCode's list. The list
+     * is asked again as each turn starts (`fresh`; 1.4.1, the owner,
+     * 2026-12-05: "why messages to ... state that "agent.compact_at" is
+     * 100,000??"): it can be wrong for a while (the Claude Agent provider's
+     * said 200,000 for a model of 1,000,000), and the first answer was kept
+     * for as long as the plugin ran. Within a turn the answer is used as it
+     * is: a step asks nothing.
+     */
     const known = new Map<
       string,
       { limit: number; name?: string; rates?: Kinds }
     >()
-    const modelFor = async (ref: any) => {
+    const modelFor = async (ref: any, fresh = false) => {
       const key = `${ref?.providerID}/${ref?.id}`
-      if (!known.has(key)) {
+      if (fresh || !known.has(key)) {
         const models = listOf(await ctx.model.list({}).catch(() => undefined))
         const n = windowOf(models, ref)
-        // a failed list is asked again next time
-        if (n === undefined) return undefined
+        // a failed list is asked again next time; what was known stays
+        if (n === undefined) return known.get(key)
         known.set(key, {
           limit: n,
           name: nameOf(models, ref),
@@ -1120,7 +1128,7 @@ export default {
      * OpenCode's default model, whose smaller window then started a
      * compaction).
      */
-    const modelOf = async (raw: string) => {
+    const modelOf = async (raw: string, fresh = false) => {
       let read = true
       const info = await ctx.session.get({ sessionID: raw }).catch(() => {
         read = false
@@ -1136,7 +1144,7 @@ export default {
           ? ref.variant
           : ""
         : undefined
-      const found = ref ? await modelFor(ref) : undefined
+      const found = ref ? await modelFor(ref, fresh) : undefined
       let limit = found?.limit
       // its name as OpenCode's list has it (the owner, 2026-11-17)
       let name = found?.name
@@ -1151,7 +1159,7 @@ export default {
           const listed =
             Number.isFinite(n) && n > 0 && typeof m.name === "string"
               ? undefined
-              : await modelFor(ref)
+              : await modelFor(ref, fresh)
           limit = Number.isFinite(n) && n > 0 ? n : listed?.limit
           name = typeof m.name === "string" ? m.name.trim() : listed?.name
           rates = ratesOf([m], ref) ?? listed?.rates
@@ -1479,7 +1487,9 @@ export default {
               const now =
                 outcome === "started" && registered.has(session)
                   ? await within(
-                      modelOf(session).catch(() => undefined),
+                      // the list is asked again: a turn's start says what
+                      // OpenCode knows of the model now (1.4.1)
+                      modelOf(session, true).catch(() => undefined),
                       MODEL_WAIT_MS,
                     )
                   : undefined

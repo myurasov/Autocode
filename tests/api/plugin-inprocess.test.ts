@@ -1249,6 +1249,54 @@ describe("the plugin in-process, tier 0b", () => {
     })
   })
 
+  /*
+   * 1.4.1 (the owner, 2026-12-05: "why messages to ... state that
+   * "agent.compact_at" is 100,000??"). OpenCode's list of a provider's
+   * models can say a wrong window for a while (the Claude Agent
+   * provider's: 200,000 for a model of 1,000,000). The plugin kept the
+   * first answer for as long as it ran, and half of it compacted sessions
+   * at 100,000. It asks again as each turn starts.
+   */
+  test("a model's window is asked for again as each turn starts: a wrong one lasts a turn", async () => {
+    const dir = join(root, "work-141-window")
+    const sessions: Session[] = [
+      {
+        id: "ses_win",
+        directory: dir,
+        model: { providerID: "claude-agent", id: "fable", variant: "xhigh" },
+      },
+    ]
+    const fable = MODELS.find((m) => m.id === "fable")!
+    const windowIs = (n: number) =>
+      until(
+        async () =>
+          (await agentOf("inproc:window")).cost.context_limit === n ||
+          undefined,
+        { what: `a window of ${n}` },
+      )
+    const event = (type: string) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: "ses_win" },
+    })
+    fable.limit.context = 200_000
+    try {
+      const fake = await connected(() => startPlugin(dir, sessions))
+      await register(fake, "ses_win", "inproc:window")
+      // OpenCode's list is wrong when the plugin first asks
+      fake.emit(event("session.execution.started"))
+      await windowIs(200_000)
+      fake.emit(event("session.execution.succeeded"))
+      // it has the model's own window now: the next turn's start says it
+      fable.limit.context = 1_000_000
+      fake.emit(event("session.execution.started"))
+      await windowIs(1_000_000)
+      fake.emit(event("session.execution.succeeded"))
+    } finally {
+      fable.limit.context = 1_000_000
+    }
+  })
+
   // The review before 1.1.0-rc7: the plugin's one event loop waited for
   // the session's model at a turn's start, however long that took.
   test("a turn's start does not wait for a session that cannot be read in time: it is said without the model", async () => {
