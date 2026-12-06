@@ -102,6 +102,72 @@ test("a provider that fails, then answers again: the error state, a retry, recov
 }, 300_000)
 
 /*
+ * 1.4.2 (the owner, 2026-12-05: an agent "errored out with "Error:
+ * Provider request failed with HTTP 429 ...", but it is not detected"). A
+ * provider's rate limit: OpenCode gives up on the turn as for a 500, and
+ * 2.4.5 then starts a turn of its own that ends "succeeded" at once, with
+ * nothing in it. Autocode took that for the recovery: the agent stood idle
+ * with a failed turn and no retry came. The error state must hold until a
+ * retry is answered.
+ */
+test("a provider's rate limit (429): the error state holds until a retry is answered", async () => {
+  await Promise.all(
+    nodes.map(async (node) => {
+      const oc = new OpenCode(node)
+      const s = await readySession(oc)
+      const id = `e2e:${run}:${node}:limit`
+      await callTool(oc, s.id, "autocode_me", { action: "register", id })
+      await new FakeModel(node).script(
+        [
+          ...Array.from({ length: FAILS }, () => ({
+            session: s.id,
+            kind: "primary" as const,
+            error: { status: 429 },
+          })),
+          { session: s.id, reply: `Recovered ${id}.` },
+        ],
+        true,
+      )
+      await oc.prompt(s.id, `Work for ${id}.`)
+      const failed = await agentStatus(id, "error", 170_000)
+      expect(failed.error, node).toMatchObject({
+        type: "provider.rate-limit",
+        retries: 0,
+        retryable: true,
+      })
+      // the retry reaches the model, which answers again
+      const retry = await until(
+        async () =>
+          (await prompts(node, s.id)).find((p) =>
+            p.includes("[autocode] retry 1"),
+          ),
+        { timeoutMs: 60_000, intervalMs: 500, what: `the retry on ${node}` },
+      )
+      expect(retry).toContain("Your last turn failed: provider.rate-limit (at ")
+      const ok = await agentStatus(id, "idle", 60_000)
+      expect(ok.error, node).toBeUndefined()
+      const recovered = (
+        await admin("GET", `/v1/history?kind=agent.recovered&agent=${id}`)
+      ).history
+      expect(recovered.length, node).toBe(1)
+      expect(recovered[0].data).toMatchObject({
+        error: "provider.rate-limit",
+        retries: 1,
+      })
+      // what OpenCode did after the failure, for the run's record: an
+      // empty turn of its own (2.4.5) or none (2.3.0)
+      const ends = (
+        await admin("GET", `/v1/history?kind=turn.ended&agent=${id}`)
+      ).history.map((h: any) => h.data)
+      console.log(
+        `rate limit on ${node}: turn ends, newest first:`,
+        JSON.stringify(ends),
+      )
+    }),
+  )
+}, 300_000)
+
+/*
  * 1.4.0-alpha1 (the owner, 2026-12-05: "i want to impolement an automatic
  * recovery for such failures", after sessions set to claude-agent/fable
  * with the effort xhigh began to fail with "Variant unavailable for
