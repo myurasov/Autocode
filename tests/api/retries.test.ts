@@ -265,6 +265,64 @@ describe("an empty turn after a failed one", () => {
     expect((await kinds("agent.recovered")).length).toBe(2)
   })
 
+  // The review of the fix: the ten seconds are OpenCode's own times of the
+  // two events, not when the server heard of them.
+  test("the events' own times decide: an empty turn that the server hears of late is empty, a late one heard at once is not", async () => {
+    const at = 1_800_000_000_000
+    const ends = (outcome: string, when: number, error?: string) =>
+      report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome,
+          at: when,
+          ...(error ? { error } : {}),
+        },
+      ])
+    const starts = (when: number) =>
+      report(t, HOST, [{ type: "turn.started", session: "ses_a", at: when }])
+    await ends("failed", at, "provider.rate-limit")
+    // the plugin's connection was down for a minute between the two
+    t.clock.advance(MIN)
+    await starts(at + 4)
+    await ends("succeeded", at + 8)
+    expect((await agent()).status).toBe("error")
+    // a turn that started a minute after the failure, heard of at once
+    await starts(at + MIN)
+    await ends("succeeded", at + MIN + 5)
+    expect((await agent()).status).toBe("idle")
+  })
+
+  // The review of the fix: nothing pins that a prompt of Autocode's makes
+  // the turn somebody's, also within the ten seconds.
+  test("a retry's turn within ten seconds of the failure is the retry's: with no step counted it is the recovery", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_interval": "2s" },
+    })
+    await fail("provider.rate-limit")
+    t.clock.advance(2 * SEC)
+    const [retry] = await tick()
+    expect(retry).toStartWith("[autocode] retry 1\n\n")
+    await started()
+    await ended("succeeded")
+    expect((await agent()).status).toBe("idle")
+    expect((await kinds("agent.recovered")).length).toBe(1)
+  })
+
+  // The review of the fix: a session's idle time is also set by its
+  // machine's hello, which is not a turn's end.
+  test("a turn within ten seconds of the machine's hello, long after the failure, is a turn as ever", async () => {
+    await fail("provider.rate-limit")
+    t.clock.advance(5 * MIN)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "user" },
+    ])
+    await hello(t, HOST)
+    await started()
+    await ended("succeeded")
+    expect((await agent()).status).toBe("idle")
+  })
+
   test("the same turn later than ten seconds after the failure, or after a turn that succeeded, is a turn as ever", async () => {
     await fail("provider.rate-limit")
     t.clock.advance(11 * SEC)

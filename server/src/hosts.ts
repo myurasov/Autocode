@@ -726,15 +726,13 @@ export class Hosts {
      */
     const before = this.db
       .query(
-        "SELECT inject_pending_at, turn_cause, turn_kind, last_outcome, " +
-          "idle_since FROM sessions WHERE id = ? AND deleted_at IS NULL",
+        "SELECT inject_pending_at, turn_cause, turn_kind FROM sessions " +
+          "WHERE id = ? AND deleted_at IS NULL",
       )
       .get(session) as {
       inject_pending_at: number | null
       turn_cause: string | null
       turn_kind: string | null
-      last_outcome: string | null
-      idle_since: number | null
     } | null
     const pending = before?.inject_pending_at
     const named =
@@ -807,13 +805,15 @@ export class Hosts {
       )
       .run(this.now(), cause, kind, session)
     if (!res.changes) return
-    // a turn that nothing started, right after a failed one (emptyTurn)
+    // a turn that nothing started, right after a failed one (emptyTurn):
+    // nothing of Autocode's on its way, no starter named by the plugin
+    const failed = this.failedAt.get(session)
     if (
       prompted === null &&
+      !pending &&
       (by === undefined || by === null) &&
-      before?.last_outcome === "failed" &&
-      typeof before.idle_since === "number" &&
-      this.now() - before.idle_since <= EMPTY_AFTER_MS
+      failed !== undefined &&
+      this.eventTime(at) - failed <= EMPTY_AFTER_MS
     )
       this.unstarted.add(session)
     else this.unstarted.delete(session)
@@ -829,11 +829,29 @@ export class Hosts {
   /*
    * The sessions whose running turn started within EMPTY_AFTER_MS of their
    * failed turn's end, with nothing that the server knows to start it: no
-   * prompt of Autocode's was on its way, and the plugin named no starter
-   * (a typed prompt, a notice of OpenCode's, a compaction). In memory: a
-   * turn that spans a restart of the server is a turn as ever.
+   * prompt or compaction of Autocode's was on its way, and the plugin
+   * named no starter (a typed prompt, a notice of OpenCode's, a
+   * compaction). In memory: a turn that spans a restart of the server is a
+   * turn as ever.
    */
   private readonly unstarted = new Set<string>()
+
+  /*
+   * When each session's turn failed, until a turn of it ends another way:
+   * the failed end's own time, and an empty turn's after it (a chain of
+   * them). Not the session's idle time, which a machine's hello and a
+   * registration set too (the review of the fix).
+   */
+  private readonly failedAt = new Map<string, number>()
+
+  // OpenCode's own time of an event, which the plugin sends with it; the
+  // server's for an event without one. The two ends of OpenCode's empty
+  // turn are milliseconds apart there, whenever the server hears of them.
+  private eventTime(at: unknown): number {
+    return typeof at === "number" && Number.isFinite(at) && at > 0
+      ? at
+      : this.now()
+  }
 
   /*
    * Whether the turn that ends "succeeded" is empty (1.4.2; the owner,
@@ -866,6 +884,9 @@ export class Hosts {
   ) {
     if (!this.fresh(session, at, "ended")) return
     const empty = this.emptyTurn(session, outcome)
+    if (outcome === "failed" || empty)
+      this.failedAt.set(session, this.eventTime(at))
+    else this.failedAt.delete(session)
     // an empty turn leaves what the turn before it came to
     const res = empty
       ? this.db
