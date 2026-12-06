@@ -31,6 +31,16 @@ cat > "$cfgdir/opencode.json" <<EOF
             "output": 2,
             "cache": { "read": 0.1, "write": 1.25 }
           }
+        },
+        "other": {
+          "name": "Fake other",
+          "limit": { "context": 200000, "output": 8192 },
+          "variants": [{ "id": "high" }],
+          "cost": {
+            "input": 1,
+            "output": 2,
+            "cache": { "read": 0.1, "write": 1.25 }
+          }
         }
       }
     }

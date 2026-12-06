@@ -107,6 +107,9 @@ const ASK_EVENTS = [
 const ANSWERED_PROVIDER = "claude-agent"
 // How long a turn's start waits for its session's model (1.1.0-rc7).
 const MODEL_WAIT_MS = 3000
+// How long the owner's change of a model waits for the end of the turn it
+// stopped (1.4.2), so that the server hears of that end before the answer.
+const STOP_WAIT_MS = 5000
 
 // A promise's value, or nothing once the time is up.
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -574,6 +577,30 @@ export default {
      * The server only knows the model of the session's last step, which
      * is another one after the owner switched the session in OpenCode.
      */
+    /*
+     * The sessions whose turn is in OpenCode's retries (1.4.2): the
+     * provider failed a request and OpenCode asks again
+     * (session.retry.scheduled, "Retrying in 7s · attempt 3" in its
+     * pages), until a step of the session ends or its turn does.
+     */
+    const retrying = new Set<string>()
+    // Who waits for a session's turn to end: called once its end is
+    // reported.
+    const turnEnds = new Map<string, Set<() => void>>()
+    const turnEnd = (session: string, ms: number) =>
+      new Promise<void>((resolve) => {
+        const list = turnEnds.get(session) ?? new Set<() => void>()
+        const done = () => {
+          clearTimeout(timer)
+          list.delete(done)
+          if (!list.size) turnEnds.delete(session)
+          resolve()
+        }
+        const timer = setTimeout(done, ms)
+        list.add(done)
+        turnEnds.set(session, list)
+      })
+
     const setModel = async (
       session: string,
       model: unknown,
@@ -629,7 +656,35 @@ export default {
         `model of ${session}: set by the owner to ${now.model}, effort ` +
           `${now.effort ?? "none"}`,
       )
-      return { changed: true, model: now.model, effort: now.effort }
+      /*
+       * Another model, while the turn retries on the old one (1.4.2; the
+       * owner, 2026-12-05: "when i switch model, agent shopuld cancel old
+       * model retruies ..."): the turn is stopped, so that the agent goes
+       * on on the new model at once (the server tells it). The turn's end
+       * is awaited: the server hears of it before this answer.
+       */
+      let interrupted = false
+      if (now.model !== sessionModel(info)?.model && retrying.has(session)) {
+        const ended = turnEnd(session, STOP_WAIT_MS)
+        const done = await ctx.session
+          .interrupt({ sessionID: session, resume: false })
+          .catch((err: unknown) => {
+            log(`interrupt ${session}: ${(err as Error)?.message ?? err}`)
+            return undefined
+          })
+        if (done?.interrupted) {
+          interrupted = true
+          retrying.delete(session)
+          log(`interrupt ${session}: it retried on the model it had`)
+          await ended
+        }
+      }
+      return {
+        changed: true,
+        model: now.model,
+        effort: now.effort,
+        ...(interrupted ? { interrupted: true } : {}),
+      }
     }
 
     const handle = async (instruction: Instruction): Promise<unknown> => {
@@ -1343,6 +1398,7 @@ export default {
         inputs.clear()
         shells.clear()
         outside.clear()
+        retrying.clear()
         try {
           const types = [
             "session.created",
@@ -1352,6 +1408,7 @@ export default {
             ...INBOX_EVENTS,
             ...SHELL_EVENTS,
             "session.step.ended",
+            "session.retry.scheduled",
             "session.usage.updated",
             ...Object.keys(COMPACTION_EVENTS),
           ]
@@ -1364,9 +1421,17 @@ export default {
               void onAskEvent(event)
               continue
             }
+            if (event.type === "session.retry.scheduled") {
+              // OpenCode asks the provider again: the turn retries
+              const sid = String(data?.sessionID ?? "")
+              if (sid) retrying.add(sid)
+              continue
+            }
             if (event.type === "session.step.ended") {
               // in order per session; a turn's end waits for its steps
               const sid = String(data?.sessionID ?? "")
+              // a step ended: the retries before it are over
+              retrying.delete(sid)
               // a turn runs there: its totals' rises are its own
               if (mine.has(sid)) outside.step(sid)
               const prev = steps.get(sid) ?? Promise.resolve()
@@ -1458,6 +1523,8 @@ export default {
             } else if (event.type in TURN_EVENTS) {
               const outcome =
                 TURN_EVENTS[event.type as keyof typeof TURN_EVENTS]
+              // a turn's start and its end: no retries of it wait
+              retrying.delete(session)
               // before anything is awaited: the totals that follow are
               // read against it (the sessions whose totals are followed)
               if (mine.has(session))
@@ -1567,6 +1634,9 @@ export default {
                       ...(background ? { background } : {}),
                     },
               )
+              // its end is reported: who waited for it goes on
+              if (outcome !== "started")
+                for (const done of [...(turnEnds.get(session) ?? [])]) done()
             }
           }
         } catch (err) {

@@ -119,6 +119,14 @@ test("a provider's rate limit (429): the error state holds until a retry is answ
       await callTool(oc, s.id, "autocode_me", { action: "register", id })
       await new FakeModel(node).script(
         [
+          // as it was live: the limit came in the middle of the work, after
+          // steps that called tools
+          {
+            session: s.id,
+            tool_calls: [
+              { name: "autocode_me", arguments: { action: "status" } },
+            ],
+          },
           ...Array.from({ length: FAILS }, () => ({
             session: s.id,
             kind: "primary" as const,
@@ -163,6 +171,88 @@ test("a provider's rate limit (429): the error state holds until a retry is answ
         `rate limit on ${node}: turn ends, newest first:`,
         JSON.stringify(ends),
       )
+    }),
+  )
+}, 300_000)
+
+/*
+ * 1.4.2 (the owner, 2026-12-05: "when i switch model, agent shopuld cancel
+ * old model retruies and receive a message about that so it starts work on
+ * new model"; his session still said "Retrying in 7s · attempt 3 · Model
+ * capacity reached for ..." on the old model). The provider fails the old
+ * model's requests and OpenCode asks again; the owner sets another model:
+ * the plugin stops the turn, the agent is told, and its next turn runs on
+ * the new model.
+ */
+test("the owner's change of a model stops a turn that retries on the old one: the agent is told and goes on, on the new model", async () => {
+  await Promise.all(
+    nodes.map(async (node) => {
+      const oc = new OpenCode(node)
+      const s = await readySession(oc)
+      const id = `e2e:${run}:${node}:switch`
+      await callTool(oc, s.id, "autocode_me", { action: "register", id })
+      const fake = new FakeModel(node)
+      const asked = async (model: string) =>
+        (await fake.requests()).filter(
+          (r) =>
+            r.session === s.id && r.kind === "primary" && r.model === model,
+        )
+      const before = (await asked("main")).length
+      await fake.script(
+        [
+          // the old model's provider is out of capacity for good
+          ...Array.from({ length: 40 }, () => ({
+            session: s.id,
+            model: "main",
+            kind: "primary" as const,
+            error: { status: 429 },
+          })),
+          { session: s.id, model: "other", reply: `Went on ${id}.` },
+        ],
+        true,
+      )
+      await oc.prompt(s.id, `Work for ${id}.`)
+      // OpenCode asked again: the turn is in its retries
+      await until(async () => (await asked("main")).length >= before + 2, {
+        timeoutMs: 60_000,
+        intervalMs: 250,
+        what: `OpenCode's retry on ${node}`,
+      })
+      const reply = await admin("POST", `/v1/agents/${id}/model`, {
+        model: "fake/other",
+      })
+      expect(reply.agent.model, node).toBe("fake/other")
+      const change = (
+        await admin("GET", `/v1/history?kind=agent.model&agent=${id}`)
+      ).history[0].data
+      expect(change, node).toMatchObject({
+        model: "fake/other",
+        was_model: "fake/main",
+        by: "owner",
+        interrupted: true,
+      })
+      // the notice is a prompt of its own, and the new model answers it
+      const told = await until(
+        async () =>
+          (await asked("other")).find((r) =>
+            JSON.stringify(r.messages).includes(
+              "[autocode] your model changed",
+            ),
+          ),
+        { timeoutMs: 60_000, intervalMs: 500, what: `the notice on ${node}` },
+      )
+      expect(JSON.stringify(told.messages)).toContain(
+        "The owner changed your model from fake/main to fake/other. Your " +
+          "turn was stopped while OpenCode retried a request to fake/main. " +
+          "Continue where you left off, on the new model.",
+      )
+      const ok = await agentStatus(id, "idle", 60_000)
+      expect(ok.error, node).toBeUndefined()
+      expect(ok.model, node).toBe("fake/other")
+      // no request went to the old model after the change
+      const old = (await asked("main")).length
+      await Bun.sleep(3000)
+      expect((await asked("main")).length, node).toBe(old)
     }),
   )
 }, 300_000)

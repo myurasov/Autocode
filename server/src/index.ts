@@ -511,7 +511,11 @@ export async function startServer(
     const failed = retries.errorOf(agent)
     if (!change.interrupted && !failed) return
     const from = change.from ? ` from ${change.from}` : ""
-    const effort = change.effort ? ` (effort ${change.effort})` : ""
+    // OpenCode says "default" of a model that was set with no effort
+    const effort =
+      change.effort && change.effort !== "default"
+        ? ` (effort ${change.effort})`
+        : ""
     const why = change.interrupted
       ? "Your turn was stopped while OpenCode retried a request" +
         (change.from ? ` to ${change.from}` : "") +

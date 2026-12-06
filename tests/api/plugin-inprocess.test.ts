@@ -2426,6 +2426,79 @@ describe("the plugin in-process, tier 0b", () => {
     })
 
     /*
+     * 1.4.2 (the owner, 2026-12-05: "when i switch model, agent shopuld
+     * cancel old model retruies and receive a message about that so it
+     * starts work on new model"; his session still said "Retrying in 7s ·
+     * attempt 3 · Model capacity reached for ..." on the old model).
+     * OpenCode says each retry it plans (session.retry.scheduled).
+     */
+    test("a session whose turn is in OpenCode's retries: the model is set, then the turn is stopped and its end awaited, and the answer says so; a turn that is not retrying goes on", async () => {
+      const dir = join(root, "work-own-retrying")
+      listed = [fable("low"), NEW]
+      const fake = await connected(() =>
+        startPlugin(dir, [
+          session("ses_rty", dir),
+          session("ses_run", dir),
+          session("ses_over", dir),
+        ]),
+      )
+      const event = (type: string, id: string, data = {}) => ({
+        type,
+        location: { directory: dir },
+        data: { sessionID: id, ...data },
+      })
+      const retry = (id: string) =>
+        event("session.retry.scheduled", id, {
+          assistantMessageID: `msg_${id}`,
+          attempt: 3,
+          at: Date.now() + 7000,
+          error: { message: "Model capacity reached" },
+        })
+      const stops = () =>
+        fake.calls.filter((c) => c.kind === "interrupt").map((c) => c.input)
+      const to = "claude-agent/claude-fable-5-2[1m]"
+      const set = { changed: true, model: to, effort: "high" }
+      for (const id of ["ses_rty", "ses_run", "ses_over"])
+        fake.emit(event("session.execution.started", id))
+      fake.emit(retry("ses_rty"))
+      // a retry that was answered: its step ended
+      fake.emit(retry("ses_over"))
+      fake.emit(
+        event("session.step.ended", "ses_over", {
+          cost: 0.01,
+          tokens: { input: 10 },
+          assistantMessageID: "msg_over",
+        }),
+      )
+      await Bun.sleep(200)
+      // the retrying one: stopped after the model is set; the plugin
+      // answers once OpenCode has said the turn's end
+      const answer = change(dir, "ses_rty", to, "high")
+      await until(async () => stops().length > 0, {
+        what: "the retrying turn to be stopped",
+      })
+      expect(sets("ses_rty").length).toBe(1)
+      fake.emit(event("session.execution.interrupted", "ses_rty"))
+      expect(await answer).toEqual({ ...set, interrupted: true })
+      expect(stops()).toEqual([{ sessionID: "ses_rty", resume: false }])
+      // the others run on: nothing is stopped
+      expect(await change(dir, "ses_run", to, "high")).toEqual(set)
+      expect(await change(dir, "ses_over", to, "high")).toEqual(set)
+      expect(stops().length).toBe(1)
+      // the stopped one's next turn retries again: an effort alone, and
+      // the model it has, stop nothing
+      fake.emit(event("session.execution.started", "ses_rty"))
+      fake.emit(retry("ses_rty"))
+      await Bun.sleep(200)
+      expect(await change(dir, "ses_rty", undefined, "low")).toEqual({
+        changed: true,
+        model: to,
+        effort: "low",
+      })
+      expect(stops().length).toBe(1)
+    })
+
+    /*
      * An effort alone (the review of 1.4.0). The server sent the model
      * it last saw for the agent with it: after the owner had switched the
      * session to another model in OpenCode, and before a step ran on that
