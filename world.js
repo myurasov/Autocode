@@ -82,7 +82,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.4.1-demo',
+    plugin_version: '1.4.3-demo',
     last_seen: seen ?? iso(base),
   }));
 
@@ -1526,7 +1526,7 @@ window.DEMO_WORLD = function buildWorld(base) {
   ].map(([[id, name], efforts]) => ({ id, name, efforts }));
 
   return {
-    server: { id: 'home', version: '1.4.1-demo' },
+    server: { id: 'home', version: '1.4.3-demo' },
     hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, runPrompt, links,
     history, settings, models,
   };

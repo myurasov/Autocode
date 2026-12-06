@@ -993,6 +993,9 @@ p.hint {
 table.runs td.id {
   min-width: 9rem;
 }
+table.runs td.job {
+  min-width: 9rem;
+}
 table.wakes td.text,
 table.wakes td.check code {
   overflow-wrap: anywhere;
