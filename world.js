@@ -466,7 +466,7 @@ window.DEMO_WORLD = function buildWorld(base) {
    * comes minutes after its message. An end writes only while it exists: an
    * agent from when it registered, an agent that is gone from its BORN to its
    * last activity, an agent of a linked server while the link is there, the
-   * owner by day. A seeded generator picks the times and the numbers, so
+   * owner by day and not after Friday's last message. A seeded generator picks the times and the numbers, so
    * every visit sees the same messages.
    */
   const BORN = {
@@ -981,6 +981,9 @@ window.DEMO_WORLD = function buildWorld(base) {
     const pick = (list) => list[Math.floor(rnd() * list.length)];
     const hex = (k) => Array.from({ length: k }, () => '0123456789abcdef'[Math.floor(rnd() * 16)]).join('');
     const MONDAY = ms('00:00');
+    // the owner's last message before the Monday (Friday's "Next week"): the
+    // owner writes nothing after it, while the agents go on writing to them
+    const QUIET = ms('17:48', 3);
     // when an end could write: [from, to] in milliseconds
     const life = (id) => {
       if (id === 'owner') return [ms('08:00', 16), MONDAY];
@@ -1004,7 +1007,7 @@ window.DEMO_WORLD = function buildWorld(base) {
       const [fb, tb] = life(b);
       const from = Math.max(fa, fb);
       const end = Math.min(ta, tb);
-      const last = end - Math.min(45 * MIN, (end - from) / 2);
+      const last = Math.min(end - Math.min(45 * MIN, (end - from) / 2), a === 'owner' ? QUIET : Infinity);
       if (last <= from) continue;
       const human = a === 'owner' || b === 'owner';
       let times;
@@ -1051,7 +1054,7 @@ window.DEMO_WORLD = function buildWorld(base) {
         };
         const [subject, text, answer] = talk[(k + off) % talk.length](x);
         out.push([`m_${hex(20)}`, iso(t), a, b, subject, text, 'processed', viaTo(b)]);
-        if (answered.has(k)) {
+        if (answered.has(k) && !(b === 'owner' && t + 40 * MIN > QUIET)) {
           const t2 = Math.max(t + 30000, Math.min(t + n(2, 40) * MIN, end - 30000));
           out.push([`m_${hex(20)}`, iso(t2), b, a, `Re: ${subject}`, answer, 'processed', viaTo(a)]);
         }
