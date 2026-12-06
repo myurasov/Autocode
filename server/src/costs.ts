@@ -71,6 +71,13 @@ export interface CompactDue {
 
 // How long the resume prompt waits for OpenCode's own resume of a cut turn.
 export const RESUME_WAIT_MS = 5000
+/*
+ * How long after a turn's start said a smaller window for the model an
+ * agent has the next start must say it again for it to be taken (1.4.1).
+ * Two starts can be seconds apart, and OpenCode's list of models may be
+ * wrong for that long.
+ */
+export const LOWER_AFTER_MS = 10 * 60_000
 
 /*
  * One of an agent's runs of today (1.2.2): what it spent today and in all
@@ -511,14 +518,20 @@ export class Costs {
       const known =
         was && model && model === was.model ? was.context_limit : null
       if (window !== null && known !== null && window < known) window = null
+      // another model than the agent had, and no window of its own taken:
+      // the old model's window is not its window
+      const other = !!was && !!model && model !== was.model
       this.db
         .query(
           "UPDATE agents SET context_tokens = ?, context_limit = CASE " +
             "WHEN ? IS NOT NULL THEN ? " +
+            "WHEN ? THEN NULL " +
             "WHEN context_limit < ? THEN NULL " +
             "ELSE context_limit END WHERE id = ?",
         )
-        .run(context, window, window, context, agent)
+        .run(context, window, window, other ? 1 : 0, context, agent)
+      // what the agent holds was measured on this model now
+      if (model) this.moved.delete(agent)
     }
     // the agent's model: its own session's last step (a Subagent's step,
     // with no context of the agent's, may run another model)
@@ -544,13 +557,20 @@ export class Costs {
       .query("SELECT model, effort FROM agents WHERE id = ?")
       .get(agent) as { model: string | null; effort: string | null } | null
     if (!was) return
-    // another model: the last one's name is not its name
+    // another model: the last one's name is not its name, nor is its
+    // window (1.4.1), and what the agent holds was measured on the last one
     this.db
       .query(
         "UPDATE agents SET model_name = CASE WHEN model IS ? " +
-          "THEN model_name ELSE NULL END, model = ?, effort = ? WHERE id = ?",
+          "THEN model_name ELSE NULL END, context_limit = CASE " +
+          "WHEN model IS ? THEN context_limit ELSE NULL END, " +
+          "model = ?, effort = ? WHERE id = ?",
       )
-      .run(model, model, effort, agent)
+      .run(model, model, model, effort, agent)
+    if (was.model !== model) {
+      this.moved.add(agent)
+      this.lowered.delete(agent)
+    }
     if (!model.startsWith(`${ANSWERED_PROVIDER}/`))
       this.db
         .query(
@@ -656,45 +676,58 @@ export class Costs {
       })
   }
 
+  /*
+   * The agents whose model became another since the last step that said
+   * what they hold (a turn's start said another model; the owner or the
+   * recovery set it): that context was measured on the old model and says
+   * nothing of the new one's window. In memory: after a restart such a
+   * context counts until the agent's next step, which can leave a window
+   * not known for that long, never a wrong one.
+   */
+  private readonly moved = new Set<string>()
+
   // The largest context that a session on this model holds now, on this
-  // server: the model's window is no smaller.
+  // server, the agent's own too: the model's window is no smaller.
   private heldOn(model: string): number {
     if (!model) return 0
-    const row = this.db
-      .query("SELECT MAX(context_tokens) AS n FROM agents WHERE model = ?")
-      .get(model) as { n: number | null } | null
-    return row?.n ?? 0
+    const rows = this.db
+      .query(
+        "SELECT id, context_tokens AS n FROM agents WHERE model = ? " +
+          "AND context_tokens IS NOT NULL ORDER BY context_tokens DESC",
+      )
+      .all(model) as { id: string; n: number }[]
+    return rows.find((row) => !this.moved.has(row.id))?.n ?? 0
   }
 
-  // The smaller window a turn's start last said for the model an agent
-  // has, and was not taken.
-  private readonly lowered = new Map<string, { model: string; limit: number }>()
+  // The smaller window a turn's start said for the model an agent has,
+  // which was not taken, and when it first said it.
+  private readonly lowered = new Map<
+    string,
+    { model: string; limit: number; at: number }
+  >()
 
   /*
    * Whether the window a turn's start says is taken (1.4.1; the owner,
    * 2026-12-05: "why messages to ... state that "agent.compact_at" is
    * 100,000??"). OpenCode's list of models can be wrong at any turn's
    * start, and it said less than the truth. Not taken: a window smaller
-   * than the context of the session's last step, or of any session of this
-   * server on the same model (it cannot be right); and, for the model the
-   * agent already has, a window smaller than the known one on its first
-   * saying: two starts in a row must say it. A larger one, and another
-   * model's that nothing refutes, are taken at once.
+   * than what a session of this server holds on the same model, this
+   * agent's own too (it cannot be right); and, for the model the agent
+   * already has, a window smaller than the known one on its first saying:
+   * two starts in a row must say it, LOWER_AFTER_MS apart. A larger one,
+   * and another model's that nothing refutes, are taken at once.
    */
   private windowHolds(agent: string, model: string, limit: number): boolean {
-    const was = this.db
-      .query(
-        "SELECT model, context_limit, context_tokens FROM agents WHERE id = ?",
-      )
-      .get(agent) as {
-      model: string | null
-      context_limit: number | null
-      context_tokens: number | null
-    } | null
-    if (limit < Math.max(was?.context_tokens ?? 0, this.heldOn(model))) {
+    if (limit < this.heldOn(model)) {
       this.lowered.delete(agent)
       return false
     }
+    const was = this.db
+      .query("SELECT model, context_limit FROM agents WHERE id = ?")
+      .get(agent) as {
+      model: string | null
+      context_limit: number | null
+    } | null
     const known = was && model === was.model ? was.context_limit : null
     if (known === null || limit >= known) {
       this.lowered.delete(agent)
@@ -702,10 +735,12 @@ export class Costs {
     }
     const before = this.lowered.get(agent)
     if (before?.model === model && before.limit === limit) {
+      // said again too soon: the same wrong moment, perhaps
+      if (this.now() - before.at < LOWER_AFTER_MS) return false
       this.lowered.delete(agent)
       return true
     }
-    this.lowered.set(agent, { model, limit })
+    this.lowered.set(agent, { model, limit, at: this.now() })
     return false
   }
 
@@ -720,11 +755,23 @@ export class Costs {
     // a model that is none: nothing of the event is taken
     const model = typeof event?.model === "string" ? event.model.trim() : ""
     if (!model || model.length > 200) return
+    const was = this.db
+      .query("SELECT model FROM agents WHERE id = ?")
+      .get(agent) as { model: string | null } | null
+    const other = !!was && model !== was.model
     const limit = windowOf(event.limit)
     if (limit !== null && this.windowHolds(agent, model, limit))
       this.db
         .query("UPDATE agents SET context_limit = ? WHERE id = ?")
         .run(limit, agent)
+    // another model than the agent had, and no window of its own taken:
+    // the old model's window is not its window
+    else if (other)
+      this.db
+        .query("UPDATE agents SET context_limit = NULL WHERE id = ?")
+        .run(agent)
+    // and what the agent holds was measured on the old one
+    if (other) this.moved.add(agent)
     this.noteModel(agent, event, true)
   }
 

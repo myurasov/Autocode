@@ -204,6 +204,12 @@ describe("the model at a turn's start", () => {
 describe("a window smaller than the context the session holds", () => {
   const fable = { model: "claude-agent/fable", model_name: "Fable 5.2" }
   const cost = async () => (await agent()).cost
+  const costOf = async (id: string) =>
+    (await owner("GET", `/v1/agents/${id}`)).body.agent.cost
+  const another = async (session: string, id: string) => {
+    await registered(t, HOST, session, id)
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+  }
 
   test("a step that held more than the window said with it keeps the window that was known", async () => {
     await report(t, HOST, [
@@ -322,10 +328,18 @@ describe("a window smaller than the context the session holds", () => {
       compact_at: 500_000,
     })
     // the next start says the old window: the run of two is broken
+    t.clock.advance(10 * 60_000)
     await report(t, HOST, [started({ ...fable, limit: 1_000_000 })])
     await report(t, HOST, [started({ ...fable, limit: 200_000 })])
     expect(await window()).toBe(1_000_000)
-    // two in a row: the model's window did become smaller
+    // a second saying right after the first is the same wrong moment (a
+    // Subagent's result or a waiting wake starts a turn within seconds)
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    t.clock.advance(9 * 60_000)
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await window()).toBe(1_000_000)
+    // two in a row, ten minutes apart: the model's window did become smaller
+    t.clock.advance(60_000)
     await report(t, HOST, [started({ ...fable, limit: 200_000 })])
     expect(await cost()).toMatchObject({
       context_limit: 200_000,
@@ -334,6 +348,72 @@ describe("a window smaller than the context the session holds", () => {
     // another model's window is taken at once, a smaller one too
     await report(t, HOST, [started({ model: "hub/small", limit: 128_000 })])
     expect(await window()).toBe(128_000)
+  })
+
+  /*
+   * The last look of the review. A context says something of the model it
+   * was measured on only: an agent whose model became another without a
+   * step still holds what it held on the old one.
+   */
+  test("an agent that moved to another model: what it held on the old one refutes nothing of the new one's window, for it or for another agent", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 450_000 }),
+    ])
+    // its turn starts on a smaller model: that window is taken at once
+    await report(t, HOST, [started({ model: "hub/small", limit: 200_000 })])
+    expect(await cost()).toMatchObject({
+      context: 450_000,
+      context_limit: 200_000,
+      compact_at: 100_000,
+    })
+    // and for an agent new to that model
+    await another("ses_b", "team:b")
+    await report(t, HOST, [
+      started({ session: "ses_b", model: "hub/small", limit: 200_000 }),
+    ])
+    expect((await costOf("team:b")).context_limit).toBe(200_000)
+    // its first step on the new model says what it holds there: that counts
+    await report(t, HOST, [
+      step({ model: "hub/small", limit: 200_000, context: 180_000 }),
+    ])
+    await another("ses_c", "team:c")
+    await report(t, HOST, [
+      started({ session: "ses_c", model: "hub/small", limit: 128_000 }),
+    ])
+    expect((await costOf("team:c")).context_limit).toBeNull()
+  })
+
+  // A window belongs to its model: the old one's is not kept for the new.
+  test("another model that says no window, or one that is refuted: the window is not known, not the old model's", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 150_000 }),
+    ])
+    // a step on another model, with no window
+    await report(t, HOST, [
+      step({ model: "hub/small", limit: undefined, context: 150_000 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context_limit: null,
+      compact_at: 500_000,
+    })
+    // back, by a turn's start that says no window
+    await report(t, HOST, [started({ ...fable, limit: 1_000_000 })])
+    expect((await cost()).context_limit).toBe(1_000_000)
+    await report(t, HOST, [started({ model: "hub/small" })])
+    expect((await cost()).context_limit).toBeNull()
+    // and by one whose window another agent on that model refutes
+    await another("ses_b", "team:b")
+    await report(t, HOST, [
+      step({
+        session: "ses_b",
+        model: "hub/big",
+        limit: 400_000,
+        context: 300_000,
+      }),
+    ])
+    await report(t, HOST, [started({ ...fable, limit: 1_000_000 })])
+    await report(t, HOST, [started({ model: "hub/big", limit: 200_000 })])
+    expect((await cost()).context_limit).toBeNull()
   })
 
   test("a Subagent's step, which says no context, leaves the agent's window alone", async () => {

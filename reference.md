@@ -1491,12 +1491,13 @@ the model holds 1,000,000. So Autocode does not believe every answer:
 
 - **A window smaller than what a session holds is not taken.** A session cannot hold more than its model's
   window, so a window below the context of this session, or of any other agent's session on the same model on
-  this server, is wrong. Autocode keeps the window it knew, or counts the window as not known.
+  this server, is wrong. Autocode keeps the window it knew, or counts the window as not known. What a session
+  held on another model, before its model was changed, does not count.
 - **One answer does not lower a model's window.** For the model the agent already has, a smaller window is taken
-  only when two turn starts in a row say it. A larger window is taken at once, and so is another model's when the
-  agent changes models.
+  only when two turn starts in a row say it, at least ten minutes apart. A larger window is taken at once, and so
+  is another model's when the agent changes models.
 - **What this cannot catch:** a wrong window that no session on the model has outgrown, said at two turn starts
-  in a row. To be independent of the window, set the threshold in tokens (`500000`).
+  ten minutes apart. To be independent of the window, set the threshold in tokens (`500000`).
 
 **By model.** A provider may charge more per step above some context size for one model only. So the value may
 carry thresholds for models after its default:

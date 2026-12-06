@@ -173,6 +173,40 @@ describe("the owner changes an agent's model and effort", () => {
     })
   })
 
+  /*
+   * 1.4.1, the review of the context window fix: a window belongs to its
+   * model. The old model's window was kept after the change, and the new
+   * model's smaller one then counted as a lowering of it.
+   */
+  test("another model: the last one's window is not its window; the new one's is taken at the next turn's start, a smaller one too", async () => {
+    await report(t, HOST, [step({ limit: 1_000_000, context: 150_000 })])
+    expect((await agent()).cost.context_limit).toBe(1_000_000)
+    const { reply } = await change(
+      { model: "hub/small" },
+      SET("hub/small", null),
+    )
+    expect(reply.body.agent.cost).toMatchObject({
+      context: 150_000,
+      context_limit: null,
+      compact_at: 500_000,
+    })
+    await report(t, HOST, [
+      {
+        type: "turn.started",
+        session: "ses_a",
+        model: "hub/small",
+        limit: 200_000,
+      },
+    ])
+    expect((await agent()).cost).toMatchObject({
+      context_limit: 200_000,
+      compact_at: 100_000,
+    })
+    // an effort alone: the model is the same, and so is its window
+    await change({ effort: "max" }, SET("hub/small", "max"))
+    expect((await agent()).cost.context_limit).toBe(200_000)
+  })
+
   test("the agent's next step confirms the change: History says nothing more", async () => {
     await change(
       { model: "hub/sonnet", effort: "low" },
