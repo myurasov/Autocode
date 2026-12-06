@@ -212,8 +212,8 @@ describe("a turn running at the cut", () => {
 
   /*
    * 1.4.3 (the owner picked it from the open points, 2026-12-05): two can
-   * resume a cut turn, OpenCode's background service itself (2.4: a line
-   * of its own, within a second) and Autocode's resume prompt. A start of
+   * resume a cut turn, OpenCode's background service itself (a line of
+   * its own, within a second) and Autocode's resume prompt. A start of
    * that turn that the server hears within the wait takes the prompt back
    * (the test above); one it does not hear (the plugin was not listening
    * yet) left the prompt to be typed behind the turn that went on, and the

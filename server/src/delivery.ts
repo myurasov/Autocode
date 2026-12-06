@@ -439,8 +439,8 @@ export class Delivery {
   /*
    * A resume prompt that the plugin did not type (1.4.3): its session ran
    * a turn already when the prompt came, so the cut turn went on by itself
-   * (OpenCode's background service does that since 2.4) and the server
-   * had not heard it start. Nothing failed: that turn counts as started,
+   * (OpenCode's background service does that) and the server had not
+   * heard it start. Nothing failed: that turn counts as started,
    * what the prompt carried waits again, and History says it.
    */
   private notTyped(inj: any) {

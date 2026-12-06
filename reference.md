@@ -1308,8 +1308,8 @@ service there.
 - **A turn that a restart cut is resumed once**, by one of two:
   - **OpenCode's background service goes on with it itself** when it is back, with a line of its own: "The server
     restarted while you were working. Continue from where you left off without repeating completed work." Seen
-    with OpenCode 2.4.5 after a restart of the service and after a power cut. Autocode then types nothing, and
-    History shows no cut.
+    with OpenCode 2.3.0 and 2.4.5, after a restart of the service and after a power cut. Autocode then types
+    nothing, and History shows no cut.
   - **Otherwise Autocode types a resume prompt.** An `opencode serve` does not go on with a cut turn. History
     shows `turn.cut`, and once that OpenCode is back Autocode types `[autocode] resume`: "Your last turn was cut
     off (its OpenCode server restarted). Continue where you left off." History shows `turn.resumed`.

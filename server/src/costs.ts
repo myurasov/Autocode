@@ -1238,9 +1238,10 @@ export class Costs {
 
   /*
    * A cut found less than RESUME_WAIT_MS ago: OpenCode may be resuming the
-   * turn itself (its background service does, as it starts: 2.4.5 after a
-   * restart and after a power cut); a turn that starts in the session
-   * takes the cut back (uncut), and nothing goes to the agent meanwhile.
+   * turn itself (its background service does, as it starts: 2.3.0 and
+   * 2.4.5, after a restart and after a power cut; a plain `opencode
+   * serve` never does); a turn that starts in the session takes the cut
+   * back (uncut), and nothing goes to the agent meanwhile.
    * A start that is not heard in that time is the plugin's to catch
    * (1.4.3): it does not type the resume prompt into a session that works.
    */

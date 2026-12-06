@@ -1046,7 +1046,7 @@ describe("the plugin in-process, tier 0b", () => {
    * 1.4.3 (the owner picked it from the open points, 2026-12-05): the
    * resume prompt of a cut turn is not typed into a session that works
    * already. OpenCode's background service goes on with such a turn by
-   * itself (2.4), and a prompt typed behind it would do the work again.
+   * itself, and a prompt typed behind it would do the work again.
    */
   test("the resume prompt is not typed into a session that runs a turn already; into one that does not, and where OpenCode cannot say, it is; other prompts are typed as before", async () => {
     const dir = join(root, "work-0b-resume")

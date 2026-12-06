@@ -707,7 +707,7 @@ export default {
           /*
            * The resume prompt of a cut turn (1.4.3) is not typed into a
            * session that runs a turn already: OpenCode's background
-           * service goes on with such a turn by itself (2.4, a line of
+           * service goes on with such a turn by itself (with a line of
            * its own), and this prompt, typed behind it, would have the
            * work done a second time. The server takes the answer as the
            * turn going on. Where OpenCode cannot say which sessions work,

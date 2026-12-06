@@ -165,7 +165,7 @@ test("an OpenCode restart keeps the same host and the agent's session", async ()
  * 2026-12-05): OpenCode itself and Autocode's resume prompt. One of them
  * acts on a session, never both: a turn that was resumed twice would do
  * its work twice. OpenCode goes on with a cut turn only as the background
- * service (`opencode serve --service`, 2.4; tests/power has that one, on a
+ * service (`opencode serve --service`; tests/power has that one, on a
  * whole machine); the machines of this suite run a plain `opencode serve`,
  * which never does, however it went away and wherever the turn was: here
  * Autocode's prompt resumes the turn, once.
