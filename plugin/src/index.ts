@@ -64,7 +64,7 @@ import {
   shellVariables,
 } from "./localapi.ts"
 import { log } from "./log.ts"
-import { recovery, sessionModel, setting } from "./models.ts"
+import { offered, recovery, sessionModel, setting } from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { Inputs, Shells } from "./starts.ts"
@@ -521,6 +521,36 @@ export default {
       )
     }
     /*
+     * The models OpenCode has for a session's folder, each with its
+     * efforts, and what the session is set to now: the lists of the
+     * owner's Model... form (models.ts). The list a change is checked
+     * against: the local API's for the folder, the plugin's own when that
+     * does not answer or is not open to it. No list at all is said, not
+     * answered as an empty one.
+     */
+    const listModels = async (session: string) => {
+      const info: any = await ctx.session
+        .get({ sessionID: session })
+        .catch((err: unknown) => {
+          if (sessionIsGone(err))
+            throw new Error(`OpenCode has no session ${session}`)
+          throw err
+        })
+      const models = offered(
+        api
+          ? await modelsFor(api, info, 8000)
+          : listOf(await ctx.model.list({}).catch(() => undefined)),
+      )
+      if (!models.length)
+        throw new Error("OpenCode's list of models could not be read")
+      const now = sessionModel(info)
+      return {
+        models,
+        model: now?.model ?? null,
+        effort: now?.effort ?? null,
+      }
+    }
+    /*
      * A session whose turn could not start as its model is set (1.4.0;
      * models.ts): what the model offers now in the session's folder, from
      * OpenCode's local API (the plugin's own list when that does not
@@ -847,6 +877,9 @@ export default {
             await pauseAutomations(session, "registration")
           return { ok: true }
         }
+        case "models":
+          // the lists of the owner's Model... form
+          return await listModels(session)
         case "model":
           // a turn that could not start: its effort is no longer offered
           if (p.recover === true) return await recoverModel(session)

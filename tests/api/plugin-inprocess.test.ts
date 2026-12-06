@@ -2454,6 +2454,69 @@ describe("the plugin in-process, tier 0b", () => {
       ownListFails = false
     })
 
+    /*
+     * The lists of the Model... form (the owner, 2026-12-06: "i want model
+     * selector to be dropdown list that has all models configured on oc on
+     * the machine where an agent lives, effort to be the list of
+     * configyured efforts for this model"): the plugin says what OpenCode
+     * has for the session's folder, the same list a change is checked
+     * against, and what the session is set to now.
+     */
+    test("the list of models: OpenCode's for the session's folder, each once with its name and efforts, and the session's own model and effort; its own list when the local API has none; a refusal with neither", async () => {
+      const dir = join(root, "work-own-list")
+      listed = [
+        fable("low", "xhigh"),
+        NEW,
+        { providerID: "hub", id: "team/opus", name: "Opus 5.5" },
+        // what is no model is left out, and a second one of an ID
+        { providerID: "hub" },
+        { ...FABLE, variants: [{ id: "max" }] },
+      ]
+      await connected(() => startPlugin(dir, [session("ses_list", dir)]))
+      const host = await hostOf(dir)
+      const got = await instruct(host, "models", { session: "ses_list" })
+      expect(got.ok).toBe(true)
+      expect(got.result).toEqual({
+        models: [
+          {
+            id: "claude-agent/fable",
+            name: "Fable 5.2",
+            efforts: ["low", "xhigh"],
+          },
+          {
+            id: "claude-agent/claude-fable-5-2[1m]",
+            efforts: ["low", "medium", "high"],
+          },
+          { id: "hub/team/opus", name: "Opus 5.5", efforts: [] },
+        ],
+        model: "claude-agent/fable",
+        effort: "low",
+      })
+      // asked of the local API for the session's folder
+      expect(
+        api.requests.filter(
+          (r) =>
+            r.method === "GET" &&
+            r.path === "/api/model" &&
+            r.query ===
+              `?${new URLSearchParams({ "location[directory]": dir })}`,
+        ).length,
+      ).toBe(1)
+      // the local API has no list: the plugin's own (the fake's models)
+      listed = undefined
+      const own = await instruct(host, "models", { session: "ses_list" })
+      expect((own.result as any).models.map((m: any) => m.id)).toEqual([
+        "big/one",
+        "small/default",
+        "claude-agent/fable",
+      ])
+      // neither can be read: said, not an empty list
+      ownListFails = true
+      const none = await instruct(host, "models", { session: "ses_list" })
+      expect(none.ok).toBe(false)
+      expect(none.error).toBe("OpenCode's list of models could not be read")
+    })
+
     test("a change: the plugin looks at what the session's folder offers, sets the model and effort in OpenCode, and answers what OpenCode says of the session", async () => {
       const dir = join(root, "work-own-change")
       listed = [fable("low"), NEW]

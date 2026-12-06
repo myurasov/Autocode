@@ -36,6 +36,10 @@ export const MODEL_WAIT_MS = 15_000
 export const MODEL_KEEP_MS = 600_000
 // How often the wait looks for it.
 const LOOK_MS = 50
+// How long the owner's Model... form waits for the list of models.
+export const MODELS_WAIT_MS = 10_000
+// The most models one answer carries.
+const MODELS_MAX = 5000
 
 // What plugins older than 1.4.0 answer to the owner's form of `model`.
 const OLD_PLUGIN = [
@@ -231,4 +235,160 @@ export async function ownerSetsModel(
   }
   // made: the server recorded it, and told the agent, where the plugin's
   // answer came in (hosts.ts modelSet; index.ts)
+}
+
+// A model of the list, as the owner's form gets it.
+export interface ListedModel {
+  id: string
+  // OpenCode's name of it; null: it has none
+  name: string | null
+  // the efforts it offers (its variants' names); none: only its default
+  efforts: string[]
+}
+
+export interface ModelsList {
+  models: ListedModel[]
+  // the agent's session's own model and effort, as OpenCode says them now
+  model: string | null
+  effort: string | null
+}
+
+// What a plugin that does not know `models` answers (older than the form's
+// lists).
+const NO_LIST = ["unknown instruction models"]
+
+// The plugin's list as the form gets it: each model once, what is no model
+// left out, sorted by ID.
+function listed(answer: any): ListedModel[] {
+  const out = new Map<string, ListedModel>()
+  for (const m of Array.isArray(answer?.models) ? answer.models : []) {
+    const id = m?.id
+    if (
+      typeof id !== "string" ||
+      id.length > 200 ||
+      !/^[^/\s]+\/\S+$/.test(id) ||
+      out.has(id)
+    )
+      continue
+    const efforts: string[] = []
+    for (const e of Array.isArray(m.efforts) ? m.efforts : [])
+      if (
+        typeof e === "string" &&
+        e &&
+        e.length <= 100 &&
+        !/\s/.test(e) &&
+        !efforts.includes(e) &&
+        efforts.length < 50
+      )
+        efforts.push(e)
+    out.set(id, { id, name: text(m.name, 200) ?? null, efforts })
+    if (out.size >= MODELS_MAX) break
+  }
+  return [...out.values()].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  )
+}
+
+/*
+ * The models that OpenCode has on a registered agent's machine, for the
+ * owner's Model... form (the owner, 2026-12-06: "i want model selector to
+ * be dropdown list that has all models configured on oc on the machine
+ * where an agent lives, effort to be the list of configyured efforts for
+ * this model"). Only that machine knows them: its plugin is asked (a
+ * `models` instruction) and the call waits for its answer, as the change
+ * itself does. Nothing is kept: each opening of the form asks again. An
+ * instruction not answered in time is taken back, fetched or not: a late
+ * answer has nobody to go to.
+ */
+export async function ownerListsModels(
+  d: OwnerModelDeps,
+  id: string,
+  signal?: AbortSignal,
+): Promise<ModelsList> {
+  const row = d.db
+    .query(
+      `SELECT a.session_id, s.host_id, s.deleted_at, h.online
+       FROM agents a JOIN sessions s ON s.id = a.session_id
+       JOIN hosts h ON h.id = s.host_id WHERE a.id = ?`,
+    )
+    .get(id) as {
+    session_id: string
+    host_id: string
+    deleted_at: number | null
+    online: number
+  } | null
+  if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
+  if (row.deleted_at)
+    throw new AutocodeError(
+      "session_gone",
+      `the session of ${id} (${row.session_id}) was deleted in OpenCode`,
+      409,
+    )
+  if (!row.online)
+    throw new AutocodeError(
+      "host_offline",
+      `the host of ${id} (${row.host_id}) is not connected: its OpenCode ` +
+        "does not run, or the agent's folder is not open in it",
+      409,
+    )
+  const since = d.now()
+  const instruction = d.hosts.enqueue(
+    row.host_id,
+    "models",
+    { session: row.session_id },
+    MODELS_WAIT_MS,
+  )
+  let state: ReturnType<Hosts["instruction"]>
+  for (;;) {
+    if (d.closing()) {
+      try {
+        d.hosts.drop(instruction)
+      } catch {}
+      throw new AutocodeError(
+        "no_answer",
+        "the server stops: the list was not waited for",
+        504,
+      )
+    }
+    state = d.hosts.instruction(instruction)
+    if (state?.acked) break
+    const late = d.now() - since >= MODELS_WAIT_MS
+    if (!state || late || signal?.aborted) {
+      if (state) d.hosts.drop(instruction)
+      throw new AutocodeError(
+        "no_answer",
+        !state && !late
+          ? "the plugin of the agent's machine did not answer: its host " +
+              "is gone"
+          : "the plugin of the agent's machine did not answer in 10 seconds",
+        504,
+      )
+    }
+    await Bun.sleep(LOOK_MS)
+  }
+  if (!state.ok)
+    throw new AutocodeError(
+      "models_unknown",
+      (NO_LIST.includes(state.error ?? "")
+        ? "the Autocode plugin of the agent's machine does not know how " +
+          "to list OpenCode's models: update it there (autocode plugin " +
+          "install)"
+        : (text(state.error, 2000) ??
+          "the plugin of the agent's machine failed at it")
+      ).slice(0, 300),
+      409,
+    )
+  const answer = state.result as any
+  const models = listed(answer)
+  if (!models.length)
+    throw new AutocodeError(
+      "models_unknown",
+      "OpenCode on the agent's machine listed no model",
+      409,
+    )
+  return {
+    models,
+    model: text(answer?.model, 200) ?? null,
+    effort: text(answer?.effort, 100) ?? null,
+  }
 }

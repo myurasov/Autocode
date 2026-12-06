@@ -214,6 +214,43 @@ export function setting(
 }
 
 /*
+ * The models of the owner's Model... form (the owner, 2026-12-06: "i want
+ * model selector to be dropdown list that has all models configured on oc
+ * on the machine where an agent lives, effort to be the list of
+ * configyured efforts for this model"): OpenCode's list for a folder, the
+ * one a change is checked against, as the form needs it. Each model once,
+ * as provider/model, with OpenCode's name of it when it has one and its
+ * efforts (its variants' names). What is no model is left out.
+ */
+export interface Listed {
+  id: string
+  name?: string
+  efforts: string[]
+}
+
+export function offered(models: unknown): Listed[] {
+  const out: Listed[] = []
+  const seen = new Set<string>()
+  for (const m of Array.isArray(models) ? models : []) {
+    if (typeof m?.providerID !== "string" || typeof m?.id !== "string") continue
+    if (!m.providerID || !m.id) continue
+    const id = `${m.providerID}/${m.id}`
+    if (id.length > 200 || seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      ...(typeof m.name === "string" && m.name && m.name.length <= 200
+        ? { name: m.name }
+        : {}),
+      efforts: [...new Set(effortsOf(m))]
+        .filter((e) => e.length <= 100)
+        .slice(0, 50),
+    })
+  }
+  return out
+}
+
+/*
  * A session's model and effort as OpenCode says them (its record, read
  * after a set): what the session's next step will say too, so that the
  * server's view and the step agree. Nothing for a session without a model

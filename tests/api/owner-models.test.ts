@@ -1,0 +1,203 @@
+/*
+ * The models an agent may be set to (the owner, 2026-12-06: "i want model
+ * selector to be dropdown list that has all models configured on oc on the
+ * machine where an agent lives, effort to be the list of configyured
+ * efforts for this model"). Which models OpenCode has, and which efforts
+ * each offers, only the agent's machine knows: GET /v1/agents/{id}/models
+ * sends its plugin a `models` instruction and answers what the plugin said.
+ * Here the server's part, with the plugin played over its channel.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import {
+  ack,
+  call,
+  hello,
+  instructions,
+  registered,
+  report,
+  type TestServer,
+  testServer,
+} from "../helpers/server.ts"
+import { until } from "../helpers/wait.ts"
+
+let t: TestServer
+let session: string
+const HOST = "m:1"
+const PATH = "/v1/agents/team:a/models"
+
+const owner = (method: string, path: string, body?: unknown) =>
+  call(t.url, t.admin, method, path, body)
+
+// The `models` instruction the machine has waiting, once it is there.
+const asked = () =>
+  until(
+    async () =>
+      (await instructions(t, HOST)).find((i: any) => i.type === "models"),
+    { what: "the models instruction", intervalMs: 20 },
+  ) as Promise<any>
+
+// The owner's call with the plugin played: its answer, or its failure.
+async function list(result: unknown, ok = true, path = PATH) {
+  const open = owner("GET", path)
+  const instruction = await asked()
+  if (ok) await ack(t, HOST, instruction.id, result)
+  else
+    await report(t, HOST, [
+      { type: "ack", id: instruction.id, ok: false, error: result },
+    ])
+  return { reply: await open, payload: instruction.payload }
+}
+
+beforeEach(async () => {
+  t = await testServer()
+  await hello(t, HOST)
+  session = await registered(t, HOST, "ses_a", "team:a")
+  for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+})
+afterEach(() => t.stop())
+
+describe("the owner reads the models of an agent's machine", () => {
+  test("the agent's machine is asked for its session's folder, and the route answers its list: sorted by ID, each with its efforts, and the session's own model and effort", async () => {
+    const { reply, payload } = await list({
+      models: [
+        { id: "hub/sonnet", name: "Sonnet 5.5", efforts: ["low", "high"] },
+        { id: "claude-agent/fable", name: "Fable", efforts: [] },
+        { id: "hub/opus", efforts: ["high", "xhigh"] },
+      ],
+      model: "hub/opus",
+      effort: "high",
+    })
+    expect(payload).toEqual({ session: "ses_a" })
+    expect(reply.status).toBe(200)
+    expect(reply.body).toEqual({
+      models: [
+        { id: "claude-agent/fable", name: "Fable", efforts: [] },
+        { id: "hub/opus", name: null, efforts: ["high", "xhigh"] },
+        { id: "hub/sonnet", name: "Sonnet 5.5", efforts: ["low", "high"] },
+      ],
+      model: "hub/opus",
+      effort: "high",
+    })
+    // nothing is left for the machine, and nothing is kept
+    expect(await instructions(t, HOST)).toEqual([])
+  })
+
+  test("what is no model is left out: an entry that is not provider/model, a second one of an ID; an effort that is no name; a session without a model of its own", async () => {
+    const { reply } = await list({
+      models: [
+        { id: "hub/opus", name: "Opus", efforts: ["high", 7, "", "high"] },
+        { id: "no-slash", efforts: [] },
+        { name: "nameless" },
+        "hub/text",
+        { id: "hub/opus", name: "again", efforts: ["low"] },
+        { id: "hub/haiku", name: 5 },
+      ],
+    })
+    expect(reply.status).toBe(200)
+    expect(reply.body).toEqual({
+      models: [
+        { id: "hub/haiku", name: null, efforts: [] },
+        { id: "hub/opus", name: "Opus", efforts: ["high"] },
+      ],
+      model: null,
+      effort: null,
+    })
+  })
+
+  test("a plugin that does not know the instruction, or has no list: 409 models_unknown with the reason", async () => {
+    const old = await list("unknown instruction models", false)
+    expect(old.reply.status).toBe(409)
+    expect(old.reply.body.error).toEqual({
+      code: "models_unknown",
+      message:
+        "the Autocode plugin of the agent's machine does not know how to " +
+        "list OpenCode's models: update it there (autocode plugin install)",
+    })
+    const none = await list({ models: [] })
+    expect(none.reply.status).toBe(409)
+    expect(none.reply.body.error).toEqual({
+      code: "models_unknown",
+      message: "OpenCode on the agent's machine listed no model",
+    })
+    const failed = await list("OpenCode's local API answered 500", false)
+    expect(failed.reply.body.error).toEqual({
+      code: "models_unknown",
+      message: "OpenCode's local API answered 500",
+    })
+  })
+
+  test("the agent's host is not connected: 409 host_offline at once, and nothing is sent; a session deleted in OpenCode: 409 session_gone", async () => {
+    await report(t, HOST, [{ type: "session.deleted", session: "ses_a" }])
+    const gone = await owner("GET", PATH)
+    expect(gone.status).toBe(409)
+    expect(gone.body.error.code).toBe("session_gone")
+    await t.stop()
+    t = await testServer({ offlineAfter: 3 })
+    await hello(t, HOST)
+    await registered(t, HOST, "ses_a", "team:a")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    t.clock.advance(5000)
+    t.server.maintenance()
+    const res = await owner("GET", PATH)
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "host_offline",
+      message:
+        "the host of team:a (m:1) is not connected: its OpenCode does not " +
+        "run, or the agent's folder is not open in it",
+    })
+    await hello(t, HOST)
+    expect(
+      (await instructions(t, HOST)).filter((i: any) => i.type === "models"),
+    ).toEqual([])
+  })
+
+  test("no answer in 10 seconds: 504 no_answer, and the instruction is taken back", async () => {
+    const open = owner("GET", PATH)
+    await until(
+      () =>
+        t.server.db
+          .query("SELECT 1 FROM instructions WHERE type = 'models'")
+          .get(),
+      { what: "the instruction", intervalMs: 20 },
+    )
+    t.clock.advance(9000)
+    await Bun.sleep(200)
+    expect(
+      t.server.db
+        .query("SELECT COUNT(*) AS n FROM instructions WHERE type = 'models'")
+        .get(),
+    ).toEqual({ n: 1 })
+    t.clock.advance(1000)
+    const res = await open
+    expect(res.status).toBe(504)
+    expect(res.body.error).toEqual({
+      code: "no_answer",
+      message: "the plugin of the agent's machine did not answer in 10 seconds",
+    })
+    expect(
+      (await instructions(t, HOST)).filter((i: any) => i.type === "models"),
+    ).toEqual([])
+  })
+
+  test("only the owner: a session's token and the consumer token get 403, no token 401; no such agent: 404; the API's description lists the route", async () => {
+    for (const token of [session, t.consumer]) {
+      const res = await call(t.url, token, "GET", PATH)
+      expect(res.status).toBe(403)
+      expect(res.body.error.code).toBe("forbidden")
+    }
+    expect((await call(t.url, undefined, "GET", PATH)).status).toBe(401)
+    expect(await instructions(t, HOST)).toEqual([])
+    const none = await owner("GET", "/v1/agents/team:none/models")
+    expect(none.status).toBe(404)
+    const api = (await call(t.url, undefined, "GET", "/openapi.json")).body
+    const route = api.paths["/v1/agents/{id}/models"].get
+    expect(route["x-tokens"]).toEqual(["admin"])
+    expect(route.summary).toBe(
+      "the models that OpenCode has on an agent's machine, each with its " +
+        "efforts, and the agent's session's own model and effort; asked " +
+        "of the plugin there (409 models_unknown, 409 host_offline, 504 " +
+        "no_answer after 10 s)",
+    )
+  })
+})

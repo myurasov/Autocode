@@ -50,6 +50,7 @@ import { Inbox, Messages } from "./messages.ts"
 import {
   MODEL_SUBJECT,
   type ModelChange,
+  ownerListsModels,
   ownerSetsModel,
 } from "./owner-model.ts"
 import { trimAliases } from "./rename.ts"
@@ -2380,6 +2381,24 @@ export async function startServer(
         const id = String(params.id)
         retries.request(id, "owner")
         return { agent: agents.get(id) }
+      },
+    },
+    {
+      method: "GET",
+      path: "/v1/agents/:id/models",
+      access: ["admin"],
+      summary:
+        "the models that OpenCode has on an agent's machine, each with its " +
+        "efforts, and the agent's session's own model and effort; asked " +
+        "of the plugin there (409 models_unknown, 409 host_offline, 504 " +
+        "no_answer after 10 s)",
+      handler: async ({ params, req }) => {
+        const id = agents.get(String(params.id)).id
+        return await ownerListsModels(
+          { db, hosts, now, closing: () => closing },
+          id,
+          req.signal,
+        )
       },
     },
     {
