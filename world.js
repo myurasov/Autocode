@@ -1,9 +1,14 @@
 /*
  * The demo's invented world: one person's home life and their engineering
- * project, run by 12 agents on 3 machines. The home team (home:*) is a chief
+ * project, run by 18 agents on 3 machines. The home team (home:*) is a chief
  * of staff with a fetcher, a bookkeeper, a mail drafter, and agents for the
- * house, a trip and the photos; the project team (trailmap:*) builds a route
- * planner. Every name, number and text here is made up.
+ * house, a trip and the photos, some with helpers of their own; the project
+ * team (trailmap:*) builds a route planner, with a blog beside it; ops:*
+ * hands out work across the teams and watches the machines. Two linked
+ * servers take part: a collaborator's (the docs, the site, translations) and
+ * a rented build farm for map tiles. Agents that came and went over two
+ * weeks are kept as unregistered. Every name, number and text here is made
+ * up.
  *
  * The story is one Monday morning, 09:12: the agents worked through the
  * night and the weekend, and a few decisions wait for the owner. Every time
@@ -59,9 +64,11 @@ window.DEMO_WORLD = function buildWorld(base) {
   const ML = 'workstation:trailmap-ml:71c2d0f4';
   const PHOTOS = 'workstation:photos:5e8813bd';
   const LAPTOP = 'laptop:notes:c41f77e0';
+  const OPS = 'home-server:ops:9b4e17a2';
 
   const hosts = [
     [HOME, 'home-server', '/home/dev/household', 'service', 2164, null],
+    [OPS, 'home-server', '/home/dev/ops', 'service', 2164, null],
     [CODE, 'workstation', '/home/dev/trailmap', 'service', 41872, null],
     [ML, 'workstation', '/home/dev/trailmap-ml', 'service', 41872, null],
     [PHOTOS, 'workstation', '/home/dev/photos', 'service', 41872, null],
@@ -75,7 +82,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pid,
     shell_values: true,
     opencode_version: '2.3.0',
-    plugin_version: '1.4.1-build1',
+    plugin_version: '1.4.1-demo',
     last_seen: seen ?? iso(base),
   }));
 
@@ -177,6 +184,22 @@ window.DEMO_WORLD = function buildWorld(base) {
         limit: 1000000, week: [0.3, 0, 0.4, 0.5, 0, 0] },
     ),
     agent(
+      'home:books:taxes',
+      'Tax papers',
+      SONNET, 'high', HOME,
+      { session: 'ses_6e1d94b0c2f7', registered: [10, '09:40'], active: at('08:31'),
+        today: 0.52, total: 9.84, context: 88400, compact: 500000,
+        limit: 1000000, week: [0.9, 1.1, 0.4, 1.6, 0.2, 0.3] },
+    ),
+    agent(
+      'home:trip:stays',
+      'Places to stay',
+      SONNET, 'medium', HOME,
+      { session: 'ses_b37f0a2e9d64', registered: [4, '10:15'], active: at('07:12'),
+        today: 0.38, total: 3.88, context: 48200, compact: 500000,
+        limit: 1000000, week: [0, 0, 1.2, 1.4, 0.6, 0.3] },
+    ),
+    agent(
       'trailmap:api',
       'Routing API',
       SONNET, 'high', CODE,
@@ -208,20 +231,67 @@ window.DEMO_WORLD = function buildWorld(base) {
         today: 5.2, total: 143.75, context: 402600, compact: 500000,
         limit: 1000000, week: [19.4, 22.8, 17.1, 25.3, 20.6, 18.9] },
     ),
+    agent(
+      'trailmap:data',
+      'Map data and tiles',
+      SONNET, 'medium', CODE,
+      { session: 'ses_0c8a5e3f71b9', registered: [8, '15:20'], active: at('08:44'),
+        today: 1.94, total: 38.6, context: 142300, compact: 500000,
+        limit: 1000000, week: [4.2, 5.1, 6.3, 3.9, 2.8, 3.4] },
+    ),
+    agent(
+      'blog:writer',
+      'Project blog posts',
+      SONNET, 'high', CODE,
+      { session: 'ses_f2c6e19a0b83', registered: [6, '20:30'], active: at('23:10', 1),
+        today: 0, total: 5.8, context: 64800, compact: 500000,
+        limit: 1000000, week: [0, 1.8, 0.9, 1.4, 0.6, 1.1] },
+    ),
+    agent(
+      'ops:dispatch',
+      'Cross-team dispatcher',
+      SONNET, 'medium', OPS,
+      { session: 'ses_d94b27e05a1c', registered: [13, '19:05'], today: 1.62,
+        total: 41.2, context: 231500, compact: 500000, limit: 1000000,
+        week: [3.1, 2.9, 3.4, 3.6, 2.2, 2.4], cycle: [20, 70, 33] },
+    ),
+    agent(
+      'ops:uptime',
+      'Machines and disks',
+      HAIKU, 'low', OPS,
+      { session: 'ses_5a07c3e8b2d1', registered: [13, '19:12'], active: at('09:00'),
+        today: 0.29, total: 5.1, context: 34100, compact: 100000,
+        limit: 200000, week: [0.4, 0.4, 0.3, 0.5, 0.3, 0.4] },
+    ),
   ];
 
-  // An agent that unregistered: its spend is kept.
+  /*
+   * Agents that unregistered: their spend is kept. `days`: what each spent on
+   * the six days before today.
+   */
+  const was = (id, description, model, effort, directory, session, last, total, days = [0, 0, 0, 0, 0, 0]) => ({
+    id, description, model: model[0], model_name: model[1], effort,
+    host: null, directory, session,
+    registered: false, registered_at: null, last_active: last,
+    paused: null, error: null, cycle: null, busy_until: 0,
+    cost: { today_usd: 0, total_usd: total, context: null, compact_at: null, context_limit: null },
+    week: week(...days, 0),
+  });
   const gone = [
-    {
-      id: 'trailmap:spike',
-      description: 'One-week spike: vector tiles on the client.',
-      model: SONNET[0], model_name: SONNET[1], effort: 'high',
-      host: null, directory: '/home/dev/trailmap', session: 'ses_d7e21a40f93b',
-      registered: false, registered_at: null, last_active: at('16:42', 4),
-      paused: null, error: null, cycle: null, busy_until: 0,
-      cost: { today_usd: 0, total_usd: 6.48, context: null, compact_at: null, context_limit: null },
-      week: week(0, 0, 3.1, 0, 0, 0, 0),
-    },
+    was('trailmap:spike', 'Vector tiles spike', SONNET, 'high', '/home/dev/trailmap', 'ses_d7e21a40f93b', at('16:42', 4), 6.48, [0, 0, 3.1, 0, 0, 0]),
+    was('trailmap:perf', 'Route latency hunt', OPUS, 'high', '/home/dev/trailmap', 'ses_7d2a0e5f8c31', at('19:45', 6), 18.4, [6.1, 0, 0, 0, 0, 0]),
+    was('trailmap:api:migrate', 'SQLite cache migration', SONNET, 'high', '/home/dev/trailmap', 'ses_49c1b8e07a2d', at('21:10', 3), 14.2, [2.6, 3.1, 2.4, 1.9, 0, 0]),
+    was('trailmap:tests:fuzz', 'Fuzzes route merges', HAIKU, 'medium', '/home/dev/trailmap', 'ses_b5e09d3c7f16', at('05:50', 2), 3.3, [0, 0, 1.1, 1, 1.2, 0]),
+    was('bench:routing', 'Routing benchmarks', SONNET, 'medium', '/home/dev/trailmap', 'ses_5e1f7c0a3d86', at('17:20', 6), 4.06, [1.3, 0, 0, 0, 0, 0]),
+    was('home:mail:archive', 'Old mail cleanup', HAIKU, 'low', '/home/dev/household', 'ses_3b90e6d2a17f', at('23:40', 13), 2.61),
+    was('home:house:garden', 'Garden and irrigation', HAIKU, 'low', '/home/dev/household', 'ses_8f21c4b7e05a', at('18:30', 8), 1.18),
+    was('home:photos:faces', 'Face grouping pass', SONNET, 'medium', '/home/dev/photos', 'ses_c6d03f9a1e72', at('04:12', 10), 7.93),
+    was('home:books:taxes:receipts', 'Receipts into the ledger', HAIKU, 'medium', '/home/dev/household', 'ses_1a7e5c0b9d43', at('15:05', 3), 1.94, [0.3, 0.4, 0.6, 0.5, 0, 0]),
+    was('home:trip:visa', 'Passports and entry rules', SONNET, 'medium', '/home/dev/household', 'ses_e4f8a2c61b09', at('11:20', 4), 0.92, [0, 0.47, 0.45, 0, 0, 0]),
+    was('ops:dispatch:triage', 'Sorts incoming requests', HAIKU, 'low', '/home/dev/ops', 'ses_0f6c2a9e4b58', at('12:30', 6), 2.24, [0.31, 0, 0, 0, 0, 0]),
+    was('run:coach', 'Marathon training plan', SONNET, 'low', '/home/dev/household', 'ses_6b3d9f1e0c27', at('07:15', 7), 1.62),
+    was('learn:spanish', 'Spanish practice partner', HAIKU, 'low', '/Users/dev/notes', 'ses_d08e4a7b2f95', at('21:00', 5), 0.71, [0, 0.12, 0, 0, 0, 0]),
+    was('try:hello', 'First test agent', HAIKU, 'low', '/home/dev/household', 'ses_2c7f0e93a4b1', at('08:31', 16), 0.04),
   ];
 
   const BRIEF =
@@ -266,7 +336,7 @@ window.DEMO_WORLD = function buildWorld(base) {
   const AUDIT =
     'Nothing blocking. One note: web/package.json adds maplibre-gl@5 (BSD-3-Clause), compatible with our licence. No secrets in the 14 commits read.';
   const COSTS =
-    'Last week: $304.70 across 12 agents. trailmap:elevation spent the most ($124.10, 6 experiments); at home, home:photos ($38.00). The wake sources of home:watch fell due 336 times and its check skipped 301. Suggestion: give nightly-sort a check that skips nights without new photos.';
+    'Last week: $364.10 across 18 agents. trailmap:elevation spent the most ($124.10, 6 experiments); at home, home:photos ($38.00). The wake sources of home:watch fell due 336 times and its check skipped 301. Suggestion: give nightly-sort a check that skips nights without new photos.';
 
   const inbox = [
     {
@@ -388,6 +458,608 @@ window.DEMO_WORLD = function buildWorld(base) {
     },
   ];
 
+  /*
+   * The two weeks before that Monday: the everyday messages that give the
+   * Graph its shape. TRAFFIC has [the side that writes, the side that
+   * answers, how many it writes, how many of them get an answer, what they
+   * are about (TALK), and a clock time for what comes once a day]. An answer
+   * comes minutes after its message. An end writes only while it exists: an
+   * agent from when it registered, an agent that is gone from its BORN to its
+   * last activity, an agent of a linked server while the link is there, the
+   * owner by day. A seeded generator picks the times and the numbers, so
+   * every visit sees the same messages.
+   */
+  const BORN = {
+    'trailmap:spike': [9, '11:00'],
+    'trailmap:perf': [9, '12:00'],
+    'trailmap:api:migrate': [8, '09:00'],
+    'trailmap:tests:fuzz': [4, '10:00'],
+    'bench:routing': [8, '10:00'],
+    'home:mail:archive': [16, '09:00'],
+    'home:house:garden': [15, '10:00'],
+    'home:photos:faces': [12, '12:00'],
+    'home:books:taxes:receipts': [7, '09:00'],
+    'home:trip:visa': [5, '14:00'],
+    'ops:dispatch:triage': [13, '20:00'],
+    'run:coach': [15, '09:00'],
+    'learn:spanish': [11, '20:00'],
+    'try:hello': [16, '08:20'],
+  };
+  // The build farm's agents: [ID, the region it builds, its first and last day back].
+  const TILES = [
+    ['farm/tiles:z14:eu:alps:west', 'Alps west', 6, 4],
+    ['farm/tiles:z14:eu:alps:east', 'Alps east', 6, 4],
+    ['farm/tiles:z14:eu:alps:south', 'Alps south', 5, 3],
+    ['farm/tiles:z14:eu:tatra:all', 'Tatra', 5, 2],
+    ['farm/tiles:z14:na:rockies:n', 'Rockies north', 4, 2],
+    ['farm/tiles:z14:na:rockies:s', 'Rockies south', 4, 1],
+    ['farm/tiles:z14:na:sierra:all', 'Sierra Nevada', 3, 1],
+    ['farm/tiles:z14:nz:alps:all', 'New Zealand Alps', 3, 1],
+  ];
+  const FARM = TILES.map((t) => t[0]);
+  // What each agent is on, for the board and the chief's questions.
+  const DOING = {
+    'home:chief': ['the week plan', "tomorrow's briefing", 'the open follow-ups'],
+    'home:watch': ['the bank feed and the mail', 'the portals', 'the fare watch'],
+    'home:books': ['the receipts for the accountant', "the week's bills", 'the subscriptions audit'],
+    'home:mail': ["the accountant's questions", 'the drafts in drafts/', 'filing the newsletters'],
+    'home:house': ['quotes for the gutters', 'the irrigation schedule', 'the smoke alarm batteries'],
+    'home:trip': ['the fares', 'places to stay for the first nights', 'the train from the airport'],
+    'home:photos': ["the weekend's photos", 'faces in the winter album', 'duplicates in the phone folder'],
+    'home:notes': ['the follow-ups from the calls', "the week's notes"],
+    'home:books:taxes': ["the accountant's papers", 'the estimated tax'],
+    'home:trip:stays': ['the shortlist of places to stay', 'the cancellation dates'],
+    'home:house:garden': ['the irrigation schedule', 'the hedge'],
+    'home:mail:archive': ['the old mail archive'],
+    'trailmap:api': ['the SQLite tile cache', 'the nearby search radius', 'review comments'],
+    'trailmap:tests': ['the flaky tests', 'the cache suites', 'CI times'],
+    'trailmap:release': ['the changelog', 'staging', 'the release notes'],
+    'trailmap:data': ['the Alps tiles', 'the OSM import', 'tile seams'],
+  };
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const SHOPS = ['Pine Street Hardware', 'Bluebird Cafe', 'Harbor Books', 'Northside Pharmacy', 'City Parking'];
+  const TESTS = ['cache_warm_test', 'tile_seam_test', 'nearby_radius_test', 'elevation_profile_test', 'switchback_snap_test', 'gpx_export_test'];
+  const REGIONS = ['Alps', 'Tatra', 'Rockies', 'Sierra Nevada'];
+  const STEPS = ['the schema', 'the writer', 'the reader', 'the dual write', 'the warm-up', 'the flag'];
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+  // What they write: each variant gives the subject, the text and the answer.
+  const TALK = {
+    board: [
+      (x) => ['Status for the board', 'What are you on, and does anything block you? One line by 17:30: the board goes to the owner at 18:00.', `On: ${x.doing}. Blocked: nothing.`],
+      (x) => ['Status for the board', 'One line for the board, please: what you are on, and what waits for someone else.', `On: ${x.doing}. Waiting for a yes from the owner.`],
+      () => ['Restart tonight', 'OpenCode restarts tonight at 23:40 for an update. Your session resumes by itself; checkpoint a long turn before then.', 'Noted: nothing long runs past 23:30.'],
+      (x) => ['Spend today', `You are at $${x.usd(1, 6)} today. Anything big still to come?`, 'Nothing big: small turns from here.'],
+    ],
+    notice: [
+      () => ['Restart tonight', 'OpenCode restarts tonight at 23:40 for an update. Your session resumes by itself; checkpoint a long turn before then.', 'Noted.'],
+      (x) => ['Disk space', `Your machine's disk is at ${x.n(80, 86)}%. Delete the scratch files you no longer need, and tell me how much you freed.`, `Freed ${x.n(2, 14)} GB.`],
+      () => ['Quiet hours', 'The owner is in calls from 10:00 to 12:00: hold what is not urgent until after.', 'Noted.'],
+    ],
+    'gpu-plan': [
+      (x) => ['gpu:0 tonight', `home:photos sorts from 02:30 to about 03:10; exp-${x.exp} has gpu:0 from then on.`, 'Fine: I queue for it.'],
+      (x) => ['Status for the board', 'One line for the board: which experiment, and how long it keeps gpu:0.', `exp-${x.exp}: about ${x.n(4, 9)} more hours on gpu:0.`],
+    ],
+    'gpu-photos': [
+      () => ['gpu:0 tonight', 'Sort from 02:30 and release gpu:0 by 03:10: trailmap:elevation waits for it.', 'Will do.'],
+      (x) => ['Status for the board', 'One line for the board, please.', `${x.int(400, 2600)} photos sorted last night; ${x.n(20, 90)} faces wait for a name.`],
+    ],
+    uptime: [
+      (x) => ['Disk', `The home-server's data disk is at ${x.n(78, 86)}%; it grows about 1% a week with the photos.`, 'Noted: I ask the agents to clear scratch.'],
+      (x) => ['Backups', `Last night's backups verify. The photos took ${x.n(31, 48)} minutes.`, 'Thanks.'],
+      (x) => ['Load', `The workstation ran at ${x.n(70, 96)}% CPU from 01:00 to 05:00: three agents and a tile import at once.`, 'Noted.'],
+      (x) => ['Memory', `OpenCode on the workstation uses ${x.n(9, 14)} GB with ${x.n(5, 7)} sessions: fine for now.`, 'Thanks.'],
+    ],
+    triage: [
+      (x) => ['Overnight requests', `${x.n(4, 12)} requests came in overnight. Sort them by agent and mark the ones that need the owner.`, `Sorted: ${x.n(2, 3)} need the owner; the list is in triage/today.md.`],
+      () => ['Duplicates', 'Some requests came twice today. Merge the duplicates and tell me how many are left.', 'Merged; the rest are in triage/today.md.'],
+    ],
+    triaged: [
+      () => ['A request for you', 'A request came in overnight for you; it is in triage/today.md.', 'Taken.'],
+    ],
+    'board-owner': [
+      (x) => ['The board', `Today: ${x.n(9, 14)} agents worked, ${x.n(2, 4)} things wait for you, $${x.usd(18, 46)} spent. The details are in board/today.md.`, 'Thanks.'],
+      (x) => ['The board', `Today: ${x.n(9, 14)} agents worked and nothing waits for you; $${x.usd(18, 46)} spent.`, 'Good. The photos after 13:00 this week.'],
+    ],
+    slot: [
+      () => ['Build slot', 'You have the night slot on the farm: 01:00 to 05:00.', 'Starting at 01:00.'],
+      () => ['Status for the board', 'One line for the board: how far, and how long still?', 'About half; done by 05:00.'],
+    ],
+    chief: [
+      (x) => ['Today', `Today: ${x.doing}. Tell me when it is done, or what you need from the owner.`, `${cap(x.doing)}: done for today.`],
+      (x) => ['This week', `This week: ${x.doing} first. ${x.pick(["Nothing goes out in the owner's name without a yes.", 'Ask me before anything costs money.', 'Tell me on Friday how far it got.'])}`, 'Understood.'],
+      (x) => ['For the briefing', "Anything for tomorrow's briefing? One line by 06:00.", `${cap(x.doing)}: on track.`],
+      (x) => ['Checking in', `Any news on ${x.doing}?`, 'Half done; the rest by tonight.'],
+    ],
+    briefing: [
+      (x) => ['Morning briefing', `Today: ${x.n(2, 5)} things due, ${x.n(0, 2)} slipping. The details are in notes/briefing.md.`, 'Thanks.'],
+    ],
+    'chief-owner': [
+      (x) => ['A decision', `Two quotes for ${x.pick(['the gutters', 'the window cleaning', 'the boiler check'])}: one cheaper, one with a guarantee. Which one?`, 'The one with the guarantee.'],
+      (x) => ['Wrap-up', `Done today: ${x.n(4, 9)} things. Open: ${x.n(1, 3)}, each with a date.`, 'Good.'],
+      (x) => ['A clash', `${x.pick(['The dentist', 'The school meeting', 'The plumber'])} and ${x.pick(['a design review', 'the call with the accountant', 'a team call'])} overlap on ${x.pick(DAYS)}. Which one moves?`, 'Move the first one.'],
+    ],
+    away: [
+      () => ['The trip week', 'The owner is away the week of the winter trip: no production deploys that week.', 'Noted.'],
+    ],
+    bank: [
+      (x) => ['Bank feed', `${x.n(2, 9)} new transactions since yesterday, all known.`, 'Filed.'],
+      (x) => { const s = x.pick(SHOPS); return ['Bank feed', `${x.n(2, 9)} new transactions. One I do not know: $${x.usd(12, 90)} at ${s}.`, `${s}: the receipt is in receipts/inbox; filed.`]; },
+      (x) => ['A bill came', `The ${x.pick(['internet', 'electricity', 'phone'])} bill is in the mail archive: $${x.usd(60, 210)}, due in ${x.n(5, 12)} days.`, 'Filed: it is on autopay.'],
+    ],
+    mailnew: [
+      (x) => ['New mail', `${x.n(4, 14)} new mails since the last round: ${x.n(2, 3)} need an answer, the rest are filed.`, 'Drafts for them are in drafts/.'],
+      (x) => ['Newsletters', `${x.n(3, 8)} newsletters this week that nobody opened in 3 months. Unsubscribe?`, 'Not without the owner: I ask on Sunday.'],
+      (x) => ['New mail', `${x.n(2, 6)} new mails, all receipts and notices: filed.`, 'Thanks.'],
+    ],
+    'house-watch': [
+      (x) => ['Weather', `Rain from ${x.pick(DAYS)} evening, ${x.n(6, 30)} mm in total.`, 'The gutters first, then.'],
+      (x) => ['Power cut', `A ${x.n(2, 20)}-minute power cut last night at 0${x.n(1, 5)}:${String(x.n(0, 59)).padStart(2, '0')}; everything came back by itself.`, 'Thanks: I check the irrigation controller.'],
+      () => ['The garage portal', 'Nothing new in the garage portal today.', 'Thanks.'],
+    ],
+    fare: [
+      (x) => ['Fares', `The direct fare is $${x.int(1240, 1460)} for 3 seats, ${x.n(1, 6)}% ${x.pick(['up', 'down'])} since yesterday.`, 'Noted: under $1,300 I hold it.'],
+    ],
+    taxdocs: [
+      (x) => ['A tax form came', `The ${x.pick(['interest statement from the bank', 'mortgage interest statement', 'charity receipt'])} is in the mail archive.`, 'Filed under taxes/.'],
+    ],
+    'photos-watch': [
+      (x) => ['New photos', `${x.int(40, 1300)} new photos in the phone's upload folder.`, 'Thanks.'],
+    ],
+    weather: [
+      (x) => ['Weather', `Rain on ${x.pick(DAYS)}: ${x.n(4, 20)} mm; dry after that.`, 'Noted: the plan moves around it.'],
+    ],
+    'disk-home': [
+      (x) => ['Disk', `The home-server's disk is at ${x.n(80, 86)}%: mostly photos.`, 'I tell home:photos.'],
+    ],
+    disk: [
+      (x) => ['Disk space', `Your folder holds ${x.n(40, 420)} GB and the disk is at ${x.n(80, 88)}%. Can you clear anything?`, `Cleared ${x.n(3, 40)} GB of scratch.`],
+    ],
+    taxes: [
+      (x) => ['Receipts', `${x.n(3, 12)} receipts this month are not in the ledger yet. Can you add them?`, 'In the ledger now.'],
+      (x) => ['For the accountant', `The accountant needs the ${x.pick(['bank interest', 'charity receipts', 'home office costs', 'car costs'])} for the year.`, 'In accountant/ now.'],
+      (x) => ['Estimated tax', `The next estimated payment is $${x.usd(800, 1600)}, due on the 15th.`, "It goes in that week's bills."],
+    ],
+    receipts: [
+      (x) => ['Receipts', `${x.n(8, 40)} receipts scanned; ${x.n(0, 4)} unreadable.`, 'Put the unreadable ones in receipts/check/.'],
+      (x) => ['No bill for this', `$${x.usd(9, 120)} at ${x.pick(SHOPS)}: no bill matches.`, 'A one-off: file it under other.'],
+    ],
+    'receipts-ask': [
+      (x) => ['Missing receipts', 'Which receipts are still missing for the accountant?', `${x.n(2, 9)}: the list is in receipts/missing.md.`],
+    ],
+    'bills-house': [
+      (x) => ['Insurance', `The home insurance renews next month at $${x.usd(900, 1300)}. Has anything changed in the house?`, 'Nothing has changed.'],
+      (x) => ['An invoice', `The plumber's invoice is $${x.usd(90, 260)}. Does it match the quote?`, 'It does.'],
+    ],
+    'bills-mail': [
+      () => ['A statement', 'The card statement came by mail: please file it under statements/.', 'Filed.'],
+      () => ['A policy number', 'The insurer asks for the policy number: it is in insurance/home.pdf.', 'It is in the draft, which waits for the owner.'],
+    ],
+    'books-owner': [
+      (x) => ['Bills this week', `${x.n(2, 5)} bills this week, $${x.usd(180, 640)} in total, all on autopay.`, 'Thanks.'],
+      (x) => ['A charge to look at', `$${x.usd(9, 80)} at ${x.pick(SHOPS)}: no bill or receipt matches. Do you know it?`, 'Yes: that was me.'],
+    ],
+    storage: [
+      () => ['Photo storage', 'The photo storage plan renews next month at $9.99. Is 2 TB still enough?', 'Yes: 1.3 TB used.'],
+    ],
+    'mail-owner': [
+      (x) => ['Drafts', `${x.n(3, 6)} drafts wait in drafts/; ${x.pick(['one needs', 'two need'])} your yes.`, 'Send them.'],
+    ],
+    'notes-mail': [
+      (x) => ['From a call', `From the call with ${x.pick(['the school', 'the insurer', 'the accountant'])}: they write by mail this week. Watch for it.`, 'It came; filed.'],
+    ],
+    'trip-mail': [
+      () => ['Booking mails', 'Booking confirmations go to trip/bookings/ as they come.', 'Will do.'],
+      () => ['A confirmation', "The rental's confirmation came: free to cancel until 14 days before.", 'Noted.'],
+    ],
+    archive: [
+      (x) => [`Archive, batch ${x.k}`, `${x.int(800, 3000)} old mails filed, ${x.n(3, 20)} newsletters unsubscribed.`, 'Good. Keep anything from the bank or the school.'],
+    ],
+    'archive-owner': [
+      () => ['Archive done', '14,212 old mails filed in 31 folders. Nothing was deleted.', 'Thanks.'],
+    ],
+    'taxes-mail': [
+      (x) => ['The accountant wrote', `The accountant asks for ${x.pick(['the floor plan of the home office', "last year's return", 'the charity receipts'])} by Friday.`, 'It is attached to your draft.'],
+    ],
+    'taxes-owner': [
+      () => ['The home office share', 'What share of the house is the office? Last year it was 12%.', '12%, as last year.'],
+    ],
+    garden: [
+      (x) => ['Irrigation', `The irrigation ran ${x.n(5, 8)} times this week, ${x.n(14, 30)} minutes each.`, 'Fine.'],
+      () => ['Hedge', 'The hedge wants cutting before the rain.', 'Booked for Thursday.'],
+      (x) => ['Lawn', `The lawn grew ${x.n(2, 4)} cm since the last cut.`, 'The next cut is on Saturday.'],
+    ],
+    'garden-owner': [
+      () => ['Garden', 'The garden is set for the winter: irrigation once a week, the hedge cut.', 'Thanks.'],
+    ],
+    'house-owner': [
+      (x) => ['Upkeep this week', `This week: ${x.pick(['the gutters', 'the smoke alarm batteries', 'the boiler check'])}.`, 'Go ahead.'],
+    ],
+    stays: [
+      (x) => ['Places to stay', `${x.n(3, 9)} places for the first three nights under $${x.n(400, 650)}; the shortlist is in trip/stays.md.`, 'Hold the best two if they are free to cancel.'],
+      (x) => ['Held', `Held: ${x.pick(['the flat near the station', 'the guesthouse by the river', 'the hotel by the market'])}, free to cancel until ${x.n(7, 14)} days before.`, 'Good.'],
+    ],
+    visa: [
+      () => ['Passports', 'One passport expires 7 months from now: enough, by 3 weeks, for the day you fly back.', 'Noted.'],
+      () => ['Entry rules', 'No visa for stays under 90 days; an online form 72 hours before you fly.', 'Noted: a reminder 4 days before.'],
+    ],
+    'visa-chief': [
+      () => ['For the briefing', 'One passport has 7 months left: worth a line in the briefing.', 'It goes in.'],
+    ],
+    'visa-owner': [
+      () => ['Passports', 'Every passport is valid for the trip. One expires 7 months from now: renew it after the trip.', 'Thanks.'],
+    ],
+    'trip-owner': [
+      (x) => ['Fares this week', `The direct fare moved ${x.n(2, 9)}% this week; it is $${x.int(1290, 1460)} for 3 now.`, 'Keep watching.'],
+    ],
+    'trip-api': [
+      () => ['A loop', 'Can trailmap plan a 12 km loop near where we stay, with under 400 m of climbing?', 'Yes: three loops are in trip/loops.gpx.'],
+    ],
+    spanish: [
+      (x) => ['Ten minutes today?', `Ten minutes of Spanish at 21:00? Today: ${x.pick(['ordering food', 'asking the way', 'train tickets'])}.`, 'Yes, at 21:30.'],
+    ],
+    faces: [
+      (x) => [`Faces, batch ${x.k}`, `${x.n(80, 400)} faces grouped into ${x.n(6, 30)} people.`, 'Merge the groups that are the same person; names come from the owner.'],
+    ],
+    'faces-owner': [
+      () => ['Names', '41 people in the photos have no name yet: a list with one picture each is in photos/faces.md.', 'Thanks.'],
+    ],
+    gpu: [
+      (x) => ['gpu:0 is free', `I am done with gpu:0: ${x.int(400, 2600)} photos sorted.`, 'Thanks.'],
+      (x) => ['gpu:0 at 02:30', 'I need gpu:0 at 02:30 for about 40 minutes.', `Fine: exp-${x.exp} waits until then.`],
+    ],
+    pictures: [
+      () => ['Pictures for the blog', 'Three trail photos from the weekend, with no faces in them, are in blog/img/ for your next post.', 'Thanks.'],
+    ],
+    'owner-watch': [
+      () => ['Trains too', 'Watch the train fares from the airport too.', 'Added.'],
+    ],
+    'notes-owner': [
+      (x) => ['Open follow-ups', `${x.n(2, 5)} things promised in calls are still open.`, 'The school form is done.'],
+    ],
+    'notes-api': [
+      () => ['An idea', 'From a call: a friend asks for offline maps in the trail app.', 'Noted for the roadmap.'],
+    ],
+    run: [
+      (x) => ['Runs this week', `Three runs this week: ${x.n(6, 9)}, ${x.n(8, 12)} and ${x.n(14, 22)} km. Can they go in the calendar?`, 'They are in.'],
+    ],
+    'run-owner': [
+      (x) => ['The long run', `The long run moves to ${x.pick(['Saturday', 'Sunday'])} for the rain.`, 'OK.'],
+    ],
+    hello: [
+      () => ['hello', 'Hello. Can you hear me?', 'Hello! I can see the server and 5 other agents.'],
+    ],
+    'hello-chief': [
+      () => ['hello', 'Hello from try:hello: checking that messages arrive.', 'They do. Welcome.'],
+    ],
+    ci: [
+      (x) => { const t = x.pick(TESTS); return ['main is red', `${t} fails on main since ${x.sha()}. I bisected it to your last ${x.n(2, 5)} commits.`, `Fixed in ${x.sha()}; please run it again.`]; },
+      (x) => { const pr = x.n(380, 417); return [`PR ${pr}`, `The cache suites pass on PR ${pr} with the flag on; with it off, ${x.pick(TESTS)} fails.`, 'Fixed: with the flag off the store opens first now.']; },
+      (x) => { const t = x.pick(TESTS); return [`Flaky: ${t}`, `${t} failed ${x.n(2, 4)} of the last 40 runs, always in the same place. Quarantine it?`, 'Quarantine it and open an issue.']; },
+      (x) => ['CI is green', `main is green again: ${x.n(205, 231)} tests in ${x.n(5, 8)} minutes.`, 'Thanks.'],
+    ],
+    'release-api': [
+      (x) => [`Release ${x.ver}`, `What goes into ${x.ver} from you? The freeze is Sunday at 18:00.`, `PR ${x.n(380, 417)}, behind its flag; nothing else.`],
+      (x) => ['Changelog', `Your line for the ${x.ver} changelog, please: one sentence a user understands.`, x.pick(['Routes near you load faster after the first search.', 'Search finds trails within the radius you set.', 'Fewer gaps between map tiles.'])],
+      () => ['Freeze', 'The freeze is in an hour: anything still open?', 'Nothing: all merged.'],
+    ],
+    smoke: [
+      (x) => { const n = x.n(38, 42); return ['Smoke tests', 'The release candidate is on staging: please run the smoke tests.', `${n} of ${n} pass.`]; },
+      () => ['Release branch', 'The release branch is cut: please run the full suite on it tonight.', 'Started; the result is on the board by 06:00.'],
+    ],
+    fuzz: [
+      (x) => ['Fuzzing', `${x.int(20000, 90000)} merges fuzzed; ${x.n(2, 7)} failures, all at switchbacks.`, 'Minimize them into test cases.'],
+      (x) => ['Cases', `${x.n(2, 5)} minimized cases are in testdata/merge/: each is two segments that share an endpoint.`, 'Thanks: they go into route_merge_test.'],
+    ],
+    seams: [
+      (x) => ['New tiles', `New tiles for the ${x.pick(REGIONS)}: please run tile_seam_test on them.`, 'The seams pass.'],
+    ],
+    'tests-owner': [
+      (x) => ['CI this week', `${x.n(120, 180)} runs on main, ${x.n(3, 9)} red, each fixed within the day.`, 'Good.'],
+    ],
+    'migrate-tests': [
+      () => ['Dual write', 'Please run the cache suites with the dual write on.', 'They pass.'],
+    ],
+    'runner-disk': [
+      (x) => ['CI runner disk', `The CI runners' disk is at ${x.n(88, 93)}%, mostly old build caches.`, 'Cleared.'],
+    ],
+    'data-api': [
+      (x) => ['New tiles', `The ${x.pick(REGIONS)} tiles at z14 are in the store: ${x.int(9000, 40000)} tiles.`, 'Thanks: the API serves them from tomorrow.'],
+      (x) => ['Import', `The OSM import is in: ${x.int(300, 2400)} new or changed trails.`, 'Thanks: I rebuild the route index tonight.'],
+      (x) => ['A new column', `The tile store gains a column for ${x.pick(['surface type', 'trail width', 'seasonal closures', 'difficulty'])}. Does the API want it now?`, 'Not yet: after the release.'],
+    ],
+    'elev-api': [
+      (x) => ['Elevation profiles', `exp-${x.exp - 1}'s model cuts the profile error to ${(x.n(380, 396) / 100).toFixed(2)} m. Serve it behind a flag?`, 'After the release: open a PR with the flag off.'],
+    ],
+    migrate: [
+      (x) => { const s = x.n(1, 6); return ['Migration', `Step ${s} of 6 is done: ${STEPS[s - 1]}.`, 'Good: go on.']; },
+      (x) => ['Dual write', `Redis and SQLite disagree on ${x.n(2, 9)} keys during the dual write. Which one wins?`, 'SQLite wins; log the keys.'],
+    ],
+    perf: [
+      (x) => ['Latency', `p95 route time on the Alps set: ${x.n(190, 260)} ms (the target is 200).`, 'Profile the nearby query next.'],
+      (x) => ['Profile', `${x.n(40, 70)}% of the time goes into ${x.pick(['the nearby query', 'decoding tiles', 'the cache lookup'])}.`, 'Try an index on (lat, lon) first.'],
+    ],
+    spike: [
+      (x) => ['Vector tiles', `Day ${x.k}: the client draws vector tiles at ${x.n(48, 60)} fps on the test phone.`, 'Write it up in docs/spikes/vector-tiles.md.'],
+      () => ['Tile size', 'Vector tiles are 40% smaller than the raster ones for the Alps.', 'Good: go on.'],
+    ],
+    bench: [
+      (x) => ['Benchmarks', `${x.pick(['Alps', 'Rockies', 'City'])} set: p50 ${x.n(60, 90)} ms, p95 ${x.n(180, 260)} ms.`, 'Run it again with a cold cache.'],
+    ],
+    'docs-api': [
+      () => ['API change', '/routes/nearby takes radius_m from the next release; radius goes.', 'Noted for the next pages.'],
+      () => ['Error codes', 'Two new error codes: radius_too_large and tile_missing.', 'Added to the reference.'],
+      () => ['Examples', 'The examples in the reference still use the old tile URLs.', 'Updated.'],
+    ],
+    'api-owner': [
+      () => ['Per user or per region?', 'Do we cache routes per user or per region? Per region is cheaper; per user is faster for regulars.', 'Per region.'],
+      () => ['Request logs', 'Keep request logs for 14 or for 30 days?', '14.'],
+      () => ['Rate limit', '60 requests a minute for the public API?', 'Yes.'],
+    ],
+    'l10n-api': [
+      () => ['Error strings', 'The new error for a radius over 50 km has no German text yet. What should it say?', 'That the radius is at most 50 km; the wording is yours.'],
+    ],
+    'docs-release': [
+      () => ['Docs for the release', 'Three pages change in the next release: nearby, tiles and the errors.', 'Drafting them on the docs branch.'],
+      () => ['Screenshots', 'The route editor looks different now: new screenshots for the guide?', 'Taken; they are in the guide by tonight.'],
+      (x) => ['Typos', `Readers found ${x.n(2, 4)} typos in the getting-started page.`, 'Fixed.'],
+    ],
+    'site-release': [
+      () => ['Download links', 'The download links on the site point to the last release until Monday.', 'Noted.'],
+      () => ['Status page', 'Please add a link to the status page in the footer.', 'Added.'],
+    ],
+    l10n: [
+      (x) => { const n = x.n(8, 30); return [`Strings for ${x.ver}`, `${n} new strings for ${x.ver}; the freeze is Sunday at 18:00.`, `${x.lang}: ${n} of ${n} done.`]; },
+      (x) => ['A changed string', '"Save route" is now "Save to my routes".', `${x.lang}: updated.`],
+    ],
+    blog: [
+      (x) => [`A post on ${x.ver}`, `I am drafting a post on ${x.ver}: which three changes deserve a picture?`, 'The nearby radius, the faster cache and the new trail colors.'],
+      () => ['Numbers', 'Is "routes load 20% faster" right for the post?', 'Say "up to 20%": it depends on the region.'],
+    ],
+    'release-owner': [
+      (x) => ['Release notes', `The ${x.ver} notes are in docs/changelog/: anything to add?`, 'They look good.'],
+      (x) => ['A hotfix', `A hotfix for ${x.pick(['the cache', 'tile seams', 'the radius check'])} is ready. Ship it now, or with the release?`, 'With the release.'],
+    ],
+    tiles: [
+      (x) => [`${x.region}: started`, `The build started from the latest import; about ${x.n(2, 4)} hours.`, 'Thanks.'],
+      (x) => [`${x.region}: halfway`, `${x.int(8000, 20000)} tiles so far.`, 'Good: report the seams at the end.'],
+      (x) => [`${x.region}: done`, `${x.int(18000, 42000)} tiles in ${x.n(140, 260)} minutes; ${x.n(2, 9)} seams with the next region to check.`, 'Checked: the seams match.'],
+    ],
+    'dem-ask': [
+      (x) => ['Elevation data', `exp-${x.exp} needs the elevation tiles for the ${x.pick(REGIONS)}.`, `They are in data/dem/: ${x.n(2, 18)} GB.`],
+    ],
+    'data-owner': [
+      () => ['The build farm', 'The tile builds on the farm cost about $40 a week. Keep it?', 'Keep it until the Alps are done.'],
+    ],
+    'exp-owner': [
+      (x) => [`exp-${x.exp - 1} finished`, `exp-${x.exp - 1}: validation error ${(3.84 + x.n(0, 40) / 100).toFixed(2)} m (baseline 3.98 m). exp-${x.exp} is running.`, 'Good: go on.'],
+    ],
+    'uptime-owner': [
+      (x) => ['A bigger disk', `The home-server's disk is at ${x.n(81, 86)}%. At this rate it is full in about ${x.n(9, 14)} weeks.`, 'Thanks.'],
+    ],
+    'blog-owner': [
+      () => ['A draft', 'A draft post is in blog/drafts/: about 600 words and 2 pictures.', 'Publish it.'],
+      () => ['A title', 'A title for the post: "Trails near you, faster" or "What is new this week"?', 'The first.'],
+    ],
+    'blog-site': [
+      () => ['A new post', 'A new post is ready in blog/drafts/.', 'Published on the site.'],
+      () => ['Pictures', 'The two pictures for the post are in blog/img/, 1600 px wide.', 'Resized and up.'],
+    ],
+    'spike-docs': [
+      () => ['Vector tiles', 'Notes from the vector tiles spike, for the docs: docs/spikes/vector-tiles.md.', 'Thanks.'],
+    ],
+  };
+
+  const TRAFFIC = [
+    // the dispatcher asks everyone for the board and tells them what comes
+    ['ops:dispatch', 'home:chief', 30, 14, 'board'],
+    ['ops:dispatch', 'trailmap:api', 8, 4, 'board'],
+    ['ops:dispatch', 'trailmap:tests', 6, 2, 'board'],
+    ['ops:dispatch', 'trailmap:release', 5, 2, 'board'],
+    ['ops:dispatch', 'trailmap:data', 6, 3, 'board'],
+    ['ops:dispatch', 'trailmap:elevation', 6, 3, 'gpu-plan'],
+    ['ops:dispatch', 'home:photos', 5, 2, 'gpu-photos'],
+    ['ops:dispatch', 'home:watch', 3, 1, 'notice'],
+    ['ops:dispatch', 'home:books', 2, 0, 'notice'],
+    ['ops:dispatch', 'home:mail', 1, 0, 'notice'],
+    ['ops:dispatch', 'home:house', 1, 0, 'notice'],
+    ['ops:dispatch', 'home:trip', 1, 0, 'notice'],
+    ['ops:dispatch', 'home:notes', 1, 0, 'notice'],
+    ['ops:dispatch', 'blog:writer', 1, 0, 'notice'],
+    ['ops:dispatch', 'ops:dispatch:triage', 16, 9, 'triage'],
+    ['ops:dispatch', 'owner', 11, 2, 'board-owner', '18:00'],
+    ['ops:uptime', 'ops:dispatch', 21, 5, 'uptime'],
+    ...FARM.map((id, i) => ['ops:dispatch', id, [2, 1, 1, 2, 1, 1, 1, 1][i], [1, 0, 0, 1, 0, 0, 0, 1][i], 'slot']),
+    // the chief of staff and the home team
+    ['home:chief', 'home:mail', 26, 20, 'chief'],
+    ['home:chief', 'home:watch', 20, 15, 'chief'],
+    ['home:chief', 'home:books', 18, 14, 'chief'],
+    ['home:chief', 'home:house', 14, 10, 'chief'],
+    ['home:chief', 'home:notes', 8, 5, 'chief'],
+    ['home:chief', 'home:photos', 7, 4, 'chief'],
+    ['home:chief', 'home:trip', 6, 5, 'chief'],
+    ['home:chief', 'home:books:taxes', 4, 3, 'chief'],
+    ['home:chief', 'home:trip:stays', 1, 0, 'chief'],
+    ['home:chief', 'home:house:garden', 3, 1, 'chief'],
+    ['home:chief', 'home:mail:archive', 2, 1, 'chief'],
+    ['home:chief', 'owner', 15, 4, 'briefing', '06:30'],
+    ['home:chief', 'owner', 6, 4, 'chief-owner'],
+    ['home:chief', 'trailmap:release', 1, 0, 'away'],
+    ['home:trip:visa', 'home:chief', 1, 0, 'visa-chief'],
+    ['run:coach', 'home:chief', 3, 1, 'run'],
+    ['try:hello', 'home:chief', 1, 1, 'hello-chief'],
+    ['ops:uptime', 'home:chief', 2, 0, 'disk-home'],
+    ['ops:dispatch:triage', 'home:chief', 1, 0, 'triaged'],
+    // what the fetcher passes on
+    ['home:watch', 'home:books', 52, 12, 'bank'],
+    ['home:watch', 'home:mail', 44, 9, 'mailnew'],
+    ['home:watch', 'home:house', 16, 4, 'house-watch'],
+    ['home:watch', 'home:trip', 6, 1, 'fare'],
+    ['home:watch', 'home:books:taxes', 3, 1, 'taxdocs'],
+    ['home:watch', 'home:photos', 3, 0, 'photos-watch'],
+    ['home:watch', 'home:house:garden', 3, 0, 'weather'],
+    ['owner', 'home:watch', 1, 0, 'owner-watch'],
+    // money, mail, the house, the trip, the photos and the notes
+    ['home:books:taxes', 'home:books', 15, 12, 'taxes'],
+    ['home:books:taxes:receipts', 'home:books', 11, 9, 'receipts'],
+    ['home:books:taxes', 'home:books:taxes:receipts', 7, 6, 'receipts-ask'],
+    ['home:books', 'home:house', 3, 2, 'bills-house'],
+    ['home:books', 'home:mail', 3, 2, 'bills-mail'],
+    ['home:books', 'owner', 6, 2, 'books-owner'],
+    ['home:books', 'home:photos', 1, 0, 'storage'],
+    ['home:books:taxes', 'owner', 1, 1, 'taxes-owner'],
+    ['home:mail', 'owner', 4, 3, 'mail-owner'],
+    ['home:notes', 'home:mail', 2, 1, 'notes-mail'],
+    ['home:mail', 'home:trip', 2, 1, 'trip-mail'],
+    ['home:mail:archive', 'home:mail', 14, 8, 'archive'],
+    ['home:mail:archive', 'owner', 1, 0, 'archive-owner', '22:50'],
+    ['home:mail', 'home:books:taxes', 2, 2, 'taxes-mail'],
+    ['home:house:garden', 'home:house', 12, 10, 'garden'],
+    ['home:house:garden', 'owner', 1, 0, 'garden-owner'],
+    ['home:house', 'owner', 3, 1, 'house-owner'],
+    ['home:trip:stays', 'home:trip', 14, 12, 'stays'],
+    ['home:trip:visa', 'home:trip', 3, 2, 'visa'],
+    ['home:trip:visa', 'owner', 1, 0, 'visa-owner'],
+    ['home:trip', 'owner', 3, 1, 'trip-owner'],
+    ['learn:spanish', 'owner', 2, 1, 'spanish'],
+    ['home:trip', 'trailmap:api', 1, 1, 'trip-api'],
+    ['home:photos', 'trailmap:elevation', 9, 8, 'gpu'],
+    ['home:photos:faces', 'home:photos', 9, 7, 'faces'],
+    ['home:photos:faces', 'owner', 1, 0, 'faces-owner'],
+    ['home:photos', 'blog:writer', 1, 0, 'pictures'],
+    ['ops:uptime', 'home:photos', 2, 1, 'disk'],
+    ['home:notes', 'owner', 2, 1, 'notes-owner'],
+    ['home:notes', 'trailmap:api', 1, 0, 'notes-api'],
+    ['run:coach', 'owner', 1, 1, 'run-owner'],
+    ['owner', 'try:hello', 1, 1, 'hello'],
+    // the project, its docs and its tiles
+    ['trailmap:tests', 'trailmap:api', 46, 34, 'ci'],
+    ['trailmap:release', 'trailmap:api', 12, 9, 'release-api'],
+    ['trailmap:data', 'trailmap:api', 14, 10, 'data-api'],
+    ['trailmap:elevation', 'trailmap:api', 3, 2, 'elev-api'],
+    ['trailmap:api:migrate', 'trailmap:api', 16, 12, 'migrate'],
+    ['trailmap:perf', 'trailmap:api', 11, 7, 'perf'],
+    ['trailmap:spike', 'trailmap:api', 4, 2, 'spike'],
+    ['bench:routing', 'trailmap:api', 4, 2, 'bench'],
+    ['bench:routing', 'trailmap:perf', 3, 1, 'bench'],
+    ['trailmap:api', 'studio/trailmap:docs', 3, 2, 'docs-api'],
+    ['trailmap:api', 'owner', 2, 2, 'api-owner'],
+    ['studio/l10n:de', 'trailmap:api', 1, 1, 'l10n-api'],
+    ['ops:dispatch:triage', 'trailmap:api', 1, 0, 'triaged'],
+    ['trailmap:tests:fuzz', 'trailmap:tests', 9, 6, 'fuzz'],
+    ['trailmap:release', 'trailmap:tests', 8, 7, 'smoke'],
+    ['trailmap:data', 'trailmap:tests', 3, 1, 'seams'],
+    ['trailmap:tests', 'owner', 2, 1, 'tests-owner'],
+    ['trailmap:api:migrate', 'trailmap:tests', 1, 1, 'migrate-tests'],
+    ['ops:uptime', 'trailmap:tests', 1, 0, 'runner-disk'],
+    ['trailmap:release', 'studio/trailmap:docs', 6, 5, 'docs-release'],
+    ['trailmap:release', 'studio/trailmap:site', 2, 1, 'site-release'],
+    ['trailmap:release', 'studio/l10n:es', 2, 1, 'l10n'],
+    ['trailmap:release', 'studio/l10n:de', 2, 1, 'l10n'],
+    ['trailmap:release', 'studio/l10n:ja', 1, 0, 'l10n'],
+    ['blog:writer', 'trailmap:release', 4, 2, 'blog'],
+    ['trailmap:release', 'owner', 3, 1, 'release-owner'],
+    ...FARM.map((id, i) => [id, 'trailmap:data', [6, 5, 4, 4, 7, 6, 3, 2][i], [3, 3, 2, 2, 4, 3, 1, 1][i], 'tiles']),
+    ['trailmap:elevation', 'trailmap:data', 4, 3, 'dem-ask'],
+    ['trailmap:data', 'owner', 1, 1, 'data-owner'],
+    ['trailmap:elevation', 'owner', 5, 2, 'exp-owner'],
+    ['ops:uptime', 'owner', 1, 0, 'uptime-owner'],
+    ['blog:writer', 'owner', 2, 1, 'blog-owner'],
+    ['blog:writer', 'studio/trailmap:site', 3, 1, 'blog-site'],
+    ['trailmap:spike', 'studio/trailmap:docs', 1, 0, 'spike-docs'],
+  ];
+
+  const chatter = (() => {
+    let seed = 1130;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const n = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const pick = (list) => list[Math.floor(rnd() * list.length)];
+    const hex = (k) => Array.from({ length: k }, () => '0123456789abcdef'[Math.floor(rnd() * 16)]).join('');
+    const MONDAY = ms('00:00');
+    // when an end could write: [from, to] in milliseconds
+    const life = (id) => {
+      if (id === 'owner') return [ms('08:00', 16), MONDAY];
+      const a = agents.find((x) => x.id === id);
+      if (a) return [Date.parse(a.registered_at), Math.min(MONDAY, Date.parse(a.last_active))];
+      const g = gone.find((x) => x.id === id);
+      if (g) return [ms(BORN[id][1], BORN[id][0]), Date.parse(g.last_active)];
+      const tile = TILES.find((x) => x[0] === id);
+      if (tile) return [ms('00:30', tile[2]), ms('23:00', tile[3])];
+      return [ms('11:00', 5), MONDAY];
+    };
+    // how many days before the Monday an instant is
+    const backOf = (t) => {
+      const d = new Date(t);
+      return Math.round((MONDAY - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 864e5);
+    };
+    const viaTo = (to) => (to === 'owner' ? 'inbox' : to.includes('/') ? 'link' : rnd() < 0.75 ? 'prompt' : rnd() < 0.7 ? 'steer' : 'read');
+    const out = [];
+    for (const [a, b, na, nb, topic, clock] of TRAFFIC) {
+      const [fa, ta] = life(a);
+      const [fb, tb] = life(b);
+      const from = Math.max(fa, fb);
+      const end = Math.min(ta, tb);
+      const last = end - Math.min(45 * MIN, (end - from) / 2);
+      if (last <= from) continue;
+      const human = a === 'owner' || b === 'owner';
+      let times;
+      if (clock) {
+        times = [];
+        for (let back = 16; back >= 1; back--) {
+          const t = ms(clock, back);
+          if (t >= from && t <= last) times.push(t + n(0, 9) * MIN);
+        }
+        times = times.slice(-na);
+      } else {
+        times = Array.from({ length: na }, () => {
+          for (let i = 0; ; i++) {
+            const t = from + Math.floor((rnd() * (last - from)) / MIN) * MIN;
+            const h = new Date(t).getHours();
+            if (i >= 30 || (human ? h >= 7 && h < 23 : h >= 6 || rnd() < 0.5)) return t;
+          }
+        });
+      }
+      times.sort((x, y) => x - y);
+      // which of them get an answer
+      const order = times.map((_, i) => i);
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      const answered = new Set(order.slice(0, nb));
+      const talk = TALK[topic];
+      const off = topic === 'tiles' ? 0 : n(0, talk.length - 1);
+      const tile = TILES.find((x) => x[0] === a || x[0] === b);
+      const lang = { es: 'Spanish', de: 'German', ja: 'Japanese' }[(a.includes('l10n') ? a : b).split(':').pop()];
+      times.forEach((t, k) => {
+        const back = backOf(t);
+        const x = {
+          k: k + 1, n, pick,
+          int: (lo, hi) => n(lo, hi).toLocaleString('en-US'),
+          usd: (lo, hi) => (lo + rnd() * (hi - lo)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          sha: () => hex(7),
+          doing: pick(DOING[b] ?? DOING[a] ?? ['the usual']),
+          ver: back <= 7 ? '0.19.0' : '0.18.0',
+          exp: 26 - Math.floor(((back - 1) * 6) / 7),
+          region: tile ? tile[1] : pick(REGIONS),
+          lang,
+        };
+        const [subject, text, answer] = talk[(k + off) % talk.length](x);
+        out.push([`m_${hex(20)}`, iso(t), a, b, subject, text, 'processed', viaTo(b)]);
+        if (answered.has(k)) {
+          const t2 = Math.max(t + 30000, Math.min(t + n(2, 40) * MIN, end - 30000));
+          out.push([`m_${hex(20)}`, iso(t2), b, a, `Re: ${subject}`, answer, 'processed', viaTo(a)]);
+        }
+      });
+    }
+    return out.sort((x, y) => Date.parse(y[1]) - Date.parse(x[1]));
+  })();
+
   // [id, when, from, to, subject, text, state, via]
   const messages = [
     ['m_e94b2f6a1c05d7830f2b', at('09:10'), 'home:chief', 'home:notes', 'Open follow-ups',
@@ -448,6 +1120,7 @@ window.DEMO_WORLD = function buildWorld(base) {
       'v0.19.0 is tagged and on staging; I hold the lock `staging` until production is decided. Smoke tests: 42 of 42.', 'processed', 'prompt'],
     ['m_8d07e4a2c6f19b35a4c9', at('17:48', 3), 'owner', 'home:chief', 'Next week',
       'Next week: the winter trip first, then the papers for the accountant. And get the car serviced.', 'processed', 'prompt'],
+    ...chatter,
   ].map(([id, when, from, to, subject, text, state, via]) => ({
     id, created_at: when, from, to, subject, text, size: text.length, state,
     processed_via: via ?? null,
@@ -534,6 +1207,12 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['trailmap:elevation', 'stall-watch', 'every 30m',
       'The loss of the running experiment has not moved for 30 minutes: look at the log, and stop the run if it diverged.',
       'scripts/loss-stalled.sh', null, 'trailmap:elevation', at('12:01', 7), at('21:31', 2), 0.74, 1, 336, 335],
+    ['ops:dispatch', 'board', 'cron "0 18 * * *"',
+      'Ask each agent what it is on and what blocks it; send the board to the owner.',
+      null, null, 'owner', at('19:30', 13), at('18:00', 1), 2.64, 7, 7, 0],
+    ['ops:uptime', 'machines', 'every 15m',
+      'Something crossed a line on a machine: a disk past 85%, a service down, a backup that failed. Tell ops:dispatch, and the agent it concerns.',
+      'scripts/over-line.sh', '1m', 'ops:uptime', at('19:20', 13), at('21:45', 2), 0.84, 5, 672, 667],
   ].map(([agent, name, trigger, text, check, limit, by, set, fired, usd, turns, due, skipped, passes]) => ({
     agent, name, trigger, text, check, check_timeout: limit, set_by: by,
     updated_at: set, last_fired_at: fired,
@@ -580,6 +1259,34 @@ window.DEMO_WORLD = function buildWorld(base) {
       "Summarize this week's notes from calls and appointments in one page: what was decided, what was promised and by whom, what is still open.",
       'cron "0 18 * * 5"', 'home:notes', '15m', 1),
   ];
+  // A job that was deleted since: what its runs were sent.
+  const DELETED_JOBS = {
+    'trip-fares': job('trip-fares', 'The fares of the winter trip, each morning',
+      HOME, HAIKU, null,
+      'Look up the fares for 3 seats on both Saturdays of the winter trip: direct and with one stop. Report each with the change since yesterday; hold nothing.',
+      'cron "0 7 * * *"', 'home:trip', '10m', 0.25),
+  };
+  /*
+   * The prompt a run is sent (1.4.0), as the server writes it: its job's
+   * prompt, the text its starter added (quoted), and who it is and where
+   * its result goes.
+   */
+  function runPrompt(j, run) {
+    const who =
+      run.by === 'owner' ? 'the owner'
+        : run.by === 'schedule' ? 'its schedule'
+          : run.by === 'ask' ? 'an ask' : `agent ${run.by}`;
+    // a run an agent started reports to that agent, the others to the job's
+    const to = ['owner', 'schedule', 'ask'].includes(run.by) ? j.to : run.by;
+    const parts = [j.prompt];
+    if (run.text) parts.push(`Added by ${who}:\n${run.text.split('\n').map((l) => `> ${l}`).join('\n')}`);
+    parts.push(
+      `— You are the run ${run.id} of job ${run.job}, started by Autocode. End it with ` +
+        'autocode_me action=finish result=<your result>; the result goes to ' +
+        `${to === 'owner' ? 'the owner' : to}.`,
+    );
+    return parts.join('\n\n');
+  }
 
   // [job, started, minutes it took, by, state, cost, result, reason,
   // session kept, the run's text]
@@ -600,16 +1307,26 @@ window.DEMO_WORLD = function buildWorld(base) {
     ['trailmap:api:pr-review', ms('11:02', 4), 7, 'owner', 'succeeded', 1.31,
       'Request changes. The migration 0031_tiles.sql drops an index that routes/nearby.go relies on; with 2M rows the query went from 12 ms to 1.9 s here.', null, false, 'PR 409',
       [SONNET, 'medium']],
+    // a job the owner deleted since (home:trip's wake fare-watch watches the
+    // fares now): its runs are under Deleted jobs on the Jobs tab
+    ['trip-fares', ms('07:00', 2), 3, 'schedule', 'succeeded', 0.04,
+      'Direct: $1,438 for 3 seats (up 2%). One stop: $1,102. Nothing under $1,300: nothing held.', null, false, null],
+    ['trip-fares', ms('07:00', 3), 11, 'schedule', 'failed', 0.21, null,
+      'time limit (10m)', true, null],
+    ['trip-fares', ms('07:00', 4), 2, 'owner', 'succeeded', 0.05,
+      'Direct: $1,407 for 3 seats. One stop: $1,096, 5 hours longer each way.', null, false, 'Both Saturdays, and one stop too.'],
   ].map(([name, started, took, by, state, cost, result, reason, kept, text, was]) => {
     // what the run started with: its job's model and effort, or what the job
-    // had then (`was`), when it was set again since
-    const j = jobs.find((x) => x.name === name);
+    // had then (`was`), when it was set again since or deleted
+    const j = jobs.find((x) => x.name === name) ?? DELETED_JOBS[name];
     const [model, variant] = was ?? [[j.model, j.model_name], j.variant];
+    const id = `${name}:${iso(started).slice(0, 16)}`;
     return {
-      id: `${name}:${iso(started).slice(0, 16)}`, job: name, by, state,
+      id, job: name, by, state,
       started: iso(started), ended: iso(started + took * MIN),
       model: model[0], model_name: model[1], variant,
       cost, result, reason, session_kept: kept, text,
+      prompt: runPrompt(j, { id, job: name, by, text }),
     };
   });
 
@@ -623,14 +1340,20 @@ window.DEMO_WORLD = function buildWorld(base) {
   ];
 
   /*
-   * A link to another Autocode server: the one of the collaborator who keeps
-   * the route planner's documentation. An agent here writes to an agent there
-   * as studio/AGENT. Only messages cross a link.
+   * Links to other Autocode servers: the one of the collaborator who keeps
+   * the route planner's documentation, its site and its translations, and a
+   * rented build farm whose agents turn map extracts into tiles. An agent
+   * here writes to an agent there as SERVER/AGENT. Only messages cross a link.
    */
   const links = [
     {
       server: 'studio', url: 'http://studio:4848', state: 'ok',
       created_at: at('10:40', 5), contact_at: at('08:52'),
+      error: null, error_at: null, retry_at: null, waiting: 0,
+    },
+    {
+      server: 'farm', url: 'http://farm:4848', state: 'ok',
+      created_at: at('14:10', 7), contact_at: at('04:58', 1),
       error: null, error_at: null, retry_at: null, waiting: 0,
     },
   ];
@@ -723,11 +1446,12 @@ window.DEMO_WORLD = function buildWorld(base) {
     [at('01:24'), 'lock.acquired', 'trailmap:release', { lock: 'staging', ttl: '12h' }],
     [at('01:00'), 'wake.fired', 'trailmap:release', { wake: 'weekly-release', by: 'schedule' }],
     [at('23:41', 1), 'turn.resumed', 'trailmap:api', { cut_by: 'opencode restarted' }],
-    [at('23:40', 1), 'opencode.restarted', null, { machine: 'workstation', sessions: 5 }],
+    [at('23:40', 1), 'opencode.restarted', null, { machine: 'workstation', sessions: 7 }],
     [at('18:00', 1), 'wake.fired', 'home:chief', { wake: 'weekly-review', by: 'schedule' }],
     [at('09:00', 2), 'wake.fired', 'home:house', { wake: 'upkeep', by: 'schedule' }],
     [at('18:04', 3), 'host.offline', 'home:notes', { machine: 'laptop' }],
     [at('10:40', 5), 'link.added', null, { server: 'studio', url: 'http://studio:4848' }],
+    [at('14:10', 7), 'link.added', null, { server: 'farm', url: 'http://farm:4848' }],
   ].map(([when, kind, id, data], n) => {
     const a = agents.find((x) => x.id === id);
     return {
@@ -802,8 +1526,8 @@ window.DEMO_WORLD = function buildWorld(base) {
   ].map(([[id, name], efforts]) => ({ id, name, efforts }));
 
   return {
-    server: { id: 'home', version: '1.4.1-build1' },
-    hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, links,
+    server: { id: 'home', version: '1.4.1-demo' },
+    hosts, agents, gone, inbox, messages, locks, wakes, jobs, runs, jobCosts, runPrompt, links,
     history, settings, models,
   };
 };

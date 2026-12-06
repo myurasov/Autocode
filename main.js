@@ -128,9 +128,6 @@
     'sign-in'() {
       ui.signedIn = true;
     },
-    'demo-hide'() {
-      document.body.classList.add('bare');
-    },
     'clear-filter'({ key }) {
       ui.filter[key] = '';
     },
@@ -412,25 +409,51 @@
     },
 
     // ----- jobs
-    'run-now'({ id }) {
+    /*
+     * Run (1.4.0): it asks for the text to add to the job's prompt; OK with
+     * nothing typed starts a run without text, Cancel starts none. A job
+     * that runs already is refused, as the server refuses it.
+     */
+    'run-job'({ id }) {
       const job = W.jobs.find((j) => j.name === id);
-      if (!hostOf(job.host)?.online)
-        return note('jobs', `The host of ${id} is offline: its run would wait.`, true);
-      const text = String(AC.valueAt(`fields.run_${id.replace(/\W/g, '_')}`) ?? '').trim();
+      const typed = prompt(`Run job ${id} now?\n\nText to add to the job's prompt for this run (optional):`, '');
+      if (typed === null) return;
+      const text = typed.trim();
+      const busy = W.runs.find((r) => r.job === id && ['starting', 'running'].includes(r.state));
+      if (busy)
+        return note('jobs', `job ${id} is running: ${busy.id}, started by ${busy.by === 'owner' ? 'the owner' : busy.by === 'schedule' ? 'its schedule' : `agent ${busy.by}`}`, true);
+      const runId = `${id}:${iso(now()).slice(0, 16)}`;
+      if (W.runs.some((r) => r.id === runId))
+        return note('jobs', `a run ${runId} was started this minute; try again in a minute`, true);
+      const online = hostOf(job.host)?.online;
       const run = {
-        id: `${id}:${iso(now()).slice(0, 16)}`, job: id, by: 'owner', state: 'running',
+        id: runId, job: id, by: 'owner', state: online ? 'running' : 'starting',
         started: iso(now()), ended: null, cost: 0, result: null, reason: null,
         // what it starts with: the job's model and effort now
         model: job.model, model_name: job.model_name, variant: job.variant,
         session_kept: false, text: text || null,
+        // the prompt it is sent once its session runs
+        prompt: null,
       };
-      if (W.runs.some((r) => r.job === id && r.state === 'running'))
-        return note('jobs', `${id} runs already.`, true);
-      W.runs = W.runs.filter((r) => r.id !== run.id);
       W.runs.unshift(run);
-      log('run.started', null, { job: id, by: 'owner', ...(text ? { text } : {}) });
+      log('run.started', null, { id: run.id, job: id, by: 'owner', how: 'owner' });
       note('jobs', `Started run ${run.id}.`);
-      setAt(`fields.run_${id.replace(/\W/g, '_')}`, '');
+      const to = job.to;
+      const said = (r) => `$${r.cost.toFixed(2)}`;
+      // an offline host: the run waits for it up to its time limit (the
+      // demo's hosts stay offline: it fails at once, as it would then)
+      if (!online) {
+        AC.later(6, () => {
+          run.state = 'failed';
+          run.ended = iso(now());
+          run.reason = 'the session could not start: its host is offline';
+          log('run.failed', null, { id: run.id, job: id, reason: run.reason });
+          if (agentOf(to)) send('autocode', to, `run ${run.id} failed`, `It failed: ${run.reason}. It cost ${said(run)}.`);
+          AC.inboxOpen('alert', null, `Run ${run.id} failed: ${run.reason}`, 'No session was made.');
+        });
+        return;
+      }
+      run.prompt = W.runPrompt(job, run);
       AC.later(9, () => {
         run.state = 'succeeded';
         run.ended = iso(now());
@@ -440,10 +463,24 @@
           (id.endsWith('pr-review')
             ? `Approve. ${text || 'The pull request'}: no correctness problems; the tests cover the change. Two naming nits are in the review notes.`
             : 'Done.');
-        log('run.finished', null, { run: run.id, state: 'succeeded', usd: run.cost });
+        log('run.finished', null, { id: run.id, job: id, result: run.result.slice(0, 2000) });
         // the notice says what the run cost (1.2.2)
-        if (agentOf(job.to)) send('autocode', job.to, `result of run ${run.id} ($${run.cost.toFixed(2)})`, run.result);
+        if (agentOf(to)) send('autocode', to, `result of run ${run.id} (${said(run)})`, run.result);
       });
+    },
+    /*
+     * A click on a job's row (1.4.0) opens a row under it with its prompt
+     * and its runs; the next click closes it. One job is open at a time.
+     */
+    'open-job'({ id }) {
+      const s = ui.jobs;
+      if (s.open === id) Object.assign(s, { open: '', run: '' });
+      else Object.assign(s, { open: id, run: '' });
+      delete ui.more.runs;
+    },
+    // A click on a run's row opens it under its row; the next closes it.
+    'open-run'({ id }) {
+      ui.jobs.run = ui.jobs.run === id ? '' : id;
     },
     'edit-job'({ id }) {
       const j = W.jobs.find((x) => x.name === id);
@@ -456,7 +493,9 @@
       };
       ui.panels.job = true;
       delete ui.notice.setJob;
-      ui.focus = 'job-name';
+      // the form in view (1.4.1 focuses no field: a selected name would make
+      // the next click on a row the end of a selection)
+      setTimeout(() => document.querySelector('details[data-panel="job"]')?.scrollIntoView({ block: 'start' }));
     },
     'delete-job'({ id }) {
       if (!confirm(`Delete job ${id}?\n\nIts runs' history stays.`)) return;
@@ -487,7 +526,9 @@
       else W.jobs.push(job);
       log('job.set', null, { job: job.name, trigger: job.trigger, by: 'owner' });
       note('setJob', `Set job ${job.name}.`);
-      ui.forms.job = { delete_session: true };
+      // what is typed for the next job goes; the host, model, destination,
+      // limits and the box stay (1.4.1)
+      for (const k of ['name', 'description', 'variant', 'agent', 'prompt', 'trigger']) f[k] = '';
     },
     'delete-session'({ id }) {
       if (!confirm(`Delete the session of run ${id}?`)) return;
@@ -763,7 +804,7 @@
     // a field inside a clickable cell is typed into, not clicked
     if (el.tagName !== 'BUTTON' && target.closest('input, textarea, select, button, label'))
       return;
-    if (el.dataset.act === 'open' && String(window.getSelection())) return;
+    if (['open', 'open-job', 'open-run'].includes(el.dataset.act) && String(window.getSelection())) return;
     run(el.dataset.act, el.dataset, el);
   });
   document.addEventListener('keydown', (event) => {
@@ -789,6 +830,8 @@
       event.preventDefault();
       run(el.parentElement.dataset.act, el.parentElement.dataset, el.parentElement);
     } else if (event.key === 'Enter' && el.matches('td.desc.editable')) run('edit-desc', el.dataset);
+    // a job's or a run's row opens from the keyboard too (1.4.0)
+    else if (event.key === 'Enter' && el.matches('tr.expands[data-act]')) run(el.dataset.act, el.dataset, el);
   });
   // What is typed is kept in the page's state, so the page can be drawn
   // again at any time without losing it.
@@ -837,7 +880,6 @@
 
   // ----------------------------------------------------------------- start
 
-  if (/[?&#]bare\b/.test(location.search + location.hash)) document.body.classList.add('bare');
   if (/[?&]theme=light\b/.test(location.search)) ui.dark = false;
   $('demo-version').textContent = AC.versionText(W.server.version);
   ui.route = route();

@@ -932,81 +932,183 @@
   // ----------------------------------------------------------------- jobs
 
   const stateWord = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // A job's last run, skipped ones aside (as the server's last_run).
   const lastRun = (j) =>
-    W.runs.filter((r) => r.job === j.name).sort((a, b) => Date.parse(b.started) - Date.parse(a.started))[0];
+    W.runs
+      .filter((r) => r.job === j.name && r.state !== 'skipped')
+      .sort((a, b) => Date.parse(b.started) - Date.parse(a.started))[0];
   const jobNext = (j) =>
     nextOf({ trigger: j.trigger, updated_at: AC.iso(AC.BASE - 9 * 86400000), agent: '' }).next ?? null;
+  // The day (YYYY-MM-DD) of a time, in the viewer's zone.
+  const dayOf = (t) => AC.iso(t - new Date(t).getTimezoneOffset() * 60000).slice(0, 10);
+  // What a job's runs spent today, all of them (1.4.0).
+  const costToday = (j) =>
+    Math.round(
+      W.runs.filter((r) => r.job === j.name && dayOf(Date.parse(r.started)) === dayOf(now()))
+        .reduce((n, r) => n + r.cost, 0) * 100,
+    ) / 100;
+  // The row of the runs whose job was deleted: no job has this name.
+  const DELETED = '#deleted';
+  // The runs whose job is gone: a row of their own, when there are any.
+  const orphans = () => W.runs.filter((r) => !W.jobs.some((j) => j.name === r.job));
+  // Who started a run, when not an agent.
+  const isAgent = (id) => !['owner', 'autocode', 'schedule', 'ask'].includes(id) && !/[*,]/.test(id);
+  // What the open run's row says in place of a prompt it does not have.
+  function noPrompt(r) {
+    if (r.state === 'skipped') return 'It was skipped: it was sent nothing.';
+    if (r.state === 'starting') return 'Not sent yet: its session starts.';
+    return 'None kept: this run is from before 1.4.0, or it ended before it was sent one.';
+  }
+
+  /*
+   * A link (?job=, ?run=) leads once: it opens its job's row (the deleted
+   * jobs' row for a run whose job is gone) and the run; what the owner
+   * opens or closes after it stays so.
+   */
+  function follow(q) {
+    const s = ui.jobs;
+    if (!q.job) s.ledJob = null;
+    if (q.job && q.job !== s.ledJob && W.jobs.some((j) => j.name === q.job)) {
+      s.ledJob = q.job;
+      if (s.open !== q.job) Object.assign(s, { open: q.job, run: '' });
+      delete ui.more.runs;
+    }
+    if (!q.run) s.ledRun = null;
+    const run = q.run && q.run !== s.ledRun ? W.runs.find((r) => r.id === q.run) : null;
+    if (run) {
+      s.ledRun = q.run;
+      const open = W.jobs.some((j) => j.name === run.job) ? run.job : DELETED;
+      if (s.open !== open) delete ui.more.runs;
+      Object.assign(s, { open, run: run.id });
+    }
+    // a job that is gone, or the deleted jobs' row with nothing in it
+    const there = s.open === DELETED ? orphans().length > 0 : W.jobs.some((j) => j.name === s.open);
+    if (s.open && !there) Object.assign(s, { open: '', run: '' });
+  }
+
+  // A run's row, and when it is open the row under it: the prompt it was
+  // sent, its whole result and its reason.
+  function runRow(r, target, withJob) {
+    const open = ui.jobs.run === r.id;
+    const cls = ['expands', open ? 'sel' : '', r.id === target ? 'highlight' : ''].filter(Boolean).join(' ');
+    let row =
+      `<tr class="${cls}" data-run="${esc(r.id)}"${r.id === target ? ' aria-current="true"' : ''} ` +
+      `aria-expanded="${open}" tabindex="0" data-act="open-run" data-id="${esc(r.id)}">` +
+      `<td class="id id-like"${attr({ title: r.text || null })}><span class="chevron" aria-hidden="true"></span><code>${idHtml(r.id)}</code></td>` +
+      (withJob ? `<td class="job id-like"><code>${idHtml(r.job)}</code></td>` : '') +
+      `<td class="by id-like">${isAgent(r.by) ? agentLink(r.by) : `<span class="agent-id">${agentIdHtml(r.by)}</span>`}</td>` +
+      // what the run started with: a job set again later does not change it
+      `<td class="model"${attr({ title: r.model_name || null })}>${r.model ? modelHtml(r.model, r.variant) : dash}</td>` +
+      `<td class="state">${stateWord(r.state)}</td>` +
+      timeCell(r.started, 'time started') + timeCell(r.ended, 'time ended') +
+      `<td class="num cost">${costText(r.cost)}</td>` +
+      // its first 200 characters; the run's own row has it whole
+      `<td class="result">${r.result ? `<span class="whole">${esc(folded(r.result))}</span>` : dash}</td>` +
+      `<td class="reason">${r.reason ? esc(r.reason) : dash}</td>` +
+      `<td class="actions">${
+        r.session_kept
+          ? `<button type="button" data-act="delete-session" data-id="${esc(r.id)}" title="The failed run's session, kept for you to look at">Delete Session</button>`
+          : ''
+      }</td></tr>`;
+    if (open)
+      row +=
+        `<tr class="detail run-detail" data-run-detail="${esc(r.id)}"><td colspan="${withJob ? 11 : 10}">` +
+        '<h3>Prompt</h3>' +
+        (r.prompt
+          ? `<pre class="prompt">${esc(r.prompt)}</pre>`
+          : `<p class="muted none">${esc(noPrompt(r))}</p>` +
+            (r.text ? `<h3>Added Text</h3><pre class="prompt">${esc(r.text)}</pre>` : '')) +
+        '<h3>Result</h3>' +
+        (r.result ? `<pre class="prompt result">${esc(r.result)}</pre>` : '<p class="muted none">None.</p>') +
+        (r.reason ? `<h3>Reason</h3><p class="none">${esc(r.reason)}</p>` : '') +
+        '</td></tr>';
+    return row;
+  }
+  // An open row's runs: the job's own, or the deleted jobs' (with a Job
+  // column), newest first.
+  function runsTable(list, target, withJob) {
+    const cols = withJob ? 11 : 10;
+    const page = paged('runs', sorted('runs', list), (r) => r.id === target || r.id === ui.jobs.run);
+    return (
+      '<table class="runs"><thead><tr>' +
+      th('runs', 'run', 'Run') + (withJob ? '<th>Job</th>' : '') + th('runs', 'by', 'Started By') +
+      th('runs', 'model', 'Model') + th('runs', 'state', 'State') +
+      th('runs', 'started', 'Started') + th('runs', 'ended', 'Ended') +
+      th('runs', 'cost', 'Cost', 'num') + '<th>Result</th><th>Reason</th><th></th></tr></thead><tbody>' +
+      (page.rows.map((r) => runRow(r, target, withJob)).join('') ||
+        `<tr><td class="muted" colspan="${cols}">No runs yet.</td></tr>`) +
+      moreRow('runs', cols, page.left) +
+      '</tbody></table>'
+    );
+  }
 
   function jobs() {
     const q = ui.route.query;
     const f = ui.forms.job;
     const can = ['name', 'host', 'model', 'prompt', 'trigger'].every((k) => String(f[k] ?? '').trim());
+    follow(q);
+    const s = ui.jobs;
     const jobPage = paged('jobs', sorted('jobs', W.jobs), (j) => j.name === q.job);
-    const chosen = ui.filter.runs ?? '';
-    const runPage = paged(
-      'runs',
-      sorted('runs', W.runs.filter((r) => !chosen || r.job === chosen)),
-      (r) => r.id === q.run,
-    );
     const n = ui.notice.setJob;
+    // a row that opens its row under it: the arrow before its name points
+    // down while it is open (1.4.0)
+    const expands = (key, open, more = '') =>
+      `class="${['expands', more, open ? 'sel' : ''].filter(Boolean).join(' ')}" ` +
+      `aria-expanded="${open}" tabindex="0" data-act="open-job" data-id="${esc(key)}"`;
     const jobRows = jobPage.rows
       .map((j) => {
         const online = hostOf(j.host)?.online;
         const next = jobNext(j);
         const last = lastRun(j);
-        const isAgent = !['owner', 'autocode', 'schedule'].includes(j.to) && !/[*,]/.test(j.to);
+        const open = s.open === j.name;
+        const today = costToday(j);
         return (
-          `<tr data-job="${esc(j.name)}"${j.name === q.job ? ' class="highlight" aria-current="true"' : ''}>` +
-          `<td class="name id-like"${attr({ title: j.description || null })}><code>${idHtml(j.name)}</code></td>` +
+          `<tr ${expands(j.name, open, j.name === q.job ? 'highlight' : '')} data-job="${esc(j.name)}"${j.name === q.job ? ' aria-current="true"' : ''}>` +
+          `<td class="name id-like"${attr({ title: j.description || null })}><span class="chevron" aria-hidden="true"></span><code>${idHtml(j.name)}</code></td>` +
           `<td class="where"><div class="machine">${esc(j.machine)}</div> <code>${breaksHtml(j.directory)}</code>` +
           `${online ? '' : ' <span class="offline"><span class="dot off"></span>offline</span>'}</td>` +
-          `<td class="model" title="${esc(j.model_name ?? '')}">${modelHtml(j.model)}${j.agent ? ` <div class="muted">agent ${esc(j.agent)}</div>` : ''}</td>` +
-          `<td class="effort">${j.variant ? esc(j.variant) : dash}</td>` +
+          `<td class="model"${attr({ title: j.model_name || null })}>${modelHtml(j.model, j.variant)}${j.agent ? ` <div class="muted">agent ${esc(j.agent)}</div>` : ''}</td>` +
           `<td class="trigger">${esc(j.trigger)}</td>` +
           (next
             ? `<td class="next" title="${esc(AC.iso(next))}"><span class="when">${timeHtml(AC.iso(next))}</span> (${leftText(next - now())})</td>`
             : '<td class="next muted">—</td>') +
-          `<td class="to id-like">${isAgent ? agentLink(j.to) : `<code class="agent-id">${agentIdHtml(j.to)}</code>`}</td>` +
+          `<td class="to id-like">${isAgent(j.to) ? agentLink(j.to) : `<code class="agent-id">${agentIdHtml(j.to)}</code>`}</td>` +
+          // its last run: a link that opens the job's row and that run in it
           `<td class="last">${
             last
               ? `<a class="run-link" href="#/jobs?run=${encodeURIComponent(last.id)}">${stateWord(last.state)}</a> <span class="time">${timeHtml(last.started)}</span>`
               : dash
           }</td>` +
+          // what its runs spent today, all of them (1.4.0)
+          `<td class="num today">${today ? costText(today) : `<span class="muted">${costText(0)}</span>`}</td>` +
           `<td class="by id-like">${who(j.created_by ?? 'owner')}</td>` +
-          '<td class="actions"><div class="run-now">' +
-          input(`run-text-${j.name}`, `fields.run_${j.name.replace(/\W/g, '_')}`, {
-            label: 'Text for the run', placeholder: 'text (optional)', enter: 'run-now',
-          }).replace('<input', `<input data-id="${esc(j.name)}"`) +
-          `<button type="button" data-act="run-now" data-id="${esc(j.name)}">Run Now</button></div>` +
-          '<div class="row-buttons">' +
+          // Run asks for the run's text when it is clicked (1.4.0)
+          '<td class="actions"><div class="row-buttons">' +
+          `<button type="button" data-act="run-job" data-id="${esc(j.name)}">Run</button>` +
           `<button type="button" data-act="edit-job" data-id="${esc(j.name)}">Edit</button>` +
-          `<button type="button" data-act="delete-job" data-id="${esc(j.name)}">Delete</button></div></td></tr>`
+          `<button type="button" data-act="delete-job" data-id="${esc(j.name)}">Delete</button></div></td></tr>` +
+          // the job's row under it: its prompt, and its runs
+          (open
+            ? `<tr class="detail" data-detail="${esc(j.name)}"><td colspan="10">` +
+              `<h3>Prompt</h3><pre class="prompt">${esc(j.prompt)}</pre><h3>Runs</h3>` +
+              runsTable(W.runs.filter((r) => r.job === j.name), q.run, false) +
+              '</td></tr>'
+            : '')
         );
       })
       .join('');
-    const runRows = runPage.rows
-      .map(
-        (r) =>
-          `<tr data-run="${esc(r.id)}"${r.id === q.run ? ' class="highlight" aria-current="true"' : ''}>` +
-          `<td class="id id-like"${attr({ title: r.text || null })}><code>${idHtml(r.id)}</code></td>` +
-          `<td class="by id-like">${who(r.by)}</td>` +
-          // what the run started with: a job set again later does not change it
-          (r.model
-            ? `<td class="model"${attr({ title: r.model_name || null })}>${modelHtml(r.model)}</td>`
-            : `<td class="model">${dash}</td>`) +
-          `<td class="effort">${r.variant ? esc(r.variant) : dash}</td>` +
-          `<td class="state">${stateWord(r.state)}</td>` +
-          timeCell(r.started, 'time started') + timeCell(r.ended, 'time ended') +
-          `<td class="num cost">${costText(r.cost)}</td>` +
-          `<td class="result${foldable(`run/${r.id}`, r.result)}">${r.result ? longText(`run/${r.id}`, r.result) : dash}</td>` +
-          `<td class="reason">${r.reason ? esc(r.reason) : dash}</td>` +
-          `<td class="actions">${
-            r.session_kept
-              ? `<button type="button" data-act="delete-session" data-id="${esc(r.id)}" title="The failed run's session, kept for you to look at">Delete Session</button>`
-              : ''
-          }</td></tr>`,
-      )
-      .join('');
+    // the runs of jobs that were deleted since: a row of their own, which
+    // opens like a job's; only when there are such runs
+    const gone = orphans();
+    const goneRows = !gone.length
+      ? ''
+      : `<tr ${expands(DELETED, s.open === DELETED, 'deleted')} data-job="${DELETED}">` +
+        `<td class="name" colspan="10"><span class="chevron" aria-hidden="true"></span>Deleted jobs ` +
+        `<span class="muted">${gone.length} ${gone.length === 1 ? 'run' : 'runs'}</span></td></tr>` +
+        (s.open === DELETED
+          ? `<tr class="detail" data-detail="${DELETED}"><td colspan="10"><h3>Runs</h3>` +
+            runsTable(gone, q.run, true) + '</td></tr>'
+          : '');
     const option = (value, label, on) =>
       `<option value="${esc(value)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
     return (
@@ -1021,7 +1123,14 @@
       '</div></div><div class="add-row"><div class="wide"><label for="job-host">Host</label>' +
       '<select id="job-host" data-model="forms.job.host">' +
       option('', 'Choose a host', !f.host) +
-      W.hosts.map((h) => option(h.id, `${h.machine} ${h.directory}${h.online ? '' : ' (offline)'}`, h.id === f.host)).join('') +
+      // the online hosts, by machine and folder; and the host of a job
+      // being edited when it is offline
+      W.hosts
+        .filter((h) => h.online || h.id === f.host)
+        .map((h) => ({ id: h.id, label: `${h.machine} — ${h.directory}${h.online ? '' : ' (offline)'}` }))
+        .sort((a, b) => a.label.localeCompare(b.label))
+        .map((h) => option(h.id, h.label, h.id === f.host))
+        .join('') +
       '</select></div><div><label for="job-model">Model</label>' +
       input('job-model', 'forms.job.model', { placeholder: 'provider/model' }) +
       '</div><div><label for="job-variant">Variant</label>' +
@@ -1031,7 +1140,8 @@
       '</div></div><label for="job-prompt">Prompt</label>' +
       `<textarea id="job-prompt" rows="3" placeholder="what the fresh agent is asked to do" data-model="forms.job.prompt">${esc(f.prompt ?? '')}</textarea>` +
       '<div class="add-row"><div class="wide"><label for="job-trigger">Trigger</label>' +
-      input('job-trigger', 'forms.job.trigger', { placeholder: TRIGGER_HINT }) +
+      // a job's trigger is never idle (that is a wake's)
+      input('job-trigger', 'forms.job.trigger', { placeholder: TRIGGER_HINT.replace(', idle 30m', '') }) +
       '</div><div><label for="job-to">To</label>' +
       input('job-to', 'forms.job.to', { placeholder: 'owner, an agent or a pattern' }) +
       '</div><div><label for="job-timeout">Time Limit</label>' +
@@ -1047,24 +1157,15 @@
       '</div></details>' +
       '<table class="jobs"><thead><tr>' +
       th('jobs', 'name', 'Name') + th('jobs', 'where', 'Where') + th('jobs', 'model', 'Model') +
-      th('jobs', 'effort', 'Effort') + th('jobs', 'trigger', 'Trigger') + th('jobs', 'next', 'Next') +
-      th('jobs', 'to', 'To') + th('jobs', 'last', 'Last Run') + th('jobs', 'by', 'Set By') +
+      th('jobs', 'trigger', 'Trigger') + th('jobs', 'next', 'Next') +
+      th('jobs', 'to', 'To') + th('jobs', 'last', 'Last Run') +
+      th('jobs', 'today', 'Cost Today', 'num') + th('jobs', 'by', 'Set By') +
       '<th></th></tr></thead><tbody>' +
       (jobRows ||
-        '<tr><td class="muted" colspan="9">No jobs yet. Set a Job above, or use <code>autocode job set</code>.</td></tr>') +
-      moreRow('jobs', 9, jobPage.left) +
-      '</tbody></table><h2>Runs</h2><div class="toolbar"><label for="runs-job">Job</label>' +
-      '<select id="runs-job" data-model="filter.runs">' +
-      option('', 'All jobs', !chosen) +
-      W.jobs.map((j) => option(j.name, j.name, j.name === chosen)).join('') +
-      '</select></div><table class="runs"><thead><tr>' +
-      th('runs', 'run', 'Run') + th('runs', 'by', 'Started By') +
-      th('runs', 'model', 'Model') + th('runs', 'effort', 'Effort') + th('runs', 'state', 'State') +
-      th('runs', 'started', 'Started') + th('runs', 'ended', 'Ended') +
-      th('runs', 'cost', 'Cost', 'num') + '<th>Result</th><th>Reason</th><th></th></tr></thead><tbody>' +
-      (runRows || '<tr><td class="muted" colspan="11">No runs yet.</td></tr>') +
-      moreRow('runs', 11, runPage.left) +
-      '</tbody></table>' + footer()
+        '<tr><td class="muted" colspan="10">No jobs yet. Set a Job above, or use <code>autocode job set</code>.</td></tr>') +
+      moreRow('jobs', 10, jobPage.left) + goneRows +
+      '</tbody></table><p class="muted hint">Click a job to see its prompt and its runs; ' +
+      'click a run to see the prompt it was sent and its whole result.</p>' + footer()
     );
   }
 

@@ -3,7 +3,7 @@
   A replica of the Autocode web UI for demos, filled with an invented team of
   agents. It is static: it loads only the files beside it, talks to no server
   and keeps nothing. Open it from a folder or serve it from any web server.
-  ?bare hides the strip at the top (for screenshots); ?theme=light starts light.
+  ?theme=light starts light.
 -->
 <html lang="en" class="dark">
 <head>
@@ -15,12 +15,12 @@
   <title>Autocode (demo)</title>
   <meta
     name="description"
-    content="A click-through demo of Autocode's web UI with an invented setup: 12 agents that run one person's home life and their engineering project. Autocode is a long-term autonomy support framework for OpenCode agents."
+    content="A click-through demo of Autocode's web UI with an invented setup: 18 agents that run one person's home life and their engineering project. Autocode is a long-term autonomy support framework for OpenCode agents."
   >
   <meta property="og:title" content="Autocode (demo): Agentic autonomy, human-controlled.">
   <meta
     property="og:description"
-    content="Click through Autocode's web UI with an invented setup: 12 agents worked through the night; a few decisions wait for you."
+    content="Click through Autocode's web UI with an invented setup: 18 agents worked through the night; a few decisions wait for you."
   >
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link
@@ -31,31 +31,6 @@
   <link rel="stylesheet" href="demo.css">
 </head>
 <body>
-  <aside id="demo-strip" aria-label="About this demo">
-    <p class="demo-slogan">Agentic autonomy, human-controlled.</p>
-    <p class="demo-what">
-      This is Autocode's web UI with an invented setup: 12 agents on 3 machines
-      that run one person's home life (bills, mail, the house, a trip) and their
-      engineering project, on a Monday at 09:12, after a night and a weekend of
-      work on their own. Nothing here is real or connected to anything; every
-      click stays in this page.
-    </p>
-    <p class="demo-tour">
-      <span>Try:</span>
-      <a href="#/inbox">answer the few things that wait for you</a>
-      <a href="#/wakes">see what brought each agent back to work</a>
-      <a href="#/graph">see who works with whom</a>
-      <a href="#/messages">read what they tell each other</a>
-      <a href="#/costs">check the caps</a>
-      <a href="#/history">trace everything that happened</a>
-    </p>
-    <p class="demo-get">
-      Autocode is a long-term autonomy support framework for OpenCode agents:
-      <a href="https://github.com/myurasov/Autocode" rel="noopener">get it on GitHub</a>.
-    </p>
-    <button type="button" class="small" data-act="demo-hide" title="Hide this note">Hide</button>
-  </aside>
-
   <app-root>
     <header class="top">
       <h1>

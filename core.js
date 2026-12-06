@@ -32,11 +32,15 @@
     folds: new Set(),
     opened: new Set(),
     panels: {},
-    forms: { wake: {}, send: {}, job: { delete_session: true } },
+    forms: { wake: {}, send: {}, job: { delete_session: true, to: 'owner', timeout: '1h', run_usd: 'off' } },
     fields: {},
     sort: {},
     more: {},
     editing: null,
+    // the Jobs tab (1.4.0): the job whose row is open (its name, '#deleted'
+    // for the deleted jobs' runs, or ''), the run open in it, and the address
+    // whose ?job= and ?run= led there (a link leads once)
+    jobs: { open: '', run: '', ledJob: null, ledRun: null },
     days: null,
     rule: null,
     own: null,
