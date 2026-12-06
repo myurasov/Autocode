@@ -57,8 +57,10 @@ describe("the version", () => {
     // Provider request failed with HTTP 429 ...", but it is not detected";
     // "fold the fix in 1.4.2"): an empty turn that OpenCode starts after a
     // failed one is no recovery
-    expect(RELEASE).toBe("1.4.2")
-    expect(versionOf(RELEASE, "123")).toBe("1.4.2-build123")
+    // 1.4.3 (the owner, 2026-12-05: "address 1, 2, 3, 4, 5, 6, 11, 12, 13
+    // (delete) ... release 1.4.3 when done"): nine open points he picked
+    expect(RELEASE).toBe("1.4.3")
+    expect(versionOf(RELEASE, "129")).toBe("1.4.3-build129")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
