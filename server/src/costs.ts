@@ -400,7 +400,10 @@ export class Costs {
    * share, not capped (the owner, 2026-11-08: "90%" of a 1,000,000 window is
    * 900,000). Without a known window a share is its max, or MAX_COMPACT (the
    * final review: a long session must not go without compaction for want of
-   * it).
+   * it). An agent whose model just became another is not without one: until
+   * the new model's window is said, the share is of the window it had
+   * (1.4.1: a share with no max counted as MAX_COMPACT at once, and an
+   * agent that held more was due for a compaction it was not to have).
    */
   threshold(agent: string, window: number | null): number | null {
     const all = this.values(agent)["agent.compact_at"]
@@ -425,8 +428,9 @@ export class Costs {
     const m = /^(\d+)%(?:\s+max\s+(\d+))?$/.exec(String(setting))
     if (!m) return null
     const cap = m[2] ? Number(m[2]) : null
-    if (!window) return cap ?? MAX_COMPACT
-    const share = Math.floor((window * Number(m[1])) / 100)
+    const of = window || this.moved.get(agent)?.window
+    if (!of) return cap ?? MAX_COMPACT
+    const share = Math.floor((of * Number(m[1])) / 100)
     return cap === null ? share : Math.min(share, cap)
   }
 
@@ -554,8 +558,12 @@ export class Costs {
     more: Record<string, unknown> = {},
   ) {
     const was = this.db
-      .query("SELECT model, effort FROM agents WHERE id = ?")
-      .get(agent) as { model: string | null; effort: string | null } | null
+      .query("SELECT model, effort, context_limit FROM agents WHERE id = ?")
+      .get(agent) as {
+      model: string | null
+      effort: string | null
+      context_limit: number | null
+    } | null
     if (!was) return
     // another model: the last one's name is not its name, nor is its
     // window (1.4.1), and what the agent holds was measured on the last one
@@ -568,7 +576,7 @@ export class Costs {
       )
       .run(model, model, model, effort, agent)
     if (was.model !== model) {
-      this.moved.add(agent)
+      this.move(agent, was.model, was.context_limit)
       this.lowered.delete(agent)
     }
     if (!model.startsWith(`${ANSWERED_PROVIDER}/`))
@@ -679,12 +687,23 @@ export class Costs {
   /*
    * The agents whose model became another since the last step that said
    * what they hold (a turn's start said another model; the owner or the
-   * recovery set it): that context was measured on the old model and says
-   * nothing of the new one's window. In memory: after a restart such a
-   * context counts until the agent's next step, which can leave a window
-   * not known for that long, never a wrong one.
+   * recovery set it), with the model and the window they had at that step.
+   * That context was measured on that model: it says nothing of another
+   * one's window. And until the new model's window is said, a share is
+   * still of that window (threshold). In memory: after a restart such a
+   * context counts until the agent's next step, and the window is not
+   * known: never a wrong one.
    */
-  private readonly moved = new Set<string>()
+  private readonly moved = new Map<
+    string,
+    { on: string | null; window: number | null }
+  >()
+
+  // The first change since the agent's last step says what it was measured
+  // on: one more change before a step changes neither.
+  private move(agent: string, on: string | null, window: number | null) {
+    if (!this.moved.has(agent)) this.moved.set(agent, { on, window })
+  }
 
   // The largest context that a session on this model holds now, on this
   // server, the agent's own too: the model's window is no smaller.
@@ -696,7 +715,11 @@ export class Costs {
           "AND context_tokens IS NOT NULL ORDER BY context_tokens DESC",
       )
       .all(model) as { id: string; n: number }[]
-    return rows.find((row) => !this.moved.has(row.id))?.n ?? 0
+    const counts = (id: string) => {
+      const from = this.moved.get(id)
+      return !from || from.on === model
+    }
+    return rows.find((row) => counts(row.id))?.n ?? 0
   }
 
   // The smaller window a turn's start said for the model an agent has,
@@ -718,16 +741,24 @@ export class Costs {
    * and another model's that nothing refutes, are taken at once.
    */
   private windowHolds(agent: string, model: string, limit: number): boolean {
-    if (limit < this.heldOn(model)) {
-      this.lowered.delete(agent)
-      return false
-    }
     const was = this.db
-      .query("SELECT model, context_limit FROM agents WHERE id = ?")
+      .query(
+        "SELECT model, context_limit, context_tokens FROM agents WHERE id = ?",
+      )
       .get(agent) as {
       model: string | null
       context_limit: number | null
+      context_tokens: number | null
     } | null
+    // an agent that comes back to the model it was measured on, with no
+    // step between: what it holds counts (heldOn has it when it did not
+    // move)
+    const own =
+      this.moved.get(agent)?.on === model ? (was?.context_tokens ?? 0) : 0
+    if (limit < Math.max(own, this.heldOn(model))) {
+      this.lowered.delete(agent)
+      return false
+    }
     const known = was && model === was.model ? was.context_limit : null
     if (known === null || limit >= known) {
       this.lowered.delete(agent)
@@ -756,8 +787,11 @@ export class Costs {
     const model = typeof event?.model === "string" ? event.model.trim() : ""
     if (!model || model.length > 200) return
     const was = this.db
-      .query("SELECT model FROM agents WHERE id = ?")
-      .get(agent) as { model: string | null } | null
+      .query("SELECT model, context_limit FROM agents WHERE id = ?")
+      .get(agent) as {
+      model: string | null
+      context_limit: number | null
+    } | null
     const other = !!was && model !== was.model
     const limit = windowOf(event.limit)
     if (limit !== null && this.windowHolds(agent, model, limit))
@@ -771,7 +805,7 @@ export class Costs {
         .query("UPDATE agents SET context_limit = NULL WHERE id = ?")
         .run(agent)
     // and what the agent holds was measured on the old one
-    if (other) this.moved.add(agent)
+    if (was && other) this.move(agent, was.model, was.context_limit)
     this.noteModel(agent, event, true)
   }
 

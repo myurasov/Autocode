@@ -383,6 +383,22 @@ describe("a window smaller than the context the session holds", () => {
     expect((await costOf("team:c")).context_limit).toBeNull()
   })
 
+  test("an agent that went to another model and back without a step still refutes a smaller window for the model it came from", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 450_000 }),
+    ])
+    await report(t, HOST, [started({ model: "hub/small", limit: 200_000 })])
+    expect((await cost()).context_limit).toBe(200_000)
+    // back, and OpenCode's list is wrong at that moment: what the agent
+    // holds was measured on this model
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await cost()).toMatchObject({
+      context: 450_000,
+      context_limit: null,
+      compact_at: 500_000,
+    })
+  })
+
   // A window belongs to its model: the old one's is not kept for the new.
   test("another model that says no window, or one that is refuted: the window is not known, not the old model's", async () => {
     await report(t, HOST, [

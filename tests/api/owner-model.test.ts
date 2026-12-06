@@ -207,6 +207,74 @@ describe("the owner changes an agent's model and effort", () => {
     expect((await agent()).cost.context_limit).toBe(200_000)
   })
 
+  /*
+   * The check of that change: "not known" is not neutral for a share with
+   * no max, which then counts as 500,000. An agent that the owner lets
+   * grow to 90% of 1,000,000 was due for a compaction the moment its model
+   * was changed.
+   */
+  test("until the new model's window is said, a share is still of the window the agent had: no compaction comes of the change", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "90%", "agent.min_interval": "1s" },
+    })
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step({ limit: 1_000_000, context: 700_000 }),
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect((await agent()).cost.compact_at).toBe(900_000)
+    await change({ model: "hub/big" }, SET("hub/big", null))
+    expect((await agent()).cost).toMatchObject({
+      context: 700_000,
+      context_limit: null,
+      compact_at: 900_000,
+    })
+    // what waits for the agent goes to it as ever: no "compaction next"
+    await call(t.url, session, "PUT", "/v1/me/wakes/w", {
+      text: "Go.",
+      trigger: "every 1m",
+    })
+    t.clock.advance(60_000)
+    t.server.tick()
+    const typed = (await instructions(t, HOST))
+      .filter((i: any) => i.type === "inject")
+      .map((i: any) => String(i.payload.text).split("\n")[0])
+    // (the header names the changed setting too)
+    expect(typed).toHaveLength(1)
+    expect(typed[0]).toContain('wake "w"')
+    expect(typed[0]).not.toContain("compaction")
+    // the turn's start says the new model's window: the share is of it
+    await report(t, HOST, [
+      {
+        type: "turn.started",
+        session: "ses_a",
+        model: "hub/big",
+        limit: 2_000_000,
+      },
+    ])
+    expect((await agent()).cost).toMatchObject({
+      context_limit: 2_000_000,
+      compact_at: 1_800_000,
+    })
+  })
+
+  test("after the change, a first step on the new model that says no window: not known as ever, the share counts as 500,000", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.compact_at": "90%" },
+    })
+    await report(t, HOST, [step({ limit: 1_000_000, context: 300_000 })])
+    await change({ model: "hub/odd" }, SET("hub/odd", null))
+    expect((await agent()).cost.compact_at).toBe(900_000)
+    await report(t, HOST, [
+      step({ model: "hub/odd", limit: undefined, context: 310_000 }),
+    ])
+    expect((await agent()).cost).toMatchObject({
+      context: 310_000,
+      context_limit: null,
+      compact_at: 500_000,
+    })
+  })
+
   test("the agent's next step confirms the change: History says nothing more", async () => {
     await change(
       { model: "hub/sonnet", effort: "low" },

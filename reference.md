@@ -1496,6 +1496,9 @@ the model holds 1,000,000. So Autocode does not believe every answer:
 - **One answer does not lower a model's window.** For the model the agent already has, a smaller window is taken
   only when two turn starts in a row say it, at least ten minutes apart. A larger window is taken at once, and so
   is another model's when the agent changes models.
+- **A window belongs to its model.** When an agent's model changes, the old model's window is dropped, and the
+  new one's is taken when the next turn starts. Until then a share is still of the window the agent had, so the
+  change itself starts no compaction.
 - **What this cannot catch:** a wrong window that no session on the model has outgrown, said at two turn starts
   ten minutes apart. To be independent of the window, set the threshold in tokens (`500000`).
 
