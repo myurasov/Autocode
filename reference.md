@@ -507,8 +507,10 @@ autocode model kaggle:lead                                # print them as they a
 - **A turn that runs goes on.** Its next model call uses the new model.
 - **The agent is told at every change of its model.** It gets the notice `[autocode] your model changed`, which
   names the old and the new model.
-  - **An idle agent** gets it as a prompt of its own, like any message. That starts a turn, also for an agent
-    that was idle for long.
+  - **An idle agent that is active** gets it as a prompt of its own, like any message. Active means that its
+    last activity is less than `server.active_threshold` ago, 3 hours by default.
+  - **An agent that is not active** is not woken. The notice comes inside its next turn and says "while you were
+    not active". Several changes meanwhile are told as one, and a change that you took back is not told.
   - **An agent whose turn runs** gets it inside that turn.
   - **A paused agent** gets it when you resume it.
   - **Not announced.** A change of the effort alone is not announced, and neither is setting the model that the

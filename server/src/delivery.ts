@@ -130,7 +130,7 @@ export class Delivery {
    * notice for the prompt that is being written; the notice's ID (1.3.0;
    * set by the server).
    */
-  settingsDue?: (agent: string) => string | undefined
+  settingsDue?: (agent: string) => string[]
 
   /*
    * Tier 0e: compaction before an injection, and the resume prompt of a
@@ -916,21 +916,21 @@ export class Delivery {
      */
     let items = queued
     if (retry?.header !== COMPACT_NEXT) {
-      const notice = this.settingsDue?.(row.id)
-      const item =
-        notice &&
-        this.db
+      // (a changed model's notice too, 1.4.3: each stands after the ones
+      // before it)
+      for (const notice of this.settingsDue?.(row.id) ?? []) {
+        const item = this.db
           .query(
             "SELECT * FROM queue WHERE agent_id = ? AND kind = 'message' " +
               "AND message_id = ?",
           )
           .get(row.id, notice)
-      if (item) {
+        if (!item) continue
         const ours = (i: any) =>
           i.kind === "message" &&
           this.messages().row(i.message_id)?.from_id === "autocode"
-        const at = queued.findLastIndex(ours) + 1
-        items = [...queued.slice(0, at), item, ...queued.slice(at)]
+        const at = items.findLastIndex(ours) + 1
+        items = [...items.slice(0, at), item, ...items.slice(at)]
       }
     }
     // Runs of one wake left waiting: only the newest goes in.

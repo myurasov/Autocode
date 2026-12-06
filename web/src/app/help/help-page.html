@@ -1770,9 +1770,10 @@ autocode job set daily-report --host HOST --model MODEL \
           <li>
             The agent is told at every change of its model: it gets the
             notice <code>[autocode] your model changed</code>, which names
-            the old and the new model. An idle agent gets it as a prompt of
-            its own, which starts a turn. An agent whose turn runs gets it
-            inside that turn. A change of the effort alone is not announced.
+            the old and the new model. An idle agent that is active gets it
+            as a prompt of its own. An agent that is not active gets it
+            inside its next turn. An agent whose turn runs gets it inside
+            that turn. A change of the effort alone is not announced.
           </li>
           <li>
             An agent that was stuck on the old model goes on at once. A turn

@@ -584,7 +584,9 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
   holds from your next model call on. Nothing else changed, and it
   asks nothing of you: if you were in the middle of work, go on with
   it; if you were waiting, end your turn and go on waiting. It needs
-  no answer. When you were stuck on the old model (OpenCode
+  no answer. After a time without activity it comes inside your next
+  turn instead, and says "while you were not active". When you were
+  stuck on the old model (OpenCode
   was asking its provider again and again, or your last turn had
   failed), the notice says so. Then your turn was stopped, or a retry
   comes with the notice: continue where you left off. Nothing of your

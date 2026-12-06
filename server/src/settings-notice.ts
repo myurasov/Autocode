@@ -138,6 +138,21 @@ export class SettingsNotices {
     return within === 0 || this.now() - row.last_active < within
   }
 
+  /*
+   * Whether a registered agent is active (1.4.3: the notice of a changed
+   * model waits for one that is not, as the settings' does). A run of a
+   * job, and an ID that is not there, count as active: nothing is held
+   * for them.
+   */
+  isActive(agent: string): boolean {
+    try {
+      const [row] = this.rows(agent)
+      return !row || this.active(row)
+    } catch {
+      return true
+    }
+  }
+
   // server.active_threshold in ms; a stored value that is no duration (a
   // database edited by hand) counts as the built-in default.
   private threshold(): number {

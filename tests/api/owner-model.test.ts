@@ -369,6 +369,118 @@ describe("the agent is told at every change of its model", () => {
     expect((await typed())[0]).toContain(TOLD(" from hub/opus", "hub/sonnet"))
   })
 
+  /*
+   * 1.4.3 (the owner picked it from the open points, 2026-12-05). In
+   * 1.4.2 the notice woke an agent that had been idle for days: a turn
+   * that read its whole context to say nothing. As `your settings changed`
+   * does, it waits for the next turn of an agent that is not active.
+   */
+  describe("an agent that is not active", () => {
+    const HOURS = 60 * 60_000
+    const AWAY = (from: string, to: string) =>
+      `The owner changed your model from ${from} to ${to} while you were ` +
+      "not active. It holds from this turn on. Nothing else changed, and " +
+      "this asks nothing of you."
+    // its last activity was the turn of the file's beforeEach
+    beforeEach(() => t.clock.advance(3 * HOURS + 1))
+
+    test("it is not woken: the notice goes into the next prompt that Autocode writes for it", async () => {
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      t.clock.advance(HOURS)
+      expect(await typed()).toEqual([])
+      expect(
+        (await call(t.url, session, "GET", "/v1/me/messages")).body.messages,
+      ).toEqual([])
+      // the agent's view and History have the change all the same
+      expect(await agent()).toMatchObject({ model: "hub/sonnet" })
+      expect((await changes()).length).toBe(1)
+      await owner("POST", "/v1/messages", { to: "team:a", text: "Go on." })
+      const [prompt = "", ...more] = await typed()
+      expect(more).toEqual([])
+      expect(prompt.split("\n")[0]).toBe(
+        "[autocode] your model changed, 1 message",
+      )
+      expect(prompt).toContain(AWAY("hub/opus", "hub/sonnet"))
+      expect(prompt).toContain("Go on.")
+    })
+
+    test("a turn that somebody else starts gets it as a message into the turn", async () => {
+      await change(
+        { model: "hub/sonnet", effort: "low" },
+        SET("hub/sonnet", "low"),
+      )
+      expect(await typed()).toEqual([])
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_a", by: "user" },
+      ])
+      t.server.tick()
+      const prompts = (await instructions(t, HOST)).filter(
+        (i: any) => i.type === "inject",
+      )
+      expect(prompts.map((i: any) => i.payload.delivery)).toEqual(["steer"])
+      const text = String(prompts[0].payload.text)
+      expect(text.split("\n")[0]).toBe(
+        "[autocode] your model changed, during your turn",
+      )
+      expect(text).toContain(
+        "The owner changed your model from hub/opus to hub/sonnet (effort " +
+          "low) while you were not active. It holds from this turn on.",
+      )
+    })
+
+    test("several changes meanwhile are told as one, from the model it knew; a change that was taken back tells nothing", async () => {
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      await change({ model: "hub/haiku" }, SET("hub/haiku", null))
+      await owner("POST", "/v1/messages", { to: "team:a", text: "One." })
+      const first = (await typed()).join("\n")
+      expect(first).toContain(AWAY("hub/opus", "hub/haiku"))
+      expect(first.match(/your model changed/g)).toHaveLength(1)
+      // told now: the turn of that prompt, then away again, and a change
+      // that is taken back
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_a" },
+        { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+      ])
+      t.clock.advance(3 * HOURS + 1)
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      await change({ model: "hub/haiku" }, SET("hub/haiku", null))
+      await owner("POST", "/v1/messages", { to: "team:a", text: "Two." })
+      const second = (await typed()).join("\n")
+      expect(second).toContain("Two.")
+      expect(second).not.toContain("your model changed")
+    })
+
+    test("an agent in the error state is told at once all the same, with its retry", async () => {
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_a", by: "user" },
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome: "failed",
+          error: "provider.auth",
+        },
+      ])
+      t.clock.advance(3 * HOURS + 1)
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await change({ model: "hub/other" }, SET("hub/other", null))
+      const prompt = (await typed())[0] ?? ""
+      expect(prompt).toContain(
+        "The owner changed your model from hub/opus to hub/other. Your " +
+          "last turn failed (provider.auth). Continue where you left " +
+          "off, on the new model.",
+      )
+    })
+
+    test("with server.active_threshold 0 every agent is active: it is told at once", async () => {
+      await owner("PATCH", "/v1/settings", {
+        server: { "server.active_threshold": "0" },
+      })
+      await change({ model: "hub/sonnet" }, SET("hub/sonnet", null))
+      expect((await typed())[0]).toContain(TOLD(" from hub/opus", "hub/sonnet"))
+    })
+  })
+
   test("an effort alone is not told, and neither is the model the agent already had", async () => {
     await change({ effort: "max" }, SET("hub/opus", "max"))
     await change({ model: "hub/opus", effort: "low" }, SET("hub/opus", "low"))

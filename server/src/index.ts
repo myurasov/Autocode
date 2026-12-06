@@ -473,7 +473,11 @@ export async function startServer(
      * the notice before a compaction: what it is told there would go with
      * the conversation.
      */
-    if (agent && !run && kind !== "compaction") settingsNotices.due(agent)
+    if (agent && !run && kind !== "compaction") {
+      settingsNotices.due(agent)
+      // and a change of its model (1.4.3)
+      modelDue(agent)
+    }
   }
   // the work that outlives its turn (1.1.0-rc2, exact attribution): a
   // notice's turn and a Subagent's steps go by the turn that started it
@@ -509,16 +513,66 @@ export async function startServer(
    * whatever agent.min_interval; the second by its retry, now, which
    * carries the notice.
    */
+  // OpenCode says "default" of a model that was set with no effort
+  const effortWords = (effort: string | null) =>
+    effort && effort !== "default" ? ` (effort ${effort})` : ""
+  /*
+   * The model an agent was last told, while a change of it waits for the
+   * agent's next turn (agents.model_told, 1.4.3): the notice does not wake
+   * an agent that is not active (the owner picked it from the open points,
+   * 2026-12-05), as the settings' does not (1.3.0). undefined: nothing
+   * waits.
+   */
+  const modelTold = (agent: string): string | null | undefined => {
+    const row = db
+      .query("SELECT model_told FROM agents WHERE id = ?")
+      .get(agent) as { model_told: string | null } | null
+    if (!row?.model_told) return undefined
+    try {
+      const kept = JSON.parse(row.model_told)
+      return typeof kept?.model === "string" ? kept.model : null
+    } catch {
+      return null
+    }
+  }
+  const tellModel = (agent: string, model: string | null | undefined) =>
+    db
+      .query("UPDATE agents SET model_told = ? WHERE id = ?")
+      .run(model === undefined ? null : JSON.stringify({ model }), agent)
+  /*
+   * A prompt is being written for the agent, or a turn starts in its
+   * session: a change of its model that waited is told now. Returns the
+   * notice's ID, or undefined when there is nothing to tell (none waits;
+   * the change was taken back).
+   */
+  const modelDue = (agent: string): string | undefined => {
+    try {
+      const knew = modelTold(agent)
+      if (knew === undefined) return undefined
+      tellModel(agent, undefined)
+      const now = db
+        .query("SELECT model, effort FROM agents WHERE id = ?")
+        .get(agent) as { model: string | null; effort: string | null } | null
+      if (!now?.model || now.model === knew) return undefined
+      return messages.notice(
+        agent,
+        MODEL_SUBJECT,
+        `The owner changed your model${knew ? ` from ${knew}` : ""} to ` +
+          `${now.model}${effortWords(now.effort)} while you were not ` +
+          "active. It holds from this turn on. Nothing else changed, and " +
+          "this asks nothing of you.",
+      )
+    } catch {
+      // never in the way of the prompt or the turn it would have joined
+      return undefined
+    }
+  }
   const modelChanged = (agent: string, change: ModelChange) => {
     const failed = retries.errorOf(agent)
     // the old model, where the server knew another than the new one
     const old = change.from && change.from !== change.to ? change.from : null
     const from = old ? ` from ${old}` : ""
-    // OpenCode says "default" of a model that was set with no effort
-    const effort =
-      change.effort && change.effort !== "default"
-        ? ` (effort ${change.effort})`
-        : ""
+    const effort = effortWords(change.effort)
     const on = " Continue where you left off, on the new model."
     const then = change.interrupted
       ? "Your turn was stopped while OpenCode retried a request" +
@@ -584,8 +638,24 @@ export async function startServer(
      * the turn that the notice then starts gave the run its result.
      */
     if (run && !interrupted && !retries.errorOf(run)) return
+    // the model the agent knew, when a change waits for its next turn
+    const knew = modelTold(agent)
+    /*
+     * An agent that is not active is not woken (1.4.3): what it knew is
+     * kept, and its next turn is told. Not one that was stuck or had
+     * failed on the old model: it goes on now.
+     */
+    if (
+      !interrupted &&
+      !retries.errorOf(agent) &&
+      !settingsNotices.isActive(agent)
+    ) {
+      if (knew === undefined) tellModel(agent, from)
+      return
+    }
+    tellModel(agent, undefined)
     modelChanged(agent, {
-      from,
+      from: knew === undefined ? from : knew,
       to: model,
       effort,
       interrupted,
@@ -1012,8 +1082,12 @@ export async function startServer(
     now,
     (agent, text) => messages.notice(agent, SETTINGS_SUBJECT, text),
   )
-  // into the prompt that is being written for an agent
-  delivery.settingsDue = (agent) => settingsNotices.due(agent)
+  // into the prompt that is being written for an agent: its settings'
+  // notice, then its model's (1.4.3)
+  delivery.settingsDue = (agent) =>
+    [settingsNotices.due(agent), modelDue(agent)].filter(
+      (id): id is string => !!id,
+    )
   // A rename: the owner's rules go by the ID, so other settings may hold
   // for the agent under its new one.
   const renamed = (id: string, to: unknown, by: "owner" | "self") => {
