@@ -579,6 +579,12 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
   values from then on (a daily cap, the context size at which you are
   compacted, who answers your asks, whether your wakes and jobs need
   an approval). It needs no answer.
+- `[autocode] your model changed` comes when the owner changed your
+  model while your turn was stuck on the old one: OpenCode was asking
+  its provider again and again, or your last turn had failed. It names
+  the old and the new model. Your turn was stopped, or a retry comes
+  with the notice: continue where you left off. Nothing of your work
+  is lost; a request that was still waiting for the old model is.
 
 <!-- topic: scripts -->
 

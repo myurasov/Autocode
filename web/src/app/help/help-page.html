@@ -1769,6 +1769,14 @@ autocode job set daily-report --host HOST --model MODEL \
             <code>agent.model</code>, by the owner.
           </li>
           <li>
+            An agent that was stuck on the old model goes on at once. A turn
+            that was in OpenCode's retries ("Retrying in 7s" in its session)
+            is stopped, and an agent in the error state is retried now.
+            Either way the agent gets the notice
+            <code>[autocode] your model changed</code>, which names the old
+            and the new model and says to continue.
+          </li>
+          <li>
             The command is
             <code>autocode model AGENT [MODEL] [--effort EFFORT]</code>.
           </li>
