@@ -5,10 +5,10 @@
 Autocode is a long-term autonomy support framework for [OpenCode](https://opencode.ai) agents. It gives AI coding
 agents what they need to work on their own for days or weeks, alone or as a team, and keeps them under your control.
 
-[![The demo of Autocode's web UI. The Costs tab shows what each agent spent, beside its daily cap. The Hosts tab lists
-the connected project folders, and the Agents tab the agents that work in them. In the Inbox, the owner approves a
-flight fare that an agent holds, and 20 seconds later the agent reports the booking. The Messages tab shows agents
-writing to each other.](media/demo.gif)](https://myurasov.github.io/Autocode/)
+[![The demo of Autocode's web UI. The Graph tab draws the agents as circles joined by the messages they
+exchanged; the circles' size switches to what each agent spent, the drawing zooms in, and pointing at a circle
+shows its numbers. Then the Costs tab: each agent's spend beside its daily cap; then Hosts, Agents, the Inbox
+and Messages.](media/demo.gif)](https://myurasov.github.io/Autocode/)
 
 **[Try the demo](https://myurasov.github.io/Autocode/)** in your browser: Autocode's web UI with an invented setup,
 12 agents on 3 machines that run one person's home life and their engineering project. There is nothing to install,
@@ -51,20 +51,6 @@ Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux mach
 **What you install:** one Autocode server on one of your machines, and a plugin in each machine's OpenCode. Both
 come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
 release, or build it from source, and host it yourself.
-
-```mermaid
-flowchart LR
-  you(["You:<br/>the web UI or<br/>the command line"])
-  server["Autocode server<br/>on one machine"]
-  a["OpenCode with the plugin<br/>on machine-a: its agents"]
-  b["OpenCode with the plugin<br/>on machine-b: its agents"]
-  provider(["Your model provider"])
-  you <--> server
-  server <--> a
-  server <--> b
-  a -.->|model calls| provider
-  b -.->|model calls| provider
-```
 
 Words used below:
 
