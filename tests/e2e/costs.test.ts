@@ -513,7 +513,10 @@ describe("costs and compaction", () => {
     )
     expect(cost.today_usd).toBeGreaterThan(0.5)
     expect(cost.context).toBeGreaterThan(300_000)
-    expect(cost.context_limit).toBe(200_000)
+    // the step held twice what the fake model's window is said to be: that
+    // window cannot be right, and is not known now (1.4.1); the next step,
+    // which fits it, says it again
+    expect(cost.context_limit).toBeNull()
     await admin("PATCH", "/v1/settings", {
       agents: { [id]: { "agent.daily_usd": 0.5, "agent.compact_at": "off" } },
     })

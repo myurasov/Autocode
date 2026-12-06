@@ -263,9 +263,90 @@ describe("a window smaller than the context the session holds", () => {
       context_limit: 1_000_000,
       compact_at: 500_000,
     })
-    // one that fits is taken, at a start too
-    await report(t, HOST, [started({ ...fable, limit: 800_000 })])
-    expect((await cost()).context_limit).toBe(800_000)
+    // a larger one is taken at once
+    await report(t, HOST, [started({ ...fable, limit: 2_000_000 })])
+    expect((await cost()).context_limit).toBe(2_000_000)
+  })
+
+  /*
+   * The review of the fix. The agents that were compacted at 100,000 held
+   * about that much themselves: under the wrong window of 200,000, so their
+   * own context refuted nothing. Another session on the same model held
+   * 500,000 at that time.
+   */
+  test("a window smaller than what another agent on the same model holds is not taken", async () => {
+    await registered(t, HOST, "ses_b", "team:b")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await report(t, HOST, [
+      step({ ...fable, session: "ses_b", limit: 1_000_000, context: 480_000 }),
+    ])
+    // the first the server hears of team:a's model: a turn's start
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect((await cost()).context_limit).toBeNull()
+    // and its step, which holds less than that window itself
+    await report(t, HOST, [
+      step({ ...fable, limit: 200_000, context: 103_614 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 103_614,
+      context_limit: null,
+      compact_at: 500_000,
+    })
+    // on another model nobody holds more: its window is taken
+    await report(t, HOST, [
+      step({ model: "hub/small", limit: 200_000, context: 104_000 }),
+    ])
+    expect(await cost()).toMatchObject({
+      context_limit: 200_000,
+      compact_at: 100_000,
+    })
+  })
+
+  /*
+   * The review of the fix: OpenCode's list can be wrong at any turn's
+   * start, and a session under the wrong window has nothing to refute it
+   * with. One saying does not lower the window of the model the agent has.
+   */
+  test("the same model's window is lowered only when two turn starts in a row say so; a step never lowers it", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 50_000 }),
+    ])
+    const window = async () => (await cost()).context_limit
+    // one start says less: not taken; nor from the steps of that turn
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await window()).toBe(1_000_000)
+    await report(t, HOST, [step({ ...fable, limit: 200_000, context: 60_000 })])
+    expect(await cost()).toMatchObject({
+      context: 60_000,
+      context_limit: 1_000_000,
+      compact_at: 500_000,
+    })
+    // the next start says the old window: the run of two is broken
+    await report(t, HOST, [started({ ...fable, limit: 1_000_000 })])
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await window()).toBe(1_000_000)
+    // two in a row: the model's window did become smaller
+    await report(t, HOST, [started({ ...fable, limit: 200_000 })])
+    expect(await cost()).toMatchObject({
+      context_limit: 200_000,
+      compact_at: 100_000,
+    })
+    // another model's window is taken at once, a smaller one too
+    await report(t, HOST, [started({ model: "hub/small", limit: 128_000 })])
+    expect(await window()).toBe(128_000)
+  })
+
+  test("a Subagent's step, which says no context, leaves the agent's window alone", async () => {
+    await report(t, HOST, [
+      step({ ...fable, limit: 1_000_000, context: 404_856 }),
+    ])
+    await report(t, HOST, [
+      step({ model: "hub/small", limit: 128_000, context: undefined }),
+    ])
+    expect(await cost()).toMatchObject({
+      context: 404_856,
+      context_limit: 1_000_000,
+    })
   })
 
   test("a window that fits is taken as before: a smaller model's from its first step", async () => {

@@ -494,7 +494,23 @@ export class Costs {
        * forgotten, so the setting's cap holds until a right one comes.
        */
       const said = windowOf(event.limit)
-      const window = said !== null && said < context ? null : said
+      const model = typeof event.model === "string" ? event.model.trim() : ""
+      const was = this.db
+        .query("SELECT model, context_limit FROM agents WHERE id = ?")
+        .get(agent) as {
+        model: string | null
+        context_limit: number | null
+      } | null
+      let window = said
+      // smaller than this step held, or than another session on the model
+      // holds: wrong
+      if (window !== null && window < Math.max(context, this.heldOn(model)))
+        window = null
+      // the window of the model the agent has is not lowered by a step: a
+      // turn's start decides that (turnModel)
+      const known =
+        was && model && model === was.model ? was.context_limit : null
+      if (window !== null && known !== null && window < known) window = null
       this.db
         .query(
           "UPDATE agents SET context_tokens = ?, context_limit = CASE " +
@@ -640,6 +656,59 @@ export class Costs {
       })
   }
 
+  // The largest context that a session on this model holds now, on this
+  // server: the model's window is no smaller.
+  private heldOn(model: string): number {
+    if (!model) return 0
+    const row = this.db
+      .query("SELECT MAX(context_tokens) AS n FROM agents WHERE model = ?")
+      .get(model) as { n: number | null } | null
+    return row?.n ?? 0
+  }
+
+  // The smaller window a turn's start last said for the model an agent
+  // has, and was not taken.
+  private readonly lowered = new Map<string, { model: string; limit: number }>()
+
+  /*
+   * Whether the window a turn's start says is taken (1.4.1; the owner,
+   * 2026-12-05: "why messages to ... state that "agent.compact_at" is
+   * 100,000??"). OpenCode's list of models can be wrong at any turn's
+   * start, and it said less than the truth. Not taken: a window smaller
+   * than the context of the session's last step, or of any session of this
+   * server on the same model (it cannot be right); and, for the model the
+   * agent already has, a window smaller than the known one on its first
+   * saying: two starts in a row must say it. A larger one, and another
+   * model's that nothing refutes, are taken at once.
+   */
+  private windowHolds(agent: string, model: string, limit: number): boolean {
+    const was = this.db
+      .query(
+        "SELECT model, context_limit, context_tokens FROM agents WHERE id = ?",
+      )
+      .get(agent) as {
+      model: string | null
+      context_limit: number | null
+      context_tokens: number | null
+    } | null
+    if (limit < Math.max(was?.context_tokens ?? 0, this.heldOn(model))) {
+      this.lowered.delete(agent)
+      return false
+    }
+    const known = was && model === was.model ? was.context_limit : null
+    if (known === null || limit >= known) {
+      this.lowered.delete(agent)
+      return true
+    }
+    const before = this.lowered.get(agent)
+    if (before?.model === model && before.limit === limit) {
+      this.lowered.delete(agent)
+      return true
+    }
+    this.lowered.set(agent, { model, limit })
+    return false
+  }
+
   /*
    * A turn started, and its plugin said the session's model with it
    * (1.1.0-rc7; the owner's report of 2026-11-24: after a switch the page
@@ -652,14 +721,7 @@ export class Costs {
     const model = typeof event?.model === "string" ? event.model.trim() : ""
     if (!model || model.length > 200) return
     const limit = windowOf(event.limit)
-    // not one that is smaller than the context of the session's last step:
-    // it cannot be right (1.4.1, as for a step's)
-    const held = (
-      this.db
-        .query("SELECT context_tokens FROM agents WHERE id = ?")
-        .get(agent) as { context_tokens: number | null } | null
-    )?.context_tokens
-    if (limit !== null && !(typeof held === "number" && limit < held))
+    if (limit !== null && this.windowHolds(agent, model, limit))
       this.db
         .query("UPDATE agents SET context_limit = ? WHERE id = ?")
         .run(limit, agent)
