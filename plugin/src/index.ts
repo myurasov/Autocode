@@ -128,6 +128,23 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   })
 }
 
+// A promise's value, or a failure that says `late` once the time is up.
+function inTime<T>(promise: Promise<T>, ms: number, late: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(late)), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
 const INBOX_EVENTS = [
   "session.inbox.enqueued",
   "session.inbox.delivered",
@@ -505,7 +522,13 @@ export default {
         "session's model cannot be set",
     }
     // What OpenCode offers in a session's folder: its list of models.
-    const modelsFor = async (local: LocalApi, info: any, timeoutMs: number) => {
+    const modelsFor = async (
+      local: LocalApi,
+      info: any,
+      timeoutMs: number,
+      // how long the plugin's own list may take; none: as long as it does
+      ownMs?: number,
+    ) => {
       const folder = String(info?.location?.directory ?? directory)
       // the folder as the published client sends it
       const where = new URLSearchParams({ "location[directory]": folder })
@@ -516,9 +539,13 @@ export default {
           `/api/model?${where}`,
           undefined,
           timeoutMs,
-        ).catch(() => undefined)) ??
-        listOf(await ctx.model.list({}).catch(() => undefined))
+        ).catch(() => undefined)) ?? (await ownModels(ownMs))
       )
+    }
+    // The plugin's own list of models; none when it fails or is late.
+    const ownModels = async (ms?: number) => {
+      const own = ctx.model.list({}).catch(() => undefined)
+      return listOf(ms === undefined ? await own : await within(own, ms))
     }
     /*
      * The models OpenCode has for a session's folder, each with its
@@ -526,20 +553,22 @@ export default {
      * owner's Model... form (models.ts). The list a change is checked
      * against: the local API's for the folder, the plugin's own when that
      * does not answer or is not open to it. No list at all is said, not
-     * answered as an empty one.
+     * answered as an empty one. Each look has its time (the review of
+     * 1.4.4), together less than the 10 seconds the server waits: 2 for
+     * the session, 4 for the local API, 3 for the plugin's own list.
      */
     const listModels = async (session: string) => {
-      const info: any = await ctx.session
-        .get({ sessionID: session })
-        .catch((err: unknown) => {
-          if (sessionIsGone(err))
-            throw new Error(`OpenCode has no session ${session}`)
-          throw err
-        })
+      const info: any = await inTime(
+        ctx.session.get({ sessionID: session }),
+        2000,
+        "OpenCode did not answer about the session in 2 seconds",
+      ).catch((err: unknown) => {
+        if (sessionIsGone(err))
+          throw new Error(`OpenCode has no session ${session}`)
+        throw err
+      })
       const models = offered(
-        api
-          ? await modelsFor(api, info, 8000)
-          : listOf(await ctx.model.list({}).catch(() => undefined)),
+        api ? await modelsFor(api, info, 4000, 3000) : await ownModels(3000),
       )
       if (!models.length)
         throw new Error("OpenCode's list of models could not be read")

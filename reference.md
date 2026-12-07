@@ -2044,8 +2044,9 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `not_in_error` | `retry`: the agent is not in `error` |
 | `model_refused` | `model`: the plugin on the agent's machine, or OpenCode, refused the model or the effort. The reason says why, and what is offered |
 | `model_unknown` | `model` with an effort alone: the agent's session has no model of its own yet. Give the model too |
-| `host_offline` | `model`: the agent's host is not connected |
-| `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model) |
+| `host_offline` | `model`, and the list of an agent's models: the agent's host is not connected |
+| `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model). The list of an agent's models: it did not answer in 10 seconds |
+| `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or OpenCode there listed no model. The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
 | `job_busy` | the job has a run that is running now. The reason names it |
 | `run_running` | `job delete-session`: the run is still running |
@@ -2176,10 +2177,11 @@ and Graph tabs are days in the server's zone.
     is set, and the model runs with its default.
   - **The lists are read each time the form opens:** the page asks the agent's machine, and says so meanwhile.
   - **When the list cannot be read,** you type the model and the effort, and the form says why. This happens when
-    the Autocode plugin on that machine is older than the lists, or when the machine does not answer. Typed, an
-    empty Effort is none, and an empty Model leaves the model as it is.
+    the Autocode plugin on that machine is older than 1.4.4, or when the machine does not answer in 10 seconds.
+    Typed, an empty Effort sets none: the model runs with its default. An empty Model leaves the model as it is.
   - **An agent whose host is not connected** has no fields: the form says why its model cannot be set now. Its
     OpenCode does not run, or its folder is not open in it. Open the folder in OpenCode, then open the form again.
+    The same holds for an agent whose session was deleted in OpenCode.
   - **Set** sends what is chosen. The row then shows the new ones. When the change is refused, the refusal's words
     show in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That

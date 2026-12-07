@@ -249,15 +249,20 @@ function priceOf(m: any): Listed["price"] {
   return { input: entry.input, output: entry.output }
 }
 
+// The most models one list carries: more would not fit the channel.
+const OFFERED_MAX = 5000
+
 export function offered(models: unknown): Listed[] {
   const out: Listed[] = []
   const seen = new Set<string>()
   for (const m of Array.isArray(models) ? models : []) {
+    if (out.length >= OFFERED_MAX) break
     if (typeof m?.providerID !== "string" || typeof m?.id !== "string") continue
     if (!m.providerID || !m.id) continue
     const id = `${m.providerID}/${m.id}`
     if (id.length > 200 || seen.has(id)) continue
     seen.add(id)
+    const price = priceOf(m)
     out.push({
       id,
       ...(typeof m.name === "string" && m.name && m.name.length <= 200
@@ -271,7 +276,7 @@ export function offered(models: unknown): Listed[] {
       ...(typeof m.status === "string" && /^[A-Za-z][\w-]{0,39}$/.test(m.status)
         ? { status: m.status }
         : {}),
-      ...(priceOf(m) ? { price: priceOf(m) } : {}),
+      ...(price ? { price } : {}),
     })
   }
   return out

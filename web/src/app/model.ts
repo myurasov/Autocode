@@ -90,13 +90,16 @@ export function answeredOther(
 }
 
 // An amount of a model's price: whole dollars as they are, cents with two
-// digits, less than a cent with what it takes ($8, $2.50, $0.075).
-const rate = (n: number): string =>
-  Number.isInteger(n)
-    ? String(n)
-    : Number(n.toFixed(2)) === n
-      ? n.toFixed(2)
-      : String(Number(n.toPrecision(3)));
+// digits, anything finer with the digits it has ($8, $2.50, $0.075,
+// $1.125); what a sum of floats leaves in the last places is not shown.
+function rate(n: number): string {
+  const exact = Number(n.toFixed(6));
+  return Number.isInteger(exact)
+    ? String(exact)
+    : Number(exact.toFixed(2)) === exact
+      ? exact.toFixed(2)
+      : String(exact);
+}
 
 /*
  * A model's price as the Model... form's list says it (the owner,

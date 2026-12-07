@@ -1376,6 +1376,15 @@ export class Hosts {
     )
   }
 
+  /*
+   * Discards an instruction, answered or not: one whose answer was read
+   * and is not to be kept (the list of a machine's models, 1.4.4: an
+   * answered instruction stays for a day otherwise, with its result).
+   */
+  discard(instructionId: string): void {
+    this.db.query("DELETE FROM instructions WHERE id = ?").run(instructionId)
+  }
+
   // When the plugin fetched an instruction (null: not yet).
   sentAt(instructionId: string): number | null {
     const row = this.db

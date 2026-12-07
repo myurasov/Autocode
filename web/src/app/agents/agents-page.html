@@ -188,6 +188,7 @@
             [attr.title]="modelTitle(a)"
             (click)="clickModel(a)"
             (keydown.enter)="clickModel(a, $event)"
+            (keydown.escape)="escapeModel(a)"
           >
             @if (a.model) {
               <!-- its effort, the model's variant, after an @ (1.4.0) -->
@@ -342,7 +343,11 @@
           that takes an entry.
         -->
         @if (modelFor() === a.id) {
-          <tr class="detail model-form" [attr.data-model-form]="a.id">
+          <tr
+            class="detail model-form"
+            [attr.data-model-form]="a.id"
+            (keydown.escape)="cancelModel()"
+          >
             <td colspan="12">
               @if (modelMode() === 'reading') {
                 <div class="add-row">
@@ -378,7 +383,9 @@
                         id="agent-model"
                         [attr.title]="priceHint"
                         (change)="chooseModel($any($event.target).value)"
-                        (keydown.escape)="cancelModel()"
+                        (keydown.escape)="
+                          cancelModel(); $event.stopPropagation()
+                        "
                       >
                         @if (modelLone(); as lone) {
                           <option
@@ -414,7 +421,9 @@
                         [value]="modelDraft()"
                         (input)="modelDraft.set($any($event.target).value)"
                         (keydown.enter)="setModel(a)"
-                        (keydown.escape)="cancelModel()"
+                        (keydown.escape)="
+                          cancelModel(); $event.stopPropagation()
+                        "
                       />
                       <datalist id="agent-models">
                         @for (option of modelOptions(); track option) {
@@ -430,7 +439,9 @@
                         data-draft
                         id="agent-effort"
                         (change)="effortDraft.set($any($event.target).value)"
-                        (keydown.escape)="cancelModel()"
+                        (keydown.escape)="
+                          cancelModel(); $event.stopPropagation()
+                        "
                       >
                         <option value="" [selected]="effortDraft() === ''">
                           (default)
@@ -448,18 +459,23 @@
                         type="text"
                         spellcheck="false"
                         autocomplete="off"
-                        placeholder="none"
+                        placeholder="(default)"
                         [value]="effortDraft()"
                         (input)="effortDraft.set($any($event.target).value)"
                         (keydown.enter)="setModel(a)"
-                        (keydown.escape)="cancelModel()"
+                        (keydown.escape)="
+                          cancelModel(); $event.stopPropagation()
+                        "
                       />
                     }
                   </div>
                   <div class="go">
+                    <!-- not before a model is chosen in the list -->
                     <button
                       type="button"
-                      [disabled]="busy()"
+                      [disabled]="
+                        busy() || (modelMode() === 'listed' && !modelDraft())
+                      "
                       (click)="setModel(a)"
                       title="Set them in the agent's OpenCode session"
                     >

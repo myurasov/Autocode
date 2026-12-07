@@ -390,6 +390,8 @@ export async function ownerListsModels(
     }
     await Bun.sleep(LOOK_MS)
   }
+  // read: the answer is not kept (it holds the machine's whole list)
+  d.hosts.discard(instruction)
   if (!state.ok)
     throw new AutocodeError(
       "models_unknown",

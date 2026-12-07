@@ -1767,9 +1767,9 @@ autocode job set daily-report --host HOST --model MODEL \
           <li>
             When the list cannot be read, you type the model and the effort,
             and the form says why. This happens when the Autocode plugin on
-            that machine is older than the lists, or when the machine does
-            not answer. Typed, an empty Effort is none, and an empty Model
-            leaves the model as it is.
+            that machine is older than 1.4.4, or when the machine does not
+            answer in 10 seconds. Typed, an empty Effort sets none: the model
+            runs with its default. An empty Model leaves the model as it is.
           </li>
           <li>
             A model that OpenCode does not list in the agent's folder is
@@ -1781,7 +1781,8 @@ autocode job set daily-report --host HOST --model MODEL \
             An agent whose host is not connected has no fields: the form says
             why its model cannot be set now. Its OpenCode does not run, or
             its folder is not open in it. Open the folder in OpenCode, then
-            open the form again.
+            open the form again. The same holds for an agent whose session
+            was deleted in OpenCode.
           </li>
           <li>
             A turn that runs goes on: its next model call uses the new

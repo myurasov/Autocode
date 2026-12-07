@@ -666,21 +666,31 @@ export class AgentsPage {
         code === 'host_offline' || code === 'session_gone' ? 'unable' : 'typed',
       );
     }
-    // the field to change first; not away from what is typed elsewhere
+    /*
+     * The focus goes into the form: to Model, the field to change first,
+     * or to Close when the agent cannot be set. Only from where the form
+     * was opened (the page itself, the agent's own row) or from the form:
+     * not away from what the owner went on to meanwhile (the review of
+     * 1.4.4).
+     */
     setTimeout(() => {
+      if (!mine()) return;
       const at = document.activeElement;
-      if (
-        at instanceof HTMLInputElement ||
-        at instanceof HTMLTextAreaElement ||
-        at instanceof HTMLSelectElement
-      )
-        return;
-      const field = document.querySelector<
-        HTMLInputElement | HTMLSelectElement
-      >('tr.model-form #agent-model');
-      field?.focus();
-      if (field instanceof HTMLInputElement) field.select();
+      const own = `tr[data-agent="${CSS.escape(agent.id)}"], tr.model-form`;
+      if (at && at !== document.body && !at.closest(own)) return;
+      const target = document.querySelector<HTMLElement>(
+        this.modelMode() === 'unable'
+          ? 'tr.model-form button'
+          : 'tr.model-form #agent-model',
+      );
+      target?.focus();
+      if (target instanceof HTMLInputElement) target.select();
     });
+  }
+
+  // Escape on an agent's Model cell closes its form, as a click does.
+  protected escapeModel(agent: Agent): void {
+    if (this.modelFor() === agent.id) this.cancelModel();
   }
 
   // Another model: its efforts; the one chosen stays when it offers it.
@@ -690,11 +700,17 @@ export class AgentsPage {
       this.effortDraft.set('');
   }
 
-  protected closeModel(): void {
+  /*
+   * `inside`: the focus was in the form when what closes it began. Set
+   * says it for itself: a browser takes the focus from its button while
+   * the button is disabled (the review of 1.4.4).
+   */
+  protected closeModel(
+    inside = !!document.activeElement?.closest('tr.model-form'),
+  ): void {
     const id = this.modelFor();
     // the focus was in the form: it goes back to the agent's Model cell,
     // so the keyboard goes on from there (as after a description's edit)
-    const inside = !!document.activeElement?.closest('tr.model-form');
     this.modelFor.set(null);
     this.modelError.set('');
     // a list still on its way is for nobody
@@ -735,6 +751,9 @@ export class AgentsPage {
     if (this.busy() || this.modelMode() === 'reading') return;
     const model = this.modelDraft().trim();
     const effort = this.effortDraft().trim();
+    // no model chosen in the list: nothing to set
+    if (this.modelMode() === 'listed' && !model) return;
+    const inside = !!document.activeElement?.closest('tr.model-form');
     this.busy.set(true);
     this.notice.set('');
     this.failed.set('');
@@ -747,7 +766,7 @@ export class AgentsPage {
       this.agents.update((list) =>
         list.map((a) => (a.id === changed.id ? { ...a, ...changed } : a)),
       );
-      this.closeModel();
+      this.closeModel(inside);
       this.notice.set(
         `Set the model of ${agent.id} to ` +
           `${shown(changed.model, changed.effort)}.`,

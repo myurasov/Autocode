@@ -2492,6 +2492,19 @@ describe("the plugin in-process, tier 0b", () => {
         // what is no model is left out, and a second one of an ID
         { providerID: "hub" },
         { ...FABLE, variants: [{ id: "max" }] },
+        // a provider billed otherwise lists zeros: that is no price of $0
+        {
+          providerID: "sub",
+          id: "auto",
+          cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+        },
+        // a cost that is one entry, not a list of them; a status of words
+        {
+          providerID: "sub",
+          id: "one",
+          status: "not a word",
+          cost: { input: 1, output: 2 },
+        },
       ]
       await connected(() => startPlugin(dir, [session("ses_list", dir)]))
       const host = await hostOf(dir)
@@ -2517,6 +2530,8 @@ describe("the plugin in-process, tier 0b", () => {
             efforts: [],
             price: { input: 4, output: 20 },
           },
+          { id: "sub/auto", efforts: [] },
+          { id: "sub/one", efforts: [], price: { input: 1, output: 2 } },
         ],
         model: "claude-agent/fable",
         effort: "low",
@@ -2544,6 +2559,42 @@ describe("the plugin in-process, tier 0b", () => {
       const none = await instruct(host, "models", { session: "ses_list" })
       expect(none.ok).toBe(false)
       expect(none.error).toBe("OpenCode's list of models could not be read")
+      ownListFails = false
+      /*
+       * The review of 1.4.4. A list is bounded where it is made: an
+       * answer too big for the channel is dropped there, and the owner
+       * was told that the machine did not answer.
+       */
+      listed = Array.from({ length: 5200 }, (_, i) => ({
+        providerID: "hub",
+        id: `m${i}`,
+      }))
+      const many = await instruct(host, "models", { session: "ses_list" })
+      expect((many.result as any).models.length).toBe(5000)
+      listed = [fable("low")]
+      // a session OpenCode does not have: said so
+      const gone = await instruct(host, "models", { session: "ses_no_such" })
+      expect(gone.ok).toBe(false)
+      expect(gone.error).toBe("OpenCode has no session ses_no_such")
+      /*
+       * Every look has its time, all of them inside the server's 10
+       * seconds: an OpenCode that does not answer about the session is
+       * said within 2 seconds, not left to the server's "no answer".
+       */
+      let release = () => {}
+      hanging.set("ses_list", new Promise<void>((r) => (release = r)))
+      try {
+        const before = Date.now()
+        const slow = await instruct(host, "models", { session: "ses_list" })
+        expect(slow.ok).toBe(false)
+        expect(slow.error).toBe(
+          "OpenCode did not answer about the session in 2 seconds",
+        )
+        expect(Date.now() - before).toBeLessThan(4000)
+      } finally {
+        release()
+        hanging.delete("ses_list")
+      }
     })
 
     test("a change: the plugin looks at what the session's folder offers, sets the model and effort in OpenCode, and answers what OpenCode says of the session", async () => {

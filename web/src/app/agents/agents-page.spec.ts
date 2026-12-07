@@ -1657,8 +1657,12 @@ describe('AgentsPage', () => {
       expect(options(field(page, 'model'))[0]).toEqual(['', 'Choose a model']);
       expect(field(page, 'model').value).toBe('');
       expect(options(field(page, 'effort'))).toEqual([['', '(default)']]);
+      // nothing to set yet (the review of 1.4.4: Set sent an effort alone,
+      // which the agent's machine refused: the session has no model)
+      expect(button(form(page)!, 'Set')!.disabled).toBe(true);
       choose(field(page, 'model'), 'prov/sonnet');
       await settle(fixture);
+      expect(button(form(page)!, 'Set')!.disabled).toBe(false);
       choose(field(page, 'effort'), 'low');
       await settle(fixture);
       button(form(page)!, 'Set')!.click();
@@ -1716,6 +1720,92 @@ describe('AgentsPage', () => {
       );
       button(form(page)!, 'Cancel')!.click();
       await settle(fixture);
+    });
+
+    /*
+     * The review of 1.4.4, on the form's keys and focus:
+     * - Escape closed nothing while the machine was asked and in the form
+     *   of an agent that cannot be set: the key was heard on the fields
+     *   only, and those states have none.
+     * - The focus went to Model when the lists came, also away from a
+     *   button elsewhere that the owner had moved to meanwhile.
+     * - After Set by its button the focus did not go back to the Model
+     *   cell: a browser takes the focus from a button that is disabled,
+     *   as Set is while it waits, so it was no longer in the form.
+     * - A list for an earlier opening of the same agent's form was only
+     *   kept out by chance.
+     */
+    it("Escape closes the form in each of its states, and on the Model cell; the focus goes to Model only from where the form was opened; it is back on the cell after Set; an earlier opening's list is dropped", async () => {
+      const page = await open([...AGENTS, OTHER]);
+      const cell = (id: string) =>
+        row(page, id).querySelector('td.model') as HTMLElement;
+      // a real key goes up from where it is pressed to the form
+      const escape = (at: Element) =>
+        at.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        );
+      // while the machine is asked: Escape in the form closes it
+      await click(page, 'kaggle:lead');
+      const first = asked('kaggle:lead');
+      escape(button(form(page)!, 'Cancel')!);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // the same agent's form again: the first opening's list is not its
+      await click(page, 'kaggle:lead');
+      const second = asked('kaggle:lead');
+      first.flush({ ...LIST, model: 'prov/sonnet', effort: 'low' });
+      await settle(fixture);
+      expect(form(page)!.querySelector('p.reading')).not.toBeNull();
+      expect(field(page, 'model')).toBeNull();
+      // the owner went on to another button meanwhile: it keeps the focus
+      const refresh = button(page, 'Refresh')!;
+      refresh.focus();
+      second.flush(LIST);
+      await settle(fixture);
+      expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
+      expect(document.activeElement).toBe(refresh);
+      // Escape on the agent's Model cell closes its form
+      press(cell('kaggle:lead'), 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // and does nothing to another agent's
+      await openList(page, 'kaggle:second', LIST);
+      press(cell('kaggle:lead'), 'Escape');
+      await settle(fixture);
+      expect(form(page, 'kaggle:second')).not.toBeNull();
+      await click(page, 'kaggle:second');
+      // opened from the Model... button: the focus goes to Model
+      const open_ = button(row(page, 'kaggle:lead'), 'Model...')!;
+      open_.focus();
+      open_.click();
+      await settle(fixture);
+      asked('kaggle:lead').flush(LIST);
+      await settle(fixture);
+      expect(document.activeElement).toBe(field(page, 'model'));
+      // Set by its button: a browser blurs the button as it is disabled
+      const set = button(form(page)!, 'Set')!;
+      set.focus();
+      set.click();
+      set.blur();
+      await settle(fixture);
+      http
+        .expectOne('/v1/agents/kaggle%3Alead/model')
+        .flush({ agent: { ...AGENTS[0] } });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(document.activeElement).toBe(cell('kaggle:lead'));
+      // an agent that cannot be set, its form opened from its cell: Close
+      // has the focus, and Escape closes
+      cell('kaggle:worker').focus();
+      cell('kaggle:worker').click();
+      await settle(fixture);
+      apiError(asked('kaggle:worker'), 409, 'host_offline', 'not connected');
+      await settle(fixture);
+      const close = button(form(page)!, 'Close')!;
+      expect(document.activeElement).toBe(close);
+      escape(close);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
     });
 
     /*
@@ -1935,6 +2025,7 @@ describe('AgentsPage', () => {
       const worker = cell('kaggle:worker');
       expect(text(worker)).toBe('—');
       expect(worker.classList).toContain('editable');
+      worker.focus();
       press(worker, 'Enter');
       await settle(fixture);
       asked('kaggle:worker').flush({ ...LIST, model: null, effort: null });
@@ -2010,7 +2101,11 @@ describe('AgentsPage', () => {
         'provider/model',
       );
       expect(field(page, 'effort').value).toBe('high');
-      expect(field(page, 'effort').getAttribute('placeholder')).toBe('none');
+      // not "none": a model may have an effort of that name (the review
+      // of 1.4.4: the list's entry was renamed for it, the field was not)
+      expect(field(page, 'effort').getAttribute('placeholder')).toBe(
+        '(default)',
+      );
       // the field to change first has the focus
       expect(document.activeElement).toBe(field(page, 'model'));
       expect(button(opened, 'Set')).toBeDefined();

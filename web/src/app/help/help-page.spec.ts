@@ -1769,7 +1769,10 @@ describe('HelpPage', () => {
       // 2026-12-06: an agent that is offline has no fields to fill
       "An agent whose host is not connected has no fields: the form says " +
         'why its model cannot be set now',
-      'an empty Effort is none',
+      'an empty Effort sets none: the model runs with its default',
+      // the review of 1.4.4: which plugin is too old, and a session gone
+      'older than 1.4.4',
+      'whose session was deleted in OpenCode',
       "A model that OpenCode does not list in the agent's folder is " +
         'refused, and so is an effort that the model does not offer',
       'The agent is told at every change of its model',

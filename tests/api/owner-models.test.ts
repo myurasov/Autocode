@@ -36,6 +36,14 @@ const asked = () =>
     { what: "the models instruction", intervalMs: 20 },
   ) as Promise<any>
 
+// How many `models` instructions the database holds, answered or not.
+const kept = () =>
+  (
+    t.server.db
+      .query("SELECT COUNT(*) AS n FROM instructions WHERE type = 'models'")
+      .get() as { n: number }
+  ).n
+
 // The owner's call with the plugin played: its answer, or its failure.
 async function list(result: unknown, ok = true, path = PATH) {
   const open = owner("GET", path)
@@ -109,8 +117,12 @@ describe("the owner reads the models of an agent's machine", () => {
       model: "hub/opus",
       effort: "high",
     })
-    // nothing is left for the machine, and nothing is kept
+    // nothing is left for the machine, and nothing is kept: the answered
+    // instruction is gone with the list it carried (the review of 1.4.4:
+    // an answered one stays for a day, and this one holds a machine's
+    // whole list at every opening of the form)
     expect(await instructions(t, HOST)).toEqual([])
+    expect(kept()).toBe(0)
   })
 
   test("what is no model is left out: an entry that is not provider/model, a second one of an ID; an effort that is no name; a status that is no word, a price that is not two amounts or charges nothing; a session without a model of its own", async () => {
@@ -188,6 +200,8 @@ describe("the owner reads the models of an agent's machine", () => {
       code: "models_unknown",
       message: "OpenCode's local API answered 500",
     })
+    // a refusal is not kept either
+    expect(kept()).toBe(0)
   })
 
   test("the agent's host is not connected: 409 host_offline at once, and nothing is sent; a session deleted in OpenCode: 409 session_gone", async () => {
@@ -216,15 +230,10 @@ describe("the owner reads the models of an agent's machine", () => {
     ).toEqual([])
   })
 
-  test("no answer in 10 seconds: 504 no_answer, and the instruction is taken back", async () => {
+  test("no answer in 10 seconds: 504 no_answer, and the instruction is taken back, also one the plugin had fetched; its late answer is for nobody", async () => {
     const open = owner("GET", PATH)
-    await until(
-      () =>
-        t.server.db
-          .query("SELECT 1 FROM instructions WHERE type = 'models'")
-          .get(),
-      { what: "the instruction", intervalMs: 20 },
-    )
+    // the plugin fetches it, and does not answer
+    const fetched = await asked()
     t.clock.advance(9000)
     await Bun.sleep(200)
     expect(
@@ -242,6 +251,51 @@ describe("the owner reads the models of an agent's machine", () => {
     expect(
       (await instructions(t, HOST)).filter((i: any) => i.type === "models"),
     ).toEqual([])
+    expect(kept()).toBe(0)
+    // the answer comes after all: taken without harm, and not kept
+    const late = await ack(t, HOST, fetched.id, {
+      models: [{ id: "hub/late", efforts: [] }],
+    })
+    expect(late.status).toBe(200)
+    expect(kept()).toBe(0)
+    // the next opening of the form gets its own answer
+    const next = await list({ models: [{ id: "hub/now", efforts: [] }] })
+    expect(next.reply.body.models.map((m: any) => m.id)).toEqual(["hub/now"])
+  })
+
+  test("what a machine may say is bounded: 5,000 models, 50 efforts of a model, an ID or a name of 200 characters, an effort of 100", async () => {
+    const long = (n: number) => "x".repeat(n)
+    const { reply } = await list({
+      models: [
+        {
+          id: "hub/a-first",
+          name: long(201),
+          efforts: [
+            ...Array.from({ length: 60 }, (_, i) => `e${i}`),
+            long(101),
+          ],
+        },
+        { id: `hub/${long(197)}`, efforts: [] },
+        ...Array.from({ length: 5200 }, (_, i) => ({
+          id: `hub/m${String(i).padStart(4, "0")}`,
+          efforts: [],
+        })),
+      ],
+    })
+    expect(reply.status).toBe(200)
+    const models = reply.body.models
+    expect(models.length).toBe(5000)
+    expect(models[0]).toEqual({
+      id: "hub/a-first",
+      // a name that is too long is no name
+      name: null,
+      efforts: Array.from({ length: 50 }, (_, i) => `e${i}`),
+      status: null,
+      price: null,
+    })
+    // an ID over 200 characters is no model
+    expect(models.some((m: any) => m.id.length > 200)).toBe(false)
+    expect(models.at(-1).id).toBe("hub/m4998")
   })
 
   test("only the owner: a session's token and the consumer token get 403, no token 401; no such agent: 404; the API's description lists the route", async () => {

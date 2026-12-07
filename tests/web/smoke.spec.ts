@@ -4105,6 +4105,56 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     expect(await waiting("models")).toEqual([])
     await form.getByRole("button", { name: "Cancel" }).click()
     await expect(form).toHaveCount(0)
+    /*
+     * A change that the agent's machine makes, chosen in the lists (the
+     * review of 1.4.4: after Set by its button the focus was not back on
+     * the Model cell, since a browser takes it from a button that is
+     * disabled; and Set is not to be had before a model is chosen).
+     */
+    await cell.click()
+    await answerModels()
+    await model.selectOption("fake/other")
+    await effort.selectOption("low")
+    await set.click()
+    let change: any
+    await expect
+      .poll(async () => {
+        change = (await waiting("model"))[0]
+        return change?.payload
+      })
+      .toEqual({
+        session: "ses_modelagent",
+        model: "fake/other",
+        effort: "low",
+      })
+    const made = await api.post(`/v1/hosts/${host}/events`, {
+      headers: bearer(consumer),
+      data: {
+        instance: "i1",
+        events: [
+          {
+            type: "ack",
+            id: change.id,
+            ok: true,
+            result: { changed: true, model: "fake/other", effort: "low" },
+          },
+        ],
+      },
+    })
+    expect(made.ok(), await made.text()).toBe(true)
+    await expect(form).toHaveCount(0)
+    await expect(row.locator("td.model")).toHaveText("fake/other@low")
+    await expect(page.locator(".toolbar .notice")).toHaveText(
+      `Set the model of ${id} to fake/other@low.`,
+    )
+    await expect(cell).toBeFocused()
+    // Escape on the cell closes an open form, as a click on it does
+    await cell.press("Enter")
+    await answerModels()
+    await expect(model).toHaveJSProperty("tagName", "SELECT")
+    await cell.focus()
+    await cell.press("Escape")
+    await expect(form).toHaveCount(0)
   } finally {
     await api.delete(`/v1/agents/${encodeURIComponent(id)}`, {
       headers: bearer(admin),
