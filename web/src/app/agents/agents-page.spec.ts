@@ -9,7 +9,7 @@
  * scrolled into view once, kept across the refresh, a filter that would hide
  * it cleared, or a line that says it is not there; and an agent in the error
  * state: its status, what is going on with its retries, and Retry; and
- * Model..., the small form that sets an agent's model and effort (1.4.0),
+ * the small form that sets an agent's model and effort (1.4.0),
  * with both as lists of what OpenCode has on the agent's machine.
  */
 
@@ -1356,11 +1356,12 @@ describe('AgentsPage', () => {
    * 2026-12-05: "make it possible to changer model/effort of the agent from
    * web ui, cli and plugin with admin token"). Before, the Agents tab only
    * showed an agent's model: it was changed in the agent's OpenCode
-   * session. Now a row has Model...: a small form with Model and Effort,
-   * filled with what the agent has; Set sends it, and the row shows the
-   * new values, or the form the refusal's words.
+   * session. Now a row has a small form with Model and Effort, filled
+   * with what the agent has (opened by Model... in 1.4.0, by a click on
+   * the Model cell since); Set sends it, and the row shows the new
+   * values, or the form the refusal's words.
    */
-  describe("Model..., the form that sets an agent's model and effort", () => {
+  describe("the form that sets an agent's model and effort", () => {
     const OTHER: Agent = {
       ...AGENTS[0]!,
       id: 'kaggle:second',
@@ -1376,9 +1377,10 @@ describe('AgentsPage', () => {
       );
     const field = (page: HTMLElement, name: 'model' | 'effort') =>
       page.querySelector(`tr.model-form #agent-${name}`) as HTMLInputElement;
-    // a click on an agent's Model...: it opens its form, or closes it
+    // a click on an agent's Model cell: it opens its form, or closes it
+    // (the Model... button of 1.4.0 is gone: the owner, 2026-12-06)
     const click = async (page: HTMLElement, id: string) => {
-      button(row(page, id), 'Model...')!.click();
+      (row(page, id).querySelector('td.model') as HTMLElement).click();
       await settle(fixture);
     };
     // the form's question to the agent's machine: which models are there
@@ -1774,8 +1776,8 @@ describe('AgentsPage', () => {
       await settle(fixture);
       expect(form(page, 'kaggle:second')).not.toBeNull();
       await click(page, 'kaggle:second');
-      // opened from the Model... button: the focus goes to Model
-      const open_ = button(row(page, 'kaggle:lead'), 'Model...')!;
+      // opened from the cell that has the focus: the focus goes to Model
+      const open_ = cell('kaggle:lead');
       open_.focus();
       open_.click();
       await settle(fixture);
@@ -1814,10 +1816,11 @@ describe('AgentsPage', () => {
      *   (its description, being edited): the next keys then chose a model.
      * - After Set the focus went back to the Model cell also when the
      *   owner had gone on to another field while Set waited.
-     * - Escape on the Model... button closed nothing: the focus stays on
-     *   that button until the lists are there.
+     * - Escape where the form was opened closed nothing before the lists
+     *   were there: the focus stays there until then (the Model... button
+     *   then; the Model cell since that button is gone).
      */
-    it('the focus is not taken from the description that is edited in the same row, nor after Set from where the owner went on to; Escape on the Model... button closes the form', async () => {
+    it('the focus is not taken from the description that is edited in the same row, nor after Set from where the owner went on to; Escape on the Model cell closes a form that still reads its lists', async () => {
       const page = await open();
       const lead = row(page, 'kaggle:lead');
       // the description of the same row is being edited
@@ -1843,8 +1846,8 @@ describe('AgentsPage', () => {
       await settle(fixture);
       expect(form(page)).toBeNull();
       expect(document.activeElement).toBe(filter);
-      // Escape on the button that opened the form, before the lists came
-      const open_ = button(lead, 'Model...')!;
+      // Escape on the cell that opened the form, before the lists came
+      const open_ = lead.querySelector('td.model') as HTMLElement;
       open_.focus();
       open_.click();
       await settle(fixture);
@@ -1856,7 +1859,7 @@ describe('AgentsPage', () => {
       waiting.flush(LIST);
       await settle(fixture);
       expect(form(page)).toBeNull();
-      // and on that button with no form open: nothing
+      // and on that cell with no form open: nothing
       press(open_, 'Escape');
       await settle(fixture);
       http.expectNone((r) => r.url.endsWith('/models'));
@@ -2039,8 +2042,10 @@ describe('AgentsPage', () => {
     /*
      * The owner, 2026-12-06, at his look at the lists: "i want model
      * selection to appear on click on model cell on agents tab". As a click
-     * on a description edits it (2026-11-17). The Model... button stays:
-     * he did not say "instead of" this time.
+     * on a description edits it (2026-11-17). The Model... button stayed
+     * in 1.4.4; asked then "Should the Model... button go, now that the
+     * cell opens the form?", he said: "yes, in the next release". The cell
+     * is the only way in.
      */
     it('a click on the Model cell, or Enter on it, opens the form too, and closes it; the cell says so; not for a gone agent, and not while Set waits; the focus goes back to the cell when the form closes', async () => {
       const gone: Agent = {
@@ -2065,12 +2070,10 @@ describe('AgentsPage', () => {
       await settle(fixture);
       expect(field(page, 'model').value).toBe('prov/claude-opus-5-5');
       expect(field(page, 'effort').value).toBe('high');
-      // the button says the form is open, however it was opened
+      // no Model... button: not in this row, and in no other
       expect(
-        button(row(page, 'kaggle:lead'), 'Model...')!.getAttribute(
-          'aria-expanded',
-        ),
-      ).toBe('true');
+        [...page.querySelectorAll('table.agents button')].map((b) => text(b)),
+      ).not.toContain('Model...');
       // the cell again closes it
       lead.click();
       await settle(fixture);
@@ -2130,13 +2133,17 @@ describe('AgentsPage', () => {
       };
       const page = await open([...AGENTS, OTHER, gone]);
       expect(form(page)).toBeNull();
-      const open_ = button(row(page, 'kaggle:lead'), 'Model...')!;
-      expect(open_.closest('td.actions')).not.toBeNull();
-      expect(open_.getAttribute('title')).toBe(
-        "Set the agent's model and effort",
-      );
+      // a row's actions have no button for it (the owner, 2026-12-06, of
+      // the Model... button: gone "in the next release"): the Model cell
+      expect(
+        [...row(page, 'kaggle:lead').querySelectorAll('td.actions button')].map(
+          (b) => text(b),
+        ),
+      ).toEqual(['Pause', 'New Token', 'Unregister']);
       // a gone agent has nothing to do on it
-      expect(button(row(page, 'kaggle:gone'), 'Model...')).toBeUndefined();
+      expect(
+        row(page, 'kaggle:gone').querySelectorAll('td.actions button').length,
+      ).toBe(0);
       await openForm(page, 'kaggle:lead');
       const opened = form(page, 'kaggle:lead')!;
       // right under its agent's row
@@ -2178,7 +2185,7 @@ describe('AgentsPage', () => {
       expect(page.querySelectorAll('tr.model-form').length).toBe(1);
       expect(field(page, 'model').value).toBe('');
       expect(field(page, 'effort').value).toBe('');
-      // Model... again closes it; so do Cancel and Escape
+      // the cell again closes it; so do Cancel and Escape
       await click(page, 'kaggle:worker');
       expect(form(page)).toBeNull();
       await openForm(page, 'kaggle:second');

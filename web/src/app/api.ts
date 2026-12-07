@@ -44,7 +44,7 @@ export interface AgentError {
   recovery?: 'retry' | 'compact' | null;
 }
 
-// A model that OpenCode has on an agent's machine (the Model... form).
+// A model that OpenCode has on an agent's machine (the model form).
 export interface ListedModel {
   // provider/model
   id: string;
@@ -771,7 +771,7 @@ export class Api {
   /*
    * The models that OpenCode has on an agent's machine, each with its
    * efforts, and the model and effort the agent's session is set to now:
-   * the lists of the Model... form. The server asks the plugin of that
+   * the lists of the model form. The server asks the plugin of that
    * machine, and answers within 10 seconds; a refusal carries the reason.
    */
   models(id: string): Promise<ModelsList> {

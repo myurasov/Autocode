@@ -215,7 +215,7 @@ export function setting(
 }
 
 /*
- * The models of the owner's Model... form (the owner, 2026-12-06: "i want
+ * The models of the owner's model form (the owner, 2026-12-06: "i want
  * model selector to be dropdown list that has all models configured on oc
  * on the machine where an agent lives, effort to be the list of
  * configyured efforts for this model"): OpenCode's list for a folder, the

@@ -36,7 +36,7 @@ export const MODEL_WAIT_MS = 15_000
 export const MODEL_KEEP_MS = 600_000
 // How often the wait looks for it.
 const LOOK_MS = 50
-// How long the owner's Model... form waits for the list of models.
+// How long the owner's model form waits for the list of models.
 export const MODELS_WAIT_MS = 10_000
 // The most models one answer carries.
 const MODELS_MAX = 5000
@@ -315,7 +315,7 @@ function listed(answer: any): ListedModel[] {
 
 /*
  * The models that OpenCode has on a registered agent's machine, for the
- * owner's Model... form (the owner, 2026-12-06: "i want model selector to
+ * owner's model form (the owner, 2026-12-06: "i want model selector to
  * be dropdown list that has all models configured on oc on the machine
  * where an agent lives, effort to be the list of configyured efforts for
  * this model"). Only that machine knows them: its plugin is asked (a

@@ -481,8 +481,8 @@ The agent stays what it is: the same session, status and context. Everything tha
 An agent runs on the model and the effort that its OpenCode session is set to. You set both from Autocode, while
 the agent works or rests, without opening its session:
 
-- **Web UI:** **Model...** in the agent's row on the Agents tab, or a click on its Model cell (see
-  [Tabs](#tabs)). It lists the models that OpenCode has on the agent's machine, and each model's efforts.
+- **Web UI:** click the agent's model on the Agents tab (see [Tabs](#tabs)). The form that opens lists the
+  models that OpenCode has on the agent's machine, and each model's efforts.
 - **CLI:** `autocode model AGENT [MODEL] [--effort EFFORT]`.
 - **An agent,** when you give it the file that holds the admin token: `autocode_me action=model`, below.
 
@@ -1280,7 +1280,7 @@ same way, so Autocode looks at the model first:
    `recovery`, and an Inbox alert says what changed. The alert stays open until you close it.
 
 - **A model that is gone from the list is not replaced.** Which model takes its place is yours to say: set it with
-  **Model...** on the Agents tab or `autocode model AGENT MODEL` (see
+  a click on the agent's model on the Agents tab or `autocode model AGENT MODEL` (see
   [Changing an Agent's Model](#changing-an-agents-model)), or choose it in the agent's OpenCode session.
 - **Nothing to change:** the effort is still offered, the session has none, or the list could not be read. The
   usual retries follow, and History says why (`recovery.failed`).
@@ -2147,7 +2147,7 @@ and Graph tabs are days in the server's zone.
     is how hard the model is set to think: OpenCode calls it the model's variant. A model without an `@` runs with
     its default. The Jobs tab shows a job's and a run's model the same way.
   - **When it changes,** History gets `agent.model` with the old and the new model and effort.
-  - **You change it** with **Model...** in the agent's row: see below.
+  - **You change it** with a click on it: see below.
   - **Which model answered.** OpenCode records the model that was asked for. For a `claude-agent` session,
     Autocode also reads from Claude Code's own transcript which model answered the last turn: the tooltip says
     `answered by claude-fable-5-2`. If that is not the model that was asked for, a second line in amber under the
@@ -2166,9 +2166,9 @@ and Graph tabs are days in the server's zone.
 - **Status details.** A paused agent's tooltip says who paused it. An agent in `error` shows its error and one of
   `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
 - **In a row:** click the description to edit it; click the model to set it; **Pause**, **Resume**, **Retry**,
-  **Model...**, **New Token**, **Unregister**.
-- **Model...**, or a click on the agent's Model cell, opens a small form under the row, with the agent's model and
-  effort as they are.
+  **New Token**, **Unregister**.
+- **A click on the agent's Model cell** (or Enter on it) opens a small form under the row, with the agent's model
+  and effort as they are.
   - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
     agent's session is set to is chosen.
   - **A model's price** stands after it where OpenCode has one, in dollars per million tokens, input/output:

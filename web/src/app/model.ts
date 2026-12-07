@@ -102,7 +102,7 @@ function rate(n: number): string {
 }
 
 /*
- * A model's price as the Model... form's list says it (the owner,
+ * A model's price as the model form's list says it (the owner,
  * 2026-12-06: "also display the price if u can too"): OpenCode's, in
  * dollars per million tokens, input/output.
  */

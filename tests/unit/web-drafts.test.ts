@@ -75,7 +75,7 @@ function fields(path: string): Field[] {
  */
 const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   // Agents: the filter; a description while it is edited; the model and
-  // effort typed into the Model... form (1.4.0), gone once they are set
+  // effort typed into the model form (1.4.0), gone once they are set
   "agents/agents-page.html #match": "filter",
   "agents/agents-page.html #Description": "draft",
   "agents/agents-page.html #agent-model": "draft",

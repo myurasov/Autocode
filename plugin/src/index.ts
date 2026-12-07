@@ -550,7 +550,7 @@ export default {
     /*
      * The models OpenCode has for a session's folder, each with its
      * efforts, and what the session is set to now: the lists of the
-     * owner's Model... form (models.ts). The list a change is checked
+     * owner's model form (models.ts). The list a change is checked
      * against: the local API's for the folder, the plugin's own when that
      * does not answer or is not open to it. No list at all is said, not
      * answered as an empty one. Each look has its time (the review of
@@ -907,7 +907,7 @@ export default {
           return { ok: true }
         }
         case "models":
-          // the lists of the owner's Model... form
+          // the lists of the owner's model form
           return await listModels(session)
         case "model":
           // a turn that could not start: its effort is no longer offered

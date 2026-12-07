@@ -3883,7 +3883,8 @@ test("Agents: a click on a description edits it; Cancel and Escape go back, Save
  * The owner changes an agent's model and effort (1.4.0; the owner,
  * 2026-12-05: "make it possible to changer model/effort of the agent from
  * web ui, cli and plugin with admin token"). A row of the Agents tab has
- * Model...: a small form under the row. Its Model and Effort are lists of
+ * a small form under the row, opened by a click on its Model cell (by a
+ * Model... button until 1.4.4). Its Model and Effort are lists of
  * what OpenCode has on the agent's machine (the owner, 2026-12-06: "i want
  * model selector to be dropdown list that has all models configured on oc
  * on the machine where an agent lives, effort to be the list of configyured
@@ -3894,7 +3895,7 @@ test("Agents: a click on a description edits it; Cancel and Escape go back, Save
  * form shows the server's own words and stays open. A question for the
  * models that nothing answers leaves the two typed fields, with the reason.
  */
-test("Agents: Model... lists the models of the agent's machine by provider and the chosen model's efforts; a change that the machine does not answer shows the server's words in the form; with no list the fields are typed", async ({
+test("Agents: the model form lists the models of the agent's machine by provider and the chosen model's efforts; a change that the machine does not answer shows the server's words in the form; with no list the fields are typed", async ({
   page,
 }) => {
   test.setTimeout(120_000)
@@ -3983,7 +3984,10 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     await expect(row.locator("td.model")).toHaveText("fake/main@high")
     const form = page.locator(`table.agents tr.model-form`)
     await expect(form).toHaveCount(0)
-    await row.getByRole("button", { name: "Model..." }).click()
+    // no Model... button (the owner, 2026-12-06: gone "in the next
+    // release"): a click on the Model cell opens the form
+    await expect(page.getByRole("button", { name: "Model..." })).toHaveCount(0)
+    await row.locator("td.model").click()
     // under its row; the agent's machine is asked for its models
     await expect(form).toHaveAttribute("data-model-form", id)
     await expect(form.locator("p.reading")).toHaveText(
@@ -4087,7 +4091,7 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
     await expect(form).toHaveCount(0)
     // nothing answers the question for the models: after the server's 10
     // seconds the two typed fields stand in, with the reason
-    await row.getByRole("button", { name: "Model..." }).click()
+    await row.locator("td.model").click()
     await expect(form.locator("p.typed")).toHaveText(
       "OpenCode's models could not be listed, so the model and the effort " +
         "are typed. The reason: the plugin of the agent's machine did not " +
@@ -5224,9 +5228,10 @@ test("layout: wrapped action buttons have space between their lines", async ({
   const buttons = page.locator(
     `table.agents tr[data-agent="${LONG.agent}"] td.actions button`,
   )
-  // Pause, Model... (1.4.0), New Token, Unregister (no Edit: the owner,
-  // 2026-11-17)
-  await expect(buttons).toHaveCount(4)
+  // Pause, New Token, Unregister (no Edit: the owner, 2026-11-17; no
+  // Model... of 1.4.0 since a click on the Model cell opens its form: the
+  // owner, 2026-12-06)
+  await expect(buttons).toHaveCount(3)
   const boxes = await buttons.evaluateAll((all) =>
     all.map((b) => b.getBoundingClientRect()),
   )

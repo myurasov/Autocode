@@ -15,7 +15,8 @@
  * confirmation) or resume the ones Stop All paused; each action's result shows
  * in the toolbar. The table sorts by a click on a heading, within each
  * machine, by Last Active (newest first) by default (the owner, 2026-11-17).
- * Model... (1.4.0; the owner, 2026-12-05: "make it possible to changer
+ * A click on an agent's Model cell (1.4.0, then by a Model... button; the
+ * owner, 2026-12-05: "make it possible to changer
  * model/effort of the agent from web ui, cli and plugin with admin token")
  * opens a small form under the agent's row, with its model and effort: Set
  * sends them, the row shows the new ones, and a refusal's words show in the
@@ -135,7 +136,7 @@ function count(n: number, thing: string): string {
   return `${n} ${thing}${n === 1 ? '' : 's'}`;
 }
 
-// An entry of the Model... form's list of models.
+// An entry of the model form's list of models.
 interface ModelOption {
   // provider/model; '' for "Choose a model"
   id: string;
@@ -185,7 +186,7 @@ export class AgentsPage {
     by: 'active',
   });
   /*
-   * The rows' order while a description is edited, or the Model... form is
+   * The rows' order while a description is edited, or the model form is
    * open: the one they had when that began, so a refresh that would move
    * the row (it worked since) does not take the focus out of its field (the
    * review before 1.0.0). Another heading clicked sorts again.
@@ -238,7 +239,7 @@ export class AgentsPage {
   protected readonly editing = signal<string | null>(null);
   protected readonly draft = signal('');
   /*
-   * Model... (1.4.0): the agent whose form is open (one at a time), what
+   * The model form (1.4.0): the agent whose form is open (one at a time), what
    * is chosen or typed in it, and why the last Set was refused.
    */
   protected readonly modelFor = signal<string | null>(null);
@@ -426,7 +427,7 @@ export class AgentsPage {
       const agents = await this.api.agents(contains(match), gone);
       if (!mine()) return;
       this.agents.set(agents);
-      // an agent that is gone takes its Model... form with it
+      // an agent that is gone takes its model form with it
       const open = this.modelFor();
       if (open && !agents.some((a) => a.id === open && a.registered !== false))
         this.closeModel();
@@ -596,7 +597,7 @@ export class AgentsPage {
   }
 
   /*
-   * A click (or Enter) on an agent's Model cell opens the Model... form,
+   * A click (or Enter) on an agent's Model cell opens the model form,
    * or closes it (the owner, 2026-12-06: "i want model selection to
    * appear on click on model cell on agents tab"), as a click on a
    * description edits it. Not for an agent that is gone, and not while
@@ -609,7 +610,7 @@ export class AgentsPage {
   }
 
   /*
-   * Model...: opens the form under the agent's row and asks the agent's
+   * Opens the model form under the agent's row and asks the agent's
    * machine for OpenCode's models, or closes the form when it is this
    * agent's that is open. The rows stay where they are meanwhile, as for a
    * description.

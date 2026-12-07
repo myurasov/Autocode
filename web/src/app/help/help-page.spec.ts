@@ -1467,7 +1467,7 @@ describe('HelpPage', () => {
     // 1.4.0: no longer OpenCode's alone to set (the owner, 2026-12-05:
     // "make it possible to changer model/effort of the agent from web ui")
     expect(agents).toContain(
-      'You set both with Model... (below), or in OpenCode.',
+      'You set both with a click on the model (below), or in OpenCode.',
     );
     // the owner, 2026-11-17: "working agent is active by definition"
     expect(agents).toContain(
@@ -1744,13 +1744,16 @@ describe('HelpPage', () => {
    * of the agent from web ui, cli and plugin with admin token"). Before,
    * Help said of an agent's effort: "You set it in OpenCode, not here."
    */
-  it("explains Model...: the Agents tab's form, the command, the tool with the token's file, and what is refused", async () => {
+  it("explains the model form: the Agents tab's form, the command, the tool with the token's file, and what is refused", async () => {
     const page = await open();
     const agents = section(page, 'web-agents');
+    // the owner, 2026-12-06, of the Model... button: gone "in the next
+    // release"; nothing on the page names it
+    expect(page.textContent).not.toContain('Model...');
     for (const part of [
-      // 2026-12-06: a click on the Model cell opens it too
-      "Model..., or a click on the agent's Model cell, opens a small form " +
-        "under the row, with the agent's model and effort",
+      // 2026-12-06: a click on the Model cell opens it
+      "A click on the agent's Model cell (or Enter on it) opens a small " +
+        "form under the row, with the agent's model and effort",
       'Set sends them',
       'the row shows the new ones',
       "the refusal's words show in the form, which stays open",

@@ -611,7 +611,8 @@ test("the reference has the owner's change of an agent's model: its section, the
     "### Changing an Agent's Model",
     "| `autocode model AGENT [MODEL] [--effort EFFORT]` |",
     "`model` (`agent`, `model`, `effort`, `token_file`)",
-    "**Model...**",
+    // the Model... button is gone (the owner, 2026-12-06): the cell
+    "**A click on the agent's Model cell**",
     "autocode_me  action=model  agent=kaggle:worker-1",
     "token_file=~/.autocode/admin.token",
     "`by` (`owner`",
@@ -621,6 +622,8 @@ test("the reference has the owner's change of an agent's model: its section, the
     "| `no_answer` |",
   ])
     expect(ref, part).toContain(part)
+  // nothing names the button that is gone
+  expect(ref).not.toContain("Model...")
   const text = flat("reference.md")
   for (const part of [
     "The token itself is never an argument",

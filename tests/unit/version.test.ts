@@ -61,7 +61,7 @@ describe("the version", () => {
     // (delete) ... release 1.4.3 when done"): nine open points he picked
     // 1.4.4 (the owner, 2026-12-06: "i want model selector to be dropdown
     // list that has all models configured on oc on the machine where an
-    // agent lives ..."; then "ok, release 1.4.4"): the Model... form's lists
+    // agent lives ..."; then "ok, release 1.4.4"): the model form's lists
     expect(RELEASE).toBe("1.4.4")
     expect(versionOf(RELEASE, "136")).toBe("1.4.4-build136")
     // a name after the numbers, as the alpha had

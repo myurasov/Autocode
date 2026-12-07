@@ -210,7 +210,7 @@ describe('Api', () => {
   });
 
   /*
-   * The lists of the Model... form (the owner, 2026-12-06: "i want model
+   * The lists of the model form (the owner, 2026-12-06: "i want model
    * selector to be dropdown list that has all models configured on oc on
    * the machine where an agent lives, effort to be the list of configyured
    * efforts for this model"): the server asks the agent's machine, and

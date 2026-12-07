@@ -4,9 +4,9 @@
   page; each one's model, spend today and in total, and its context with a bar
   of the compaction threshold's share, linking to the Costs page; an agent in
   error shows its error type and
-  retries; a click on its description edits it; Retry, Pause
-  or Resume, Model... (a small form under the row: its model and effort,
-  Set, Cancel, and a refusal's words), New Token, Unregister), the agent a
+  retries; a click on its description edits it, and one on its model opens
+  a small form under the row (its model and effort, Set, Cancel, and a
+  refusal's words); Retry, Pause or Resume, New Token, Unregister), the agent a
   link led to highlighted (or a line that says it is not there), and when
   the list last loaded.
 -->
@@ -179,8 +179,9 @@
             answered (1.1.0-rc7): in the tooltip, and under the model when
             it is not the one asked for.
           -->
-          <!-- a click (or Enter) opens the Model... form (the owner,
-               2026-12-06), as one on a description edits it -->
+          <!-- a click (or Enter) opens the model form (the owner,
+               2026-12-06), as one on a description edits it; the only way
+               in since the Model... button went -->
           <td
             class="model"
             [class.editable]="a.registered !== false"
@@ -295,17 +296,8 @@
                   Pause
                 </button>
               }
-              <!-- its model and effort, in a form under the row (1.4.0) -->
-              <button
-                type="button"
-                [disabled]="busy()"
-                [attr.aria-expanded]="modelFor() === a.id"
-                (click)="toggleModel(a)"
-                (keydown.escape)="escapeModel(a)"
-                title="Set the agent's model and effort"
-              >
-                Model...
-              </button>
+              <!-- no Model... button (1.4.0) any more: a click on the
+                   Model cell opens the form (the owner, 2026-12-06) -->
               <button
                 type="button"
                 [disabled]="busy()"
@@ -326,7 +318,7 @@
           </td>
         </tr>
         <!--
-          Model... (1.4.0): the agent's model and effort. Both are
+          The model form (1.4.0): the agent's model and effort. Both are
           lists of what OpenCode has on the agent's machine (the
           owner, 2026-12-06): the models by provider, with the
           session's own chosen, each with OpenCode's price of it and

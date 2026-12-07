@@ -1240,7 +1240,7 @@ tr.detail p.none {
   margin: 0;
 }
 /*
- * The Agents tab's Model... form, under its agent's row (1.4.0): the fields
+ * The Agents tab's model form, under its agent's row (1.4.0): the fields
  * keep a readable width in a wide table, the buttons sit on the fields'
  * line, and a refusal's words stand under them.
  */
@@ -1737,7 +1737,7 @@ table.agents td.desc.editable:focus-visible {
   outline-offset: -2px;
 }
 /*
- * An agent's Model cell opens the Model... form on a click (the owner,
+ * An agent's Model cell opens the model form on a click (the owner,
  * 2026-12-06: "i want model selection to appear on click on model cell on
  * agents tab"): the cell says so as the pointer goes over it.
  */
