@@ -15,6 +15,8 @@
     dotClass, nextOf, TRIGGER_HINT, costDetails, splitSum, runsOf,
   } = AC;
 
+  // the examples in the input fields: the world's own names
+  const EX = W.examples ?? { group: 'team:*', agent: 'team:lead', leaf: 'lead' };
   const PAGE_ROWS = 25;
   const dash = '<span class="muted">—</span>';
   const attr = (o) =>
@@ -498,7 +500,7 @@
       '<button type="button" data-act="resume-all" title="Resume the agents that Stop All paused">Resume All</button>' +
       result('agents') +
       '<label for="match">Filter</label>' +
-      input('match', 'filter.agents', { placeholder: 'for example home:* or a:b,c:*' }) +
+      input('match', 'filter.agents', { placeholder: `for example ${EX.group} or a:b,c:*` }) +
       check('show-unregistered', 'boxes.gone', 'Unregistered') +
       (pattern ? '<button type="button" data-act="clear-filter" data-key="agents">Show All</button>' : '') +
       '</div>' +
@@ -661,7 +663,7 @@
       '<button type="button" data-act="refresh">Refresh</button>' +
       result('inbox') +
       '<label for="inbox-match">Agent</label>' +
-      input('inbox-match', 'filter.inbox', { placeholder: 'for example home:* or a,b:*' }) +
+      input('inbox-match', 'filter.inbox', { placeholder: `for example ${EX.group} or a,b:*` }) +
       `<button type="button" class="close-all" data-act="close-all" title="Close the open messages and alerts shown; asks stay open"${closable.length ? '' : ' disabled'}>Close All</button>` +
       check('show-closed', 'boxes.closed', 'Closed') +
       check('show-reports', 'boxes.reports', 'Reports') +
@@ -714,7 +716,7 @@
       '<div class="toolbar">' +
       '<button type="button" data-act="refresh">Refresh</button><span class="result"></span>' +
       '<label for="message-from">From</label>' +
-      input('message-from', 'filter.from', { placeholder: 'for example chief or home:*' }) +
+      input('message-from', 'filter.from', { placeholder: `for example ${EX.leaf} or ${EX.group}` }) +
       '<label for="message-to">To</label>' +
       input('message-to', 'filter.to', { placeholder: 'for example owner' }) +
       check('show-processed', 'boxes.processed', 'Processed') +
@@ -901,7 +903,7 @@
       `<details class="panel" data-panel="wake"${ui.panels.wake ? ' open' : ''}>` +
       '<summary><span>Set a Wake</span></summary><div class="panel-body"><div class="add-row">' +
       '<div><label for="wake-agent">Agent ID</label>' +
-      input('wake-agent', 'forms.wake.agent', { placeholder: 'for example home:chief', list: 'known-agents' }) +
+      input('wake-agent', 'forms.wake.agent', { placeholder: `for example ${EX.agent}`, list: 'known-agents' }) +
       `<datalist id="known-agents">${W.agents.map((a) => `<option value="${esc(a.id)}"></option>`).join('')}</datalist>` +
       '</div><div><label for="wake-name">Name</label>' +
       input('wake-name', 'forms.wake.name', { placeholder: 'for example standup' }) +
@@ -1252,7 +1254,7 @@
       agent: a.id, registered: a.registered !== false, job: null,
       status: statusOf(a), today_usd: a.cost.today_usd,
       daily_usd: a.registered === false ? 'off' : (capOf(a.id) ?? 'off'),
-      week: a.week, all_usd: a.cost.total_usd,
+      week: a.week, all_usd: a.cost.total_usd, days: a.days,
       // its days: from the day it registered (one that is gone: a week more)
       since: a.registered_at ? dayAt(now()) - dayAt(Date.parse(a.registered_at)) + 1 : a.week.length + 3,
     }));
@@ -1403,7 +1405,7 @@
       '<div class="toolbar"><button type="button" data-act="refresh">Refresh</button>' +
       `<span class="clock" title="When the data was read (the server's time, ${esc(W.settings.defs['server.timezone'].default)})">${esc(localTime(AC.iso(now())))}</span>` +
       '<span class="result"></span><label for="cost-match">Agent</label>' +
-      input('cost-match', 'filter.costs', { placeholder: 'for example home:* or a,b:*' }) +
+      input('cost-match', 'filter.costs', { placeholder: `for example ${EX.group} or a,b:*` }) +
       '<label for="cost-days">Days</label>' +
       input('cost-days', 'filter.days', { type: 'number', cls: 'days-field', placeholder: 'all', min: 1, step: 1, title: 'Total over the last so many days (empty: all time)' }) +
       check('costs-unregistered', 'boxes.costsGone', 'Unregistered') +
@@ -1453,7 +1455,7 @@
     return (
       '<div class="toolbar"><button type="button" data-act="refresh">Refresh</button><span class="result"></span>' +
       '<label for="history-match">Agent</label>' +
-      input('history-match', 'filter.history', { placeholder: 'for example home:* or a:b,c:*' }) +
+      input('history-match', 'filter.history', { placeholder: `for example ${EX.group} or a:b,c:*` }) +
       '<label for="history-kind">Kind</label><select id="history-kind" data-model="filter.kind">' +
       option('', 'All kinds') +
       `<optgroup label="Groups">${groups.map((g) => option(g, g)).join('')}</optgroup>` +
@@ -1556,7 +1558,7 @@
     const editor = d
       ? `<div class="editor"><h3>${d.index === null ? 'New Rule' : `Rule ${d.index + 1}`}</h3>` +
         '<label for="rule-match">Match</label>' +
-        input('rule-match', 'rule.match', { placeholder: 'for example home:* or a:b,c:*' }) +
+        input('rule-match', 'rule.match', { placeholder: `for example ${EX.group} or a:b,c:*` }) +
         '<label>Settings</label><table class="items"><tbody>' +
         (d.items
           .map(
@@ -1625,7 +1627,7 @@
       '<table class="agent-values"><thead><tr><th>Agent</th><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>' +
       (own || '<tr><td class="muted" colspan="4">No agent has its own values.</td></tr>') +
       '</tbody></table><div class="add-row"><div><label for="agent-value-id">Agent ID</label>' +
-      input('agent-value-id', 'newOwn.agent', { placeholder: 'for example home:chief', list: 'known-agents' }) +
+      input('agent-value-id', 'newOwn.agent', { placeholder: `for example ${EX.agent}`, list: 'known-agents' }) +
       `<datalist id="known-agents">${W.agents.map((a) => `<option value="${esc(a.id)}"></option>`).join('')}</datalist>` +
       '</div><div><label for="agent-value-key">Setting</label><select id="agent-value-key" data-model="newOwn.key">' +
       agentKeys.map((k) => `<option value="${k}"${k === ui.newOwn.key ? ' selected' : ''}>${k}</option>`).join('') +
@@ -1635,7 +1637,7 @@
       '<h2>Resolved for an Agent</h2><p class="muted">' +
       "The agents' settings as an agent ID gets them from all of the above, and where each one comes from.</p>" +
       '<div class="toolbar"><label for="resolve-agent">Agent ID</label>' +
-      input('resolve-agent', 'filter.resolve', { placeholder: 'for example home:chief', list: 'known-agents', enter: 'resolve' }) +
+      input('resolve-agent', 'filter.resolve', { placeholder: `for example ${EX.agent}`, list: 'known-agents', enter: 'resolve' }) +
       '<button type="button" data-act="resolve">Show</button></div>' +
       (r
         ? `<table class="resolved" data-agent="${esc(r)}"><thead><tr><th>Setting</th><th>Value for ${agentLink(r)}</th><th>From</th></tr></thead><tbody>` +

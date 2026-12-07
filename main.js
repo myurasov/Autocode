@@ -72,13 +72,7 @@
     !i.agent
       ? `the ${kindOf(i)}`
       : `the ${kindOf(i)} ${i.kind === 'message' ? 'from' : 'about'} ${i.agent}`;
-  const RESULTS = {
-    'backup-check': 'All 3 backups verify. Nothing changed since the run at 04:00.',
-    'nightly-audit': 'Nothing blocking in the commits since the last run. No secrets, no new licences.',
-    'statement-check': '2 charges match nothing in the ledger: a $4.99 app purchase on the 12th, and $61.20 at a hardware store on the 19th. Everything else has a bill, a subscription or a receipt.',
-    'weekly-costs': 'So far this week: every agent is under its cap but home:photos, which reached it this morning.',
-    'notes-digest': 'No new notes since the last digest.',
-  };
+  const RESULTS = {};
   // A model's name as OpenCode's list has it, when the list has the model.
   const modelName = (id) => W.models.find((m) => m.id === id)?.name ?? null;
   /*
@@ -459,6 +453,7 @@
         run.ended = iso(now());
         run.cost = Math.round((0.3 + Math.random() * 0.7) * 100) / 100;
         run.result =
+          W.runNotes?.[id] ??
           RESULTS[id] ??
           (id.endsWith('pr-review')
             ? `Approve. ${text || 'The pull request'}: no correctness problems; the tests cover the change. Two naming nits are in the review notes.`

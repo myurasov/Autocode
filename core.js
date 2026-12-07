@@ -456,102 +456,37 @@
   // ------------------------------------------------------------ simulation
 
   // What an answered ask leads to, by its ID: the invented story goes on.
-  const follow = {
-    // trailmap:release: v0.19.0 to production
-    ask_5f0c1e77a2b94d3180ce(item, answer) {
+  const follow = {};
+
+  /*
+   * The story says what follows its asks as data: by the answer
+   * (approve, reject, an option's name, or answer for a question), the
+   * seconds of work, the locks it releases, the messages it sends, a wake
+   * it sets and a report; {option} and {said} stand for the answer.
+   */
+  function planOf(spec) {
+    return (item, answer) => {
       const a = agentOf(item.agent);
       if (!a) return;
-      if (answer.decision !== 'approve') {
-        burst(a, 10, 'the approval was rejected');
-        later(10, () => {
-          inboxOpen('message', a.id, 'v0.19.0 stays on staging',
-            'Understood. v0.19.0 stays on staging and I keep the lock `staging`. I ask again tomorrow at 08:30, with a day more of staging numbers.',
-            { report: true });
-          setWake(a.id, 'ask-again', 'in 23h', 'Ask the owner again about v0.19.0 in production, with the newest staging numbers.', a.id);
-        });
-        return;
-      }
-      if (answer.option === 'tonight') {
-        burst(a, 8, 'the approval was answered');
-        later(8, () => {
-          setWake(a.id, 'deploy-tonight', 'at 22:00', 'Deploy v0.19.0 to production (the owner approved it for tonight), run the smoke tests there, release the lock staging, and report.', a.id);
-          inboxOpen('message', a.id, 'v0.19.0 goes to production tonight',
-            'Scheduled: my wake `deploy-tonight` deploys v0.19.0 at 22:00. I report when it is live, or at once if a smoke test fails.',
-            { report: true });
-        });
-        return;
-      }
-      burst(a, 22, 'the approval was answered');
-      later(22, () => {
-        release('staging', a.id);
-        send(a.id, 'trailmap:tests', 'v0.19.0 is in production',
-          'The owner approved it. v0.19.0 is live; staging is free again.');
-        send(a.id, 'studio/trailmap:docs', 'v0.19.0 is in production',
-          'v0.19.0 is live. Please publish the API pages for 0.19.0.');
-        inboxOpen('message', a.id, 'v0.19.0 is in production',
-          'v0.19.0 is live. The rollout went in 3 steps (10%, 50%, 100%); smoke tests on production: 42 of 42.\n\n' +
-          '- I released the lock `staging`.\n' +
-          '- I watch the error rate for the next hour and tell you only if it rises.',
-          { report: true });
-      });
-    },
-    // home:trip: the flights of the winter trip
-    ask_a47c0d3e9b1f4862a5d7(item, answer) {
-      const a = agentOf(item.agent);
-      if (!a) return;
-      if (answer.decision !== 'approve') {
-        burst(a, 10, 'the approval was rejected');
-        later(10, () => {
-          release('browser', a.id);
-          inboxOpen('message', a.id, 'Winter trip: the fare is let go',
-            'Understood: nothing is booked. I let the hold go and released the lock `browser`. My wake `fare-watch` keeps looking; I ask again if the direct fare falls below $1,200.',
-            { report: true });
-        });
-        return;
-      }
-      const stop = answer.option === 'one stop';
-      const usd = stop ? '$1,036' : '$1,284';
-      burst(a, 20, 'the approval was answered');
-      later(20, () => {
-        release('browser', a.id);
-        send(a.id, 'home:books', 'Winter trip: flights booked',
-          `Booked with the owner's approval: 3 seats, ${stop ? 'one stop' : 'direct'}, ${usd} on the travel card. The receipt is in trips/winter/flights.pdf; it belongs to the trip's budget.`);
-        inboxOpen('message', a.id, 'Winter trip: flights booked',
-          `Booked 3 seats, ${stop ? 'one stop' : 'direct'}, for ${usd}. The confirmation is in trips/winter/flights.pdf and both days are in the calendar.\n\n` +
-          `- The trip's budget: ${usd} of $6,000 spent.\n` +
-          '- I released the lock `browser`.\n' +
-          '- Next: I hold two places to stay for the first three nights and ask you.',
-          { report: true });
-      });
-    },
-    // home:house: the slot for the car service
-    ask_91d3e5c80f724ab6b1e2(item, answer) {
-      const a = agentOf(item.agent);
+      const option = answer.option ?? null;
       const said = Object.values(answer.answer ?? {}).join('; ');
-      burst(a, 18, 'the question was answered');
-      later(18, () =>
-        send(a.id, 'home:chief', 'Car service',
-          `The owner answered: ${said}. I told the garage in its portal; the calendar has it once they confirm.`),
-      );
-    },
-    // home:mail: the answer to the dentist's office
-    ask_b2a4097d6e1f4c58a3d0(item, answer) {
-      const a = agentOf(item.agent);
-      if (answer.decision === 'reject') {
-        burst(a, 8, 'the permission was rejected');
-        later(8, () =>
-          send(a.id, 'home:chief', 'Dentist: nothing sent',
-            'The owner rejected the send. Nothing went out; the draft stays in drafts/dentist.md.'),
-        );
-        return;
-      }
-      burst(a, 14, 'the permission was allowed');
-      later(14, () =>
-        send(a.id, 'home:chief', 'Dentist: answer sent',
-          'The owner allowed it. The answer accepting Friday 08:10 is sent; I move the calendar entry when the office confirms.'),
-      );
-    },
-  };
+      const step =
+        answer.decision === 'reject'
+          ? spec.reject
+          : (option && spec[option]) || spec.approve || spec.answer;
+      if (!step) return;
+      const fill = (s) => String(s).replaceAll('{option}', option ?? '').replaceAll('{said}', said);
+      const seconds = step.seconds ?? 15;
+      burst(a, seconds, `the ${item.kind} was answered`);
+      later(seconds, () => {
+        for (const lock of step.release ?? []) release(lock, a.id);
+        for (const [to, subject, text] of step.send ?? []) send(a.id, to, fill(subject), fill(text));
+        if (step.wake) setWake(a.id, step.wake[0], step.wake[1], fill(step.wake[2]), a.id);
+        if (step.report) inboxOpen('message', a.id, fill(step.report[0]), fill(step.report[1]), { report: true });
+      });
+    };
+  }
+  for (const [id, spec] of Object.entries(W.follow ?? {})) follow[id] = planOf(spec);
 
   const timers = [];
   // So many seconds from now (of the demo's clock).
@@ -617,6 +552,8 @@
     a.cost.today_usd = Math.round((a.cost.today_usd + usd) * 100) / 100;
     a.cost.total_usd = Math.round((a.cost.total_usd + usd) * 100) / 100;
     a.week[a.week.length - 1].usd = a.cost.today_usd;
+    // the agent's own days (the Costs tab's Days and Turns read them)
+    if (a.days?.length) a.days[a.days.length - 1].usd = a.cost.today_usd;
     a.cost.context += Math.round(seconds * (220 + Math.random() * 260));
     a.steps = (a.steps ?? 0) + 1;
     const cap = capOf(a.id);
@@ -775,7 +712,7 @@
     const sum = write + output + input + read;
     return { write: write / sum, read: read / sum, input: input / sum, output: output / sum };
   }
-  const SUBAGENTS = { 'trailmap:api': 0.16, 'home:chief': 0.09, 'trailmap:elevation': 0.05 };
+  const SUBAGENTS = W.subagents ?? {};
   // What a turn costs on average, per agent: from its wakes where it has any.
   function perTurnOf(id) {
     const own = W.wakes.filter((w) => w.agent === id && w.week.turns > 0);
@@ -796,6 +733,8 @@
    */
   const earlier = new Map();
   function daysOf(row) {
+    // the agents' days of spend come with the data
+    if (row.days) return [...row.days].reverse().filter((d, i) => i < 7 || d.usd > 0);
     if (!earlier.has(row.agent)) {
       const week = row.week;
       const rest = row.all_usd - week.reduce((n, b) => n + b.usd, 0);
@@ -831,13 +770,13 @@
     const jobs = W.jobs.some((j) => j.to === id);
     const asks = W.inbox.some((i) => i.agent === id && isAsk(i));
     const share = {
-      wake: id === 'trailmap:elevation' ? 0.62 : week > 0 ? Math.min(0.82, wakes / week) : 0,
-      owner: id === 'trailmap:api' ? 0.34 : 0.03 + 0.07 * part(id, 7),
+      wake: W.shares?.[id]?.wake ?? (week > 0 ? Math.min(0.82, wakes / week) : 0),
+      owner: W.shares?.[id]?.owner ?? 0.03 + 0.07 * part(id, 7),
       compaction: 0.015 + 0.03 * part(id, 8),
       warming: 0.02 + 0.04 * part(id, 9),
       job: jobs ? 0.04 + 0.04 * part(id, 10) : 0,
       ask: asks ? 0.03 + 0.05 * part(id, 11) : 0,
-      retry: id === 'home:watch' ? 0.03 : 0.004 * Math.round(3 * part(id, 12)),
+      retry: W.shares?.[id]?.retry ?? 0.004 * Math.round(3 * part(id, 12)),
       run: row.all_usd > 0 ? Math.min(0.3, runs / row.all_usd) : 0,
     };
     const used = Object.values(share).reduce((n, v) => n + v, 0);
