@@ -48,7 +48,7 @@ Also: long background commands, wake checks that cost no model call, asks routed
 
 Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux machine or several.
 
-**What you install:** one Autocode server on one of your machines, and a plugin in each machine's OpenCode. Both
+**What you install:** one Autocode server on one of your machines, and its OpenCode plugin on each machine. Both
 come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
 release, or build it from source, and host it yourself.
 
