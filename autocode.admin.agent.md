@@ -63,7 +63,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
    ./autocode --version
    ```
 
-   It worked if the second line prints the release and its build, like `v1.4.3-build1`. `SHA256SUMS` beside the
+   It worked if the second line prints the release and its build, like `v1.4.4-build1`. `SHA256SUMS` beside the
    archives has their sums: `reference.md`, Get the Binary, says how to check a download. To build it from source
    instead, see [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
@@ -107,7 +107,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    - The first line takes the archive of `machine-b`'s own kind, as in step 1: a Mac takes
      `autocode-darwin-arm64.tar.gz`. Every machine runs the same release as the server: if the server is not the
-     newest release, write `download/v1.4.3` in place of `latest/download`, with the server's release: the
+     newest release, write `download/v1.4.4` in place of `latest/download`, with the server's release: the
      version that `autocode info` prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no
      binaries: upgrade the server first.
    - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `./autocode` afterwards.
@@ -128,7 +128,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
 | Run | It worked if |
 |---|---|
-| `autocode info` | it prints `server home, autocode v1.4.3-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
+| `autocode info` | it prints `server home, autocode v1.4.4-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
 | `systemctl --user status autocode` on `machine-a` | it says `active (running)` |
 | `autocode hosts`, after OpenCode has opened a project folder | that machine and folder are listed, with `yes` under ONLINE and the plugin's version under PLUGIN |
 | in an OpenCode session: "what is your Autocode status?" | the agent calls `autocode_me` and answers; it is not registered at first |

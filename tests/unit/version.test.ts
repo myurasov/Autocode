@@ -59,8 +59,11 @@ describe("the version", () => {
     // failed one is no recovery
     // 1.4.3 (the owner, 2026-12-05: "address 1, 2, 3, 4, 5, 6, 11, 12, 13
     // (delete) ... release 1.4.3 when done"): nine open points he picked
-    expect(RELEASE).toBe("1.4.3")
-    expect(versionOf(RELEASE, "129")).toBe("1.4.3-build129")
+    // 1.4.4 (the owner, 2026-12-06: "i want model selector to be dropdown
+    // list that has all models configured on oc on the machine where an
+    // agent lives ..."; then "ok, release 1.4.4"): the Model... form's lists
+    expect(RELEASE).toBe("1.4.4")
+    expect(versionOf(RELEASE, "136")).toBe("1.4.4-build136")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
