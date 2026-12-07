@@ -6258,14 +6258,18 @@ test("layout: Agents with long descriptions, models, spend and context fits 1512
       await expect(row.locator("td.model .provider")).toHaveText(
         "nvidia-ih/aws/anthropic/",
       )
-      // a model with a name reads the same; its name is the tooltip
+      // a model with a name reads the same; its name is the tooltip, and
+      // under it what a click on the cell does (1.4.4)
       const named = page.locator(
         `table.agents tr[data-agent="${ids[1]}"] td.model`,
       )
       await expect(named.locator("code")).toHaveText(
         "nvidia-ih/azure/anthropic/claude-opus-5-5@medium",
       )
-      await expect(named).toHaveAttribute("title", "Opus 5.5 (1M context)")
+      await expect(named).toHaveAttribute(
+        "title",
+        "Opus 5.5 (1M context)\nClick to set the model and effort",
+      )
       // a claude-agent model with its version (the owner, 2026-11-17: "like
       // claude-agent/fable (5.2)"); no other provider's
       await expect(
