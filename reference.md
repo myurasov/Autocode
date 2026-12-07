@@ -2046,7 +2046,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `model_unknown` | `model` with an effort alone: the agent's session has no model of its own yet. Give the model too |
 | `host_offline` | `model`, and the list of an agent's models: the agent's host is not connected |
 | `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model). The list of an agent's models: it did not answer in 10 seconds |
-| `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or OpenCode there listed no model. The reason says which |
+| `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or it could not read OpenCode's list there (no model listed, no such session, no answer from OpenCode in time). The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
 | `job_busy` | the job has a run that is running now. The reason names it |
 | `run_running` | `job delete-session`: the run is still running |
@@ -2181,7 +2181,7 @@ and Graph tabs are days in the server's zone.
     Typed, an empty Effort sets none: the model runs with its default. An empty Model leaves the model as it is.
   - **An agent whose host is not connected** has no fields: the form says why its model cannot be set now. Its
     OpenCode does not run, or its folder is not open in it. Open the folder in OpenCode, then open the form again.
-    The same holds for an agent whose session was deleted in OpenCode.
+    An agent whose session was deleted in OpenCode has no fields either.
   - **Set** sends what is chosen. The row then shows the new ones. When the change is refused, the refusal's words
     show in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That

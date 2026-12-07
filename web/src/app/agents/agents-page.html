@@ -301,6 +301,7 @@
                 [disabled]="busy()"
                 [attr.aria-expanded]="modelFor() === a.id"
                 (click)="toggleModel(a)"
+                (keydown.escape)="escapeModel(a)"
                 title="Set the agent's model and effort"
               >
                 Model...

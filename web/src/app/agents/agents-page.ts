@@ -676,8 +676,16 @@ export class AgentsPage {
     setTimeout(() => {
       if (!mine()) return;
       const at = document.activeElement;
-      const own = `tr[data-agent="${CSS.escape(agent.id)}"], tr.model-form`;
-      if (at && at !== document.body && !at.closest(own)) return;
+      if (at && at !== document.body && !at.closest('tr.model-form')) {
+        // a field that is typed into keeps the focus, the agent's own
+        // description too: the next keys would choose a model
+        const typing =
+          at instanceof HTMLInputElement ||
+          at instanceof HTMLTextAreaElement ||
+          at instanceof HTMLSelectElement;
+        const row = `tr[data-agent="${CSS.escape(agent.id)}"]`;
+        if (typing || !at.closest(row)) return;
+      }
       const target = document.querySelector<HTMLElement>(
         this.modelMode() === 'unable'
           ? 'tr.model-form button'
@@ -766,7 +774,12 @@ export class AgentsPage {
       this.agents.update((list) =>
         list.map((a) => (a.id === changed.id ? { ...a, ...changed } : a)),
       );
-      this.closeModel(inside);
+      // not when the owner went on to something else while Set waited
+      const at = document.activeElement;
+      this.closeModel(
+        inside &&
+          (!at || at === document.body || !!at.closest('tr.model-form')),
+      );
       this.notice.set(
         `Set the model of ${agent.id} to ` +
           `${shown(changed.model, changed.effort)}.`,

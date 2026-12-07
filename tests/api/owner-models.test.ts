@@ -270,9 +270,11 @@ describe("the owner reads the models of an agent's machine", () => {
         {
           id: "hub/a-first",
           name: long(201),
+          // the one that is too long stands first: the limit of 50 does
+          // not reach it before its length is looked at
           efforts: [
-            ...Array.from({ length: 60 }, (_, i) => `e${i}`),
             long(101),
+            ...Array.from({ length: 60 }, (_, i) => `e${i}`),
           ],
         },
         { id: `hub/${long(197)}`, efforts: [] },

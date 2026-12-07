@@ -1809,6 +1809,60 @@ describe('AgentsPage', () => {
     });
 
     /*
+     * The second look at 1.4.4, at what the first review's mends left:
+     * - The focus went to Model also from a field of the agent's own row
+     *   (its description, being edited): the next keys then chose a model.
+     * - After Set the focus went back to the Model cell also when the
+     *   owner had gone on to another field while Set waited.
+     * - Escape on the Model... button closed nothing: the focus stays on
+     *   that button until the lists are there.
+     */
+    it('the focus is not taken from the description that is edited in the same row, nor after Set from where the owner went on to; Escape on the Model... button closes the form', async () => {
+      const page = await open();
+      const lead = row(page, 'kaggle:lead');
+      // the description of the same row is being edited
+      (lead.querySelector('td.desc') as HTMLElement).click();
+      await settle(fixture);
+      const editor = lead.querySelector('td.desc input') as HTMLInputElement;
+      expect(document.activeElement).toBe(editor);
+      await openList(page, 'kaggle:lead', LIST);
+      expect(field(page, 'model').tagName).toBe('SELECT');
+      expect(document.activeElement).toBe(editor);
+      press(editor, 'Escape');
+      await settle(fixture);
+      // Set, and the owner goes on to the filter while it waits
+      const set = button(form(page)!, 'Set')!;
+      set.focus();
+      set.click();
+      await settle(fixture);
+      const filter = page.querySelector('#match') as HTMLInputElement;
+      filter.focus();
+      http
+        .expectOne('/v1/agents/kaggle%3Alead/model')
+        .flush({ agent: { ...AGENTS[0] } });
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      expect(document.activeElement).toBe(filter);
+      // Escape on the button that opened the form, before the lists came
+      const open_ = button(lead, 'Model...')!;
+      open_.focus();
+      open_.click();
+      await settle(fixture);
+      const waiting = asked('kaggle:lead');
+      expect(form(page, 'kaggle:lead')).not.toBeNull();
+      press(open_, 'Escape');
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      waiting.flush(LIST);
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      // and on that button with no form open: nothing
+      press(open_, 'Escape');
+      await settle(fixture);
+      http.expectNone((r) => r.url.endsWith('/models'));
+    });
+
+    /*
      * The owner, 2026-12-06, at his look: "on [an agent] model selector is
      * not drop down list for some reason". That agent
      * was offline: its machine cannot be asked for the list, and a change

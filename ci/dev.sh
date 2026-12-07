@@ -42,7 +42,12 @@ sync() {
   remote "umask 077 && mkdir -p '$dir'"
   # --delete only mirrors this scratch copy; excluded folders (node_modules,
   # __out) stay on the host.
-  rsync -a --delete -e "$ssh_cmd $ssh_opts" \
+  # -c: files are compared by content. By size and time alone, a file that
+  # `fmt` rewrote in the copy within the second of its last change here, to
+  # the same size (a quote style), was taken for the same on both sides: it
+  # never came back, and the copy's lint passed on a file that this tree's
+  # failed (found at the release of 1.4.4).
+  rsync -a -c --delete -e "$ssh_cmd $ssh_opts" \
     --exclude node_modules --exclude .git --exclude '__*' --exclude dist \
     --exclude .angular \
     "$here/" "$(at)/"
@@ -71,8 +76,8 @@ case "$cmd" in
     remote "cd '$dir' && export PATH=\$HOME/.bun/bin:\$PATH && \
 bunx biome check --write . >/dev/null 2>&1; true"
     # Only what Biome formats comes back, and never over a file that changed
-    # here in the meantime (-u).
-    rsync -a -u -e "$ssh_cmd $ssh_opts" \
+    # here in the meantime (-u); by content (-c), see sync.
+    rsync -a -u -c -e "$ssh_cmd $ssh_opts" \
       --exclude node_modules --exclude .git --exclude '__*' --exclude dist \
       --exclude .angular \
       --exclude package-lock.json --exclude 'web/*.json' \
