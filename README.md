@@ -7,12 +7,12 @@ agents what they need to work on their own for days or weeks, alone or as a team
 
 [![The demo of Autocode's web UI. The Graph tab draws the agents as circles joined by the messages they
 exchanged; the circles' size switches to what each agent spent, the drawing zooms in, and pointing at a circle
-shows its numbers. Then the Costs tab: each agent's spend beside its daily cap; then Hosts, Agents, the Inbox
-and Messages.](media/demo.gif)](https://myurasov.github.io/Autocode/)
+shows its numbers. Then the Costs tab: what each agent spent; then Hosts, Agents, an approval answered in the
+Inbox, and Messages.](media/demo.gif)](https://myurasov.github.io/Autocode/)
 
 **[Try the demo](https://myurasov.github.io/Autocode/)** in your browser: Autocode's web UI with an invented setup,
-18 agents on 3 machines that run one person's home life and their engineering project. There is nothing to install,
-and every click stays in the page.
+18 agents that run one engineer's side projects and their family's day and money, and 17 more on a linked server.
+There is nothing to install, and every click stays in the page.
 
 If Autocode is useful to you, a star on GitHub helps other OpenCode users find it.
 
