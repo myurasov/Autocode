@@ -324,18 +324,21 @@
           </td>
         </tr>
         <!--
-          Model... (1.4.0): the agent's model and effort. Both are lists
-          of what OpenCode has on the agent's machine (the owner,
-          2026-12-06): the models by provider, with the session's own
-          chosen, and the chosen model's efforts after "(default)": no
-          effort, the model's default (a model may have an effort of its
-          own called "none"). The machine is asked each time the form
-          opens, and the form says so meanwhile. When the list cannot be had, the two typed fields of
-          1.4.0 stand in, with the reason. Set sends what is chosen; the
-          server answers once the agent's machine has set it in OpenCode,
-          and the row above shows the new ones. A refusal's words show
-          here, and the form stays, also while Set waits for the answer.
-          Enter sends from a typed field only: in a list it is the key
+          Model... (1.4.0): the agent's model and effort. Both are
+          lists of what OpenCode has on the agent's machine (the
+          owner, 2026-12-06): the models by provider, with the
+          session's own chosen, each with OpenCode's price of it and
+          marked when OpenCode calls it deprecated; and the chosen
+          model's efforts after "(default)": no effort, the model's
+          default (a model may have an effort of its own called
+          "none"). The machine is asked each time the form opens,
+          and the form says so meanwhile. When the list cannot be
+          had, the two typed fields of 1.4.0 stand in, with the
+          reason. Set sends what is chosen; the server answers once
+          the agent's machine has set it in OpenCode, and the row
+          above shows the new ones. A refusal's words show here, and
+          the form stays, also while Set waits for the answer. Enter
+          sends from a typed field only: in a list it is the key
           that takes an entry.
         -->
         @if (modelFor() === a.id) {
@@ -360,6 +363,7 @@
                       <select
                         data-draft
                         id="agent-model"
+                        [attr.title]="priceHint"
                         (change)="chooseModel($any($event.target).value)"
                         (keydown.escape)="cancelModel()"
                       >
@@ -376,6 +380,7 @@
                             @for (m of g.models; track m.id) {
                               <option
                                 [value]="m.id"
+                                [class.deprecated]="m.deprecated"
                                 [selected]="m.id === modelDraft()"
                               >
                                 {{ m.label }}

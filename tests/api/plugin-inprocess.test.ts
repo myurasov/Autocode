@@ -2464,10 +2464,31 @@ describe("the plugin in-process, tier 0b", () => {
      */
     test("the list of models: OpenCode's for the session's folder, each once with its name and efforts, and the session's own model and effort; its own list when the local API has none; a refusal with neither", async () => {
       const dir = join(root, "work-own-list")
+      // OpenCode's status and price of each (the owner, 2026-12-06: "in
+      // dropdown list mark deprecated models if you can; also display
+      // the price if u can too"): passed on where its list has them
       listed = [
-        fable("low", "xhigh"),
-        NEW,
-        { providerID: "hub", id: "team/opus", name: "Opus 5.5" },
+        {
+          ...fable("low", "xhigh"),
+          status: "active",
+          cost: [{ input: 8, output: 40, cache: { read: 0.2, write: 10 } }],
+        },
+        { ...NEW, status: "deprecated", cost: [] },
+        {
+          providerID: "hub",
+          id: "team/opus",
+          name: "Opus 5.5",
+          // a tier is the price past some context size: not the model's
+          cost: [
+            {
+              tier: { type: "context", size: 200_000 },
+              input: 8,
+              output: 40,
+              cache: { read: 0.8, write: 10 },
+            },
+            { input: 4, output: 20, cache: { read: 0.4, write: 5 } },
+          ],
+        },
         // what is no model is left out, and a second one of an ID
         { providerID: "hub" },
         { ...FABLE, variants: [{ id: "max" }] },
@@ -2482,12 +2503,20 @@ describe("the plugin in-process, tier 0b", () => {
             id: "claude-agent/fable",
             name: "Fable 5.2",
             efforts: ["low", "xhigh"],
+            status: "active",
+            price: { input: 8, output: 40 },
           },
           {
             id: "claude-agent/claude-fable-5-2[1m]",
             efforts: ["low", "medium", "high"],
+            status: "deprecated",
           },
-          { id: "hub/team/opus", name: "Opus 5.5", efforts: [] },
+          {
+            id: "hub/team/opus",
+            name: "Opus 5.5",
+            efforts: [],
+            price: { input: 4, output: 20 },
+          },
         ],
         model: "claude-agent/fable",
         effort: "low",

@@ -1757,6 +1757,10 @@ describe('HelpPage', () => {
       // 2026-12-06: the model and the effort are lists
       "Model is a list of the models that OpenCode has on the agent's " +
         'machine, by provider',
+      // 2026-12-06: OpenCode's price and its mark for a deprecated model
+      "A model's price stands after it where OpenCode has one, in dollars " +
+        'per million tokens, input/output',
+      'A model that OpenCode calls deprecated is marked',
       'Effort is a list of the efforts that the chosen model offers',
       '"(default)" stands before them: no effort is set, and the model ' +
         'runs with its default',

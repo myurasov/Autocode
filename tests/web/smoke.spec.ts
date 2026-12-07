@@ -3927,9 +3927,22 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
             id: asked.id,
             ok: true,
             result: {
+              // with OpenCode's status and price of a model, as the
+              // plugin passes them on
               models: [
-                { id: "other/big", name: "Big One", efforts: [] },
-                { id: "fake/main", name: "Main", efforts: ["low", "high"] },
+                {
+                  id: "other/big",
+                  name: "Big One",
+                  efforts: [],
+                  status: "deprecated",
+                },
+                {
+                  id: "fake/main",
+                  name: "Main",
+                  efforts: ["low", "high"],
+                  status: "active",
+                  price: { input: 8, output: 40 },
+                },
                 { id: "fake/other", efforts: ["low"] },
               ],
               model: "fake/main",
@@ -3996,8 +4009,10 @@ test("Agents: Model... lists the models of the agent's machine by provider and t
           ]),
         ),
     ).toEqual([
-      ["fake", ["fake/main", "fake/other"]],
-      ["other", ["other/big (Big One)"]],
+      // a model's price after it, and OpenCode's mark for a deprecated
+      // one (the owner, 2026-12-06)
+      ["fake", ["fake/main · $8/$40", "fake/other"]],
+      ["other", ["other/big (Big One) · deprecated"]],
     ])
     await expect(effort).toHaveJSProperty("tagName", "SELECT")
     await expect(effort).toHaveValue("high")

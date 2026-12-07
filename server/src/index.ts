@@ -2389,9 +2389,10 @@ export async function startServer(
       access: ["admin"],
       summary:
         "the models that OpenCode has on an agent's machine, each with its " +
-        "efforts, and the agent's session's own model and effort; asked " +
-        "of the plugin there (409 models_unknown, 409 host_offline, 504 " +
-        "no_answer after 10 s)",
+        "efforts, and its status and price where OpenCode says them, and " +
+        "the agent's session's own model and effort; asked of the plugin " +
+        "there (409 models_unknown, 409 host_offline, 504 no_answer after " +
+        "10 s)",
       handler: async ({ params, req }) => {
         const id = agents.get(String(params.id)).id
         return await ownerListsModels(

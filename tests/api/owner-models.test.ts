@@ -60,8 +60,19 @@ describe("the owner reads the models of an agent's machine", () => {
   test("the agent's machine is asked for its session's folder, and the route answers its list: sorted by ID, each with its efforts, and the session's own model and effort", async () => {
     const { reply, payload } = await list({
       models: [
-        { id: "hub/sonnet", name: "Sonnet 5.5", efforts: ["low", "high"] },
-        { id: "claude-agent/fable", name: "Fable", efforts: [] },
+        {
+          id: "hub/sonnet",
+          name: "Sonnet 5.5",
+          efforts: ["low", "high"],
+          status: "active",
+          price: { input: 3, output: 15 },
+        },
+        {
+          id: "claude-agent/fable",
+          name: "Fable",
+          efforts: [],
+          status: "deprecated",
+        },
         { id: "hub/opus", efforts: ["high", "xhigh"] },
       ],
       model: "hub/opus",
@@ -70,10 +81,30 @@ describe("the owner reads the models of an agent's machine", () => {
     expect(payload).toEqual({ session: "ses_a" })
     expect(reply.status).toBe(200)
     expect(reply.body).toEqual({
+      // OpenCode's status and price of a model (dollars per million
+      // tokens, in and out), where the plugin said them
       models: [
-        { id: "claude-agent/fable", name: "Fable", efforts: [] },
-        { id: "hub/opus", name: null, efforts: ["high", "xhigh"] },
-        { id: "hub/sonnet", name: "Sonnet 5.5", efforts: ["low", "high"] },
+        {
+          id: "claude-agent/fable",
+          name: "Fable",
+          efforts: [],
+          status: "deprecated",
+          price: null,
+        },
+        {
+          id: "hub/opus",
+          name: null,
+          efforts: ["high", "xhigh"],
+          status: null,
+          price: null,
+        },
+        {
+          id: "hub/sonnet",
+          name: "Sonnet 5.5",
+          efforts: ["low", "high"],
+          status: "active",
+          price: { input: 3, output: 15 },
+        },
       ],
       model: "hub/opus",
       effort: "high",
@@ -82,22 +113,55 @@ describe("the owner reads the models of an agent's machine", () => {
     expect(await instructions(t, HOST)).toEqual([])
   })
 
-  test("what is no model is left out: an entry that is not provider/model, a second one of an ID; an effort that is no name; a session without a model of its own", async () => {
+  test("what is no model is left out: an entry that is not provider/model, a second one of an ID; an effort that is no name; a status that is no word, a price that is not two amounts or charges nothing; a session without a model of its own", async () => {
     const { reply } = await list({
       models: [
-        { id: "hub/opus", name: "Opus", efforts: ["high", 7, "", "high"] },
+        {
+          id: "hub/opus",
+          name: "Opus",
+          efforts: ["high", 7, "", "high"],
+          status: 7,
+          price: { input: 4, output: "20" },
+        },
         { id: "no-slash", efforts: [] },
         { name: "nameless" },
         "hub/text",
         { id: "hub/opus", name: "again", efforts: ["low"] },
-        { id: "hub/haiku", name: 5 },
+        {
+          id: "hub/haiku",
+          name: 5,
+          status: "two words",
+          price: { input: 0, output: 0 },
+        },
+        { id: "hub/mini", status: "beta", price: { input: -1, output: 2 } },
+        { id: "hub/nano", price: { input: 0, output: 0.4 } },
       ],
     })
     expect(reply.status).toBe(200)
     expect(reply.body).toEqual({
       models: [
-        { id: "hub/haiku", name: null, efforts: [] },
-        { id: "hub/opus", name: "Opus", efforts: ["high"] },
+        { id: "hub/haiku", name: null, efforts: [], status: null, price: null },
+        {
+          id: "hub/mini",
+          name: null,
+          efforts: [],
+          status: "beta",
+          price: null,
+        },
+        {
+          id: "hub/nano",
+          name: null,
+          efforts: [],
+          status: null,
+          price: { input: 0, output: 0.4 },
+        },
+        {
+          id: "hub/opus",
+          name: "Opus",
+          efforts: ["high"],
+          status: null,
+          price: null,
+        },
       ],
       model: null,
       effort: null,
@@ -195,9 +259,10 @@ describe("the owner reads the models of an agent's machine", () => {
     expect(route["x-tokens"]).toEqual(["admin"])
     expect(route.summary).toBe(
       "the models that OpenCode has on an agent's machine, each with its " +
-        "efforts, and the agent's session's own model and effort; asked " +
-        "of the plugin there (409 models_unknown, 409 host_offline, 504 " +
-        "no_answer after 10 s)",
+        "efforts, and its status and price where OpenCode says them, and " +
+        "the agent's session's own model and effort; asked of the plugin " +
+        "there (409 models_unknown, 409 host_offline, 504 no_answer after " +
+        "10 s)",
     )
   })
 })

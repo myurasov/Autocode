@@ -52,6 +52,10 @@ export interface ListedModel {
   name: string | null;
   // the efforts it offers (its variants); none: only its default
   efforts: string[];
+  // OpenCode's status of it (active, deprecated...); null: it says none
+  status?: string | null;
+  // OpenCode's price of it, dollars per million tokens; null: it has none
+  price?: { input: number; output: number } | null;
 }
 
 export interface ModelsList {

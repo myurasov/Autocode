@@ -1259,6 +1259,11 @@ tr.model-form .go button {
   padding: 0.35rem 1.1rem;
   margin-right: 0;
 }
+/* a model that OpenCode calls deprecated: greyer in the open list, where
+   the browser draws an entry's colour (its text says it everywhere) */
+tr.model-form select option.deprecated {
+  color: var(--fg-faint);
+}
 /* while the agent's machine is asked for its models: beside Cancel */
 tr.model-form p.reading {
   flex: 1;

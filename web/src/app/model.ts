@@ -89,6 +89,24 @@ export function answeredOther(
   return !!answered && !!requested && answered !== requested;
 }
 
+// An amount of a model's price: whole dollars as they are, cents with two
+// digits, less than a cent with what it takes ($8, $2.50, $0.075).
+const rate = (n: number): string =>
+  Number.isInteger(n)
+    ? String(n)
+    : Number(n.toFixed(2)) === n
+      ? n.toFixed(2)
+      : String(Number(n.toPrecision(3)));
+
+/*
+ * A model's price as the Model... form's list says it (the owner,
+ * 2026-12-06: "also display the price if u can too"): OpenCode's, in
+ * dollars per million tokens, input/output.
+ */
+export function priceText(price: { input: number; output: number }): string {
+  return `$${rate(price.input)}/$${rate(price.output)}`;
+}
+
 /*
  * A model cell's tooltip: the model's name where OpenCode's list has one,
  * then which model answered (and, when another was asked for, which);

@@ -106,6 +106,13 @@ export function nameOf(
   return typeof m.name === "string" ? m.name.trim() : ""
 }
 
+// A listed model's own cost entry: the one without a tier (a tier is the
+// price past some context size), else its first; undefined with none.
+export function costEntry(m: any): any {
+  const all = Array.isArray(m?.cost) ? m.cost : m?.cost ? [m.cost] : []
+  return all.find((c: any) => c && !c.tier) ?? all[0]
+}
+
 /*
  * A model's rates from OpenCode's list, dollars per million tokens: its
  * cost entry without a tier (a tier is the price past some context size),
@@ -121,8 +128,7 @@ export function ratesOf(
     (x) =>
       x?.id === ref.id && (!ref.providerID || x?.providerID === ref.providerID),
   )
-  const all = Array.isArray(m?.cost) ? m.cost : m?.cost ? [m.cost] : []
-  const entry = all.find((c: any) => c && !c.tier) ?? all[0]
+  const entry = costEntry(m)
   if (!entry) return undefined
   const rates = {
     input: entry.input,

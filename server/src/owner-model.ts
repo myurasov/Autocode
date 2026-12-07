@@ -244,6 +244,10 @@ export interface ListedModel {
   name: string | null
   // the efforts it offers (its variants' names); none: only its default
   efforts: string[]
+  // OpenCode's status of it (active, deprecated...); null: it says none
+  status: string | null
+  // OpenCode's price of it, dollars per million tokens; null: it has none
+  price: { input: number; output: number } | null
 }
 
 export interface ModelsList {
@@ -256,6 +260,19 @@ export interface ModelsList {
 // What a plugin that does not know `models` answers (older than the form's
 // lists).
 const NO_LIST = ["unknown instruction models"]
+
+// OpenCode's word for a model's status: one word.
+const STATUS = /^[A-Za-z][\w-]{0,39}$/
+
+// A model's price as the plugin said it: two amounts, of which one at
+// least charges; anything else is no price.
+function priced(p: any): ListedModel["price"] {
+  const amount = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e9
+  if (!p || !amount(p.input) || !amount(p.output)) return null
+  if (!p.input && !p.output) return null
+  return { input: p.input, output: p.output }
+}
 
 // The plugin's list as the form gets it: each model once, what is no model
 // left out, sorted by ID.
@@ -281,7 +298,14 @@ function listed(answer: any): ListedModel[] {
         efforts.length < 50
       )
         efforts.push(e)
-    out.set(id, { id, name: text(m.name, 200) ?? null, efforts })
+    out.set(id, {
+      id,
+      name: text(m.name, 200) ?? null,
+      efforts,
+      status:
+        typeof m.status === "string" && STATUS.test(m.status) ? m.status : null,
+      price: priced(m.price),
+    })
     if (out.size >= MODELS_MAX) break
   }
   return [...out.values()].sort((a, b) =>

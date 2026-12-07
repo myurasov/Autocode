@@ -2170,6 +2170,8 @@ and Graph tabs are days in the server's zone.
   effort as they are.
   - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
     agent's session is set to is chosen.
+  - **A model's price** stands after it where OpenCode has one, in dollars per million tokens, input/output:
+    `$8/$40`. A model that OpenCode calls deprecated is marked **deprecated**.
   - **Effort** is a list of the efforts that the chosen model offers. **(default)** stands before them: no effort
     is set, and the model runs with its default.
   - **The lists are read each time the form opens:** the page asks the agent's machine, and says so meanwhile.

@@ -52,7 +52,7 @@ import { HostLink, highlightParam, scrollToHighlight } from '../links';
 import { FoldRow, Folds } from '../fold';
 import { contains } from '../filter';
 import { Latest } from '../latest';
-import { ModelText, modelTip, shown } from '../model';
+import { ModelText, modelTip, priceText, shown } from '../model';
 import { MoreRow, Paged, paged } from '../more';
 import { SortHead, Sorting } from '../sort';
 import { Updated } from '../updated';
@@ -139,6 +139,8 @@ interface ModelOption {
   // provider/model; '' for "Choose a model"
   id: string;
   label: string;
+  // OpenCode calls the model deprecated
+  deprecated?: boolean;
 }
 
 @Component({
@@ -268,8 +270,13 @@ export class AgentsPage {
   // Which opening of the form a list is for: one that comes after its form
   // went (closed, another agent's opened) is for nobody.
   private modelAsk = 0;
-  // The listed models by provider (the first part of an ID), each with
-  // OpenCode's name of it unless that says what the ID does.
+  /*
+   * The listed models by provider (the first part of an ID), each with
+   * OpenCode's name of it unless that says what the ID does; then its
+   * price where OpenCode has one, and "deprecated" where OpenCode calls
+   * it so (the owner, 2026-12-06: "in dropdown list mark deprecated
+   * models if you can; also display the price if u can too").
+   */
   protected readonly modelGroups = computed(() => {
     const groups = new Map<string, ModelOption[]>();
     for (const m of this.modelList()) {
@@ -277,12 +284,27 @@ export class AgentsPage {
       const provider = m.id.slice(0, cut);
       const named =
         m.name && m.name.toLowerCase() !== m.id.slice(cut + 1).toLowerCase();
+      const deprecated = m.status === 'deprecated';
       const group = groups.get(provider) ?? [];
-      group.push({ id: m.id, label: named ? `${m.id} (${m.name})` : m.id });
+      group.push({
+        id: m.id,
+        label: [
+          named ? `${m.id} (${m.name})` : m.id,
+          m.price ? priceText(m.price) : '',
+          deprecated ? 'deprecated' : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        deprecated,
+      });
       groups.set(provider, group);
     }
     return [...groups].map(([provider, models]) => ({ provider, models }));
   });
+  // The Model list's tooltip: what stands after a model in it.
+  protected readonly priceHint =
+    "A model's price is OpenCode's, in dollars per million tokens: " +
+    'input/output';
   // The chosen model's efforts; "(default)", no effort, stands before
   // them (not "none": a model may have an effort of that name).
   protected readonly effortOptions = computed(

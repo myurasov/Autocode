@@ -26,6 +26,7 @@
  * /api/session/{id}/model ("the model the session uses from its next model
  * call on"), in 2.3.0 and later.
  */
+import { costEntry } from "./costs.ts"
 
 // What OpenCode says of a session whose model was set without an effort
 // (seen on 2.3.0: it reads back with the variant "default").
@@ -226,6 +227,26 @@ export interface Listed {
   id: string
   name?: string
   efforts: string[]
+  // OpenCode's status of it (active, deprecated...), where it says one
+  status?: string
+  // its price in dollars per million tokens, where OpenCode has one
+  price?: { input: number; output: number }
+}
+
+/*
+ * A listed model's price for the form (the owner, 2026-12-06: "also
+ * display the price if u can too"): what its own cost entry charges for
+ * input and output, dollars per million tokens. None where OpenCode has
+ * no entry, one that is not two amounts, or one that charges nothing (a
+ * provider billed otherwise lists zeros: that is not a price of $0).
+ */
+function priceOf(m: any): Listed["price"] {
+  const entry = costEntry(m)
+  const amount = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0
+  if (!entry || !amount(entry.input) || !amount(entry.output)) return undefined
+  if (!entry.input && !entry.output) return undefined
+  return { input: entry.input, output: entry.output }
 }
 
 export function offered(models: unknown): Listed[] {
@@ -245,6 +266,12 @@ export function offered(models: unknown): Listed[] {
       efforts: [...new Set(effortsOf(m))]
         .filter((e) => e.length <= 100)
         .slice(0, 50),
+      // the owner, 2026-12-06: "in dropdown list mark deprecated models
+      // if you can": OpenCode's own word for it
+      ...(typeof m.status === "string" && /^[A-Za-z][\w-]{0,39}$/.test(m.status)
+        ? { status: m.status }
+        : {}),
+      ...(priceOf(m) ? { price: priceOf(m) } : {}),
     })
   }
   return out

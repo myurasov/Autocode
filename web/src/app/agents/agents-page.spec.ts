@@ -1766,6 +1766,80 @@ describe('AgentsPage', () => {
     });
 
     /*
+     * The owner, 2026-12-06, after two entries for one model were found in
+     * the list of his machine, one of them deprecated: "in dropdown list
+     * mark deprecated models if you can; also display the price if u can
+     * too". Both are OpenCode's: its status of a model, and its price in
+     * dollars per million tokens, input and output.
+     */
+    it("a model's price stands after it in the list, and a deprecated one is marked; the list's tooltip says what the price is", async () => {
+      const page = await open();
+      await openList(page, 'kaggle:lead', {
+        models: [
+          {
+            id: 'claude-agent/claude-fable-5-2[1m]',
+            name: 'Fable',
+            efforts: ['low'],
+            status: 'deprecated',
+            price: null,
+          },
+          {
+            id: 'claude-agent/fable',
+            name: 'Fable',
+            efforts: ['low'],
+            status: 'active',
+            price: { input: 8, output: 40 },
+          },
+          {
+            id: 'prov/claude-opus-5-5',
+            name: 'Opus 5.5',
+            efforts: ['high'],
+            status: 'deprecated',
+            price: { input: 2.5, output: 12.5 },
+          },
+          // cents and less; a status that is not said in the list
+          {
+            id: 'prov/mini',
+            name: null,
+            efforts: [],
+            status: 'beta',
+            price: { input: 0.075, output: 0.3 },
+          },
+          { id: 'prov/plain', name: null, efforts: [] },
+        ],
+        model: 'prov/claude-opus-5-5',
+        effort: 'high',
+      });
+      const model = field(page, 'model');
+      expect(options(model)).toEqual([
+        [
+          'claude-agent/claude-fable-5-2[1m]',
+          'claude-agent/claude-fable-5-2[1m] (Fable) · deprecated',
+        ],
+        ['claude-agent/fable', 'claude-agent/fable · $8/$40'],
+        [
+          'prov/claude-opus-5-5',
+          'prov/claude-opus-5-5 (Opus 5.5) · $2.50/$12.50 · deprecated',
+        ],
+        ['prov/mini', 'prov/mini · $0.075/$0.30'],
+        ['prov/plain', 'prov/plain'],
+      ]);
+      expect(
+        [...model.querySelectorAll('option')].map((o) =>
+          o.classList.contains('deprecated'),
+        ),
+      ).toEqual([true, false, true, false, false]);
+      expect(model.getAttribute('title')).toBe(
+        "A model's price is OpenCode's, in dollars per million tokens: " +
+          'input/output',
+      );
+      // the chosen entry is the session's own, marked or not
+      expect(model.value).toBe('prov/claude-opus-5-5');
+      expect(field(page, 'effort').getAttribute('title')).toBeNull();
+      await click(page, 'kaggle:lead');
+    });
+
+    /*
      * The owner, 2026-12-06, at his look at the lists: "i want model
      * selection to appear on click on model cell on agents tab". As a click
      * on a description edits it (2026-11-17). The Model... button stays:
