@@ -4668,17 +4668,17 @@ test("Jobs: a job set through the form on the fixture's host", async ({
 /*
  * A job's runs are a sub-row of its row (1.4.0; the owner, 2026-12-05: "make
  * job runs appear as expanding sub-row on each job row, similar to task
- * expansion on aisee web ui", "for each job and run show its prompt"): a
- * click on the job's row opens a row under it with the job's prompt and its
- * runs; there is no table of every job's runs any more. Run asks for the
- * run's text and starts a run with it (the owner, 2026-12-05: "rename run
- * now button to run and ask for prompt only when we click it"; the
- * fixture's host has no plugin, so the run stays starting); its row shows
- * in the sub-row, with the model and, after an @, the effort it started
- * with (the owner, 2026-11-28: "also, display model/effort in runs table";
- * 2026-12-05: "in model col after @ sign"); the job's Last Run links to it
- * and opens it; a second Run is refused while it runs; the open job is
- * open again after a reload.
+ * expansion on [another project's] web ui", "for each job and run show its
+ * prompt"): a click on the job's row opens a row under it with the job's
+ * prompt and its runs; there is no table of every job's runs any more. Run
+ * asks for the run's text and starts a run with it (the owner, 2026-12-05:
+ * "rename run now button to run and ask for prompt only when we click it"; the
+ * fixture's host has no plugin, so the run stays starting); its row shows in
+ * the sub-row, with the model and, after an @, the effort it started with (the
+ * owner, 2026-11-28: "also, display model/effort in runs table"; 2026-12-05:
+ * "in model col after @ sign"); the job's Last Run links to it and opens it; a
+ * second Run is refused while it runs; the open job is open again after a
+ * reload.
  */
 test("Jobs: a job's row opens its prompt and its runs; Run asks for the text and starts a run; a second one is refused", async ({
   page,

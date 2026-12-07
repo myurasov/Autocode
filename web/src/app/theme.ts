@@ -7,7 +7,7 @@ import { DOCUMENT, Injectable, effect, inject, signal } from '@angular/core';
 
 export const THEME_KEY = 'autocode.theme';
 
-// Light or dark, like AISee: the saved choice wins, dark otherwise.
+// Light or dark: the saved choice wins, dark otherwise.
 @Injectable({ providedIn: 'root' })
 export class Theme {
   private readonly document = inject(DOCUMENT);

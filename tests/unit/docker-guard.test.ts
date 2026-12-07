@@ -43,8 +43,8 @@ describe("docker guard", () => {
 
   test("other containers, other networks, other verbs and other projects are refused", () => {
     for (const args of [
-      ["stop", "aisee-qwen3-6-35b-a3b"],
-      ["exec", "-u", "autocode-ci-two-node-a-1", "aisee-api", "sh"],
+      ["stop", "other-model-35b"],
+      ["exec", "-u", "autocode-ci-two-node-a-1", "other-api", "sh"],
       ["network", "disconnect", "bridge", "autocode-ci-two-node-a-1"],
       ["network", "rm", "autocode-ci-two_default"],
       ["rm", "-f", "autocode-ci-two-node-a-1"],
@@ -57,14 +57,14 @@ describe("docker guard", () => {
 
   test("every container a command names is checked, not only the first", () => {
     for (const args of [
-      ["stop", "autocode-ci-two-node-a-1", "aisee-api"],
-      ["kill", "autocode-ci-two-node-a-1", "aisee-api"],
-      ["restart", "--time=2", "autocode-ci-two-server-1", "aisee-api"],
-      ["restart", "-t", "2", "autocode-ci-two-server-1", "aisee-api"],
-      ["pause", "autocode-ci-two-node-a-1", "aisee-api"],
-      ["start", "autocode-ci-two-node-a-1", "aisee-api"],
-      ["cp", "/out/x", "aisee-api:/tmp/x"],
-      ["cp", "autocode-ci-two-server-1:/a", "aisee-api:/b"],
+      ["stop", "autocode-ci-two-node-a-1", "other-api"],
+      ["kill", "autocode-ci-two-node-a-1", "other-api"],
+      ["restart", "--time=2", "autocode-ci-two-server-1", "other-api"],
+      ["restart", "-t", "2", "autocode-ci-two-server-1", "other-api"],
+      ["pause", "autocode-ci-two-node-a-1", "other-api"],
+      ["start", "autocode-ci-two-node-a-1", "other-api"],
+      ["cp", "/out/x", "other-api:/tmp/x"],
+      ["cp", "autocode-ci-two-server-1:/a", "other-api:/b"],
     ])
       expect(() => checkDockerArgs(args, p)).toThrow()
     expect(() =>

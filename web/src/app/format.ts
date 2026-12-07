@@ -1,7 +1,7 @@
 /*
  * How the pages show times, setting values, versions, long texts, an agent's
- * status, spend and context: times in the viewer's own time zone, in AISee's
- * format with the zone's short name (05-Nov-26 14:22:03 PT), and days as
+ * status, spend and context: times in the viewer's own time zone, as the day,
+ * the time and the zone's short name (05-Nov-26 14:22:03 PT), and days as
  * 05-Nov-26 (the owner, 2026-11-09: every date so); on/off for switches;
  * versions with a v; a long text folded to its first 200 characters; a
  * status's dot; spend today and in total; the context's share of its
@@ -122,8 +122,8 @@ export function dotClass(status: string): string {
   return '';
 }
 
-// An ISO time in the viewer's time zone (or the one given), like AISee plus
-// the zone: 28-Oct-26 03:00:00 PT.
+// An ISO time in the viewer's time zone (or the one given), as the day, the
+// time and the zone: 28-Oct-26 03:00:00 PT.
 export function localTime(
   iso: string | undefined | null,
   timeZone?: string,

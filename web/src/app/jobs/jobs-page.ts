@@ -6,19 +6,18 @@
  * now (with text added to its prompt), edits a job in the Set a Job form or
  * deletes it (after a confirmation).
  *
- * A job's runs are a sub-row of its row (1.4.0; the owner, 2026-12-05:
- * "make job runs appear as expanding sub-row on each job row, similar to
- * task expansion on aisee web ui", "for each job and run show its prompt"):
- * a click on a job's row opens a row under it with the job's prompt and its
- * runs, newest first (who started each, its state, times, cost, result and
- * reason; a failed run's kept session can be deleted); a click on a run's
- * row opens that run the same way: the prompt it was sent, its whole
- * result. One job and one run are open at a time; which job is kept in the
- * browser. The runs of jobs that were deleted since have a row of their
- * own at the table's end. Refreshed every 10 s (one refresh at a time);
- * each action's result in the toolbar. Both tables sort by a click on a
- * heading: the jobs by Name, the runs by Started, newest first, by default
- * (the owner, 2026-11-17).
+ * A job's runs are a sub-row of its row (1.4.0; the owner, 2026-12-05: "make
+ * job runs appear as expanding sub-row on each job row, similar to task
+ * expansion on [another project's] web ui", "for each job and run show its
+ * prompt"): a click on a job's row opens a row under it with the job's prompt
+ * and its runs, newest first (who started each, its state, times, cost, result
+ * and reason; a failed run's kept session can be deleted); a click on a run's
+ * row opens that run the same way: the prompt it was sent, its whole result.
+ * One job and one run are open at a time; which job is kept in the browser.
+ * The runs of jobs that were deleted since have a row of their own at the
+ * table's end. Refreshed every 10 s (one refresh at a time); each action's
+ * result in the toolbar. Both tables sort by a click on a heading: the jobs by
+ * Name, the runs by Started, newest first, by default (the owner, 2026-11-17).
  */
 
 import { NgTemplateOutlet } from '@angular/common';
