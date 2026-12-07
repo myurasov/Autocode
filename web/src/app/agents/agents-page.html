@@ -355,6 +355,19 @@
                     </button>
                   </div>
                 </div>
+              } @else if (modelMode() === 'unable') {
+                <!-- the agent's host is not connected, or its session is
+                     gone: a change would be refused too -->
+                <div class="add-row">
+                  <p class="unable" role="status">
+                    Its model cannot be set now: {{ modelWhy() }}
+                  </p>
+                  <div class="go">
+                    <button type="button" (click)="cancelModel()">
+                      Close
+                    </button>
+                  </div>
+                </div>
               } @else {
                 <div class="add-row">
                   <div class="wide">

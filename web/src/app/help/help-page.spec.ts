@@ -1766,6 +1766,9 @@ describe('HelpPage', () => {
         'runs with its default',
       'The lists are read each time the form opens',
       'When the list cannot be read, you type the model and the effort',
+      // 2026-12-06: an agent that is offline has no fields to fill
+      "An agent whose host is not connected has no fields: the form says " +
+        'why its model cannot be set now',
       'an empty Effort is none',
       "A model that OpenCode does not list in the agent's folder is " +
         'refused, and so is an effort that the model does not offer',

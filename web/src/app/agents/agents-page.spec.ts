@@ -1718,6 +1718,59 @@ describe('AgentsPage', () => {
       await settle(fixture);
     });
 
+    /*
+     * The owner, 2026-12-06, at his look: "on [an agent] model selector is
+     * not drop down list for some reason". That agent
+     * was offline: its machine cannot be asked for the list, and a change
+     * is refused for the same reason. The typed fields stood in there,
+     * with the reason in a grey line under them, though nothing typed
+     * could be set. Now the form says that, and has no fields.
+     */
+    it('an agent whose host is not connected, or whose session was deleted: no fields, only why its model cannot be set now, and Close', async () => {
+      const page = await open();
+      const offline =
+        'the host of kaggle:worker (laptop:1) is not connected: its ' +
+        "OpenCode does not run, or the agent's folder is not open in it";
+      await click(page, 'kaggle:worker');
+      apiError(asked('kaggle:worker'), 409, 'host_offline', offline);
+      await settle(fixture);
+      const opened = form(page, 'kaggle:worker')!;
+      const why = opened.querySelector('p.unable')!;
+      expect(text(why)).toBe(`Its model cannot be set now: ${offline}`);
+      expect(why.getAttribute('role')).toBe('status');
+      expect(field(page, 'model')).toBeNull();
+      expect(field(page, 'effort')).toBeNull();
+      expect(opened.querySelector('p.typed')).toBeNull();
+      expect(opened.querySelector('p.reading')).toBeNull();
+      expect(button(opened, 'Set')).toBeUndefined();
+      expect(button(opened, 'Cancel')).toBeUndefined();
+      // Close closes it, and nothing was sent
+      button(opened, 'Close')!.click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      http.expectNone((r) => r.url.endsWith('/model'));
+      // a session that was deleted in OpenCode: the same
+      const gone =
+        'the session of kaggle:lead (ses_lead) was deleted in OpenCode';
+      await click(page, 'kaggle:lead');
+      apiError(asked('kaggle:lead'), 409, 'session_gone', gone);
+      await settle(fixture);
+      expect(text(form(page)!.querySelector('p.unable'))).toBe(
+        `Its model cannot be set now: ${gone}`,
+      );
+      expect(field(page, 'model')).toBeNull();
+      // the cell closes it too; opened again, the machine is asked again
+      (
+        row(page, 'kaggle:lead').querySelector('td.model') as HTMLElement
+      ).click();
+      await settle(fixture);
+      expect(form(page)).toBeNull();
+      await openList(page, 'kaggle:lead', LIST);
+      expect(form(page)!.querySelector('p.unable')).toBeNull();
+      expect(field(page, 'model').tagName).toBe('SELECT');
+      await click(page, 'kaggle:lead');
+    });
+
     it("a list that comes after its form closed, or after another agent's opened, changes nothing; a refresh neither asks again nor loses what was chosen", async () => {
       const page = await open([...AGENTS, OTHER]);
       await click(page, 'kaggle:lead');

@@ -1271,6 +1271,15 @@ tr.model-form p.reading {
   align-self: center;
   font-size: 0.85rem;
 }
+/* why an agent's model cannot be set now (its host is not connected):
+   in the text's colour, beside Close */
+tr.model-form p.unable {
+  flex: 1;
+  margin: 0;
+  align-self: center;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
 /* why the two fields are typed: the list could not be had */
 tr.model-form p.typed {
   margin: 0.4rem 0 0;

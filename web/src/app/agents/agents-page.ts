@@ -36,6 +36,7 @@ import {
   type Agent,
   type AgentError,
   Api,
+  ApiError,
   errorText,
   type ListedModel,
 } from '../api';
@@ -251,13 +252,17 @@ export class AgentsPage {
    * configyured efforts for this model"). Which models there are only the
    * agent's machine knows, so the form asks for them each time it opens:
    * `reading` until the answer is there, then `listed` (the two lists), or
-   * `typed` when the list could not be had (an older plugin there, a host
-   * that went, no answer): the two typed fields of 1.4.0 stand in, with
-   * the reason, since the change itself may still work.
+   * `typed` when the list could not be had (an older plugin there, no
+   * answer): the two typed fields of 1.4.0 stand in, with the reason,
+   * since the change itself may still work. `unable` when the change
+   * would be refused for the same reason (the agent's host is not
+   * connected, its session was deleted): no fields, only why (the owner,
+   * 2026-12-06: "on [an agent] model selector is not
+   * drop down list for some reason"; that agent was offline).
    */
-  protected readonly modelMode = signal<'reading' | 'listed' | 'typed'>(
-    'reading',
-  );
+  protected readonly modelMode = signal<
+    'reading' | 'listed' | 'typed' | 'unable'
+  >('reading');
   protected readonly modelList = signal<ListedModel[]>([]);
   // Why the list could not be had.
   protected readonly modelWhy = signal('');
@@ -655,7 +660,11 @@ export class AgentsPage {
     } catch (err) {
       if (!mine()) return;
       this.modelWhy.set(errorText(err));
-      this.modelMode.set('typed');
+      // what refuses the list refuses the change as well: nothing to fill
+      const code = err instanceof ApiError ? err.code : '';
+      this.modelMode.set(
+        code === 'host_offline' || code === 'session_gone' ? 'unable' : 'typed',
+      );
     }
     // the field to change first; not away from what is typed elsewhere
     setTimeout(() => {

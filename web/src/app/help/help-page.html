@@ -1775,8 +1775,13 @@ autocode job set daily-report --host HOST --model MODEL \
             A model that OpenCode does not list in the agent's folder is
             refused, and so is an effort that the model does not offer. Then
             the refusal's words show in the form, which stays open: they
-            name the efforts that the model does offer. An agent whose host
-            is not connected is refused at once.
+            name the efforts that the model does offer.
+          </li>
+          <li>
+            An agent whose host is not connected has no fields: the form says
+            why its model cannot be set now. Its OpenCode does not run, or
+            its folder is not open in it. Open the folder in OpenCode, then
+            open the form again.
           </li>
           <li>
             A turn that runs goes on: its next model call uses the new

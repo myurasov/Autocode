@@ -2178,6 +2178,8 @@ and Graph tabs are days in the server's zone.
   - **When the list cannot be read,** you type the model and the effort, and the form says why. This happens when
     the Autocode plugin on that machine is older than the lists, or when the machine does not answer. Typed, an
     empty Effort is none, and an empty Model leaves the model as it is.
+  - **An agent whose host is not connected** has no fields: the form says why its model cannot be set now. Its
+    OpenCode does not run, or its folder is not open in it. Open the folder in OpenCode, then open the form again.
   - **Set** sends what is chosen. The row then shows the new ones. When the change is refused, the refusal's words
     show in the form, which stays open. See [Changing an Agent's Model](#changing-an-agents-model).
 - **At the top:** **Stop All**, after you confirm, and **Resume All**; a filter; and the **Unregistered** box. That
