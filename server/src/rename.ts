@@ -29,6 +29,20 @@ export function aliasOf(db: Database, id: string): string | undefined {
   )?.new_id
 }
 
+/*
+ * An agent's own IDs: the one it has, and the old ones that forward to it.
+ * What it got and sent before a rename keeps the old ID in the messages
+ * table (History too): those messages are still its own, to reply to and to
+ * read again (found on 2026-12-08: a reply to a message that had been sent
+ * to the old ID was refused, "no message").
+ */
+export function ownIds(db: Database, id: string): string[] {
+  const old = db
+    .query("SELECT old_id FROM agent_aliases WHERE new_id = ?")
+    .all(id) as { old_id: string }[]
+  return [id, ...old.map((row) => row.old_id)]
+}
+
 // An ID is registered (anew): it is that agent's, and forwards no more.
 export function dropAlias(db: Database, id: string) {
   db.query("DELETE FROM agent_aliases WHERE old_id = ?").run(id)

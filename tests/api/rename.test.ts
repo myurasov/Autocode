@@ -282,6 +282,68 @@ describe("renaming an agent in place", () => {
     expect(anew.body.renamed).toBeUndefined()
   })
 
+  /*
+   * The owner had every agent of one kind renamed on 2026-12-08 (a prefix
+   * in front of each ID). One of them then answered a message that had
+   * been sent to its old ID, and its reply_to was refused: "no message".
+   * What was read before a rename keeps the old ID in the table (History
+   * too), and "a message the sender sent or got" asked for the ID of now.
+   * An agent's former IDs are its own: it replies to, and reads again, what
+   * it got and what it sent under them. Another agent still does not.
+   */
+  test("after a rename an agent replies to, and reads again, what it got and what it sent under its old ID; another agent does not", async () => {
+    const send = async (token: string, body: unknown) =>
+      as(token, "POST", "/v1/messages", body)
+    const got = (await send(b, { to: "team:a", text: "Which fold?" })).body
+      .messages[0].id
+    const sent = (await send(a, { to: "team:b", text: "Fold 3 is ready." }))
+      .body.messages[0].id
+    // a reads what it got, so that it is no longer waiting at the rename
+    expect(
+      (
+        await as(a, "POST", "/v1/me/messages/read", { id: got })
+      ).body.messages.map((m: any) => m.id),
+    ).toEqual([got])
+    expect((await rename("team:a", "group:team:a")).status).toBe(200)
+    // a reply to what it got, and to what it sent, under the old ID
+    for (const id of [got, sent]) {
+      const reply = await send(a, {
+        to: "team:b",
+        text: "More on this.",
+        reply_to: id,
+      })
+      expect([reply.status, reply.body.error?.code]).toEqual([201, undefined])
+    }
+    // what it got then, read again by its ID
+    const again = await as(a, "POST", "/v1/me/messages/read", { id: got })
+    expect([again.status, again.body.messages?.map((m: any) => m.id)]).toEqual([
+      200,
+      [got],
+    ])
+    // renamed once more: the first ID's messages are still its own
+    expect((await rename("group:team:a", "group:lead")).status).toBe(200)
+    expect(
+      (await send(a, { to: "team:b", text: "Again.", reply_to: got })).status,
+    ).toBe(201)
+    // b is no party to a message between a and a third agent
+    const c = await registered(t, HOST, "ses_c", "team:c")
+    const other = (await send(a, { to: "team:c", text: "For c alone." })).body
+      .messages[0].id
+    const refused = await send(b, {
+      to: "group:lead",
+      text: "x",
+      reply_to: other,
+    })
+    expect([refused.status, refused.body.error.code]).toEqual([
+      404,
+      "no_message",
+    ])
+    expect(
+      (await as(b, "POST", "/v1/me/messages/read", { id: other })).status,
+    ).toBe(404)
+    expect(c.length).toBeGreaterThan(0)
+  })
+
   test("refused: a taken, reserved, bad or same ID; an unknown agent; not the consumer token", async () => {
     const refused = async (from: string, to: unknown) => {
       const res = await rename(from, to)

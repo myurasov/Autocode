@@ -33,7 +33,7 @@ import {
   type Outgoing,
   SEND_WAIT_MS,
 } from "./links.ts"
-import { aliasOf } from "./rename.ts"
+import { aliasOf, ownIds } from "./rename.ts"
 
 export const MAX_MESSAGE = 32_000
 // One read takes messages up to this much text together (one always fits).
@@ -242,14 +242,17 @@ export class Messages {
     let replyTo: string | null = null
     if (body.reply_to !== undefined && body.reply_to !== null) {
       replyTo = String(body.reply_to)
-      // only a message the sender sent or got
+      // only a message the sender sent or got, under an old ID of its
+      // own too (after a rename, what was read keeps the old ID)
+      const own = ownIds(this.db, from)
+      const marks = own.map(() => "?").join(", ")
       if (
         !this.db
           .query(
-            "SELECT 1 FROM messages " +
-              "WHERE id = ? AND (from_id = ? OR to_id = ?)",
+            "SELECT 1 FROM messages WHERE id = ? " +
+              `AND (from_id IN (${marks}) OR to_id IN (${marks}))`,
           )
-          .get(replyTo, from, from)
+          .get(replyTo, ...own, ...own)
       )
         throw new AutocodeError("no_message", `no message ${replyTo}`, 404)
     }
@@ -945,9 +948,14 @@ export class Messages {
     via: "read" | "wait" = "read",
   ): { messages: MessageView[]; left: number } {
     if (filter.id) {
+      // one that it got under an old ID of its own too (a rename)
+      const own = ownIds(this.db, agent)
       const row = this.db
-        .query("SELECT * FROM messages WHERE id = ? AND to_id = ?")
-        .get(filter.id, agent) as any
+        .query(
+          "SELECT * FROM messages WHERE id = ? " +
+            `AND to_id IN (${own.map(() => "?").join(", ")})`,
+        )
+        .get(filter.id, ...own) as any
       if (!row)
         throw new AutocodeError("no_message", `no message ${filter.id}`, 404)
       if (row.state !== "queued")
