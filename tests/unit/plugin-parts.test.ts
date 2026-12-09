@@ -196,7 +196,7 @@ describe("plugin: opencode serve's local API, from its documented flags", () => 
   test("a session's shell variables: OpenCode's own environment (set values only) plus the session's, which win", () => {
     expect(
       shellVariables(
-        { PATH: "/bin", GONE: undefined, AUTOCODE_TOKEN: "inherited" },
+        { PATH: "/bin", GONE: undefined, AUTOCODE_TOKEN: "example-inherited" },
         { AUTOCODE_TOKEN: "acs_new", AUTOCODE_SESSION: "ses_1" },
       ),
     ).toEqual({

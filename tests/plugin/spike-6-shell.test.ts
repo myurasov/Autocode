@@ -38,12 +38,12 @@ beforeAll(async () => {
 describe("spike check 6: shell environment", () => {
   test("a session's shell gets the values the plugin set for that session", async () => {
     const s = await oc.createSession({})
-    await probe.shellEnv(s.id, { PROBE_TOKEN: "token-of-s" })
+    await probe.shellEnv(s.id, { PROBE_TOKEN: "example-token-s" })
     const since = await probe.lastSeq()
     await fake.script(shellCall(s.id), true)
     await oc.run(s.id, "run the shell")
     const out = toolResults(await fake.requests(), s.id).join("")
-    expect(out).toContain("token=token-of-s")
+    expect(out).toContain("token=example-token-s")
     expect(out).toContain(`probe=${s.id}`)
     /*
      * OpenCode puts the calling session into the shell itself, but only after

@@ -350,10 +350,10 @@ describe("ci/asset-check.sh", () => {
       AUTOCODE_CHECK_WAIT: "1",
       AUTOCODE_HOME: "/the/owner's/real/data",
       AUTOCODE_CONFIG: "/the/owner's/config.json",
-      AUTOCODE_ADMIN_TOKEN: "an-admin-token",
-      AUTOCODE_CONSUMER_TOKEN: "a-consumer-token",
+      AUTOCODE_ADMIN_TOKEN: "example-admin-token",
+      AUTOCODE_CONSUMER_TOKEN: "example-consumer-token",
       AUTOCODE_URL: "http://the-owner's-server:4848",
-      AUTOCODE_TOKEN: "a-session-token",
+      AUTOCODE_TOKEN: "example-session-token",
     })
     // the stand-in is no server: the check ends there
     expect(res.out).toContain("FAIL  autocode serve answers GET /v1/info")

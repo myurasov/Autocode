@@ -183,7 +183,8 @@ describe('Auth (sign-in)', () => {
     await agents;
     expect(auth.state()).toBe('signed-out');
     // the owner pastes the new admin token at once
-    const again = auth.signIn('aca_the_new_admin_token');
+    const pasted = 'aca_the_new_admin_token';
+    const again = auth.signIn(pasted);
     http.expectOne('/v1/whoami').flush({ kind: 'admin' });
     expect(await again).toBe(true);
     // the other call of the old refresh is answered only now
@@ -194,7 +195,7 @@ describe('Auth (sign-in)', () => {
     await hosts;
     expect({ state: auth.state(), token: auth.token() }).toEqual({
       state: 'signed-in',
-      token: 'aca_the_new_admin_token',
+      token: pasted,
     });
   });
 
