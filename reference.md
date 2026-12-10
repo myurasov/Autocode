@@ -739,8 +739,8 @@ autocode settings set agent.wake_mode ask --match 'kaggle:worker-*'
 - **Changing a wake** asks again. The wake stays as it was until you approve. Setting a wake again with the terms
   that it has now asks nothing, is not refused under `deny`, and leaves a change that waits where it is: there is
   nothing new to decide, and agents set their wakes again when they start.
-- **What stays free:** one-time wakes (`in`, `at`, `fire-only`, `fire-only once`), cancelling and firing. The guide
-  tells agents not to rebuild a periodic wake from one-time ones.
+- **What stays free:** one-time wakes (`in`, `at`, `fire-only`, `fire-only once`) with their checks, cancelling
+  and firing. The guide tells agents not to rebuild a periodic wake from one-time ones.
 - **Your own wakes** for an agent are never asked for: the Wakes tab's form and `autocode wake set`.
 - **A wake that is set or cancelled meanwhile**, by the agent or by you, closes its proposal: an approval never
   overwrites a newer wake. History says who closed it and why (`ask.closed`), and the agent is told when you did
@@ -772,7 +772,8 @@ When and where it runs:
   `agent.min_interval` has passed.
 - The plugin runs it on the agent's machine, in the session's folder, with `bash -c`.
 - A check is not a tool call of OpenCode: OpenCode's permission prompts do not apply to it. The agent that sets
-  the wake chooses the command.
+  the wake chooses the command. `agent.wake_mode` does not gate a check: a one-time wake has its check too, with
+  nobody asked. So an agent whose shell commands you gate in OpenCode can still run a command as a check.
 - Its environment is OpenCode's, plus the four `AUTOCODE_*` values and `~/.autocode/bin` first in the `PATH`. So
   `autocode` in a check acts as the agent. A check has them on every host, also on one marked **no shell values**.
 

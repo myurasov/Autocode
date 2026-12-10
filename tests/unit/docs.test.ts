@@ -1314,6 +1314,12 @@ test("the reference says a check runs outside OpenCode's permissions, and what t
       "do not apply to it.",
     "The file holds the variables as they were, an API key in the " +
       "environment included.",
+    // the owner, 2026-12-10, to "gate checks, only document it, or a
+    // setting of its own": "2"
+    "`agent.wake_mode` does not gate a check: a one-time wake has its " +
+      "check too, with nobody asked.",
+    "one-time wakes (`in`, `at`, `fire-only`, `fire-only once`) with " +
+      "their checks, cancelling and firing.",
   ])
     expect(ref, part).toContain(part)
 })
