@@ -462,7 +462,7 @@ test("the reference has agent.wake_mode, and agent.expire_after 0 for never", ()
     "- **Changing a wake** asks again.",
     "Setting a wake again with the terms that it has now asks nothing",
     "- **What stays free:** one-time wakes (`in`, `at`, `fire-only`, " +
-      "`fire-only once`), cancelling and firing.",
+      "`fire-only once`) with their checks, cancelling and firing.",
     "- **Your own wakes** for an agent are never asked for",
     "| `agent.wake_mode` | `allow` | periodic wakes that an agent sets " +
       "(`every`, `cron`, `idle`): set at once, with nobody asked " +
