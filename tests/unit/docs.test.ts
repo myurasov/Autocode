@@ -1302,3 +1302,18 @@ test("README and the reference say no telemetry; the reference says where the se
   ])
     expect(ref, part).toContain(part)
 })
+
+// A listing's review of 2026-12-10 said two things of the product that the
+// reference only half said: a wake's check is no tool call of OpenCode, so
+// its permission prompts do not apply; and the record of the background
+// service's environment holds what that environment held, keys included.
+test("the reference says a check runs outside OpenCode's permissions, and what the service record holds", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "A check is not a tool call of OpenCode: OpenCode's permission prompts " +
+      "do not apply to it.",
+    "The file holds the variables as they were, an API key in the " +
+      "environment included.",
+  ])
+    expect(ref, part).toContain(part)
+})

@@ -771,6 +771,8 @@ When and where it runs:
 - It runs when the wake is due and Autocode is about to deliver: the session is idle, the agent is not paused, and
   `agent.min_interval` has passed.
 - The plugin runs it on the agent's machine, in the session's folder, with `bash -c`.
+- A check is not a tool call of OpenCode: OpenCode's permission prompts do not apply to it. The agent that sets
+  the wake chooses the command.
 - Its environment is OpenCode's, plus the four `AUTOCODE_*` values and `~/.autocode/bin` first in the `PATH`. So
   `autocode` in a check acts as the agent. A check has them on every host, also on one marked **no shell values**.
 
@@ -1326,7 +1328,8 @@ service there.
   background service writes down which OpenCode binary that service is and which environment it has, in
   `~/.autocode/opencode-service.json` (mode 0600; the file stays on that machine). Autocode starts that binary
   with that environment, so the shells of your agents keep their `PATH` and their variables. It leaves out what
-  belongs to one login or one start, such as `SSH_*`, `DISPLAY` and `TMUX`. Without that file it starts `opencode`
+  belongs to one login or one start, such as `SSH_*`, `DISPLAY` and `TMUX`. The file holds the variables as they
+  were, an API key in the environment included. Without that file it starts `opencode`
   from its own `PATH`, or `~/.opencode/bin/opencode`. Under systemd it starts OpenCode in a scope of its own, so
   that a restart or an update of Autocode leaves OpenCode running.
 - **An unloaded folder.** OpenCode unloads a folder after an hour without use, and the folder's host goes offline.
