@@ -214,7 +214,7 @@ To test against a newer OpenCode, add its two lines to `ci/images/opencode/sums.
 | `bun ci/notices.ts` | prints the notices of what the binary contains besides Autocode |
 | `ci/asset-check.sh ARCHIVE` | checks one archive of a release on a machine of its kind |
 | `ci/x64-check.sh ARCHIVE` | checks the x86-64 archive in an emulated x86-64 machine |
-| `ci/mac-check.sh [BINARY]` | on a Mac: checks the macOS binary, its paths, and `autocode plugin install` into a throwaway config. Everything runs under `__out/mac/` |
+| `ci/mac-check.sh [BINARY]` | on a Mac: checks the macOS binary, its paths, and `autocode plugin install` into a throwaway config; that it reads no `.env` of the folder it is run in; and, when the Mac has the build's Bun, that a crash of the runtime is reported to nobody. Everything runs under `__out/mac/` |
 | `ci/live-server.sh start\|stop\|restart\|status` | runs the server of an install in tmux instead of systemd |
 | `ci/live-check.ts`, `ci/live-check-0b.ts` | manual checks with real models against a running server. They are not part of any suite; each file's header says how to run it |
 

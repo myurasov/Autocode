@@ -5,6 +5,8 @@
  * exit codes (1 refused or failed, 2 wrong usage, 3 the server cannot be
  * reached).
  */
+// first of all: the runtime's crash reporter is switched off (quiet.ts)
+import "./quiet.ts"
 import { join } from "node:path"
 import { startServer } from "@autocode/server"
 import {

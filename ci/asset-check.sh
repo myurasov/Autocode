@@ -167,6 +167,23 @@ check "it starts and prints its version (${expect:-$said})" says_version ||
   finish
 version=${said#v}
 
+# A folder's .env and bunfig.toml are not read. The 1.4.4 binaries read
+# them, as a program that Bun compiles does by default: a folder's
+# AUTOCODE_URL sent the command line, with its token, to another server, and
+# a preload ran inside autocode.
+folder_ignored() {
+  mkdir -p "$work/a-folder"
+  printf 'AUTOCODE_URL=http://127.0.0.1:1\n' >"$work/a-folder/.env"
+  printf 'preload = ["./pre.ts"]\n' >"$work/a-folder/bunfig.toml"
+  printf 'console.log("PRELOAD RAN")\n' >"$work/a-folder/pre.ts"
+  local there
+  there=$(cd "$work/a-folder" && "${clean[@]}" "$bin" --version 2>&1)
+  echo "in that folder it says: ${there:-nothing}"
+  [ "$there" = "$said" ]
+}
+check "it reads no .env and no bunfig.toml from the folder it is run in" \
+  folder_ignored
+
 # The server, on a port where nothing answers yet.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   port=$((20000 + RANDOM % 20000))

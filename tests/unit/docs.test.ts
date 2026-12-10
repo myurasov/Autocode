@@ -1281,3 +1281,24 @@ test("the reference describes the Graph tab, third among the tabs, and the READM
       "messages between them |",
   )
 })
+
+// The owner, 2026-12-09 ("yes on both"): the runtime's crash reporter is off
+// in the binary, and the README says "no telemetry". The reference says what
+// that means, and that a folder's .env and bunfig.toml are not read.
+test("README and the reference say no telemetry; the reference says where the settings come from", () => {
+  expect(flat("README.md")).toContain(
+    "**No telemetry.** Autocode sends nothing to anyone but the machines " +
+      "of your own install and the servers you link.",
+  )
+  const ref = flat("reference.md")
+  for (const part of [
+    "**No telemetry.** Autocode sends nothing to anyone but the machines " +
+      "of your own install and the servers you link:",
+    "It has no analytics, no update check and no crash reports:",
+    "the crash reporter of the Bun runtime inside the binary is switched " +
+      "off, whatever the environment says.",
+    "It reads no `.env` file and no `bunfig.toml` from the folder it is " +
+      "run in.",
+  ])
+    expect(ref, part).toContain(part)
+})

@@ -52,6 +52,9 @@ Autocode is for developers who use OpenCode 2 (2.3.0 or later) on one Linux mach
 come from a single `autocode` binary, which is also the command line and holds the web UI. You download it from a
 release, or build it from source, and host it yourself.
 
+**No telemetry.** Autocode sends nothing to anyone but the machines of your own install and the servers you link. It
+has no analytics and no update check, and the crash reporter of the runtime inside the binary is switched off.
+
 Words used below:
 
 | Word | Meaning |

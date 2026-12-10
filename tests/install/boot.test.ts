@@ -163,7 +163,7 @@ describe("autocode install", () => {
  * archive on a machine of its kind. Here with this machine's real binary.
  */
 describe("a release's archive", () => {
-  test("packed from this machine's binary, it passes ci/asset-check.sh here: the sum, the files, the version, a server that answers, the tokens, the web UI, the command line; no server is left running", async () => {
+  test("packed from this machine's binary, it passes ci/asset-check.sh here: the sum, the files, the version, the folder's files left unread, a server that answers, the tokens, the web UI, the command line; no server is left running", async () => {
     await userManager()
     const ci = resolve(import.meta.dir, "../../ci")
     const arch = (
@@ -232,12 +232,14 @@ describe("a release's archive", () => {
       ],
       240_000,
     )
-    expect(checked.stdout).toContain("asset-check: 8 passed, 0 failed")
+    expect(checked.stdout).toContain("asset-check: 9 passed, 0 failed")
     for (const line of [
       "pass  its sum is the one in SHA256SUMS",
       `pass  the archive is for this machine (${target})`,
       "pass  it holds the binary, autocode, and its two license files",
       `pass  it starts and prints its version (${said})`,
+      "pass  it reads no .env and no bunfig.toml from the folder it is " +
+        "run in",
       "pass  autocode serve answers GET /v1/info with that version",
       "pass  the first start saved the owner's tokens 0600",
       "pass  it serves the web UI, and the page carries that version",

@@ -61,11 +61,43 @@ if [ -z "$binary" ]; then
   binary="$work/autocode"
 fi
 chmod +x "$binary"
+real_home="$HOME"
 export HOME="$work/home"
 
 check "the binary is a macOS arm64 executable" sh -c \
   "file '$binary' | grep -q 'Mach-O 64-bit executable arm64'"
 check "the binary starts and prints its version" "$binary" --version
+
+# A folder's .env and bunfig.toml are not read (the 1.4.4 binaries read
+# them: ci/asset-check.sh says what that meant).
+folder_ignored() {
+  mkdir -p "$work/a-folder"
+  printf 'AUTOCODE_URL=http://127.0.0.1:1\n' >"$work/a-folder/.env"
+  printf 'preload = ["./pre.ts"]\n' >"$work/a-folder/bunfig.toml"
+  printf 'console.log("PRELOAD RAN")\n' >"$work/a-folder/pre.ts"
+  local there
+  there="$(cd "$work/a-folder" && "$binary" --version 2>&1)"
+  echo "in that folder it says: ${there:-nothing}"
+  [ "$there" = "$("$binary" --version 2>&1)" ]
+}
+check "the binary reads no .env and no bunfig.toml from the folder it is \
+run in" folder_ignored
+
+# A crash of the runtime is reported to nobody. On a Mac the runtime reports
+# one by default, so this is where it shows: the lab programs of
+# tests/unit/quiet.test.ts, compiled here by this Mac's bun when it is the
+# build's version, with a stand-in curl alone on the PATH (nothing is sent).
+bun_wanted="$(cat ci/notices/bun-version)"
+if command -v bun >/dev/null 2>&1 &&
+  [ "$(bun --version)" = "$bun_wanted" ]; then
+  check "a crash of the runtime is reported to nobody (lab programs with \
+the binary's first module, a stand-in curl)" \
+    bun test --timeout 200000 tests/unit/quiet.test.ts
+  # macOS keeps a crash file of each lab program that faulted: they go
+  rm -f "$real_home"/Library/Logs/DiagnosticReports/autocode-lab-*.ips
+else
+  echo "skip  the crash check: it needs bun $bun_wanted on this Mac"
+fi
 
 port="$(free_port)"
 "$binary" serve --listen "127.0.0.1:$port" --id mac-check \

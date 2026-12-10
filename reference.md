@@ -1855,6 +1855,9 @@ are those of `autocode --help`.
 | | `AUTOCODE_HOME` | the Autocode home, in place of `~/.autocode` |
 | | `AUTOCODE_CONFIG` | the client config file, in place of `client.json` in the home |
 
+Autocode takes its settings from these flags, from these variables in the environment it is started with, and from
+the client config. It reads no `.env` file and no `bunfig.toml` from the folder it is run in.
+
 | Command | Does |
 |---|---|
 | **Set Up** | |
@@ -2511,6 +2514,12 @@ Two files live outside the home:
 
 Folders that Autocode makes for a home have mode 0700. The server's own log is in the journal:
 `journalctl --user -u autocode`.
+
+**No telemetry.** Autocode sends nothing to anyone but the machines of your own install and the servers you link: the
+plugin and the command line talk to the server, and the server talks to the linked servers and to OpenCode on its own
+machine. It has no analytics, no update check and no crash reports: the crash reporter of the Bun runtime inside the
+binary is switched off, whatever the environment says. What your agents send to a model's provider is OpenCode's, as
+you set it up.
 
 ### Tokens
 

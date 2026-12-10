@@ -70,15 +70,42 @@ export async function generate(options: { build?: string } = {}) {
   await writeFile(resolve(generated, "web.ts"), lines.join("\n"))
 }
 
+/*
+ * The arguments of `bun` that compile a program into a binary. A program
+ * that Bun compiles reads the .env and the bunfig.toml of the folder it is
+ * run in by default: both are switched off. A folder is no place to
+ * configure autocode from: an agent's shell runs it in whatever project it
+ * works in, and a folder's AUTOCODE_URL sent the command line, with its
+ * token, to another server, and a preload ran inside autocode (found on
+ * 2026-12-09 in the 1.4.4 binaries).
+ */
+export function compileArgs(
+  entry: string,
+  outfile: string,
+  options: { target?: string; build?: string } = {},
+): string[] {
+  const { target, build } = options
+  const args = [
+    "build",
+    "--compile",
+    "--no-compile-autoload-dotenv",
+    "--no-compile-autoload-bunfig",
+    entry,
+    "--outfile",
+    outfile,
+  ]
+  if (target) args.push(`--target=${bunTarget[target] ?? target}`)
+  if (build) args.push("--define", `AUTOCODE_BUILD=${JSON.stringify(build)}`)
+  return args
+}
+
 export async function compileCli(
   outfile: string,
   options: { target?: string; build?: string } = {},
 ) {
-  const { target, build } = options
+  const { target } = options
   const entry = resolve(import.meta.dir, "src/main.ts")
-  const args = ["build", "--compile", entry, "--outfile", outfile]
-  if (target) args.push(`--target=${bunTarget[target] ?? target}`)
-  if (build) args.push("--define", `AUTOCODE_BUILD=${JSON.stringify(build)}`)
+  const args = compileArgs(entry, outfile, options)
   const proc = Bun.spawn(["bun", ...args], {
     cwd: root,
     stdout: "inherit",
