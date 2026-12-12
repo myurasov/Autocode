@@ -1323,3 +1323,16 @@ test("the reference says a check runs outside OpenCode's permissions, and what t
   ])
     expect(ref, part).toContain(part)
 })
+
+// After 1.4.4 (the owner, 2026-12-12: "on settings page i want sections to be
+// collabsible").
+test("Help and the reference say that the Settings tab's sections fold and open", () => {
+  expect(flat("web/src/app/help/help-page.html")).toContain(
+    "Click a part's heading to fold it, and again to open it. The page " +
+      "remembers the folded parts in your browser.",
+  )
+  expect(flat("reference.md")).toContain(
+    "- Click a section's heading to fold it, and again to open it. The " +
+      "page remembers the folded sections in your browser.",
+  )
+})

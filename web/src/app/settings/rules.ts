@@ -10,6 +10,7 @@ import { valueText } from '../format';
 import { SettingsMessage } from './settings-message';
 import { type Draft, draftOf, SettingsState } from './settings-state';
 import { ValueInput } from './value-input';
+import { SettingsSection } from './section';
 
 interface DraftRule {
   // null while adding a new rule.
@@ -22,7 +23,7 @@ interface DraftRule {
 // whole list.
 @Component({
   selector: 'app-rules',
-  imports: [IdParts, ValueInput, SettingsMessage],
+  imports: [IdParts, ValueInput, SettingsMessage, SettingsSection],
   templateUrl: './rules.html',
 })
 export class Rules {

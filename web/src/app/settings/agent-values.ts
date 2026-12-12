@@ -19,6 +19,7 @@ import { AgentLink } from '../links';
 import { SettingsMessage } from './settings-message';
 import { type Draft, draftOf, SettingsState } from './settings-state';
 import { ValueInput } from './value-input';
+import { SettingsSection } from './section';
 
 interface Row {
   agent: string;
@@ -29,7 +30,7 @@ interface Row {
 // Agents' own values: they count more than the rules and the server's values.
 @Component({
   selector: 'app-agent-values',
-  imports: [AgentLink, IdParts, ValueInput, SettingsMessage],
+  imports: [AgentLink, IdParts, ValueInput, SettingsMessage, SettingsSection],
   templateUrl: './agent-values.html',
 })
 export class AgentValues {

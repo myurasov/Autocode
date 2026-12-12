@@ -8,6 +8,7 @@ import { Api, errorText, type ResolvedSettings } from '../api';
 import { IdParts } from '../breaks';
 import { valueText } from '../format';
 import { AgentLink } from '../links';
+import { SettingsSection } from './section';
 
 // Where a resolved value comes from, in plain words.
 export function sourceText(source: string | undefined): string {
@@ -20,7 +21,7 @@ export function sourceText(source: string | undefined): string {
 // The values one agent ID ends up with, and where each comes from.
 @Component({
   selector: 'app-resolved-lookup',
-  imports: [AgentLink, IdParts],
+  imports: [AgentLink, IdParts, SettingsSection],
   templateUrl: './resolved.html',
 })
 export class ResolvedLookup {

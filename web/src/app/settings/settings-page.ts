@@ -13,6 +13,7 @@ import { AgentValues } from './agent-values';
 import { LinkedServers } from './linked-servers';
 import { ResolvedLookup } from './resolved';
 import { Rules } from './rules';
+import { SettingsSection } from './section';
 import { SettingsMessage } from './settings-message';
 import {
   type Draft,
@@ -29,6 +30,7 @@ import { ValueInput } from './value-input';
     IdParts,
     ValueInput,
     SettingsMessage,
+    SettingsSection,
     Rules,
     AgentValues,
     LinkedServers,

@@ -7,6 +7,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { Api, errorText, type ServerLink } from '../api';
 import { TimeText } from '../breaks';
+import { SettingsSection } from './section';
 
 // A link's state in words, and its dot: ok green, failing red (as an
 // offline host), not used yet sky blue.
@@ -18,7 +19,7 @@ const STATES: Record<string, [string, string]> = {
 
 @Component({
   selector: 'app-linked-servers',
-  imports: [TimeText],
+  imports: [TimeText, SettingsSection],
   templateUrl: './linked-servers.html',
 })
 export class LinkedServers {

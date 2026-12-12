@@ -2332,6 +2332,8 @@ and Graph tabs are days in the server's zone.
 - **Linked Servers:** the links to other servers, to read only: each one's URL, state, last contact, the messages
   that wait for it, the next try and the last error. You add and remove links with the CLI: see
   [Links to Other Servers](#links-to-other-servers).
+- Click a section's heading to fold it, and again to open it. The page remembers the folded sections in your
+  browser.
 
 **Help** is the Help page: how to use Autocode from OpenCode, the CLI and the web UI.
 

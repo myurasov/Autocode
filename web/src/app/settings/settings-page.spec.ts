@@ -141,6 +141,137 @@ describe('SettingsPage', () => {
   }
 
   /*
+   * After 1.4.4 (the owner, 2026-12-12: "on settings page i want sections to
+   * be collabsible"): each section's heading is a button that folds and
+   * opens the section; the folded ones are kept in the browser; a folded
+   * section is hidden, not removed.
+   */
+  const SECTIONS: [name: string, heading: string, holds: string][] = [
+    ['server', 'Server Settings', 'table.settings[data-group="server"]'],
+    ['agent', 'Agent Settings', 'table.settings[data-group="agent"]'],
+    ['rules', 'Rules', 'table.rules'],
+    ['agent-values', "Agents' Own Values", 'table.agent-values'],
+    ['resolved', 'Resolved for an Agent', '#resolve-agent'],
+    ['links', 'Linked Servers', 'p.none'],
+  ];
+
+  // A section's heading button, by the heading's words.
+  function heading(page: HTMLElement, title: string): HTMLButtonElement {
+    return [
+      ...page.querySelectorAll<HTMLButtonElement>('h2.fold-heading > button'),
+    ].find((b) => text(b) === title)!;
+  }
+
+  // The part of the page that a heading folds and opens.
+  function body(page: HTMLElement, title: string): HTMLElement {
+    const id = heading(page, title).getAttribute('aria-controls');
+    return page.querySelector<HTMLElement>(`[id="${id}"]`)!;
+  }
+
+  function folded(): unknown {
+    return JSON.parse(localStorage.getItem('autocode.fold.settings') ?? '[]');
+  }
+
+  it('sections: each has a heading that is a button, and is open at first', async () => {
+    const page = await open();
+    expect([...page.querySelectorAll('h2')].map((h) => text(h))).toEqual(
+      SECTIONS.map(([, title]) => title),
+    );
+    for (const [name, title, holds] of SECTIONS) {
+      const button = heading(page, title);
+      expect(button.type, title).toBe('button');
+      expect(button.getAttribute('aria-expanded'), title).toBe('true');
+      expect(button.parentElement!.classList.contains('folded'), title).toBe(
+        false,
+      );
+      // the grouped tables' marker, before the name
+      const marker = button.firstElementChild!;
+      expect(marker.className, title).toBe('chevron');
+      expect(marker.getAttribute('aria-hidden'), title).toBe('true');
+      // what the heading opens: the section's own part of the page
+      const section = body(page, title);
+      expect(section.id, title).toBe(`section-${name}`);
+      expect(section.classList.contains('fold-body'), title).toBe(true);
+      expect(section.hidden, title).toBe(false);
+      expect(section.querySelector(holds), title).not.toBeNull();
+      expect(section.contains(button), title).toBe(false);
+    }
+    expect(folded()).toEqual([]);
+  });
+
+  it('sections: a click on the heading folds one and opens it; the folded ones are kept in the browser', async () => {
+    const page = await open();
+    heading(page, 'Rules').click();
+    await settle(fixture);
+    expect(heading(page, 'Rules').getAttribute('aria-expanded')).toBe('false');
+    expect(heading(page, 'Rules').parentElement!.classList).toContain('folded');
+    expect(body(page, 'Rules').hidden).toBe(true);
+    // the others are as they were
+    for (const [, title] of SECTIONS.filter(([name]) => name !== 'rules')) {
+      expect(body(page, title).hidden, title).toBe(false);
+      expect(heading(page, title).getAttribute('aria-expanded'), title).toBe(
+        'true',
+      );
+    }
+    expect(folded()).toEqual(['rules']);
+    heading(page, 'Linked Servers').click();
+    await settle(fixture);
+    expect(body(page, 'Linked Servers').hidden).toBe(true);
+    expect(folded()).toEqual(['links', 'rules']);
+    // and open again
+    heading(page, 'Rules').click();
+    await settle(fixture);
+    expect(heading(page, 'Rules').getAttribute('aria-expanded')).toBe('true');
+    expect(heading(page, 'Rules').parentElement!.classList).not.toContain(
+      'folded',
+    );
+    expect(body(page, 'Rules').hidden).toBe(false);
+    expect(folded()).toEqual(['links']);
+  });
+
+  it('sections: a page opened with sections folded in this browser starts with them folded', async () => {
+    localStorage.setItem(
+      'autocode.fold.settings',
+      JSON.stringify(['agent', 'resolved']),
+    );
+    const page = await open();
+    for (const [name, title] of SECTIONS) {
+      const is = name === 'agent' || name === 'resolved';
+      expect(body(page, title).hidden, title).toBe(is);
+      expect(heading(page, title).getAttribute('aria-expanded'), title).toBe(
+        String(!is),
+      );
+    }
+    // every heading shows, a folded section's too
+    expect(page.querySelectorAll('h2').length).toBe(6);
+  });
+
+  it('sections: a folded one is hidden, not removed: what was typed in it is there when it opens', async () => {
+    const page = await open();
+    const field = () =>
+      row(page, 'agent.min_interval').querySelector(
+        'input',
+      ) as HTMLInputElement;
+    type(field(), '7m');
+    await settle(fixture);
+    const typed = field();
+    heading(page, 'Agent Settings').click();
+    await settle(fixture);
+    expect(body(page, 'Agent Settings').hidden).toBe(true);
+    // the same field, with its mark of a text that is not sent (the page
+    // does not reload itself over it)
+    expect(field()).toBe(typed);
+    expect(shown(page, 'agent.min_interval')).toBe('7m');
+    expect(
+      row(page, 'agent.min_interval').querySelector('[data-draft]'),
+    ).not.toBeNull();
+    heading(page, 'Agent Settings').click();
+    await settle(fixture);
+    expect(body(page, 'Agent Settings').hidden).toBe(false);
+    expect(shown(page, 'agent.min_interval')).toBe('7m');
+  });
+
+  /*
    * 1.2.0 (the owner, 2026-11-28: "1 token file on each side"): the links
    * to other servers, read-only: they are added and removed with the CLI,
    * where the token file is.

@@ -539,6 +539,95 @@ test("admin: Settings shows agent.min_interval 1m and saves 2m", async ({
   await expect(value).toHaveValue("2m")
 })
 
+// After 1.4.4 (the owner, 2026-12-12: "on settings page i want sections to be
+// collabsible"): a section's heading is a button with the group headings'
+// chevron; it folds the section and opens it, by a click and by the keyboard,
+// and a folded section stays folded after a reload.
+test("Settings: a section folds and opens on its heading, by a click and by the keyboard, and stays folded after a reload", async ({
+  page,
+}) => {
+  await signIn(page, admin)
+  await page.getByRole("link", { name: "Settings" }).click()
+  const heading = (name: string) =>
+    page.locator("h2.fold-heading").getByRole("button", { name, exact: true })
+  const rules = page.locator("table.rules")
+  const agents = page.locator('table.settings[data-group="agent"]')
+  await expect(page.locator("h2.fold-heading > button")).toHaveText([
+    "Server Settings",
+    "Agent Settings",
+    "Rules",
+    "Agents' Own Values",
+    "Resolved for an Agent",
+    "Linked Servers",
+  ])
+  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "true")
+  await expect(rules).toBeVisible()
+  // the heading looks as it did: its own size and weight, no button's frame
+  const h2 = page.locator("h2.fold-heading").nth(2)
+  for (const property of ["font-size", "font-weight", "color"])
+    await expect(heading("Rules")).toHaveCSS(
+      property,
+      await h2.evaluate(
+        (h, p) => getComputedStyle(h).getPropertyValue(p),
+        property,
+      ),
+    )
+  await expect(h2).toHaveCSS("font-size", "16px")
+  await expect(heading("Rules")).toHaveCSS("border-top-width", "0px")
+  await expect(heading("Rules")).toHaveCSS("padding-left", "0px")
+  await expect(heading("Rules")).toHaveCSS("cursor", "pointer")
+  // the chevron of the tables' groups, open
+  const chevron = heading("Rules").locator(".chevron")
+  const groups = await page.evaluate(() => {
+    const probe = document.createElement("table")
+    probe.innerHTML =
+      '<tbody><tr app-fold><th><span class="chevron"></span></th></tr></tbody>'
+    document.body.append(probe)
+    const css = getComputedStyle(probe.querySelector(".chevron")!)
+    const look = [css.backgroundImage, css.width, css.height, css.marginRight]
+    probe.remove()
+    return look
+  })
+  expect(
+    await chevron.evaluate((e) => {
+      const css = getComputedStyle(e)
+      return [css.backgroundImage, css.width, css.height, css.marginRight]
+    }),
+  ).toEqual(groups)
+  await expect(chevron).toHaveCSS("transform", "none")
+  // a click folds it: its heading stays, the other sections too
+  await heading("Rules").click()
+  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "false")
+  await expect(rules).toBeHidden()
+  await expect(agents).toBeVisible()
+  await expect(chevron).not.toHaveCSS("transform", "none")
+  // a value typed, and its section folded
+  const value = agents.getByLabel("Value of agent.max_tool_wait")
+  await value.fill("7m")
+  await heading("Agent Settings").click()
+  await expect(agents).toBeHidden()
+  await heading("Agent Settings").click()
+  await expect(value).toHaveValue("7m")
+  // after a reload the folded section is folded
+  await page.reload()
+  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "false")
+  await expect(rules).toBeHidden()
+  await expect(agents).toBeVisible()
+  // by the keyboard: Enter and Space on the heading
+  await heading("Rules").focus()
+  await page.keyboard.press("Enter")
+  await expect(rules).toBeVisible()
+  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Space")
+  await expect(rules).toBeHidden()
+  await page.keyboard.press("Space")
+  await expect(rules).toBeVisible()
+  // nothing is left folded for the tests after this one
+  expect(
+    await page.evaluate(() => localStorage.getItem("autocode.fold.settings")),
+  ).toBe("[]")
+})
+
 test("admin: Inbox, Messages and Wakes show the fixture's rows", async ({
   page,
 }) => {
@@ -5970,19 +6059,30 @@ test("layout: the Agents toolbar has Refresh at the left, the filter and Unregis
 })
 
 // All text but headings is 15 px, the buttons' too; the light/dark switch is
-// an icon.
+// an icon. A heading that is a button (a section's, on the Settings tab,
+// after 1.4.4) is a heading: it keeps the headings' 1rem.
 test("layout: every button's text is 15 px", async ({ page }) => {
   await signIn(page, admin)
   const sizes: Record<string, string[]> = {}
+  let headings: string[] = []
   for (const tab of TABS) {
     await openTab(page, tab)
     sizes[tab] = await page
       .locator("button:not(.theme)")
       .evaluateAll((all) => [
-        ...new Set(all.map((b) => getComputedStyle(b).fontSize)),
+        ...new Set(
+          all
+            .filter((b) => !b.parentElement?.matches("h2.fold-heading"))
+            .map((b) => getComputedStyle(b).fontSize),
+        ),
       ])
+    if (tab === "Settings")
+      headings = await page
+        .locator("h2.fold-heading > button")
+        .evaluateAll((all) => all.map((b) => getComputedStyle(b).fontSize))
   }
   expect(sizes).toEqual(Object.fromEntries(TABS.map((t) => [t, ["15px"]])))
+  expect(headings).toEqual(Array(6).fill("16px"))
 })
 
 // Settings: Save and Reset sit as close as the Agents row buttons and are as
@@ -7190,8 +7290,12 @@ test("Linked Servers: Settings lists a link with its state, what waits for it an
     await expect(cells.nth(6)).toContainText(
       `cannot reach the Autocode server at ${url}`,
     )
-    // read-only: nothing to press or fill in
-    await expect(section.locator("button, input, select")).toHaveCount(0)
+    // read-only: nothing to press or fill in, but the heading that folds
+    // the section (after 1.4.4)
+    await expect(
+      section.locator(".fold-body").locator("button, input, select"),
+    ).toHaveCount(0)
+    await expect(section.locator("button")).toHaveText(["Linked Servers"])
     // the section fits the frame, at 1280 and 1024 px
     for (const width of [1280, 1024]) {
       await page.setViewportSize({ width, height: 800 })

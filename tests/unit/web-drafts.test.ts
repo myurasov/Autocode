@@ -218,8 +218,12 @@ test("a filter stands in a toolbar; a shared field is marked by the part of the 
     expect(at, key).toBeGreaterThan(0)
     expect(bar, key).toBeGreaterThan(-1)
     // and no part of the page was closed and opened in between that
-    // could have ended the toolbar: its end comes after the field
-    expect(text.indexOf("\n</div>", bar), key).toBeGreaterThan(at)
+    // could have ended the toolbar: its end, the closing tag at the
+    // toolbar's own indentation (a section of the Settings tab holds its
+    // toolbar inside it), comes after the field
+    const indent = text.slice(text.lastIndexOf("\n", bar) + 1, bar)
+    expect(indent.trim(), key).toBe("")
+    expect(text.indexOf(`\n${indent}</div>`, bar), key).toBeGreaterThan(at)
   }
   // a rule in its editor: the whole editor is a draft
   expect(read("settings/rules.html")).toContain(

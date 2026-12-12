@@ -2,7 +2,8 @@
   The Settings page: the settings in two groups (1.3.0), the server's own and
   the agents' (their values for all agents, under their topics), each value in
   its edit control with Save and Reset; then the rules, agents' own values
-  and the values resolved for one agent ID.
+  and the values resolved for one agent ID. Each section's heading folds and
+  opens it (section.ts).
 -->
 
 @if (state.loadError()) {
@@ -65,58 +66,62 @@
   </thead>
 </ng-template>
 
-<h2 class="first">Server Settings</h2>
-<p class="muted group-server">
-  Settings of the server itself. Each has one value. A change tells no agent.
-</p>
-<app-settings-message where="server" />
-@if (state.view(); as view) {
-  <table class="settings" data-group="server">
-    <ng-container [ngTemplateOutlet]="head" />
-    <tbody>
-      @for (key of state.serverKeys(); track key) {
-        <ng-container
-          [ngTemplateOutlet]="row"
-          [ngTemplateOutletContext]="{ $implicit: key, from: 'set' }"
-        />
-      }
-    </tbody>
-  </table>
-
-  <h2>Agent Settings</h2>
-  <p class="muted group-agent">
-    Settings that hold per agent. A value here holds for all agents; the rules
-    and an agent's own values below change it further. An active agent is told
-    when a value changes for it; one that is not active learns it inside its
-    next turn.
+<app-settings-section name="server" heading="Server Settings" [first]="true">
+  <p class="muted group-server">
+    Settings of the server itself. Each has one value. A change tells no agent.
   </p>
-  <app-settings-message where="all" />
-  <table class="settings" data-group="agent">
-    <ng-container [ngTemplateOutlet]="head" />
-    @for (part of state.topics(); track part.topic) {
+  <app-settings-message where="server" />
+  @if (state.view()) {
+    <table class="settings" data-group="server">
+      <ng-container [ngTemplateOutlet]="head" />
       <tbody>
-        @if (part.topic) {
-          <tr class="topic">
-            <th colspan="4" scope="rowgroup">{{ part.topic }}</th>
-          </tr>
-        }
-        @for (key of part.keys; track key) {
+        @for (key of state.serverKeys(); track key) {
           <ng-container
             [ngTemplateOutlet]="row"
-            [ngTemplateOutletContext]="{
-              $implicit: key,
-              from: 'set for all agents',
-            }"
+            [ngTemplateOutletContext]="{ $implicit: key, from: 'set' }"
           />
         }
       </tbody>
-    }
-  </table>
+    </table>
+  } @else if (!state.loadError()) {
+    <p class="muted">Loading...</p>
+  }
+</app-settings-section>
+
+@if (state.view()) {
+  <app-settings-section name="agent" heading="Agent Settings">
+    <p class="muted group-agent">
+      Settings that hold per agent. A value here holds for all agents; the
+      rules and an agent's own values below change it further. An active agent
+      is told when a value changes for it; one that is not active learns it
+      inside its next turn.
+    </p>
+    <app-settings-message where="all" />
+    <table class="settings" data-group="agent">
+      <ng-container [ngTemplateOutlet]="head" />
+      @for (part of state.topics(); track part.topic) {
+        <tbody>
+          @if (part.topic) {
+            <tr class="topic">
+              <th colspan="4" scope="rowgroup">{{ part.topic }}</th>
+            </tr>
+          }
+          @for (key of part.keys; track key) {
+            <ng-container
+              [ngTemplateOutlet]="row"
+              [ngTemplateOutletContext]="{
+                $implicit: key,
+                from: 'set for all agents',
+              }"
+            />
+          }
+        </tbody>
+      }
+    </table>
+  </app-settings-section>
 
   <app-rules />
   <app-agent-values />
-} @else if (!state.loadError()) {
-  <p class="muted">Loading...</p>
 }
 
 <app-resolved-lookup />

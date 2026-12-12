@@ -540,6 +540,7 @@ tr[app-fold] > th:focus-visible {
  * form's title line, the Costs tab's Days and Turns.
  */
 tr[app-fold] .chevron,
+h2.fold-heading .chevron,
 tr.expands .chevron,
 details.panel > summary::before,
 button.details::before {
@@ -571,6 +572,7 @@ details.panel > summary::before {
   }
 }
 tr[app-fold].folded .chevron,
+h2.fold-heading.folded .chevron,
 tr.expands[aria-expanded="false"] .chevron,
 details.panel:not([open]) > summary::before,
 button.details[aria-expanded="false"]::before {
@@ -579,6 +581,30 @@ button.details[aria-expanded="false"]::before {
 tr[app-fold] .fold-count {
   margin-left: 11px;
   font-weight: normal;
+}
+/*
+ * A section's heading on the Settings tab folds and opens its section (the
+ * owner, 2026-12-12: "on settings page i want sections to be collabsible"):
+ * a button across the heading's line that looks as the heading did, with the
+ * groups' chevron before its name.
+ */
+h2.fold-heading > button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  user-select: none;
+}
+h2.fold-heading > button:hover {
+  background: none;
+}
+h2.fold-heading > button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 /*
  * The "..." row at a table's (or group's) end: 25 more on a click anywhere
