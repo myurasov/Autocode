@@ -1,50 +1,33 @@
 <!--
-  The Settings section that looks up one agent ID: each setting's resolved value
-  and where it comes from. Its heading folds and opens it (section.ts).
+  The settings as one agent gets them (under its row on the Agents tab): each
+  agent setting's resolved value and where it comes from. A name shows without
+  its group; the whole name is its tooltip.
 -->
 
-<app-settings-section name="resolved" heading="Resolved for an Agent">
-  <p class="muted">
-    The agents' settings as an agent ID gets them from all of the above, and
-    where each one comes from.
-  </p>
-  <div class="toolbar">
-    <label for="resolve-agent">Agent ID</label>
-    <input
-      id="resolve-agent"
-      type="text"
-      spellcheck="false"
-      list="known-agents"
-      placeholder="for example kaggle:lead"
-      [value]="agent()"
-      (input)="agent.set($any($event.target).value)"
-      (keydown.enter)="lookup()"
-    />
-    <button type="button" [disabled]="busy()" (click)="lookup()">Show</button>
-  </div>
-  @if (error()) {
-    <p class="errmsg" role="alert">{{ error() }}</p>
-  }
-  @if (result(); as r) {
-    <table class="resolved" [attr.data-agent]="r.agent">
-      <thead>
-        <tr>
-          <th>Setting</th>
-          <th>
-            Value for <app-agent-link class="id-like" [id]="r.agent" />
-          </th>
-          <th>From</th>
+@if (error()) {
+  <p class="errmsg" role="alert">{{ error() }}</p>
+} @else if (!result()) {
+  <p class="muted" role="status">Reading the settings...</p>
+}
+@if (result(); as r) {
+  <table class="resolved" [attr.data-agent]="r.agent">
+    <thead>
+      <tr>
+        <th>Setting</th>
+        <th>Value</th>
+        <th>From</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (key of keys(); track key) {
+        <tr [attr.data-key]="key">
+          <td class="key id-like" [attr.title]="key">
+            <code [appId]="shortName(key)"></code>
+          </td>
+          <td class="value">{{ valueText(r.values[key]) }}</td>
+          <td class="from">{{ sourceText(r.sources[key]) }}</td>
         </tr>
-      </thead>
-      <tbody>
-        @for (key of keys(); track key) {
-          <tr [attr.data-key]="key">
-            <td class="key id-like"><code [appId]="key"></code></td>
-            <td class="value">{{ valueText(r.values[key]) }}</td>
-            <td class="from">{{ sourceText(r.sources[key]) }}</td>
-          </tr>
-        }
-      </tbody>
-    </table>
-  }
-</app-settings-section>
+      }
+    </tbody>
+  </table>
+}

@@ -111,7 +111,6 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   // Settings: the agent of a new value; a rule's pattern in its editor;
   // the lookup is a toolbar's; a value's field is shared (around)
   "settings/agent-values.html #agent-value-id": "draft",
-  "settings/resolved.html #resolve-agent": "filter",
   "settings/rules.html #rule-match": "around",
   "settings/value-input.ts #label()": "around",
   "sign-in/sign-in.html #token": "draft",

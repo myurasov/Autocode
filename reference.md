@@ -2173,7 +2173,10 @@ and Graph tabs are days in the server's zone.
 - **Status details.** A paused agent's tooltip says who paused it. An agent in `error` shows its error and one of
   `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
 - **In a row:** click the description to edit it; click the model to set it; **Pause**, **Resume**, **Retry**,
-  **New Token**, **Unregister**.
+  **New Token**, **Unregister**, **Settings**.
+- **Settings** in a row opens, under it, the agent settings as that agent gets them, and where each value comes
+  from: the built-in default, the value for all agents, a rule or the agent's own value. `autocode settings --agent
+  AGENT` prints the same.
 - **A click on the agent's Model cell** (or Enter on it) opens a small form under the row, with the agent's model
   and effort as they are.
   - **Model** is a list of the models that OpenCode has on the agent's machine, by provider. The model that the
@@ -2326,8 +2329,10 @@ and Graph tabs are days in the server's zone.
 
 - **Server Settings** and **Agent Settings**: the two groups, the agents' under their topics, each value with
   **Save**, and **Reset** to the default. A value of an agent setting here holds for all agents.
-- Pattern rules: edit, move, remove.
-- The agents' own values, and **Resolved for an Agent**: the values that one agent gets, and where each comes from.
+- **Agent Rules:** the pattern rules: edit, move, remove.
+- **Per-Agent Overrides:** the agents' own values: add, change, remove.
+- The tab shows a setting's name without `server.` or `agent.` in front; the tooltip has the whole name.
+- What one agent gets, and from where: **Settings** in its row on the Agents tab.
 - A mode setting lists its values. **Agent...** or **Job...** picks one.
 - **Linked Servers:** the links to other servers, to read only: each one's URL, state, last contact, the messages
   that wait for it, the next try and the last error. You add and remove links with the CLI: see

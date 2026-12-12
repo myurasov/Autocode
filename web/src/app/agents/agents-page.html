@@ -6,9 +6,10 @@
   error shows its error type and
   retries; a click on its description edits it, and one on its model opens
   a small form under the row (its model and effort, Set, Cancel, and a
-  refusal's words); Retry, Pause or Resume, New Token, Unregister), the agent a
-  link led to highlighted (or a line that says it is not there), and when
-  the list last loaded.
+  refusal's words); Retry, Pause or Resume, New Token, Unregister, and
+  Settings, which shows the settings as the agent gets them in a row under
+  its own), the agent a link led to highlighted (or a line that says it is
+  not there), and when the list last loaded.
 -->
 
 <div class="toolbar">
@@ -313,6 +314,19 @@
               >
                 Unregister
               </button>
+              <!-- the settings as this agent gets them, in a row under
+                   this one (the owner, 2026-12-12: "move resolve per agent
+                   to be a button in agents tab (in last col after
+                   unregister - Settings)") -->
+              <button
+                type="button"
+                title="The settings as this agent gets them"
+                [attr.aria-expanded]="settingsFor() === a.id"
+                (click)="toggleSettings(a)"
+                (keydown.escape)="closeSettings(a)"
+              >
+                Settings
+              </button>
             </div>
             }
           </td>
@@ -494,6 +508,13 @@
               @if (modelError()) {
                 <p class="errmsg" role="alert">{{ modelError() }}</p>
               }
+            </td>
+          </tr>
+        }
+        @if (settingsFor() === a.id) {
+          <tr class="detail agent-settings" [attr.data-settings]="a.id">
+            <td colspan="12">
+              <app-resolved-settings [agent]="a.id" [refresh]="reads()" />
             </td>
           </tr>
         }

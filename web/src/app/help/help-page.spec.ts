@@ -351,16 +351,31 @@ describe('HelpPage', () => {
       'Pick Agent… or Job… and a second list shows the registered agents or ' +
         'the jobs',
     );
-    // the tab's four parts, by their headings there
+    // the tab's parts, by their headings there (the owner, 2026-12-12:
+    // "rename rules to Agent Rules", "rename agents own values to
+    // Per-Agent Overrides")
     for (const part of [
       'Server Settings',
-      'Rules',
-      "Agents' Own Values",
-      'Resolved for an Agent',
+      'Agent Rules: values for the agents whose ID matches a pattern',
+      'Per-Agent Overrides: values for one agent',
       'Add a Rule',
       'Save Rule',
+      // a name shows without its group
+      'The tab shows a setting by its name without server. or agent. in ' +
+        'front: min_interval is agent.min_interval. Point at a name to see ' +
+        'it whole',
     ])
       expect(section(page, 'web-settings'), part).toContain(part);
+    // what one agent gets is a button of its row on the Agents tab now
+    for (const gone of ["Agents' Own Values", 'Resolved for an Agent'])
+      expect(section(page, 'web-settings'), gone).not.toContain(gone);
+    expect(section(page, 'web-agents')).toContain(
+      "Settings shows, under the agent's row, the agent settings as this " +
+        'agent gets them, and where each value comes from: the built-in ' +
+        'default, the value for all agents, an agent rule or a per-agent ' +
+        'override. It is read again with each refresh. Click Settings again ' +
+        'to close it.',
+    );
   });
 
   it('keeps to what Autocode has: messages are text, a wake merges by name and has no end of its own', async () => {
@@ -736,8 +751,8 @@ describe('HelpPage', () => {
     );
     expect(section(page, 'web-settings')).toContain(
       'Agent Settings: the settings that hold per agent (agent.), under ' +
-        'their topics. A value here holds for all agents; the rules and an ' +
-        "agent's own values change it further.",
+        'their topics. A value here holds for all agents; the agent rules ' +
+        'and the per-agent overrides change it further.',
     );
     expect(settings.find((r) => r[0] === 'agent.wake_mode')![2]).toBe(
       'periodic wakes an agent sets (every, cron, idle): set at once, ' +
@@ -1168,7 +1183,7 @@ describe('HelpPage', () => {
     expect(page.textContent).not.toContain('acl_');
     // the Settings tab lists them, to read only
     const settings = section(page, 'web-settings');
-    expect(settings).toContain('The tab has six parts');
+    expect(settings).toContain('The tab has five parts');
     expect(settings).toContain(
       'Linked Servers: the links to other servers, to read only: state, ' +
         'last contact, the messages that wait, the next try and the last ' +
@@ -1644,9 +1659,8 @@ describe('HelpPage', () => {
     const spend = section(page, 'spend');
     for (const part of [
       'hover over the second bar from the right',
-      "Open the Settings tab and go to Agents' Own Values",
-      'enter kaggle:lead in Agent ID, pick agent.daily_usd in Setting and ' +
-        'enter ' +
+      'Open the Settings tab and go to Per-Agent Overrides',
+      'enter kaggle:lead in Agent ID, pick daily_usd in Setting and enter ' +
         '20 in Value',
       'Click Add',
       'autocode settings set agent.daily_usd 20 --agent kaggle:lead',

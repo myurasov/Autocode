@@ -20,7 +20,9 @@
  * model/effort of the agent from web ui, cli and plugin with admin token")
  * opens a small form under the agent's row, with its model and effort: Set
  * sends them, the row shows the new ones, and a refusal's words show in the
- * form, which stays open.
+ * form, which stays open. The row's last button, Settings (the owner,
+ * 2026-12-12), shows under the row the settings as the agent gets them and
+ * where each value comes from (settings/resolved.ts).
  */
 
 import {
@@ -56,6 +58,7 @@ import { contains } from '../filter';
 import { Latest } from '../latest';
 import { ModelText, modelTip, priceText, shown } from '../model';
 import { MoreRow, Paged, paged } from '../more';
+import { ResolvedTable } from '../settings/resolved';
 import { SortHead, Sorting } from '../sort';
 import { Updated } from '../updated';
 
@@ -155,6 +158,7 @@ interface ModelOption {
     IdParts,
     ModelText,
     MoreRow,
+    ResolvedTable,
     RouterLink,
     SortHead,
     TimeText,
@@ -243,6 +247,14 @@ export class AgentsPage {
    * is chosen or typed in it, and why the last Set was refused.
    */
   protected readonly modelFor = signal<string | null>(null);
+  /*
+   * The agent whose settings, as it gets them, show under its row (the
+   * owner, 2026-12-12: "move resolve per agent to be a button in agents
+   * tab"): one agent's at a time. They are read again with each refresh of
+   * the list, which `reads` counts.
+   */
+  protected readonly settingsFor = signal<string | null>(null);
+  protected readonly reads = signal(0);
   protected readonly modelDraft = signal('');
   protected readonly effortDraft = signal('');
   protected readonly modelError = signal('');
@@ -431,6 +443,14 @@ export class AgentsPage {
       const open = this.modelFor();
       if (open && !agents.some((a) => a.id === open && a.registered !== false))
         this.closeModel();
+      // and its settings
+      const settings = this.settingsFor();
+      if (
+        settings &&
+        !agents.some((a) => a.id === settings && a.registered !== false)
+      )
+        this.settingsFor.set(null);
+      this.reads.update((n) => n + 1);
       this.listedFor.set(match);
       this.error.set('');
       this.updatedAt.set(Date.now());
@@ -550,8 +570,18 @@ export class AgentsPage {
       this.agents.update((list) => list.filter((a) => a.id !== agent.id));
       if (this.editing() === agent.id) this.endEdit();
       if (this.modelFor() === agent.id) this.closeModel();
+      if (this.settingsFor() === agent.id) this.settingsFor.set(null);
       return `Unregistered ${agent.id}.`;
     });
+  }
+
+  // The agent's Settings button: its settings open under its row, or close.
+  protected toggleSettings(agent: Agent): void {
+    this.settingsFor.update((id) => (id === agent.id ? null : agent.id));
+  }
+
+  protected closeSettings(agent: Agent): void {
+    if (this.settingsFor() === agent.id) this.settingsFor.set(null);
   }
 
   protected async pause(agent: Agent): Promise<void> {

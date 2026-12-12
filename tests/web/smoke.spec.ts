@@ -532,7 +532,9 @@ test("admin: Settings shows agent.min_interval 1m and saves 2m", async ({
   await expect(row.locator("td.from")).toHaveText("built-in default")
   await value.fill("2m")
   await row.locator("td.value").getByRole("button", { name: "Save" }).click()
-  await expect(page.getByText("Saved agent.min_interval.")).toBeVisible()
+  // the page shows a setting's name without its group (the owner,
+  // 2026-12-12)
+  await expect(page.getByText("Saved min_interval.")).toBeVisible()
   await expect(value).toHaveValue("2m")
   await expect(row.locator("td.from")).toHaveText("set for all agents")
   await page.reload()
@@ -555,17 +557,18 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
   await expect(page.locator("h2.fold-heading > button")).toHaveText([
     "Server Settings",
     "Agent Settings",
-    "Rules",
-    "Agents' Own Values",
-    "Resolved for an Agent",
+    // "Agent Rules" and "Per-Agent Overrides" by the owner's word of
+    // 2026-12-12; Resolved for an Agent went to the Agents tab
+    "Agent Rules",
+    "Per-Agent Overrides",
     "Linked Servers",
   ])
-  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "true")
+  await expect(heading("Agent Rules")).toHaveAttribute("aria-expanded", "true")
   await expect(rules).toBeVisible()
   // the heading looks as it did: its own size and weight, no button's frame
   const h2 = page.locator("h2.fold-heading").nth(2)
   for (const property of ["font-size", "font-weight", "color"])
-    await expect(heading("Rules")).toHaveCSS(
+    await expect(heading("Agent Rules")).toHaveCSS(
       property,
       await h2.evaluate(
         (h, p) => getComputedStyle(h).getPropertyValue(p),
@@ -573,11 +576,11 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
       ),
     )
   await expect(h2).toHaveCSS("font-size", "16px")
-  await expect(heading("Rules")).toHaveCSS("border-top-width", "0px")
-  await expect(heading("Rules")).toHaveCSS("padding-left", "0px")
-  await expect(heading("Rules")).toHaveCSS("cursor", "pointer")
+  await expect(heading("Agent Rules")).toHaveCSS("border-top-width", "0px")
+  await expect(heading("Agent Rules")).toHaveCSS("padding-left", "0px")
+  await expect(heading("Agent Rules")).toHaveCSS("cursor", "pointer")
   // the chevron of the tables' groups, open
-  const chevron = heading("Rules").locator(".chevron")
+  const chevron = heading("Agent Rules").locator(".chevron")
   const groups = await page.evaluate(() => {
     const probe = document.createElement("table")
     probe.innerHTML =
@@ -596,8 +599,8 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
   ).toEqual(groups)
   await expect(chevron).toHaveCSS("transform", "none")
   // a click folds it: its heading stays, the other sections too
-  await heading("Rules").click()
-  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "false")
+  await heading("Agent Rules").click()
+  await expect(heading("Agent Rules")).toHaveAttribute("aria-expanded", "false")
   await expect(rules).toBeHidden()
   await expect(agents).toBeVisible()
   await expect(chevron).not.toHaveCSS("transform", "none")
@@ -610,14 +613,14 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
   await expect(value).toHaveValue("7m")
   // after a reload the folded section is folded
   await page.reload()
-  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "false")
+  await expect(heading("Agent Rules")).toHaveAttribute("aria-expanded", "false")
   await expect(rules).toBeHidden()
   await expect(agents).toBeVisible()
   // by the keyboard: Enter and Space on the heading
-  await heading("Rules").focus()
+  await heading("Agent Rules").focus()
   await page.keyboard.press("Enter")
   await expect(rules).toBeVisible()
-  await expect(heading("Rules")).toHaveAttribute("aria-expanded", "true")
+  await expect(heading("Agent Rules")).toHaveAttribute("aria-expanded", "true")
   await page.keyboard.press("Space")
   await expect(rules).toBeHidden()
   await page.keyboard.press("Space")
@@ -626,6 +629,170 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
   expect(
     await page.evaluate(() => localStorage.getItem("autocode.fold.settings")),
   ).toBe("[]")
+})
+
+// The owner, 2026-12-12, after the mock of the Settings tab: "rename agents
+// own values to Per-Agent Overrides", "rename rules to Agent Rules", "omit
+// server. and agent. prefixes in setting valuye on settings page in web ui".
+test("Settings: a setting's name shows without its group, in the tables, a rule and an override; the whole name is its tooltip", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const change = (data: unknown) =>
+    api.patch("/v1/settings", { headers: bearer(admin), data })
+  const before = await (
+    await api.get("/v1/settings", { headers: bearer(admin) })
+  ).json()
+  try {
+    expect(
+      (
+        await change({
+          rules: [
+            ...before.rules,
+            { match: "names:*", settings: { "agent.check_output": 1500 } },
+          ],
+          agents: { "names:one": { "agent.cap_warn": "80%" } },
+        })
+      ).ok(),
+    ).toBe(true)
+    await signIn(page, admin)
+    await openTab(page, "Settings")
+    // the two tables
+    const key = (name: string) =>
+      page.locator(`table.settings tr[data-key="${name}"] td.key`)
+    await expect(key("server.timezone")).toHaveText("timezone")
+    await expect(key("server.timezone")).toHaveAttribute(
+      "title",
+      "server.timezone",
+    )
+    await expect(key("agent.min_interval")).toHaveText("min_interval")
+    await expect(key("agent.min_interval")).toHaveAttribute(
+      "title",
+      "agent.min_interval",
+    )
+    expect(
+      (await page.locator("table.settings td.key").allTextContents()).filter(
+        (name) => /^\s*(server|agent)\./.test(name),
+      ),
+    ).toEqual([])
+    // a rule
+    const rule = page.locator("table.rules tr", { hasText: "names:*" })
+    await expect(rule.locator(".pair")).toHaveText("check_output = 1500")
+    await expect(rule.locator(".pair code")).toHaveAttribute(
+      "title",
+      "agent.check_output",
+    )
+    await rule.getByRole("button", { name: "Edit", exact: true }).click()
+    const listed = page.locator('.editor select[aria-label="Setting 1"]')
+    await expect(listed).toHaveValue("agent.check_output")
+    await expect(listed.locator("option:checked")).toHaveText("check_output")
+    await page
+      .locator(".editor")
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click()
+    // an override
+    const own = page.locator(
+      'table.agent-values tr[data-agent="names:one"][data-key="agent.cap_warn"]',
+    )
+    await expect(own.locator("td.key")).toHaveText("cap_warn")
+    await expect(own.locator("td.key")).toHaveAttribute(
+      "title",
+      "agent.cap_warn",
+    )
+    expect(
+      (await page.locator("#agent-value-key option").allTextContents()).filter(
+        (name) => name.trim().startsWith("agent."),
+      ),
+    ).toEqual([])
+    await expect(page.locator("#agent-value-key")).toHaveValue(/^agent\./)
+    // no lookup of an agent here any more
+    await expect(page.locator("#resolve-agent")).toHaveCount(0)
+    await expect(page.getByText("Resolved for an Agent")).toHaveCount(0)
+  } finally {
+    await change({
+      rules: before.rules,
+      agents: { "names:one": { "agent.cap_warn": null } },
+    })
+    await api.dispose()
+  }
+})
+
+// The owner, 2026-12-12: "move resolve per agent to be a button in agents
+// tab (in last col after unregister - Settings)".
+test("Agents: Settings, the last button of an agent's row, shows the settings as the agent gets them under its row, and reads them again with the page", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const own = (value: unknown) =>
+    api.patch("/v1/settings", {
+      headers: bearer(admin),
+      data: { agents: { "smoke:agent": { "agent.check_output": value } } },
+    })
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await signIn(page, admin)
+    const row = page.locator('table.agents tr[data-agent="smoke:agent"]')
+    await expect(row.locator("td.actions button").last()).toHaveText("Settings")
+    const button = row.getByRole("button", { name: "Settings", exact: true })
+    await expect(button).toHaveAttribute("aria-expanded", "false")
+    const wide = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      )
+    const widthBefore = await wide()
+    await button.click()
+    await expect(button).toHaveAttribute("aria-expanded", "true")
+    const opened = page.locator(
+      'table.agents tr.agent-settings[data-settings="smoke:agent"]',
+    )
+    const table = opened.locator("table.resolved")
+    await expect(table.locator("thead th")).toHaveText([
+      "Setting",
+      "Value",
+      "From",
+    ])
+    // every setting of the agents, by its name without the group; none of
+    // the server's
+    const keys = Object.keys(
+      (await (await api.get("/v1/settings", { headers: bearer(admin) })).json())
+        .schema,
+    )
+    await expect(table.locator("tbody td.key")).toHaveText(
+      keys
+        .filter((key) => key.startsWith("agent."))
+        .map((key) => key.slice("agent.".length)),
+    )
+    const output = table.locator('tr[data-key="agent.check_output"]')
+    await expect(output.locator("td.key")).toHaveAttribute(
+      "title",
+      "agent.check_output",
+    )
+    await expect(output.locator("td.from")).not.toHaveText(
+      "a per-agent override",
+    )
+    // it does not make the page wider
+    expect(await wide()).toBeLessThanOrEqual(widthBefore)
+    // an override set meanwhile shows with the page's next refresh (10 s),
+    // without a click
+    expect((await own(1234)).ok()).toBe(true)
+    await expect(output.locator("td.value")).toHaveText("1234", {
+      timeout: 20_000,
+    })
+    await expect(output.locator("td.from")).toHaveText("a per-agent override")
+    // a second click closes it
+    await button.click()
+    await expect(opened).toHaveCount(0)
+    await expect(button).toHaveAttribute("aria-expanded", "false")
+    // by the keyboard: Enter opens, Escape closes
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await expect(opened).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(opened).toHaveCount(0)
+  } finally {
+    await own(null)
+    await api.dispose()
+  }
 })
 
 test("admin: Inbox, Messages and Wakes show the fixture's rows", async ({
@@ -1519,7 +1686,8 @@ test("id cells: an agent's ID breaks only at punctuation, the other IDs anywhere
   expect(seen.Messages.some((id) => /^m_\w+$/.test(id))).toBe(true)
   expect(seen.Inbox).toContain(LONG.agent)
   expect(seen.Costs).toContain(LONG.agent)
-  expect(seen.Settings).toContain("agent.min_interval")
+  // a setting's name, shown without its group (the owner, 2026-12-12)
+  expect(seen.Settings).toContain("min_interval")
   expect(seen.History).toContain("smoke:agent")
   expect(seen.History).toContain("smoke:host:1")
   expect(seen.Locks).toContain("gpu-0")
@@ -2457,8 +2625,9 @@ test("layout: Settings keeps each setting's name on one line, and the two groups
             }
           }),
         )
+      // a name shows without its group (the owner, 2026-12-12)
       expect(names.map((n) => n.name).sort(), `${width}`).toEqual(
-        [...keys].sort(),
+        keys.map((key) => key.replace(/^(server|agent)\./, "")).sort(),
       )
       expect(
         names.filter((n) => n.lines !== 1 || n.broken > 0),
@@ -2515,7 +2684,7 @@ test("Settings: a mode's Agent… lists the agents and saves agent:<id>", async 
   try {
     await row.getByRole("button", { name: "Save", exact: true }).click()
     await expect(page.getByRole("status").first()).toHaveText(
-      "Saved agent.approval_mode.",
+      "Saved approval_mode.",
     )
     await expect(row.locator("td.from")).toHaveText("set for all agents")
     const cell = await row.locator("td.value").boundingBox()
@@ -5300,7 +5469,8 @@ test("layout: at 1024 px a wide page scrolls inside the frame", async ({
     expect((await overflow(page)).page, tab).toBe(0)
   }
   await openTab(page, "Agents")
-  const last = row.getByRole("button", { name: "Unregister", exact: true })
+  // the row's last button (Settings since the owner's word of 2026-12-12)
+  const last = row.getByRole("button", { name: "Settings", exact: true })
   await page.locator("#frame").evaluate((f) => {
     f.scrollLeft = f.scrollWidth
   })
@@ -5317,10 +5487,15 @@ test("layout: wrapped action buttons have space between their lines", async ({
   const buttons = page.locator(
     `table.agents tr[data-agent="${LONG.agent}"] td.actions button`,
   )
-  // Pause, New Token, Unregister (no Edit: the owner, 2026-11-17; no
-  // Model... of 1.4.0 since a click on the Model cell opens its form: the
-  // owner, 2026-12-06)
-  await expect(buttons).toHaveCount(3)
+  // Pause, New Token, Unregister, Settings (no Edit: the owner,
+  // 2026-11-17; no Model... of 1.4.0 since a click on the Model cell opens
+  // its form: the owner, 2026-12-06; Settings: the owner, 2026-12-12)
+  await expect(buttons).toHaveText([
+    "Pause",
+    "New Token",
+    "Unregister",
+    "Settings",
+  ])
   const boxes = await buttons.evaluateAll((all) =>
     all.map((b) => b.getBoundingClientRect()),
   )
@@ -6082,7 +6257,7 @@ test("layout: every button's text is 15 px", async ({ page }) => {
         .evaluateAll((all) => all.map((b) => getComputedStyle(b).fontSize))
   }
   expect(sizes).toEqual(Object.fromEntries(TABS.map((t) => [t, ["15px"]])))
-  expect(headings).toEqual(Array(6).fill("16px"))
+  expect(headings).toEqual(Array(5).fill("16px"))
 })
 
 // Settings: Save and Reset sit as close as the Agents row buttons and are as

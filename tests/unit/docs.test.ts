@@ -1336,3 +1336,23 @@ test("Help and the reference say that the Settings tab's sections fold and open"
       "page remembers the folded sections in your browser.",
   )
 })
+
+// The owner, 2026-12-12, after the mock of the Settings tab: Agent Rules,
+// Per-Agent Overrides, names without their group, and an agent's resolved
+// settings as a button of its row on the Agents tab.
+test("the reference names the Settings tab's sections as they are, and the Agents tab's Settings button", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**New Token**, **Unregister**, **Settings**.",
+    "- **Settings** in a row opens, under it, the agent settings as that " +
+      "agent gets them, and where each value comes from: the built-in " +
+      "default, the value for all agents, a rule or the agent's own value. " +
+      "`autocode settings --agent AGENT` prints the same.",
+    "- **Agent Rules:** the pattern rules: edit, move, remove.",
+    "- **Per-Agent Overrides:** the agents' own values: add, change, remove.",
+    "- The tab shows a setting's name without `server.` or `agent.` in " +
+      "front; the tooltip has the whole name.",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("Resolved for an Agent")
+})

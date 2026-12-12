@@ -8,7 +8,12 @@ import type { Rule } from '../api';
 import { IdParts } from '../breaks';
 import { valueText } from '../format';
 import { SettingsMessage } from './settings-message';
-import { type Draft, draftOf, SettingsState } from './settings-state';
+import {
+  type Draft,
+  draftOf,
+  SettingsState,
+  shortName,
+} from './settings-state';
 import { ValueInput } from './value-input';
 import { SettingsSection } from './section';
 
@@ -29,6 +34,7 @@ interface DraftRule {
 export class Rules {
   protected readonly state = inject(SettingsState);
   protected readonly valueText = valueText;
+  protected readonly shortName = shortName;
 
   protected readonly rules = computed(() => this.state.view()?.rules ?? []);
   protected readonly draft = signal<DraftRule | null>(null);

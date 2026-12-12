@@ -2139,7 +2139,7 @@ describe('AgentsPage', () => {
         [...row(page, 'kaggle:lead').querySelectorAll('td.actions button')].map(
           (b) => text(b),
         ),
-      ).toEqual(['Pause', 'New Token', 'Unregister']);
+      ).toEqual(['Pause', 'New Token', 'Unregister', 'Settings']);
       // a gone agent has nothing to do on it
       expect(
         row(page, 'kaggle:gone').querySelectorAll('td.actions button').length,
@@ -2435,6 +2435,158 @@ describe('AgentsPage', () => {
       // and the order is no longer held for it
       await openForm(page, 'kaggle:worker');
       expect(form(page, 'kaggle:worker')).not.toBeNull();
+    });
+  });
+
+  /*
+   * The owner, 2026-12-12: "move resolve per agent to be a button in agents
+   * tab (in last col after unregister - Settings)": the settings as an agent
+   * gets them, and where each comes from, in a row under the agent's row.
+   */
+  describe('the settings an agent gets', () => {
+    const row = (page: HTMLElement, id: string) =>
+      page.querySelector(`tr[data-agent="${id}"]`)!;
+    const shown = (page: HTMLElement, id?: string) =>
+      page.querySelector(
+        id ? `tr.agent-settings[data-settings="${id}"]` : 'tr.agent-settings',
+      );
+    const asked = (id: string) =>
+      http.expectOne(
+        (r) => r.url === '/v1/settings' && r.params.get('agent') === id,
+      );
+    const answer = (id: string, interval = '2m') => ({
+      agent: id,
+      values: { 'agent.min_interval': interval, 'server.history_days': 30 },
+      sources: {
+        'agent.min_interval': 'agent',
+        'server.history_days': 'default',
+      },
+    });
+
+    it("Settings, the last button of an agent's row, opens them under the row and closes them; one agent's at a time; Escape closes", async () => {
+      const page = await open();
+      const settings = button(row(page, 'kaggle:lead'), 'Settings')!;
+      // the last button, after Unregister
+      expect(
+        [...row(page, 'kaggle:lead').querySelectorAll('td.actions button')]
+          .map((b) => text(b))
+          .slice(-2),
+      ).toEqual(['Unregister', 'Settings']);
+      expect(settings.type).toBe('button');
+      expect(settings.getAttribute('aria-expanded')).toBe('false');
+      expect(shown(page)).toBeNull();
+      http.expectNone((r) => r.url === '/v1/settings');
+      settings.click();
+      await settle(fixture);
+      expect(settings.getAttribute('aria-expanded')).toBe('true');
+      const opened = shown(page, 'kaggle:lead')!;
+      // right under its agent's row, across the table
+      expect(row(page, 'kaggle:lead').nextElementSibling).toBe(opened);
+      expect(opened.classList).toContain('detail');
+      expect(opened.querySelector('td')!.getAttribute('colspan')).toBe('12');
+      expect(text(opened)).toBe('Reading the settings...');
+      asked('kaggle:lead').flush(answer('kaggle:lead'));
+      await settle(fixture);
+      expect(
+        [...opened.querySelectorAll('table.resolved tbody tr')].map((tr) =>
+          [...tr.querySelectorAll('td')].map((td) => text(td)),
+        ),
+      ).toEqual([['min_interval', '2m', 'a per-agent override']]);
+      // another agent's: the first closes
+      button(row(page, 'kaggle:worker'), 'Settings')!.click();
+      await settle(fixture);
+      expect(shown(page, 'kaggle:lead')).toBeNull();
+      expect(settings.getAttribute('aria-expanded')).toBe('false');
+      expect(row(page, 'kaggle:worker').nextElementSibling).toBe(
+        shown(page, 'kaggle:worker'),
+      );
+      asked('kaggle:worker').flush(answer('kaggle:worker', '1m'));
+      await settle(fixture);
+      // a second click closes
+      button(row(page, 'kaggle:worker'), 'Settings')!.click();
+      await settle(fixture);
+      expect(shown(page)).toBeNull();
+      // Escape on the button closes, and does nothing when it is closed
+      settings.click();
+      await settle(fixture);
+      asked('kaggle:lead').flush(answer('kaggle:lead'));
+      await settle(fixture);
+      press(settings, 'Escape');
+      await settle(fixture);
+      expect(shown(page)).toBeNull();
+      press(settings, 'Escape');
+      await settle(fixture);
+      expect(shown(page)).toBeNull();
+    });
+
+    it('they are read again with each refresh of the page, and stand after the model form when both are open', async () => {
+      const page = await open();
+      button(row(page, 'kaggle:lead'), 'Settings')!.click();
+      await settle(fixture);
+      asked('kaggle:lead').flush(answer('kaggle:lead'));
+      await settle(fixture);
+      button(page, 'Refresh')!.click();
+      load();
+      await settle(fixture);
+      asked('kaggle:lead').flush(answer('kaggle:lead', '7m'));
+      await settle(fixture);
+      expect(
+        text(shown(page, 'kaggle:lead')!.querySelector('tbody td.value')),
+      ).toBe('7m');
+      // the model form opens right under the row; the settings after it
+      (
+        row(page, 'kaggle:lead').querySelector('td.model') as HTMLElement
+      ).click();
+      await settle(fixture);
+      // (its machine has no list of models: the typed fields stand in)
+      apiError(
+        http.expectOne('/v1/agents/kaggle%3Alead/models'),
+        409,
+        'models_unknown',
+        'no list',
+      );
+      await settle(fixture);
+      const form = page.querySelector('tr.model-form')!;
+      expect(row(page, 'kaggle:lead').nextElementSibling).toBe(form);
+      expect(form.nextElementSibling).toBe(shown(page, 'kaggle:lead'));
+    });
+
+    it('they go with their agent: unregistered here, or gone from the list; a gone agent has no button', async () => {
+      const page = await open();
+      button(row(page, 'kaggle:lead'), 'Settings')!.click();
+      await settle(fixture);
+      asked('kaggle:lead').flush(answer('kaggle:lead'));
+      await settle(fixture);
+      // gone from the list at a refresh
+      button(page, 'Refresh')!.click();
+      load([AGENTS[1]!]);
+      await settle(fixture);
+      expect(shown(page)).toBeNull();
+      http.expectNone((r) => r.url === '/v1/settings');
+      // it comes back: its settings do not open by themselves
+      button(page, 'Refresh')!.click();
+      load();
+      await settle(fixture);
+      expect(shown(page)).toBeNull();
+      // unregistered here
+      button(row(page, 'kaggle:worker'), 'Settings')!.click();
+      await settle(fixture);
+      asked('kaggle:worker').flush(answer('kaggle:worker'));
+      await settle(fixture);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      button(row(page, 'kaggle:worker'), 'Unregister')!.click();
+      http.expectOne('/v1/agents/kaggle%3Aworker').flush({
+        unregistered: 'kaggle:worker',
+      });
+      await settle(fixture);
+      confirm.mockRestore();
+      expect(shown(page)).toBeNull();
+      // shown as gone (the Unregistered box): no button, and nothing opens
+      button(page, 'Refresh')!.click();
+      load([{ ...AGENTS[1]!, registered: false }, AGENTS[0]!]);
+      await settle(fixture);
+      expect(button(row(page, 'kaggle:worker'), 'Settings')).toBeUndefined();
+      expect(shown(page)).toBeNull();
     });
   });
 });

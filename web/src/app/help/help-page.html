@@ -501,10 +501,10 @@
       day:
     </p>
     <ol>
-      <li>Open the Settings tab and go to Agents' Own Values.</li>
+      <li>Open the Settings tab and go to Per-Agent Overrides.</li>
       <li>
         Under its table, enter <code>kaggle:lead</code> in Agent ID, pick
-        <code>agent.daily_usd</code> in Setting and enter <code>20</code> in Value.
+        <code>daily_usd</code> in Setting and enter <code>20</code> in Value.
       </li>
       <li>
         Click Add. The value shows in the table, and the agent's Daily Cap on
@@ -1818,6 +1818,13 @@ autocode job set daily-report --host HOST --model MODEL \
         keeps running. Its messages to you that you have not answered or
         closed stay in the Inbox.
       </li>
+      <li>
+        Settings shows, under the agent's row, the agent settings as this
+        agent gets them, and where each value comes from: the built-in
+        default, the value for all agents, an agent rule or a per-agent
+        override. It is read again with each refresh. Click Settings again to
+        close it.
+      </li>
     </ul>
     <p>Above the table:</p>
     <ul>
@@ -2268,7 +2275,7 @@ autocode job set daily-report --host HOST --model MODEL \
       <span class="n">{{ sec['web-settings'].n }}</span>
       {{ sec['web-settings'].label }}
     </h3>
-    <p>The tab has six parts:</p>
+    <p>The tab has five parts:</p>
     <ul>
       <li>
         Server Settings: the settings of the server itself
@@ -2279,22 +2286,19 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         Agent Settings: the settings that hold per agent
         (<code>agent.</code>), under their topics. A value here holds for all
-        agents; the rules and an agent's own values change it further.
+        agents; the agent rules and the per-agent overrides change it
+        further.
       </li>
       <li>
-        Rules: values for the agents whose ID matches a pattern. Click Add a
-        Rule, fill in Match, click Add a Setting for each value, then Save
-        Rule. The arrows move a rule up or down: the first rule that matches
-        an agent counts.
+        Agent Rules: values for the agents whose ID matches a pattern. Click
+        Add a Rule, fill in Match, click Add a Setting for each value, then
+        Save Rule. The arrows move a rule up or down: the first rule that
+        matches an agent counts.
       </li>
       <li>
-        Agents' Own Values: values for one agent. To add one, fill in Agent
+        Per-Agent Overrides: values for one agent. To add one, fill in Agent
         ID, Setting and Value under the table and click Add. Change and Remove
         are in each row.
-      </li>
-      <li>
-        Resolved for an Agent: enter an Agent ID and click Show. You see the
-        value of every agent setting for that agent and where it comes from.
       </li>
       <li>
         Linked Servers: the links to other servers, to read only: state,
@@ -2307,6 +2311,16 @@ autocode job set daily-report --host HOST --model MODEL \
     <p>
       Click a part's heading to fold it, and again to open it. The page
       remembers the folded parts in your browser.
+    </p>
+    <p>
+      The tab shows a setting by its name without <code>server.</code> or
+      <code>agent.</code> in front: <code>min_interval</code> is
+      <code>agent.min_interval</code>. Point at a name to see it whole. The
+      CLI and this Help write the whole name.
+    </p>
+    <p>
+      To see what one agent gets, and from where, click Settings in its row
+      on the Agents tab.
     </p>
     <p>
       A mode setting (agent.question_mode, agent.permission_mode, agent.approval_mode) is a list

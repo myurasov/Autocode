@@ -30,6 +30,16 @@ export function draftOf(value: SettingValue | undefined): Draft {
       : String(value);
 }
 
+/*
+ * A setting's name as the Settings tab shows it: without its group in front
+ * (the owner, 2026-12-12: "omit server. and agent. prefixes"), which the
+ * section says. The name itself keeps it: in what is sent, in a field's label
+ * and in the name's tooltip.
+ */
+export function shortName(key: string): string {
+  return key.replace(/^(server|agent)\./, '');
+}
+
 // A mode's Agent… or Job… before one is picked: nothing to save yet.
 export function incomplete(value: Draft): boolean {
   return value === 'agent:' || value === 'job:';

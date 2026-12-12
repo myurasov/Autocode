@@ -1,8 +1,8 @@
 /*
  * Unit tests of the Settings page against a mocked server: server values saved,
- * reset and refused, lists and checkboxes, the rules editor, agents' own
- * values, and the values resolved for one agent (agent IDs link to their rows
- * on the Agents page).
+ * reset and refused, lists and checkboxes, the agent rules' editor and the
+ * per-agent overrides (agent IDs link to their rows on the Agents page); a
+ * setting's name without its group; the sections that fold.
  */
 
 import type {
@@ -149,9 +149,11 @@ describe('SettingsPage', () => {
   const SECTIONS: [name: string, heading: string, holds: string][] = [
     ['server', 'Server Settings', 'table.settings[data-group="server"]'],
     ['agent', 'Agent Settings', 'table.settings[data-group="agent"]'],
-    ['rules', 'Rules', 'table.rules'],
-    ['agent-values', "Agents' Own Values", 'table.agent-values'],
-    ['resolved', 'Resolved for an Agent', '#resolve-agent'],
+    // the owner, 2026-12-12: "rename rules to Agent Rules", "rename agents
+    // own values to Per-Agent Overrides"; Resolved for an Agent went to the
+    // Agents tab ("move resolve per agent to be a button in agents tab")
+    ['rules', 'Agent Rules', 'table.rules'],
+    ['agent-values', 'Per-Agent Overrides', 'table.agent-values'],
     ['links', 'Linked Servers', 'p.none'],
   ];
 
@@ -197,15 +199,22 @@ describe('SettingsPage', () => {
       expect(section.contains(button), title).toBe(false);
     }
     expect(folded()).toEqual([]);
+    // no lookup of an agent ID here any more
+    expect(page.querySelector('#resolve-agent, table.resolved')).toBeNull();
+    expect(text(page)).not.toContain('Resolved for an Agent');
   });
 
   it('sections: a click on the heading folds one and opens it; the folded ones are kept in the browser', async () => {
     const page = await open();
-    heading(page, 'Rules').click();
+    heading(page, 'Agent Rules').click();
     await settle(fixture);
-    expect(heading(page, 'Rules').getAttribute('aria-expanded')).toBe('false');
-    expect(heading(page, 'Rules').parentElement!.classList).toContain('folded');
-    expect(body(page, 'Rules').hidden).toBe(true);
+    expect(heading(page, 'Agent Rules').getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    expect(heading(page, 'Agent Rules').parentElement!.classList).toContain(
+      'folded',
+    );
+    expect(body(page, 'Agent Rules').hidden).toBe(true);
     // the others are as they were
     for (const [, title] of SECTIONS.filter(([name]) => name !== 'rules')) {
       expect(body(page, title).hidden, title).toBe(false);
@@ -219,31 +228,35 @@ describe('SettingsPage', () => {
     expect(body(page, 'Linked Servers').hidden).toBe(true);
     expect(folded()).toEqual(['links', 'rules']);
     // and open again
-    heading(page, 'Rules').click();
+    heading(page, 'Agent Rules').click();
     await settle(fixture);
-    expect(heading(page, 'Rules').getAttribute('aria-expanded')).toBe('true');
-    expect(heading(page, 'Rules').parentElement!.classList).not.toContain(
+    expect(heading(page, 'Agent Rules').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(heading(page, 'Agent Rules').parentElement!.classList).not.toContain(
       'folded',
     );
-    expect(body(page, 'Rules').hidden).toBe(false);
+    expect(body(page, 'Agent Rules').hidden).toBe(false);
     expect(folded()).toEqual(['links']);
   });
 
   it('sections: a page opened with sections folded in this browser starts with them folded', async () => {
     localStorage.setItem(
       'autocode.fold.settings',
-      JSON.stringify(['agent', 'resolved']),
+      // "resolved" is a section this page had once: a name it does not
+      // know folds nothing
+      JSON.stringify(['agent', 'agent-values', 'resolved']),
     );
     const page = await open();
     for (const [name, title] of SECTIONS) {
-      const is = name === 'agent' || name === 'resolved';
+      const is = name === 'agent' || name === 'agent-values';
       expect(body(page, title).hidden, title).toBe(is);
       expect(heading(page, title).getAttribute('aria-expanded'), title).toBe(
         String(!is),
       );
     }
     // every heading shows, a folded section's too
-    expect(page.querySelectorAll('h2').length).toBe(6);
+    expect(page.querySelectorAll('h2').length).toBe(5);
   });
 
   it('sections: a folded one is hidden, not removed: what was typed in it is there when it opens', async () => {
@@ -426,7 +439,8 @@ describe('SettingsPage', () => {
     );
     expect(text(page.querySelector('p.group-agent'))).toBe(
       'Settings that hold per agent. A value here holds for all agents; ' +
-        "the rules and an agent's own values below change it further. An " +
+        'the agent rules and the per-agent overrides below change it ' +
+        'further. An ' +
         'active agent is told when a value changes for it; one that is ' +
         'not active learns it inside its next turn.',
     );
@@ -440,12 +454,16 @@ describe('SettingsPage', () => {
     expect(button(min.querySelector('td.value')!, 'Save')).toBeTruthy();
     expect(button(min.querySelector('td.value')!, 'Reset')).toBeTruthy();
     expect(text(min.querySelector('td.from'))).toBe('built-in default');
-    // A setting's key breaks only after "_" (the owner, 2026-11-03).
+    // A setting's key breaks only after "_" (the owner, 2026-11-03). It
+    // shows without its group, which the section says (the owner,
+    // 2026-12-12: "omit server. and agent. prefixes"); the whole name is
+    // its tooltip.
     expect(min.querySelector('td.key')!.classList).toContain('id-like');
-    expect(parts(min.querySelector('td.key'))).toEqual([
-      'agent.min_',
-      'interval',
-    ]);
+    expect(parts(min.querySelector('td.key'))).toEqual(['min_', 'interval']);
+    expect(text(min.querySelector('td.key'))).toBe('min_interval');
+    expect(min.querySelector('td.key')!.getAttribute('title')).toBe(
+      'agent.min_interval',
+    );
     expect(min.querySelector('td.help')!.classList).not.toContain('id-like');
     // the group says whose a setting is: no Scope column
     expect(min.querySelector('td.scope')).toBeNull();
@@ -453,6 +471,18 @@ describe('SettingsPage', () => {
       'at most one injection per session this often',
     );
     const days = row(page, 'server.history_days');
+    expect(text(days.querySelector('td.key'))).toBe('history_days');
+    expect(days.querySelector('td.key')!.getAttribute('title')).toBe(
+      'server.history_days',
+    );
+    // a name without a group shows as it is
+    expect(text(row(page, 'sample_switch').querySelector('td.key'))).toBe(
+      'sample_switch',
+    );
+    // the field's label keeps the whole name
+    expect(
+      days.querySelector('td.value input')!.getAttribute('aria-label'),
+    ).toBe('Value of server.history_days');
     expect(shown(page, 'server.history_days')).toBe('7');
     expect(text(days.querySelector('td.from'))).toBe('set');
     expect(shown(page, 'sample_switch')).toBe(true);
@@ -543,9 +573,7 @@ describe('SettingsPage', () => {
     expect(text(row(page, 'agent.min_interval').querySelector('td.from'))).toBe(
       'set for all agents',
     );
-    expect(text(page.querySelector('.notice'))).toBe(
-      'Saved agent.min_interval.',
-    );
+    expect(text(page.querySelector('.notice'))).toBe('Saved min_interval.');
     // the outcome stands in the group of the setting: above the agents' table
     expect(
       page
@@ -639,6 +667,9 @@ describe('SettingsPage', () => {
     await settle(fixture);
     expect(text(row(page, 'agent.min_interval').querySelector('td.from'))).toBe(
       'built-in default',
+    );
+    expect(text(page.querySelector('.notice'))).toBe(
+      'min_interval is back to its built-in default.',
     );
   });
 
@@ -784,6 +815,18 @@ describe('SettingsPage', () => {
         text(r.querySelector('td.match')),
       );
     expect(rules()).toEqual(['kaggle:*', 'a:*']);
+    // a rule's settings by their names without the group; the whole name
+    // is the tooltip
+    const pair = page.querySelector('table.rules tr[data-rule="1"] .pair')!;
+    expect(text(pair)).toBe('question_mode = auto_answer');
+    expect(pair.querySelector('code')!.getAttribute('title')).toBe(
+      'agent.question_mode',
+    );
+    expect(text(page.querySelector('app-rules p.muted'))).toBe(
+      'A rule sets values for the agents whose ID matches its pattern (* ' +
+        'matches anything; separate several patterns with commas). The ' +
+        'first matching rule counts; a per-agent override counts more.',
+    );
     button(page, 'Add a Rule')!.click();
     await settle(fixture);
     const editor = page.querySelector('.editor')!;
@@ -796,6 +839,12 @@ describe('SettingsPage', () => {
       'agent.min_interval',
       'agent.question_mode',
       'agent.approval_mode',
+    ]);
+    // the list shows the names without the group; what is sent is whole
+    expect([...key.options].map((o) => text(o))).toEqual([
+      'min_interval',
+      'question_mode',
+      'approval_mode',
     ]);
     type(editor.querySelector('input[aria-label="Value 1"]'), '3m');
     button(editor, 'Add a Setting')!.click();
@@ -875,8 +924,12 @@ describe('SettingsPage', () => {
     confirm.mockRestore();
   });
 
-  it("agents' own values: admin adds, changes and removes one", async () => {
+  it('per-agent overrides: admin adds, changes and removes one', async () => {
     const page = await open();
+    expect(text(page.querySelector('app-agent-values p.muted'))).toBe(
+      'Values set for one agent ID. They count more than the agent rules ' +
+        'and the values for all agents.',
+    );
     const own = page.querySelector(
       'table.agent-values ' +
         'tr[data-agent="kaggle:lead"][data-key="agent.min_interval"]',
@@ -891,9 +944,19 @@ describe('SettingsPage', () => {
     const match = page.querySelector('table.rules tr[data-rule="1"] td.match')!;
     expect(match.classList).toContain('id-like');
     expect(parts(match)).toEqual(['kaggle:', '*']);
-    expect(parts(own.querySelector('td.key'))).toEqual([
-      'agent.min_',
-      'interval',
+    expect(parts(own.querySelector('td.key'))).toEqual(['min_', 'interval']);
+    expect(own.querySelector('td.key')!.getAttribute('title')).toBe(
+      'agent.min_interval',
+    );
+    expect(
+      [...page.querySelectorAll('#agent-value-key option')].map((o) => [
+        o.getAttribute('value'),
+        text(o),
+      ]),
+    ).toEqual([
+      ['agent.min_interval', 'min_interval'],
+      ['agent.question_mode', 'question_mode'],
+      ['agent.approval_mode', 'approval_mode'],
     ]);
     expect(text(own.querySelector('td.id code'))).toBe('kaggle:lead');
     expect(
@@ -921,6 +984,9 @@ describe('SettingsPage', () => {
     };
     added.flush(view({ agents: both }));
     await settle(fixture);
+    expect(text(page.querySelector('.notice'))).toBe(
+      'Set question_mode for kaggle:worker.',
+    );
     expect(
       page.querySelectorAll('table.agent-values tbody tr[data-agent]').length,
     ).toBe(2);
@@ -949,68 +1015,17 @@ describe('SettingsPage', () => {
     expect(text(lead().querySelector('td.value'))).toBe('4m');
 
     button(lead(), 'Remove')!.click();
-    expect(patch().request.body).toEqual({
+    const removed = patch();
+    expect(removed.request.body).toEqual({
       agents: { 'kaggle:lead': { 'agent.min_interval': null } },
     });
-  });
-
-  it('shows the values resolved for one agent and where they come from', async () => {
-    const page = await open();
-    type(page.querySelector('#resolve-agent'), 'kaggle:lead');
-    button(page, 'Show')!.click();
-    const req = http.expectOne(
-      (r) =>
-        r.url === '/v1/settings' && r.params.get('agent') === 'kaggle:lead',
-    );
-    req.flush({
-      agent: 'kaggle:lead',
-      values: {
-        'agent.min_interval': '2m',
-        'agent.question_mode': 'auto_answer',
-        'agent.approval_mode': 'allow',
-        'server.history_days': 30,
-      },
-      sources: {
-        'agent.min_interval': 'agent',
-        'agent.question_mode': 'rule 1 (kaggle:*)',
-        'agent.approval_mode': 'all agents',
-        'server.history_days': 'default',
-      },
-    });
+    removed.flush(view({ agents: {} }));
     await settle(fixture);
-    const result = page.querySelector('table.resolved')!;
-    const heading = result.querySelector('thead a.id-link')!;
-    // The agent in the heading and the keys stay on one line.
-    expect(heading.closest('app-agent-link')!.classList).toContain('id-like');
-    const key = result.querySelector(
-      'tr[data-key="agent.min_interval"] td.key',
-    )!;
-    expect(key.classList).toContain('id-like');
-    expect(parts(key)).toEqual(['agent.min_', 'interval']);
-    expect(parts(heading)).toEqual(['kaggle:', 'lead']);
-    expect(heading.getAttribute('href')).toBe('/agents?agent=kaggle:lead');
-    expect(text(heading.closest('th'))).toBe('Value for kaggle:lead');
-    expect(
-      text(result.querySelector('tr[data-key="agent.min_interval"] td.from')),
-    ).toBe("the agent's own value");
-    expect(
-      text(result.querySelector('tr[data-key="agent.question_mode"] td.from')),
-    ).toBe('rule 1 (kaggle:*)');
-    expect(
-      text(result.querySelector('tr[data-key="agent.approval_mode"] td.from')),
-    ).toBe('set for all agents');
-    // the agents' settings alone: a setting of the server is no agent's
-    expect(
-      [...result.querySelectorAll('tr[data-key]')].map((tr) =>
-        tr.getAttribute('data-key'),
-      ),
-    ).toEqual([
-      'agent.min_interval',
-      'agent.question_mode',
-      'agent.approval_mode',
-    ]);
-    expect(
-      text(result.querySelector('tr[data-key="agent.question_mode"] td.value')),
-    ).toBe('auto_answer');
+    expect(text(page.querySelector('.notice'))).toBe(
+      'Removed min_interval from kaggle:lead.',
+    );
+    expect(text(page.querySelector('table.agent-values tbody'))).toBe(
+      'No per-agent overrides.',
+    );
   });
 });

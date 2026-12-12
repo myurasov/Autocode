@@ -17,7 +17,12 @@ import { IdParts } from '../breaks';
 import { valueText } from '../format';
 import { AgentLink } from '../links';
 import { SettingsMessage } from './settings-message';
-import { type Draft, draftOf, SettingsState } from './settings-state';
+import {
+  type Draft,
+  draftOf,
+  SettingsState,
+  shortName,
+} from './settings-state';
 import { ValueInput } from './value-input';
 import { SettingsSection } from './section';
 
@@ -36,6 +41,7 @@ interface Row {
 export class AgentValues {
   protected readonly state = inject(SettingsState);
   protected readonly valueText = valueText;
+  protected readonly shortName = shortName;
 
   protected readonly rows = computed<Row[]>(() => {
     const agents = this.state.view()?.agents ?? {};
@@ -77,7 +83,7 @@ export class AgentValues {
     }
     const ok = await this.state.change(
       { agents: { [agent]: { [key]: this.newValue() } } },
-      `Set ${key} for ${agent}.`,
+      `Set ${shortName(key)} for ${agent}.`,
       'agents',
     );
     if (ok) this.newAgent.set('');
@@ -105,7 +111,7 @@ export class AgentValues {
     if (!e) return;
     const ok = await this.state.change(
       { agents: { [e.agent]: { [e.key]: e.value } } },
-      `Set ${e.key} for ${e.agent}.`,
+      `Set ${shortName(e.key)} for ${e.agent}.`,
       'agents',
     );
     if (ok) this.editing.set(null);
@@ -114,7 +120,7 @@ export class AgentValues {
   protected async remove(row: Row): Promise<void> {
     await this.state.change(
       { agents: { [row.agent]: { [row.key]: null } } },
-      `Removed ${row.key} from ${row.agent}.`,
+      `Removed ${shortName(row.key)} from ${row.agent}.`,
       'agents',
     );
   }

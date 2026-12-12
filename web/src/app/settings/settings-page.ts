@@ -1,8 +1,8 @@
 /*
  * The Settings page: edits the server's settings and the agents' values for
- * all agents (two groups, 1.3.0) and holds the sections for rules, agents'
- * own values and resolved values. It provides the SettingsState that its
- * editing sections share.
+ * all agents (two groups, 1.3.0) and holds the sections for the agent rules,
+ * the per-agent overrides and the linked servers. It provides the
+ * SettingsState that its editing sections share.
  */
 
 import { NgTemplateOutlet } from '@angular/common';
@@ -11,7 +11,6 @@ import type { SettingsView } from '../api';
 import { IdParts } from '../breaks';
 import { AgentValues } from './agent-values';
 import { LinkedServers } from './linked-servers';
-import { ResolvedLookup } from './resolved';
 import { Rules } from './rules';
 import { SettingsSection } from './section';
 import { SettingsMessage } from './settings-message';
@@ -20,6 +19,7 @@ import {
   draftOf,
   incomplete,
   SettingsState,
+  shortName,
 } from './settings-state';
 import { ValueInput } from './value-input';
 
@@ -34,13 +34,13 @@ import { ValueInput } from './value-input';
     Rules,
     AgentValues,
     LinkedServers,
-    ResolvedLookup,
   ],
   providers: [SettingsState],
   templateUrl: './settings-page.html',
 })
 export class SettingsPage {
   protected readonly state = inject(SettingsState);
+  protected readonly shortName = shortName;
 
   /*
    * What the owner typed per key. When the server's view changes (a save), a
@@ -97,7 +97,7 @@ export class SettingsPage {
     if (value === undefined || !this.changed(key)) return;
     const saved = await this.state.change(
       { server: { [key]: value } },
-      `Saved ${key}.`,
+      `Saved ${shortName(key)}.`,
       this.group(key),
     );
     if (saved) this.shown(key);
@@ -106,7 +106,7 @@ export class SettingsPage {
   protected async reset(key: string): Promise<void> {
     const saved = await this.state.change(
       { server: { [key]: null } },
-      `${key} is back to its built-in default.`,
+      `${shortName(key)} is back to its built-in default.`,
       this.group(key),
     );
     if (saved) this.shown(key);

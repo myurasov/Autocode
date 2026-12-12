@@ -1,13 +1,14 @@
 <!--
-  The Settings section for pattern rules: the ordered list (Edit, move, Remove)
-  and the editor of one rule. Its heading folds and opens it (section.ts).
+  The Settings section for the agent rules, by patterns: the ordered list
+  (Edit, move, Remove) and the editor of one rule. Its heading folds and opens
+  it (section.ts). A setting's name shows without its group.
 -->
 
-<app-settings-section name="rules" heading="Rules">
+<app-settings-section name="rules" heading="Agent Rules">
   <p class="muted">
     A rule sets values for the agents whose ID matches its pattern
     (<code>*</code> matches anything; separate several patterns with commas).
-    The first matching rule counts; an agent's own values count more.
+    The first matching rule counts; a per-agent override counts more.
   </p>
   <app-settings-message where="rules" />
   <table class="rules">
@@ -31,7 +32,8 @@
           <td class="pairs">
             @for (entry of entries(rule); track entry[0]) {
               <span class="pair"
-                ><code>{{ entry[0] }}</code> = {{ valueText(entry[1]) }}</span>
+                ><code [attr.title]="entry[0]">{{ shortName(entry[0]) }}</code>
+                = {{ valueText(entry[1]) }}</span>
             } @empty {
               <span class="muted">no settings</span>
             }
@@ -104,7 +106,7 @@
                 >
                   @for (key of keysFor(n); track key) {
                     <option [value]="key" [selected]="key === item.key">
-                      {{ key }}
+                      {{ shortName(key) }}
                     </option>
                   }
                 </select>
