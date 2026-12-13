@@ -1083,6 +1083,27 @@ window.DEMO_THEME = (h) => {
     // the busiest agent works with the owner; two agents use subagents
     shares: { [A.model]: { owner: 0.34 } },
     subagents: { [A.model]: 0.16, [A.chief]: 0.09 },
+    /*
+     * The model fallback (1.5.0): each model's substitute, the same model
+     * through another provider where there is one. Since 08:52 the Anthropic API answers
+     * "overloaded": chirp:blog's turns failed 3 times in a row there, so it
+     * went on with the same model on Bedrock, and Autocode marked the model
+     * down (the alert in the Inbox). The other agents on it move at their
+     * first failed turn.
+     */
+    fallback: {
+      // no chain comes back to where it began (the server refuses one)
+      rows: [
+        { model: 'amazon-bedrock/claude-opus-5-5', substitute: 'amazon-bedrock/claude-sonnet-5-5', shift: -1 },
+        { model: 'anthropic/claude-opus-5-5', substitute: 'amazon-bedrock/claude-opus-5-5', shift: 0 },
+        { model: 'claude-agent/fable', substitute: 'amazon-bedrock/claude-opus-5-5', shift: 0, effort: 'high' },
+        { model: 'openai/gpt-5', substitute: 'anthropic/claude-sonnet-5-5', shift: -1 },
+      ],
+      down: {
+        model: 'anthropic/claude-opus-5-5', error: 'provider.overloaded', agent: A.blog,
+        fails: [at('08:52:14'), at('08:53:31'), at('08:54:47')],
+      },
+    },
     goneModels: {
       [A.ship]: ['claude-agent/fable', 'xhigh'],
       [A.bank]: ['amazon-bedrock/claude-opus-5-5', 'high'],

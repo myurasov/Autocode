@@ -204,6 +204,7 @@
         }
       if (ui.editing === id) ui.editing = null;
       if (ui.model?.id === id) ui.model = null;
+      if (ui.settingsFor === id) ui.settingsFor = null;
       note('agents', `Unregistered ${id}.`);
     },
     'edit-desc'({ id }) {
@@ -222,8 +223,10 @@
       ui.editing = null;
     },
     /*
-     * Model... (1.4.0): opens the form under the agent's row with what the
-     * agent has, or closes it when it is this agent's that is open.
+     * A click (or Enter) on an agent's Model cell (1.5.0; the Model... button
+     * before): opens the form under the agent's row, or closes it when it is
+     * this agent's that is open. The agent's machine is asked for OpenCode's
+     * models first; an agent whose host is not connected cannot be set.
      */
     'toggle-model'({ id }) {
       if (ui.model?.busy) return;
@@ -232,8 +235,28 @@
         return;
       }
       const a = agentOf(id);
-      ui.model = { id, model: a.model ?? '', effort: a.effort ?? '', error: '' };
-      ui.focus = 'agent-model';
+      if (!a || a.registered === false) return;
+      const f = { id, model: a.model ?? '', effort: a.effort ?? '', error: '', mode: 'reading', why: '' };
+      ui.model = f;
+      setTimeout(() => {
+        if (ui.model !== f) return;
+        if (!hostOf(a.host)?.online) {
+          f.mode = 'unable';
+          f.why = `the host of ${a.id} (${a.host}) is not connected: its OpenCode does not run, or the agent's folder is not open in it`;
+        } else {
+          f.mode = 'listed';
+          // an effort the model does not offer is no effort
+          if (!W.models.find((m) => m.id === f.model)?.efforts.includes(f.effort)) f.effort = '';
+        }
+        render('action');
+        // the focus goes into the form: to Model, or to Close (a list keeps
+        // no focus through a redraw, so it is put there once, here)
+        document.querySelector(f.mode === 'unable' ? 'tr.model-form button' : 'tr.model-form #agent-model')?.focus({ preventScroll: true });
+      }, 350);
+    },
+    // The Settings button of an agent's row (1.5.0): its settings under the row.
+    'toggle-settings'({ id }) {
+      ui.settingsFor = ui.settingsFor === id ? null : id;
     },
     // Cancel and Escape: not while Set waits (a refusal shows in the form).
     'cancel-model'() {
@@ -246,7 +269,7 @@
      */
     'set-model'({ id }) {
       const f = ui.model;
-      if (!f || f.busy || f.id !== id) return;
+      if (!f || f.busy || f.id !== id || f.mode === 'reading' || !f.model) return;
       const a = agentOf(id);
       const model = String(f.model ?? '').trim();
       const effort = String(f.effort ?? '').trim();
@@ -550,14 +573,14 @@
       W.settings.server[id] = value;
       setAt(`fields.set.${id}`, valueText(value));
       log('settings.changed', null, { server: { [id]: value } });
-      note(def.scope === 'agent' ? 'all' : 'server', `Saved ${id}.`);
+      note(def.scope === 'agent' ? 'all' : 'server', `Saved ${AC.shortName(id)}.`);
     },
     'reset-setting'({ id }) {
       const def = W.settings.defs[id];
       delete W.settings.server[id];
       setAt(`fields.set.${id}`, valueText(def.default));
       log('settings.changed', null, { server: { [id]: null } });
-      note(def.scope === 'agent' ? 'all' : 'server', `${id} is back to its built-in default.`);
+      note(def.scope === 'agent' ? 'all' : 'server', `${AC.shortName(id)} is back to its built-in default.`);
     },
     'add-rule'() {
       ui.rule = { index: null, match: '', items: [] };
@@ -618,7 +641,7 @@
       const row = W.settings.agents[ui.own.n];
       row.value = coerce(W.settings.defs[row.key], ui.own.value);
       log('settings.changed', null, { agents: { [row.agent]: { [row.key]: row.value } } });
-      note('own', `Set ${row.key} for ${row.agent}.`);
+      note('own', `Set ${AC.shortName(row.key)} for ${row.agent}.`);
       ui.own = null;
     },
     'cancel-own'() {
@@ -627,7 +650,7 @@
     'remove-own'({ n }) {
       const [row] = W.settings.agents.splice(Number(n), 1);
       ui.own = null;
-      note('own', `Removed ${row.key} from ${row.agent}.`);
+      note('own', `Removed ${AC.shortName(row.key)} from ${row.agent}.`);
     },
     'add-own'() {
       const o = ui.newOwn;
@@ -640,13 +663,102 @@
       if (old) old.value = value;
       else W.settings.agents.push({ agent, key: o.key, value });
       log('settings.changed', null, { agents: { [agent]: { [o.key]: value } } });
-      note('own', `Set ${o.key} for ${agent}.`);
+      note('own', `Set ${AC.shortName(o.key)} for ${agent}.`);
       ui.newOwn = { agent: '', key: o.key, value: '' };
     },
-    resolve() {
-      ui.resolved = String(ui.filter.resolve ?? '').trim() || null;
+    // A section of the Settings tab folds and opens (1.5.0).
+    'fold-section'({ key }) {
+      const k = `settings/${key}`;
+      if (ui.folds.has(k)) ui.folds.delete(k);
+      else ui.folds.add(k);
+    },
+
+    // ----- Model Fallback (1.5.0)
+    'fb-edit'({ model }) {
+      const r = W.fallbacks.find((x) => x.model === model);
+      if (!r) return;
+      ui.fallback = { editing: r.model, model: r.model, substitute: r.substitute, shift: String(r.shift), effort: r.effort ?? '' };
+      ui.focus = 'fallback-substitute';
+    },
+    'fb-cancel'() {
+      ui.fallback = { editing: null, model: '', substitute: '', shift: '0', effort: '' };
+    },
+    // Add, or Save: the form's row.
+    'fb-save'() {
+      const d = ui.fallback;
+      const model = String(d.model).trim();
+      const substitute = String(d.substitute).trim();
+      if (!model || !substitute) return;
+      // the server's refusals, in its words
+      const shape = /^[^/\s]+\/\S+$/;
+      if (!shape.test(model)) return note('fallback', 'the model is provider/model, like openai/gpt-5', true);
+      if (!shape.test(substitute)) return note('fallback', 'the substitute is provider/model, like openai/gpt-5', true);
+      if (model === substitute) return note('fallback', `${model} cannot be its own substitute`, true);
+      // a chain of substitutes that comes back to its start
+      const chain = [model, substitute];
+      for (let at = substitute; ; ) {
+        const next = W.fallbacks.find((x) => x.model === at && x.model !== model)?.substitute;
+        if (!next) break;
+        chain.push(next);
+        if (next === model) return note('fallback', `${model} would come back to itself: ${chain.join(', ')}`, true);
+        if (chain.length > 20) break;
+        at = next;
+      }
+      const row = { model, substitute, shift: Number(d.shift), effort: d.effort || null };
+      const old = W.fallbacks.find((x) => x.model === model);
+      if (old) Object.assign(old, row);
+      else W.fallbacks.push({ ...row, down: null });
+      W.fallbacks.sort((x, y) => x.model.localeCompare(y.model));
+      log('fallback.changed', null, row);
+      note('fallback', `${model} has the substitute ${substitute}.`);
+      ui.fallback = { editing: null, model: '', substitute: '', shift: '0', effort: '' };
+    },
+    // A model marked down or up by hand.
+    'fb-mark'({ model, down }) {
+      const r = W.fallbacks.find((x) => x.model === model);
+      if (!r) return;
+      if (down) {
+        closeFallbackAlert(r, 'marked down by the owner');
+        r.down = { since: iso(now()), by: 'owner', error: null };
+        log('model.down', null, { model: r.model, substitute: r.substitute, by: 'owner' });
+        note('fallback', `${r.model} is marked down: its agents go on with ${r.substitute} when a turn of theirs fails, until you mark it up.`);
+      } else {
+        closeFallbackAlert(r, 'the model works again');
+        r.down = null;
+        log('model.up', null, { model: r.model, by: 'owner' });
+        // the agents away from it go back between turns
+        for (const a of W.agents.filter((x) => x.home_model === r.model)) AC.home(a);
+        note('fallback', `${r.model} is marked up: the agents that are away from it go back between turns.`);
+      }
+    },
+    'fb-remove'({ model }) {
+      const r = W.fallbacks.find((x) => x.model === model);
+      if (!r) return;
+      const k = W.agents.filter((a) => a.home_model === r.model).length;
+      const away = !k
+        ? ''
+        : k === 1
+          ? ' 1 agent is away from it: it goes back to it between turns.'
+          : ` ${k} agents are away from it: they go back to it between turns.`;
+      if (!confirm(`Remove the substitute of ${r.model}?${away}`)) return;
+      closeFallbackAlert(r, 'its row was removed');
+      W.fallbacks.splice(W.fallbacks.indexOf(r), 1);
+      log('fallback.changed', null, { model: r.model, removed: true });
+      for (const a of W.agents.filter((x) => x.home_model === r.model)) AC.home(a);
+      if (ui.fallback.editing === r.model) ui.fallback = { editing: null, model: '', substitute: '', shift: '0', effort: '' };
+      note('fallback', `${r.model} has no substitute any more.`);
     },
   };
+  // Autocode's alert for a model's outage closes when the outage ends.
+  function closeFallbackAlert(r, why) {
+    const i = r.alert && W.inbox.find((x) => x.id === r.alert && !x.closed_at);
+    r.alert = null;
+    if (!i) return;
+    i.closed_at = iso(now());
+    i.state = 'closed';
+    i.by = 'autocode';
+    log('inbox.closed', null, { id: i.id, by: 'autocode', why });
+  }
 
   // ---------------------------------------------------------- the shell
 
@@ -825,6 +937,11 @@
       event.preventDefault();
       run(el.parentElement.dataset.act, el.parentElement.dataset, el.parentElement);
     } else if (event.key === 'Enter' && el.matches('td.desc.editable')) run('edit-desc', el.dataset);
+    // a click or Enter on an agent's Model cell opens its form, Escape closes it (1.5.0)
+    else if (event.key === 'Enter' && el.matches('td.model.editable')) {
+      event.preventDefault();
+      run('toggle-model', el.dataset, el);
+    } else if (event.key === 'Escape' && el.matches('td.model.editable') && ui.model?.id === el.dataset.id) run('cancel-model');
     // a job's or a run's row opens from the keyboard too (1.4.0)
     else if (event.key === 'Enter' && el.matches('tr.expands[data-act]')) run(el.dataset.act, el.dataset, el);
   });
@@ -850,6 +967,9 @@
     if (ruleKey)
       ui.rule.items[Number(ruleKey[1])].value = valueText(W.settings.defs[el.value].default);
     if (model === 'newOwn.key') ui.newOwn.value = '';
+    // another model in the model form: its efforts; the one chosen stays when it offers it
+    if (model === 'model.model' && ui.model && !W.models.find((m) => m.id === el.value)?.efforts.includes(ui.model.effort))
+      ui.model.effort = '';
     render('input');
   });
   // A form's panel stays open or folded as the owner left it.

@@ -380,10 +380,14 @@ table.agents td.id {
 table.agents td.host {
   min-width: 6rem;
 }
-td.model .answered {
+td.model .answered,
+td.model .away {
   display: block;
   color: var(--warn);
   font-size: 0.9em;
+}
+td.model .away {
+  overflow-wrap: anywhere;
 }
 table.agents td.desc {
   overflow-wrap: anywhere;
@@ -404,6 +408,7 @@ tr[app-fold] > th:focus-visible {
   outline-offset: -2px;
 }
 tr[app-fold] .chevron,
+h2.fold-heading .chevron,
 tr.expands .chevron,
 details.panel > summary::before,
 button.details::before {
@@ -425,6 +430,7 @@ details.panel > summary::before {
   }
 }
 tr[app-fold].folded .chevron,
+h2.fold-heading.folded .chevron,
 tr.expands[aria-expanded="false"] .chevron,
 details.panel:not([open]) > summary::before,
 button.details[aria-expanded="false"]::before {
@@ -433,6 +439,24 @@ button.details[aria-expanded="false"]::before {
 tr[app-fold] .fold-count {
   margin-left: 11px;
   font-weight: normal;
+}
+h2.fold-heading > button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  user-select: none;
+}
+h2.fold-heading > button:hover {
+  background: none;
+}
+h2.fold-heading > button:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 tr.more-rows > td {
   text-align: center;
@@ -970,6 +994,28 @@ tr.model-form .go button {
   padding: 0.35rem 1.1rem;
   margin-right: 0;
 }
+tr.model-form select option.deprecated {
+  color: var(--fg-faint);
+}
+tr.model-form p.reading {
+  flex: 1;
+  margin: 0;
+  align-self: center;
+  font-size: 0.85rem;
+}
+tr.model-form p.unable {
+  flex: 1;
+  margin: 0;
+  align-self: center;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+tr.model-form p.typed {
+  margin: 0.4rem 0 0;
+  max-width: 52rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
 tr.model-form p.errmsg {
   margin: 0.5rem 0 0;
 }
@@ -1108,6 +1154,40 @@ table.inbox .answer app-markdown {
 }
 table.links td.state {
   white-space: nowrap;
+}
+table.fallback td.state.down,
+h2.fold-heading .fold-note {
+  color: var(--warn);
+}
+h2.fold-heading .fold-note {
+  margin-left: 0.9rem;
+  font-size: 0.87rem;
+  font-weight: normal;
+}
+table.fallback td.shift .muted {
+  display: block;
+  font-size: 0.9em;
+}
+table.fallback td.count,
+table.fallback td.actions {
+  white-space: nowrap;
+}
+table.fallback tr.editing > td {
+  background: var(--sel);
+}
+.model-fallback .add-row > div.narrow {
+  flex: none;
+  min-width: 6rem;
+}
+.model-fallback .add-row > div.go {
+  display: flex;
+  gap: 0.4rem;
+}
+.model-fallback .add-row input[readonly] {
+  color: var(--fg-dim);
+}
+.model-fallback p.hint {
+  margin-top: 0.8rem;
 }
 a.id-link {
   color: inherit;
@@ -1299,6 +1379,16 @@ table.agents td.desc.editable:hover {
   background: var(--softer);
 }
 table.agents td.desc.editable:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+table.agents td.model.editable {
+  cursor: pointer;
+}
+table.agents td.model.editable:hover {
+  background: var(--softer);
+}
+table.agents td.model.editable:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: -2px;
 }

@@ -12,7 +12,7 @@
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
     agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, modelShown, markdown,
     agentOf, hostOf, isAsk, kindOf, matches, resolve, capOf, statusOf,
-    dotClass, nextOf, TRIGGER_HINT, costDetails, splitSum, runsOf,
+    dotClass, nextOf, TRIGGER_HINT, costDetails, splitSum, runsOf, shortName, LADDER,
   } = AC;
 
   // the examples in the input fields: the world's own names
@@ -376,7 +376,7 @@
       `<a href="#/costs?agent=${encodeURIComponent(a.id)}">${numbers}</a></span>${bar}</td>`
     );
   }
-  function agentRow(a, target, options) {
+  function agentRow(a, target) {
     const status = statusOf(a);
     const live = a.registered !== false;
     const editing = ui.editing === a.id;
@@ -403,10 +403,28 @@
         (a.paused
           ? `<button type="button" data-act="resume" data-id="${esc(a.id)}" title="Let wakes and messages reach the agent again"${busy}>Resume</button>`
           : `<button type="button" data-act="pause" data-id="${esc(a.id)}" title="Type nothing into the agent's session for now"${busy}>Pause</button>`) +
-        // its model and effort, in a form under the row (1.4.0)
-        `<button type="button" data-act="toggle-model" data-id="${esc(a.id)}" aria-expanded="${ui.model?.id === a.id}" title="Set the agent's model and effort"${busy}>Model...</button>` +
+        // no Model... button (1.4.0) any more: a click on the Model cell
+        // opens the form (1.5.0)
         `<button type="button" data-act="rotate" data-id="${esc(a.id)}" title="Give the agent a new token"${busy}>New Token</button>` +
-        `<button type="button" data-act="unregister" data-id="${esc(a.id)}"${busy}>Unregister</button></div>`;
+        `<button type="button" data-act="unregister" data-id="${esc(a.id)}"${busy}>Unregister</button>` +
+        // the settings as this agent gets them, in a row under this one (1.5.0)
+        `<button type="button" title="The settings as this agent gets them" aria-expanded="${ui.settingsFor === a.id}" data-act="toggle-settings" data-id="${esc(a.id)}">Settings</button></div>`;
+    // on a substitute meanwhile (the model fallback, 1.5.0): which model is its own
+    const away = a.home_model
+      ? ` <span class="away" role="note">away from <span>${breaksHtml(modelShown(a.home_model, a.home_effort), '/-')}</span></span>`
+      : '';
+    const modelTitle =
+      [
+        a.model_name || null,
+        a.home_model
+          ? `Its own model is ${modelShown(a.home_model, a.home_effort)}: it runs on a substitute since ` +
+            `${localTime(a.away_since)}, and goes back between turns once its own model works again ` +
+            '(Model Fallback on the Settings tab)'
+          : null,
+        live ? 'Click to set the model and effort' : null,
+      ]
+        .filter(Boolean)
+        .join('\n') || null;
     const cls = [live ? '' : 'gone', a.id === target ? 'highlight' : ''].filter(Boolean).join(' ');
     return (
       `<tr data-agent="${esc(a.id)}"${cls ? ` class="${cls}"` : ''}${a.id === target ? ' aria-current="true"' : ''}>` +
@@ -414,7 +432,11 @@
       desc +
       `<td class="status"${attr({ title: pausedText(a) || null })}>` +
       `${live ? `<span class="dot ${dotClass(status)}"></span>` : ''}${status}${error}</td>` +
-      `<td class="model"${attr({ title: a.model_name || null })}>${a.model ? modelHtml(a.model, a.effort) : dash}</td>` +
+      // a click (or Enter) opens the model form, as one on a description edits it (1.5.0)
+      `<td class="model${live ? ' editable' : ''}"${attr({
+        tabindex: live ? '0' : null, title: modelTitle,
+        'data-act': live ? 'toggle-model' : null, 'data-id': live ? a.id : null,
+      })}>${a.model ? modelHtml(a.model, a.effort) + away : dash}</td>` +
       `<td class="spend"><a href="#/costs?agent=${encodeURIComponent(a.id)}" title="This agent's row on the Costs tab">` +
       `<span class="part">${costText(a.cost.today_usd)} today /</span> <span class="part">${costText(a.cost.total_usd)} total</span></a></td>` +
       contextCell(a) +
@@ -423,32 +445,91 @@
       `<td class="session id-like"><code>${idHtml(a.session)}</code></td>` +
       timeCell(a.registered_at) + timeCell(a.last_active) +
       `<td class="actions">${buttons}</td></tr>` +
-      (live && ui.model?.id === a.id ? modelForm(a, options) : '')
+      (live && ui.model?.id === a.id ? modelForm(a) : '') +
+      (live && ui.settingsFor === a.id ? agentSettings(a) : '')
+    );
+  }
+  // The settings as the agent gets them, and where each value comes from
+  // (1.5.0: the Settings button of its row; before, on the Settings tab).
+  function agentSettings(a) {
+    const keys = Object.keys(W.settings.defs).filter((k) => k.startsWith('agent.'));
+    return (
+      `<tr class="detail agent-settings" data-settings="${esc(a.id)}"><td colspan="12">` +
+      `<table class="resolved" data-agent="${esc(a.id)}"><thead><tr><th>Setting</th><th>Value</th><th>From</th></tr></thead><tbody>` +
+      keys
+        .map((k) => {
+          const v = resolve(a.id, k);
+          return (
+            `<tr data-key="${k}"><td class="key id-like" title="${k}"><code>${idHtml(shortName(k))}</code></td>` +
+            `<td class="value">${esc(valueText(v.value))}</td><td class="from">${esc(v.from)}</td></tr>`
+          );
+        })
+        .join('') +
+      '</tbody></table></td></tr>'
     );
   }
   /*
-   * Model... (1.4.0): the agent's model and effort, filled with what it has.
-   * Set sends them; the row above shows the new ones once the agent's
-   * machine has set them. A refusal's words show here, and the form stays,
-   * also while Set waits. The Model field suggests the models the page has.
+   * The model form (1.4.0; lists since 1.4.4): the agent's model and effort as
+   * lists of what OpenCode has on the agent's machine, the models by
+   * provider, each with OpenCode's price and marked when OpenCode calls it
+   * deprecated; the chosen model's efforts after "(default)". The machine is
+   * asked each time the form opens, and the form says so meanwhile. An agent
+   * whose host is not connected cannot be set: the form says why. Set sends
+   * what is chosen; the row above shows the new ones once the agent's machine
+   * has set them. A refusal's words show here, and the form stays.
    */
-  function modelForm(a, options) {
+  const PRICE_HINT = "A model's price is OpenCode's, in dollars per million tokens: input/output";
+  // An amount of a price: whole dollars as they are, cents with two digits.
+  const rate = (n) => {
+    const exact = Number(n.toFixed(6));
+    return Number.isInteger(exact) ? String(exact) : Number(exact.toFixed(2)) === exact ? exact.toFixed(2) : String(exact);
+  };
+  const priceText = (p) => `$${rate(p.input)}/$${rate(p.output)}`;
+  function modelForm(a) {
     const f = ui.model;
     const busy = f.busy ? ' disabled' : '';
-    const field = (id, model, placeholder, list) =>
-      input(id, model, { placeholder, list, enter: 'set-model', autocomplete: 'off' })
-        .replace('<input', `<input data-draft data-id="${esc(a.id)}"`);
+    const go = (label) =>
+      `<div class="go"><button type="button" data-act="cancel-model">${label}</button></div>`;
+    let inner;
+    if (f.mode === 'reading')
+      inner = `<div class="add-row"><p class="reading muted" role="status">Reading OpenCode's models...</p>${go('Cancel')}</div>`;
+    else if (f.mode === 'unable')
+      inner = `<div class="add-row"><p class="unable" role="status">Its model cannot be set now: ${esc(f.why)}</p>${go('Close')}</div>`;
+    else {
+      const groups = new Map();
+      for (const m of W.models) {
+        const cut = m.id.indexOf('/');
+        const provider = m.id.slice(0, cut);
+        const named = m.name && m.name.toLowerCase() !== m.id.slice(cut + 1).toLowerCase();
+        const deprecated = m.status === 'deprecated';
+        const label = [named ? `${m.id} (${m.name})` : m.id, m.price ? priceText(m.price) : '', deprecated ? 'deprecated' : '']
+          .filter(Boolean)
+          .join(' · ');
+        groups.set(provider, [
+          ...(groups.get(provider) ?? []),
+          `<option value="${esc(m.id)}"${deprecated ? ' class="deprecated"' : ''}${m.id === f.model ? ' selected' : ''}>${esc(label)}</option>`,
+        ]);
+      }
+      // the session's model when OpenCode's list lacks it, or "Choose a model"
+      const lone = W.models.some((m) => m.id === f.model)
+        ? ''
+        : `<option value="${esc(f.model)}" selected>${esc(f.model ? `${f.model} (not in OpenCode's list)` : 'Choose a model')}</option>`;
+      const efforts = W.models.find((m) => m.id === f.model)?.efforts ?? [];
+      inner =
+        '<div class="add-row"><div class="wide"><label for="agent-model">Model</label>' +
+        `<select data-draft id="agent-model" title="${esc(PRICE_HINT)}" data-model="model.model">${lone}` +
+        [...groups].map(([provider, options]) => `<optgroup label="${esc(provider)}">${options.join('')}</optgroup>`).join('') +
+        '</select></div><div><label for="agent-effort">Effort</label>' +
+        '<select data-draft id="agent-effort" data-model="model.effort">' +
+        `<option value=""${f.effort ? '' : ' selected'}>(default)</option>` +
+        efforts.map((e) => `<option value="${esc(e)}"${e === f.effort ? ' selected' : ''}>${esc(e)}</option>`).join('') +
+        '</select></div><div class="go">' +
+        `<button type="button" data-act="set-model" data-id="${esc(a.id)}" title="Set them in the agent's OpenCode session"${f.busy || !f.model ? ' disabled' : ''}>Set</button>` +
+        `<button type="button" data-act="cancel-model"${busy}>Cancel</button>` +
+        '</div></div>';
+    }
     return (
-      `<tr class="detail model-form" data-model-form="${esc(a.id)}"><td colspan="12">` +
-      '<div class="add-row"><div class="wide"><label for="agent-model">Model</label>' +
-      field('agent-model', 'model.model', 'provider/model', 'agent-models') +
-      `<datalist id="agent-models">${options.map((m) => `<option value="${esc(m)}"></option>`).join('')}</datalist>` +
-      '</div><div><label for="agent-effort">Effort</label>' +
-      field('agent-effort', 'model.effort', 'none') +
-      '</div><div class="go">' +
-      `<button type="button" data-act="set-model" data-id="${esc(a.id)}" title="Set them in the agent's OpenCode session"${busy}>Set</button>` +
-      `<button type="button" data-act="cancel-model"${busy}>Cancel</button>` +
-      '</div></div>' +
+      `<tr class="detail model-form" data-model-form="${esc(a.id)}"><td colspan="12">${inner}` +
       (f.error ? `<p class="errmsg" role="alert">${esc(f.error)}</p>` : '') +
       '</td></tr>'
     );
@@ -461,12 +542,11 @@
     const showGone = ui.boxes.gone || q.unregistered === '1';
     const all = [...W.agents, ...(showGone ? W.gone : [])];
     const shown = all.filter((a) => matches(pattern, a.id) || a.id === target);
-    // an agent that is gone takes its Model... form with it
+    // an agent that is gone takes its model form and its settings with it
     if (ui.model && !W.agents.some((a) => a.id === ui.model.id)) ui.model = null;
-    // the Model field's suggestions: the models the page already has, each once
-    const options = [...new Set(shown.map((a) => a.model).filter(Boolean))].sort();
+    if (ui.settingsFor && !W.agents.some((a) => a.id === ui.settingsFor)) ui.settingsFor = null;
     /*
-     * While the Model... form is open the rows keep the order they had when
+     * While the model form is open the rows keep the order they had when
      * it opened, so that a redraw does not move the row (another heading
      * clicked sorts again).
      */
@@ -488,7 +568,7 @@
         return (
           `<tbody data-machine="${esc(machine)}">` +
           foldRow(key, 12, `<span>${idHtml(machine)}</span>`, list.length) +
-          rows.map((a) => agentRow(a, target, options)).join('') +
+          rows.map((a) => agentRow(a, target)).join('') +
           '</tbody>'
         );
       })
@@ -1521,8 +1601,9 @@
     const row = (k, from) => {
       const set = k in s.server;
       const current = valueText(set ? s.server[k] : s.defs[k].default);
+      // a setting's name without its group, which the section says (1.5.0)
       return (
-        `<tr data-key="${k}"><td class="key id-like"><code>${idHtml(k)}</code></td>` +
+        `<tr data-key="${k}"><td class="key id-like" title="${k}"><code>${idHtml(shortName(k))}</code></td>` +
         '<td class="value"><div class="inline-edit">' +
         valueInput(`set-${k.replace('.', '-')}`, `fields.set.${k}`, s.defs[k], `Value of ${k}`).replace('<input', `<input data-enter="save-setting" data-id="${k}"`) +
         `<button type="button" class="small" data-act="save-setting" data-id="${k}"${String(valueAt(`fields.set.${k}`)) === current ? ' disabled' : ''}>Save</button>` +
@@ -1546,7 +1627,7 @@
           `<tr data-rule="${i + 1}"><td class="num">${i + 1}</td>` +
           `<td class="match id-like"><code>${idHtml(r.match)}</code></td><td class="pairs">` +
           (Object.entries(r.values)
-            .map(([k, v]) => `<span class="pair"><code>${k}</code> = ${esc(valueText(v))}</span>`)
+            .map(([k, v]) => `<span class="pair"><code title="${k}">${esc(shortName(k))}</code> = ${esc(valueText(v))}</span>`)
             .join('') || '<span class="muted">no settings</span>') +
           '</td><td class="actions">' +
           `<button type="button" data-act="edit-rule" data-n="${i}"${d ? ' disabled' : ''}>Edit</button>` +
@@ -1566,7 +1647,7 @@
               `<tr><td><select aria-label="Setting ${n + 1}" id="rule-key-${n}" data-model="rule.items.${n}.key">` +
               agentKeys
                 .filter((k) => k === item.key || !d.items.some((x) => x.key === k))
-                .map((k) => `<option value="${k}"${k === item.key ? ' selected' : ''}>${k}</option>`)
+                .map((k) => `<option value="${k}"${k === item.key ? ' selected' : ''}>${esc(shortName(k))}</option>`)
                 .join('') +
               `</select></td><td>${valueInput(`rule-value-${n}`, `rule.items.${n}.value`, s.defs[item.key], `Value ${n + 1}`)}</td>` +
               `<td><button type="button" class="small" data-act="rule-remove-item" data-n="${n}">Remove</button></td></tr>`,
@@ -1582,7 +1663,7 @@
         const editing = ui.own && ui.own.n === n;
         return (
           `<tr data-agent="${esc(row.agent)}" data-key="${row.key}"><td class="id id-like">${agentLink(row.agent)}</td>` +
-          `<td class="key id-like"><code>${idHtml(row.key)}</code></td><td class="value">` +
+          `<td class="key id-like" title="${row.key}"><code>${idHtml(shortName(row.key))}</code></td><td class="value">` +
           (editing
             ? '<div class="inline-edit">' +
               valueInput('own-value', 'own.value', s.defs[row.key], `New value of ${row.key} for ${row.agent}`).replace('<input', '<input data-enter="save-own"') +
@@ -1595,61 +1676,170 @@
         );
       })
       .join('');
-    const r = ui.resolved;
     return (
-      '<h2 class="first">Server Settings</h2><p class="muted group-server">Settings of the server itself. ' +
-      'Each has one value. A change tells no agent.</p>' +
-      message('server') +
-      `<table class="settings" data-group="server">${head}<tbody>${serverKeys.map((k) => row(k, 'set')).join('')}</tbody></table>` +
-      '<h2>Agent Settings</h2><p class="muted group-agent">Settings that hold per agent. A value here holds for all ' +
-      "agents; the rules and an agent's own values below change it further. An active agent is told when a value " +
-      'changes for it; one that is not active learns it inside its next turn.</p>' +
-      message('all') +
-      `<table class="settings" data-group="agent">${head}` +
-      topics
-        .map(
-          (part) =>
-            '<tbody>' +
-            (part.topic ? `<tr class="topic"><th colspan="4" scope="rowgroup">${esc(part.topic)}</th></tr>` : '') +
-            part.keys.map((k) => row(k, 'set for all agents')).join('') +
-            '</tbody>',
-        )
-        .join('') +
-      '</table>' +
-      '<h2>Rules</h2><p class="muted">A rule sets values for the agents whose ID matches its pattern (<code>*</code> ' +
-      'matches anything; separate several patterns with commas). The first matching rule counts; an agent\'s own values count more.</p>' +
-      message('rules') +
-      '<table class="rules"><thead><tr><th>#</th><th>Match</th><th>Settings</th><th></th></tr></thead><tbody>' +
-      (rules || '<tr><td class="muted" colspan="4">No rules.</td></tr>') +
-      `</tbody></table>${editor}` +
-      "<h2>Agents' Own Values</h2><p class=\"muted\">Values set for one agent ID. They count more than the rules and the values for all agents.</p>" +
-      message('own') +
-      '<table class="agent-values"><thead><tr><th>Agent</th><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>' +
-      (own || '<tr><td class="muted" colspan="4">No agent has its own values.</td></tr>') +
-      '</tbody></table><div class="add-row"><div><label for="agent-value-id">Agent ID</label>' +
-      input('agent-value-id', 'newOwn.agent', { placeholder: `for example ${EX.agent}`, list: 'known-agents' }) +
-      `<datalist id="known-agents">${W.agents.map((a) => `<option value="${esc(a.id)}"></option>`).join('')}</datalist>` +
-      '</div><div><label for="agent-value-key">Setting</label><select id="agent-value-key" data-model="newOwn.key">' +
-      agentKeys.map((k) => `<option value="${k}"${k === ui.newOwn.key ? ' selected' : ''}>${k}</option>`).join('') +
-      '</select></div><div><label>Value</label>' +
-      valueInput('agent-value-value', 'newOwn.value', s.defs[ui.newOwn.key], 'Value').replace('<input', '<input data-enter="add-own"') +
-      '</div><div class="go"><button type="button" data-act="add-own">Set</button></div></div>' +
-      '<h2>Resolved for an Agent</h2><p class="muted">' +
-      "The agents' settings as an agent ID gets them from all of the above, and where each one comes from.</p>" +
-      '<div class="toolbar"><label for="resolve-agent">Agent ID</label>' +
-      input('resolve-agent', 'filter.resolve', { placeholder: `for example ${EX.agent}`, list: 'known-agents', enter: 'resolve' }) +
-      '<button type="button" data-act="resolve">Show</button></div>' +
-      (r
-        ? `<table class="resolved" data-agent="${esc(r)}"><thead><tr><th>Setting</th><th>Value for ${agentLink(r)}</th><th>From</th></tr></thead><tbody>` +
-          agentKeys
-            .map((k) => {
-              const v = resolve(r, k);
-              return `<tr data-key="${k}"><td class="key id-like"><code>${idHtml(k)}</code></td><td class="value">${esc(valueText(v.value))}</td><td class="from">${esc(v.from)}</td></tr>`;
-            })
+      section(
+        'server', 'Server Settings',
+        '<p class="muted group-server">Settings of the server itself. Each has one value. A change tells no agent.</p>' +
+          message('server') +
+          `<table class="settings" data-group="server">${head}<tbody>${serverKeys.map((k) => row(k, 'set')).join('')}</tbody></table>`,
+        { first: true },
+      ) +
+      section(
+        'agent', 'Agent Settings',
+        '<p class="muted group-agent">Settings that hold per agent. A value here holds for all agents; the agent ' +
+          'rules and the per-agent overrides below change it further. An active agent is told when a value changes ' +
+          'for it; one that is not active learns it inside its next turn.</p>' +
+          message('all') +
+          `<table class="settings" data-group="agent">${head}` +
+          topics
+            .map(
+              (part) =>
+                '<tbody>' +
+                (part.topic ? `<tr class="topic"><th colspan="4" scope="rowgroup">${esc(part.topic)}</th></tr>` : '') +
+                part.keys.map((k) => row(k, 'set for all agents')).join('') +
+                '</tbody>',
+            )
             .join('') +
-          '</tbody></table>'
-        : '') +
+          '</table>',
+      ) +
+      section(
+        'rules', 'Agent Rules',
+        '<p class="muted">A rule sets values for the agents whose ID matches its pattern (<code>*</code> matches ' +
+          'anything; separate several patterns with commas). The first matching rule counts; a per-agent override ' +
+          'counts more.</p>' +
+          message('rules') +
+          '<table class="rules"><thead><tr><th>#</th><th>Match</th><th>Settings</th><th></th></tr></thead><tbody>' +
+          (rules || '<tr><td class="muted" colspan="4">No rules.</td></tr>') +
+          `</tbody></table>${editor}`,
+      ) +
+      section(
+        'agent-values', 'Per-Agent Overrides',
+        '<p class="muted">Values set for one agent ID. They count more than the agent rules and the values for all agents.</p>' +
+          message('own') +
+          '<table class="agent-values"><thead><tr><th>Agent</th><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>' +
+          (own || '<tr><td class="muted" colspan="4">No per-agent overrides.</td></tr>') +
+          '</tbody></table><div class="add-row"><div><label for="agent-value-id">Agent ID</label>' +
+          input('agent-value-id', 'newOwn.agent', { placeholder: `for example ${EX.agent}`, list: 'known-agents' }) +
+          `<datalist id="known-agents">${W.agents.map((a) => `<option value="${esc(a.id)}"></option>`).join('')}</datalist>` +
+          '</div><div><label for="agent-value-key">Setting</label><select id="agent-value-key" data-model="newOwn.key">' +
+          agentKeys.map((k) => `<option value="${k}"${k === ui.newOwn.key ? ' selected' : ''}>${esc(shortName(k))}</option>`).join('') +
+          '</select></div><div><label>Value</label>' +
+          valueInput('agent-value-value', 'newOwn.value', s.defs[ui.newOwn.key], 'Value for the agent').replace('<input', '<input data-enter="add-own"') +
+          '</div><div class="go"><button type="button" data-act="add-own">Add</button></div></div>',
+      ) +
+      modelFallback() +
       linkedServers()
+    );
+  }
+
+  /*
+   * A section of the Settings tab (1.5.0): its heading folds and opens it. A
+   * folded section is hidden, not removed: what was typed in it is there when
+   * it opens again. A few words may stand beside the heading, folded too.
+   */
+  function section(name, heading, body, o = {}) {
+    const shut = ui.folds.has(`settings/${name}`);
+    return (
+      `<h2 class="fold-heading${o.first ? ' first' : ''}${shut ? ' folded' : ''}">` +
+      `<button type="button" aria-expanded="${!shut}" aria-controls="section-${name}" data-act="fold-section" data-key="${name}">` +
+      `<span class="chevron" aria-hidden="true"></span>${esc(heading)}` +
+      (o.note ? `<span class="fold-note">${esc(o.note)}</span>` : '') +
+      `</button></h2><div class="fold-body" id="section-${name}"${shut ? ' hidden' : ''}>${body}</div>`
+    );
+  }
+
+  /*
+   * Model Fallback (1.5.0): each model's substitute, which an agent goes on
+   * with when its turns keep failing on the model; its state (Up, or Down
+   * since, marked by Autocode or by the owner), how many agents run on it and
+   * how many are away from it. A row is added, changed, marked down or up,
+   * and removed here.
+   */
+  const shiftText = (n) => (n === 0 ? 'same' : n > 0 ? `+${n}` : `−${-n}`);
+  function modelFallback() {
+    const rows = W.fallbacks;
+    const d = ui.fallback;
+    const busy = d.editing !== null ? ' disabled' : '';
+    const down = rows.filter((r) => r.down).length;
+    const on = (m) => W.agents.filter((a) => a.model === m).length;
+    const away = (m) => W.agents.filter((a) => a.home_model === m).length;
+    const table = rows.length
+      ? '<table class="fallback"><thead><tr><th>Model</th><th>Substitute</th><th>Effort</th><th>State</th>' +
+        '<th>Agents</th><th></th></tr></thead><tbody>' +
+        rows
+          .map((r) => {
+            const n = on(r.model);
+            const k = away(r.model);
+            const steps = Math.abs(r.shift) === 1 ? 'one step' : 'two steps';
+            const shiftTitle =
+              (r.shift ? `The agent's effort, ${steps} ${r.shift > 0 ? 'higher' : 'lower'}.` : "The agent's effort as it is.") +
+              ` An agent that runs without an effort gets ${r.effort ?? "the substitute's default"}.`;
+            const agentsTitle =
+              (n === 1 ? '1 agent runs on this model now' : `${n} agents run on this model now`) +
+              (k ? `; ${k} ${k === 1 ? 'is' : 'are'} away from it, on a substitute` : '');
+            return (
+              `<tr data-model="${esc(r.model)}"${d.editing === r.model ? ' class="editing"' : ''}>` +
+              `<td class="model">${modelHtml(r.model)}</td><td class="model">${modelHtml(r.substitute)}</td>` +
+              `<td class="shift" title="${esc(shiftTitle)}">${shiftText(r.shift)}` +
+              (r.effort ? ` <span class="muted">without an effort: ${esc(r.effort)}</span>` : '') +
+              '</td>' +
+              (r.down
+                ? `<td class="state down"><span class="dot off"></span>Down since ${timeHtml(r.down.since)}, marked by ${r.down.by === 'owner' ? 'you' : 'Autocode'}</td>`
+                : '<td class="state"><span class="dot ok"></span>Up</td>') +
+              `<td class="count" title="${esc(agentsTitle)}">${n}${k ? `<span class="away">, ${k} away</span>` : ''}</td>` +
+              '<td class="actions">' +
+              `<button type="button" aria-label="Edit ${esc(r.model)}" data-act="fb-edit" data-model="${esc(r.model)}"${busy}>Edit</button>` +
+              `<button type="button" aria-label="${r.down ? 'Mark Up' : 'Mark Down'} ${esc(r.model)}" data-act="fb-mark" data-model="${esc(r.model)}" data-down="${r.down ? '' : '1'}"${busy}>${r.down ? 'Mark Up' : 'Mark Down'}</button>` +
+              `<button type="button" aria-label="Remove ${esc(r.model)}" data-act="fb-remove" data-model="${esc(r.model)}"${busy}>Remove</button>` +
+              '</td></tr>'
+            );
+          })
+          .join('') +
+        '</tbody></table>'
+      : '<p class="muted none">No model has a substitute: nothing changes for any agent.</p>';
+    // what an agent without an effort may get: the substitute's efforts, else the ladder's
+    const offered = W.models.find((m) => m.id === String(d.substitute).trim())?.efforts;
+    const list = offered?.length ? offered : LADDER;
+    const efforts = d.effort && !list.includes(d.effort) ? [...list, d.effort] : list;
+    const known = [
+      ...new Set([...rows.flatMap((r) => [r.model, r.substitute]), ...W.agents.map((a) => a.model), ...W.models.map((m) => m.id)]),
+    ]
+      .filter(Boolean)
+      .sort();
+    const ready = String(d.model).trim() && String(d.substitute).trim();
+    const field = (id, model) =>
+      input(id, model, { placeholder: 'provider/model', list: 'fallback-models', autocomplete: 'off' }).replace(
+        '<input',
+        `<input data-draft${id === 'fallback-model' && d.editing !== null ? ' readonly' : ''}`,
+      );
+    return (
+      '<section class="model-fallback">' +
+      section(
+        'fallback', 'Model Fallback',
+        '<p class="muted">When an agent\'s turns keep failing on a model (<code title="agent.fallback_after">fallback_after</code> ' +
+          'in a row), the agent goes on with the model\'s substitute, and the failed turn is retried at once. The model ' +
+          'is then marked down: the other agents on it move at their first failed turn. An agent goes back to its own ' +
+          'model and effort between turns, once the model works again. Effort moves the agent\'s effort by that many ' +
+          'steps along none, minimal, low, medium, high, xhigh, max.</p>' +
+          message('fallback') +
+          table +
+          '<div class="add-row"><div><label for="fallback-model">Model</label>' + field('fallback-model', 'fallback.model') +
+          '</div><div><label for="fallback-substitute">Substitute</label>' + field('fallback-substitute', 'fallback.substitute') +
+          '</div><div class="narrow"><label for="fallback-shift">Effort</label><select id="fallback-shift" data-model="fallback.shift">' +
+          ['2', '1', '0', '-1', '-2'].map((v) => `<option value="${v}"${v === String(d.shift) ? ' selected' : ''}>${shiftText(Number(v))}</option>`).join('') +
+          '</select></div><div><label for="fallback-effort">An agent without an effort gets</label><select id="fallback-effort" data-model="fallback.effort">' +
+          `<option value=""${d.effort ? '' : ' selected'}>the substitute's default</option>` +
+          efforts.map((e) => `<option value="${esc(e)}"${e === d.effort ? ' selected' : ''}>${esc(e)}</option>`).join('') +
+          '</select></div><div class="go">' +
+          `<button type="button" data-act="fb-save"${ready ? '' : ' disabled'}>${d.editing === null ? 'Add' : 'Save'}</button>` +
+          (d.editing !== null ? '<button type="button" data-act="fb-cancel">Cancel</button>' : '') +
+          '</div></div>' +
+          `<datalist id="fallback-models">${known.map((m) => `<option value="${esc(m)}"></option>`).join('')}</datalist>` +
+          '<p class="muted hint"><code>autocode fallback defaults</code> proposes rows from the models that OpenCode ' +
+          'offers on your machines, and writes them when you say yes.</p>',
+        { note: down ? `${down} ${down === 1 ? 'model' : 'models'} down` : '' },
+      ) +
+      '</section>'
     );
   }
 
@@ -1668,13 +1858,17 @@
       )
       .join('');
     return (
-      '<section class="linked-servers"><h2>Linked Servers</h2><p class="muted">' +
-      "An agent writes to a linked server's agent as SERVER/AGENT. Links are added and removed with " +
-      '<code>autocode link add</code> and <code>autocode link remove</code>, where the token file is.</p>' +
-      (rows
-        ? '<table class="links"><thead><tr><th>Server</th><th>URL</th><th>State</th><th>Last Contact</th>' +
-          `<th class="num">Waiting</th><th>Next Try</th><th>Error</th></tr></thead><tbody>${rows}</tbody></table>`
-        : '<p class="muted none">No linked servers.</p>') +
+      '<section class="linked-servers">' +
+      section(
+        'links', 'Linked Servers',
+        '<p class="muted">' +
+          "An agent writes to a linked server's agent as SERVER/AGENT. Links are added and removed with " +
+          '<code>autocode link add</code> and <code>autocode link remove</code>, where the token file is.</p>' +
+          (rows
+            ? '<table class="links"><thead><tr><th>Server</th><th>URL</th><th>State</th><th>Last Contact</th>' +
+              `<th class="num">Waiting</th><th>Next Try</th><th>Error</th></tr></thead><tbody>${rows}</tbody></table>`
+            : '<p class="muted none">No linked servers.</p>'),
+      ) +
       '</section>'
     );
   }

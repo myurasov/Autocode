@@ -45,7 +45,10 @@
     rule: null,
     own: null,
     newOwn: { agent: '', key: 'agent.daily_usd', value: '' },
-    resolved: null,
+    // the Agents tab (1.5.0): the agent whose settings show under its row
+    settingsFor: null,
+    // the Model Fallback form (1.5.0): a new row, or the row being changed
+    fallback: { editing: null, model: '', substitute: '', shift: '0', effort: '' },
     updatedAt: Date.now(),
     flash: null,
   };
@@ -264,7 +267,7 @@
   function resolve(agent, key) {
     const s = W.settings;
     const own = s.agents.find((r) => r.agent === agent && r.key === key);
-    if (own) return { value: own.value, from: "the agent's own value" };
+    if (own) return { value: own.value, from: 'a per-agent override' };
     // the first rule that matches counts, whole: a later one adds nothing
     const n = s.rules.findIndex((r) => ruleMatches(r.match, agent));
     if (n >= 0 && key in s.rules[n].values)
@@ -346,9 +349,52 @@
   // A turn of an agent that lasts so many seconds.
   function burst(a, seconds, why) {
     if (!a || a.paused || a.error) return;
+    away(a);
     a.why = why;
     a.busy_until = Math.max(a.busy_until, now() + seconds * 1000);
   }
+
+  /*
+   * The model fallback (1.5.0): a turn on a model that is marked down fails,
+   * and the agent goes on with the model's substitute at once; the failed
+   * turn is retried there. Not for an agent whose agent.fallback is off.
+   */
+  const LADDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  function shiftEffort(effort, row) {
+    if (!effort) return row.effort;
+    const at = LADDER.indexOf(effort);
+    if (at < 0 || !row.shift) return effort;
+    return LADDER[Math.max(1, Math.min(LADDER.length - 1, at + row.shift))];
+  }
+  function away(a) {
+    const row = W.fallbacks.find((r) => r.model === a.model && r.down);
+    if (!row || resolve(a.id, 'agent.fallback').value === 'off') return;
+    const error = row.down.error ?? 'provider.overloaded';
+    log('agent.error', a, { type: error, message: 'the provider is overloaded; try again later' });
+    const was = { model: a.model, effort: a.effort };
+    if (!a.home_model) Object.assign(a, { home_model: a.model, home_effort: a.effort, away_since: iso(now()) });
+    a.model = row.substitute;
+    a.model_name = W.models.find((m) => m.id === row.substitute)?.name ?? null;
+    a.effort = shiftEffort(a.effort, row);
+    log('agent.model', a, {
+      model: a.model, effort: a.effort, was_model: was.model, was_effort: was.effort,
+      by: 'fallback', home: a.home_model, error,
+    });
+    log('retry.sent', a, { retry: 1, error });
+  }
+  // An agent goes back to its own model and effort (between turns).
+  function home(a) {
+    if (!a.home_model) return;
+    const was = { model: a.model, effort: a.effort };
+    a.model = a.home_model;
+    a.model_name = W.models.find((m) => m.id === a.model)?.name ?? null;
+    a.effort = a.home_effort ?? null;
+    delete a.home_model;
+    delete a.home_effort;
+    delete a.away_since;
+    log('agent.model', a, { model: a.model, effort: a.effort, was_model: was.model, was_effort: was.effort, by: 'fallback', back: true });
+  }
+  const shortName = (key) => key.replace(/^(server|agent)\./, '');
 
   // ------------------------------------------------------------- triggers
 
@@ -892,7 +938,7 @@
     tokensShort, leftText, waitText, folded, FOLD_CHARS, valueText, idHtml,
     agentIdHtml, breaksHtml, agentLink, hostLink, who, modelHtml, modelShown, markdown,
     agentOf, hostOf, isAsk, kindOf, openAsks, waiting, matches, ruleMatches,
-    resolve,
+    resolve, shortName, home, LADDER,
     capOf, statusOf, dotClass, log, send, inboxOpen, burst, hex,
     parseTrigger, nextOf, TRIGGER_HINT, setWake, release, follow, deliver,
   };

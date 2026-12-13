@@ -61,8 +61,21 @@ window.DEMO_WORLD = function buildWorld(base) {
     'openai/gpt-5': ['GPT-5', ['minimal', 'low', 'medium', 'high', 'xhigh']],
     'anthropic/claude-sonnet-5-5': ['Claude Sonnet 5.5', ['low', 'medium', 'high']],
     'anthropic/claude-haiku-5-5': ['Claude Haiku 5.5', ['low', 'medium']],
+    'amazon-bedrock/claude-sonnet-5-5': ['Claude Sonnet 5.5', ['low', 'medium', 'high']],
+    'anthropic/claude-opus-4-1': ['Claude Opus 4.1', ['low', 'medium', 'high']],
+    'openai/gpt-5-mini': ['GPT-5 mini', ['minimal', 'low', 'medium', 'high']],
     ...(D.models ?? {}),
   };
+  // OpenCode's price of a model, in dollars per million tokens (input,
+  // output), and the models it calls deprecated: the model form's list shows
+  // both (1.4.4).
+  const PRICES = {
+    'anthropic/claude-opus-5-5': [5, 25], 'amazon-bedrock/claude-opus-5-5': [5, 25],
+    'anthropic/claude-sonnet-5-5': [3, 15], 'amazon-bedrock/claude-sonnet-5-5': [3, 15],
+    'anthropic/claude-haiku-5-5': [1, 5], 'anthropic/claude-opus-4-1': [15, 75],
+    'openai/gpt-5': [1.25, 10], 'openai/gpt-5-mini': [0.25, 2],
+  };
+  const DEPRECATED = new Set(['anthropic/claude-opus-4-1']);
   const modelOf = (id) => {
     if (MODELS[id]) return [id, MODELS[id][0]];
     const name = id
@@ -103,7 +116,7 @@ window.DEMO_WORLD = function buildWorld(base) {
     process_pid: pidOf(x.machine),
     shell_values: true,
     opencode_version: '2.4.5',
-    plugin_version: '1.4.3-demo',
+    plugin_version: '1.5.0-demo',
     last_seen: x.online
       ? iso(base)
       : iso(when(x.seen) ?? Math.min(base - 20 * MIN, ...D.agents.filter((a) => a.host === x.id).map((a) => when(a.active) ?? base))),
@@ -520,6 +533,51 @@ window.DEMO_WORLD = function buildWorld(base) {
     hist.push([w.last_fired_at, 'wake.fired', w.agent, { wake: w.name, by: 'schedule' }]);
     hist.push([iso(Date.parse(w.last_fired_at) + 2000), 'turn.started', w.agent, { by: `wake ${w.name}` }]);
   }
+  /*
+   * The model fallback (1.5.0): each model's substitute, and the outage that
+   * it bridges. The agent whose turns failed on the model that is down runs
+   * on the substitute meanwhile; Autocode marked the model down and opened
+   * one alert.
+   */
+  const F = T.fallback ?? { rows: [] };
+  const fallbacks = F.rows.map((r) => ({
+    model: r.model, substitute: r.substitute, shift: r.shift ?? 0, effort: r.effort ?? null, down: null,
+  }));
+  const fall = F.down && fallbacks.find((r) => r.model === F.down.model);
+  const leaver = fall && agents.find((a) => a.id === F.down.agent && a.model === fall.model);
+  if (leaver) {
+    const { error, fails } = F.down;
+    // a second after the last failure: the switch, the model down, the alert, the retry
+    const after = (ms) => iso(Date.parse(fails.at(-1)) + ms);
+    const since = after(1000);
+    const why = 'the provider is overloaded; try again later';
+    fall.down = { since: after(1100), by: 'autocode', error };
+    fails.forEach((t, k) => {
+      hist.push([t, 'agent.error', leaver.id, { type: error, message: why }]);
+      if (k < fails.length - 1) hist.push([iso(Date.parse(t) + 60000), 'retry.sent', leaver.id, { retry: k + 1, error }]);
+    });
+    const [model, model_name] = modelOf(fall.substitute);
+    Object.assign(leaver, { home_model: leaver.model, home_effort: leaver.effort, away_since: since, model, model_name });
+    hist.push([since, 'agent.model', leaver.id, {
+      model, effort: leaver.effort, was_model: leaver.home_model, was_effort: leaver.home_effort,
+      by: 'fallback', home: leaver.home_model, error,
+    }]);
+    hist.push([after(1100), 'model.down', leaver.id, { model: fall.model, substitute: fall.substitute, by: 'autocode', error }]);
+    hist.push([after(2000), 'retry.sent', leaver.id, { retry: fails.length, error }]);
+    const alert = {
+      id: 'in_0f6d2b8a41c95e7d3a20', kind: 'alert', agent: null, created_at: after(1200),
+      title: `Model ${fall.model} is down (${error}): its agents go on with ${fall.substitute}`,
+      body:
+        `The turns of ${leaver.id} failed ${fails.length} times in a row on ${fall.model}. Each agent on it moves ` +
+        'when a turn of its own fails, and goes back between turns once the model is up again: an agent tries ' +
+        'its own model after agent.fallback_return (0: never by itself), and a turn that works on it marks it ' +
+        'up. This alert closes then. To end it by hand: Mark Up in Model Fallback on the Settings tab, or ' +
+        `\`autocode fallback up ${fall.model}\`.`,
+    };
+    inbox.unshift(alert);
+    fall.alert = alert.id;
+    hist.push([after(1200), 'inbox.opened', null, { kind: 'alert', title: alert.title }]);
+  }
   for (const a of agents) {
     if (a.paused === 'cap') hist.push([a.last_active, 'cap.reached', a.id, { spent: a.cost.today_usd, cap: D.agents.find((x) => x.id === a.id).cap }]);
     if (a.paused) hist.push([a.last_active, 'agent.paused', a.id, { by: a.paused }]);
@@ -567,6 +625,9 @@ window.DEMO_WORLD = function buildWorld(base) {
     'agent.retry_interval': ['duration', 'Retries', '1m', 'wait this long after a failed turn before a retry prompt'],
     'agent.retry_attempts': ['int', 'Retries', 0, 'the most retries of failed turns in a row (0: no limit)'],
     'agent.filter_recovery': ['enum', 'Retries', 'retry compact', "a reply the provider's content filter blocked: a retry, then a compaction and a retry (retry compact), one retry (retry), or none (off)", ['retry compact', 'retry', 'off']],
+    'agent.fallback': ['enum', 'Model Fallback', 'on', "when the agent's model keeps failing: go on with the model's substitute from the table Model Fallback (on), or stay and be retried (off)", ['on', 'off']],
+    'agent.fallback_after': ['int', 'Model Fallback', 3, 'failed turns in a row on a model before the agent goes on with its substitute'],
+    'agent.fallback_return': ['duration', 'Model Fallback', '30m', "try the agent's own model again this long after it left it (0: never by itself, only once the model is marked up)"],
     'server.timezone': ['timezone', null, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', "the server's time zone (days for caps, the default for cron)"],
     'server.listen': ['listen', null, 'localhost,tailscale:4848', 'addresses and port to listen on (used at start)'],
     'server.history_days': ['int', null, 30, 'days of history kept'],
@@ -589,13 +650,20 @@ window.DEMO_WORLD = function buildWorld(base) {
     ],
   };
 
-  const used = new Set([...agents, ...gone, ...jobs].map((x) => x.model));
-  const models = [...used].map((id) => ({ id, name: MODELS[id][0], efforts: MODELS[id][1] }));
+  // What OpenCode lists on the machine (its models, with their names, efforts,
+  // prices and states): the model form's lists, and the models a job may take.
+  const models = Object.keys(MODELS)
+    .sort()
+    .map((id) => ({
+      id, name: MODELS[id][0], efforts: MODELS[id][1],
+      price: PRICES[id] ? { input: PRICES[id][0], output: PRICES[id][1] } : null,
+      status: DEPRECATED.has(id) ? 'deprecated' : null,
+    }));
 
   return {
-    server: { id: D.server, version: '1.4.3-demo' },
+    server: { id: D.server, version: '1.5.0-demo' },
     hosts, agents, gone, inbox, messages, locks: T.locks ?? [], wakes, jobs, runs, jobCosts, runPrompt, links,
-    history, settings, models,
+    history, settings, models, fallbacks,
     follow: T.follow ?? {},
     subagents: T.subagents ?? {},
     shares: T.shares ?? {},
