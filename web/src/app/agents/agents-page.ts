@@ -56,7 +56,7 @@ import { HostLink, highlightParam, scrollToHighlight } from '../links';
 import { FoldRow, Folds } from '../fold';
 import { contains } from '../filter';
 import { Latest } from '../latest';
-import { ModelText, modelTip, priceText, shown } from '../model';
+import { awayTip, ModelText, modelTip, priceText, shown } from '../model';
 import { MoreRow, Paged, paged } from '../more';
 import { ResolvedTable } from '../settings/resolved';
 import { SortHead, Sorting } from '../sort';
@@ -342,6 +342,7 @@ export class AgentsPage {
   );
   // the model cell's tooltip: its name, and which model answered
   protected readonly modelTip = modelTip;
+  protected readonly shown = shown;
   protected readonly pausedText = pausedText;
   protected readonly dotClass = dotClass;
   protected readonly spendParts = spendParts;
@@ -620,8 +621,11 @@ export class AgentsPage {
       agent.answered_model,
       agent.requested_model,
     );
-    if (agent.registered === false) return tip;
-    return [tip, 'Click to set the model and effort']
+    // while the model fallback has it on a substitute (1.5.0)
+    const away = awayTip(agent.home_model, agent.home_effort, agent.away_since);
+    if (agent.registered === false)
+      return [tip, away].filter(Boolean).join('\n') || null;
+    return [tip, away, 'Click to set the model and effort']
       .filter(Boolean)
       .join('\n');
   }

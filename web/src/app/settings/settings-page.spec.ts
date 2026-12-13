@@ -104,12 +104,15 @@ describe('SettingsPage', () => {
   async function open(
     start = view(),
     links: unknown[] = [],
+    fallbacks: unknown[] = [],
   ): Promise<HTMLElement> {
     signedIn();
     fixture = TestBed.createComponent(SettingsPage);
     http.expectOne('/v1/settings').flush(start);
     // the links to other servers (1.2.0)
     http.expectOne('/v1/links').flush({ links });
+    // the model fallback's table (1.5.0)
+    http.expectOne('/v1/fallbacks').flush({ fallbacks });
     await settle(fixture);
     http
       .expectOne((r) => r.url === '/v1/agents')
@@ -154,6 +157,9 @@ describe('SettingsPage', () => {
     // Agents tab ("move resolve per agent to be a button in agents tab")
     ['rules', 'Agent Rules', 'table.rules'],
     ['agent-values', 'Per-Agent Overrides', 'table.agent-values'],
+    // 1.5.0 (the owner, 2026-12-12): the model fallback's table, before the
+    // links
+    ['fallback', 'Model Fallback', '.add-row'],
     ['links', 'Linked Servers', 'p.none'],
   ];
 
@@ -256,7 +262,7 @@ describe('SettingsPage', () => {
       );
     }
     // every heading shows, a folded section's too
-    expect(page.querySelectorAll('h2').length).toBe(5);
+    expect(page.querySelectorAll('h2').length).toBe(6);
   });
 
   it('sections: a folded one is hidden, not removed: what was typed in it is there when it opens', async () => {
@@ -386,6 +392,7 @@ describe('SettingsPage', () => {
         { error: { code: 'forbidden', message: 'not open to this token' } },
         { status: 403, statusText: 'Forbidden' },
       );
+    http.expectOne('/v1/fallbacks').flush({ fallbacks: [] });
     await settle(fixture);
     http.expectOne((r) => r.url === '/v1/agents').flush({ agents: [] });
     http.expectOne((r) => r.url === '/v1/jobs').flush({ jobs: [] });

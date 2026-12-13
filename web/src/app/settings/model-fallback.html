@@ -1,0 +1,193 @@
+<!--
+  The Settings section for the model fallback (1.5.0): the table of
+  substitutes with each model's state and agents (Edit, Mark Down or Mark
+  Up, Remove), and the form that adds a row or changes one. Its heading
+  folds and opens it (section.ts), and says how many models are down.
+-->
+
+<section class="model-fallback">
+  <app-settings-section
+    name="fallback"
+    heading="Model Fallback"
+    [note]="note()"
+  >
+    <p class="muted">
+      When an agent's turns keep failing on a model
+      (<code title="agent.fallback_after">fallback_after</code> in a row), the
+      agent goes on with the model's substitute, and the failed turn is
+      retried at once. The model is then marked down: the other agents on it
+      move at their first failed turn. An agent goes back to its own model
+      and effort between turns, once the model works again. Effort moves the
+      agent's effort by that many steps along none, minimal, low, medium,
+      high, xhigh, max.
+    </p>
+    @if (loadError()) {
+      <p class="errmsg" role="alert">{{ loadError() }}</p>
+    }
+    @if (error()) {
+      <p class="errmsg" role="alert">{{ error() }}</p>
+    } @else if (notice()) {
+      <p class="notice" role="status">{{ notice() }}</p>
+    }
+    @if (rows(); as list) {
+      @if (list.length) {
+        <table class="fallback">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Substitute</th>
+              <th>Effort</th>
+              <th>State</th>
+              <th>Agents</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of list; track r.model) {
+              <tr
+                [attr.data-model]="r.model"
+                [class.editing]="draft().editing === r.model"
+              >
+                <td class="model"><app-model [model]="r.model" /></td>
+                <td class="model"><app-model [model]="r.substitute" /></td>
+                <td class="shift" [attr.title]="shiftTitle(r)">
+                  {{ shiftText(r.shift) }}
+                  @if (r.effort) {
+                    <span class="muted">without an effort: {{ r.effort }}</span>
+                  }
+                </td>
+                <td class="state" [class.down]="r.down">
+                  @if (r.down; as d) {
+                    <span class="dot off"></span>Down since
+                    <span
+                      class="time"
+                      [title]="d.since"
+                      [appTime]="d.since"
+                    ></span
+                    >, marked by {{ d.by === 'owner' ? 'you' : 'Autocode' }}
+                  } @else {
+                    <span class="dot ok"></span>Up
+                  }
+                </td>
+                <td class="count" [attr.title]="agentsTitle(r)">
+                  {{ r.agents
+                  }}@if (r.away) {<span class="away">, {{ r.away }} away</span>}
+                </td>
+                <td class="actions">
+                  <button
+                    type="button"
+                    [disabled]="busy() || draft().editing !== null"
+                    (click)="edit(r)"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    [disabled]="busy() || draft().editing !== null"
+                    (click)="mark(r, !r.down)"
+                  >
+                    {{ r.down ? 'Mark Up' : 'Mark Down' }}
+                  </button>
+                  <button
+                    type="button"
+                    [disabled]="busy() || draft().editing !== null"
+                    (click)="remove(r)"
+                  >
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else {
+        <p class="muted none">
+          No model has a substitute: nothing changes for any agent.
+        </p>
+      }
+      <!-- a model typed here and not sent is a draft: the page does not
+           reload itself meanwhile (upgrade.ts) -->
+      <div class="add-row">
+        <div>
+          <label for="fallback-model">Model</label>
+          <input
+            id="fallback-model"
+            data-draft
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            list="fallback-models"
+            placeholder="provider/model"
+            [value]="draft().model"
+            [readOnly]="draft().editing !== null"
+            (focus)="offer()"
+            (input)="set('model', $any($event.target).value)"
+            (keydown.enter)="save()"
+          />
+        </div>
+        <div>
+          <label for="fallback-substitute">Substitute</label>
+          <input
+            id="fallback-substitute"
+            data-draft
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            list="fallback-models"
+            placeholder="provider/model"
+            [value]="draft().substitute"
+            (focus)="offer()"
+            (input)="set('substitute', $any($event.target).value)"
+            (keydown.enter)="save()"
+          />
+        </div>
+        <div class="narrow">
+          <label for="fallback-shift">Effort</label>
+          <select
+            id="fallback-shift"
+            (change)="set('shift', $any($event.target).value)"
+          >
+            @for (s of shifts; track s) {
+              <option [value]="s" [selected]="s === draft().shift">
+                {{ shiftText(+s) }}
+              </option>
+            }
+          </select>
+        </div>
+        <div>
+          <label for="fallback-effort">An agent without an effort gets</label>
+          <select
+            id="fallback-effort"
+            (change)="set('effort', $any($event.target).value)"
+          >
+            <option value="" [selected]="!draft().effort">
+              the substitute's default
+            </option>
+            @for (e of efforts(); track e) {
+              <option [value]="e" [selected]="e === draft().effort">
+                {{ e }}
+              </option>
+            }
+          </select>
+        </div>
+        <div class="go">
+          <button
+            type="button"
+            [disabled]="busy() || !ready()"
+            (click)="save()"
+          >
+            {{ draft().editing === null ? 'Add' : 'Save' }}
+          </button>
+          @if (draft().editing !== null) {
+            <button type="button" (click)="cancel()">Cancel</button>
+          }
+        </div>
+      </div>
+      <datalist id="fallback-models">
+        @for (m of known(); track m) {
+          <option [value]="m"></option>
+        }
+      </datalist>
+    }
+  </app-settings-section>
+</section>

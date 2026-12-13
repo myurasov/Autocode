@@ -751,6 +751,22 @@ describe('HelpPage', () => {
       'An agent goes back to its own model between turns',
     ])
       expect(section(page, 'retries'), part).toContain(part);
+    // the table on the Settings tab, and an agent that is away on Agents
+    for (const part of [
+      "Model Fallback: which model takes a model's place when it keeps " +
+        'failing',
+      'To add a row, type Model and Substitute as provider/model under the ' +
+        'table, or pick them from the list',
+      'Edit, Mark Down or Mark Up, and Remove are in each row',
+      'The heading says how many models are down, also while the part is ' +
+        'folded',
+    ])
+      expect(section(page, 'web-settings'), part).toContain(part);
+    expect(section(page, 'web-agents')).toContain(
+      'An agent that the model fallback moved to a substitute shows its own ' +
+        'model in amber under the model, like away from ' +
+        'gateway/claude-opus-5-5@high',
+    );
     for (const command of [
       'autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]',
       'autocode fallback rm MODEL',
@@ -1208,7 +1224,8 @@ describe('HelpPage', () => {
     expect(page.textContent).not.toContain('acl_');
     // the Settings tab lists them, to read only
     const settings = section(page, 'web-settings');
-    expect(settings).toContain('The tab has five parts');
+    // six since 1.5.0: the model fallback's table
+    expect(settings).toContain('The tab has six parts');
     expect(settings).toContain(
       'Linked Servers: the links to other servers, to read only: state, ' +
         'last contact, the messages that wait, the next try and the last ' +

@@ -1,8 +1,8 @@
 /*
  * The Settings page: edits the server's settings and the agents' values for
  * all agents (two groups, 1.3.0) and holds the sections for the agent rules,
- * the per-agent overrides and the linked servers. It provides the
- * SettingsState that its editing sections share.
+ * the per-agent overrides, the model fallback and the linked servers. It
+ * provides the SettingsState that its editing sections share.
  */
 
 import { NgTemplateOutlet } from '@angular/common';
@@ -11,6 +11,7 @@ import type { SettingsView } from '../api';
 import { IdParts } from '../breaks';
 import { AgentValues } from './agent-values';
 import { LinkedServers } from './linked-servers';
+import { ModelFallback } from './model-fallback';
 import { Rules } from './rules';
 import { SettingsSection } from './section';
 import { SettingsMessage } from './settings-message';
@@ -33,6 +34,7 @@ import { ValueInput } from './value-input';
     SettingsSection,
     Rules,
     AgentValues,
+    ModelFallback,
     LinkedServers,
   ],
   providers: [SettingsState],

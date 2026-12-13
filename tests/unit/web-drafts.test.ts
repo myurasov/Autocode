@@ -111,6 +111,10 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   // Settings: the agent of a new value; a rule's pattern in its editor;
   // the lookup is a toolbar's; a value's field is shared (around)
   "settings/agent-values.html #agent-value-id": "draft",
+  // the model fallback's form (1.5.0): a row's two models, emptied once
+  // the row is sent
+  "settings/model-fallback.html #fallback-model": "draft",
+  "settings/model-fallback.html #fallback-substitute": "draft",
   "settings/rules.html #rule-match": "around",
   "settings/value-input.ts #label()": "around",
   "sign-in/sign-in.html #token": "draft",

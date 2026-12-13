@@ -270,6 +270,58 @@ describe('AgentsPage', () => {
     expect(text(cell('a:none'))).toBe('claude-agent/fable@high (5.2)');
   });
 
+  /*
+   * 1.5.0 (the owner, 2026-12-12: "auto switch the model and/or provider
+   * after X retries"): an agent that the model fallback moved to a
+   * substitute says which model is its own, and since when it is away.
+   */
+  it('an agent that is away from its own model says so under its model, and since when in the tooltip', async () => {
+    const page = await open([
+      {
+        ...AGENTS[0]!,
+        id: 'a:away',
+        model: 'anthropic/claude-opus-5-5',
+        effort: 'high',
+        home_model: 'gateway/claude-opus-5-5',
+        home_effort: 'xhigh',
+        away_since: '2026-12-12T20:02:00.000Z',
+      },
+      // its own model ran without an effort
+      {
+        ...AGENTS[0]!,
+        id: 'a:plain',
+        model: 'openai/gpt-5.5',
+        effort: null,
+        home_model: 'gateway/gpt-5.5',
+        home_effort: null,
+      },
+      { ...AGENTS[0]!, id: 'a:home', model: 'gateway/claude-opus-5-5' },
+    ]);
+    const cell = (id: string) =>
+      page.querySelector(`tr[data-agent="${id}"] td.model`)!;
+    const away = cell('a:away').querySelector('.away')!;
+    expect(text(away)).toBe('away from gateway/claude-opus-5-5@xhigh');
+    expect(away.getAttribute('role')).toBe('note');
+    expect(text(cell('a:away'))).toBe(
+      'anthropic/claude-opus-5-5@high away from gateway/claude-opus-5-5@xhigh',
+    );
+    expect(cell('a:away').getAttribute('title')).toBe(
+      'Its own model is gateway/claude-opus-5-5@xhigh: it runs on a ' +
+        `substitute since ${localTime('2026-12-12T20:02:00.000Z')}, and ` +
+        'goes back between turns once its own model works again (Model ' +
+        `Fallback on the Settings tab)\n${SET_HINT}`,
+    );
+    expect(text(cell('a:plain').querySelector('.away'))).toBe(
+      'away from gateway/gpt-5.5',
+    );
+    expect(cell('a:plain').getAttribute('title')).toBe(
+      'Its own model is gateway/gpt-5.5: it runs on a substitute, and ' +
+        'goes back between turns once its own model works again (Model ' +
+        `Fallback on the Settings tab)\n${SET_HINT}`,
+    );
+    expect(cell('a:home').querySelector('.away')).toBeNull();
+  });
+
   it('shows a model by its name where OpenCode has one, its ID in the tooltip; sorts by what shows', async () => {
     const named = {
       ...AGENTS[0]!,

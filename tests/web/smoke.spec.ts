@@ -563,6 +563,8 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
     // 2026-12-12; Resolved for an Agent went to the Agents tab
     "Agent Rules",
     "Per-Agent Overrides",
+    // 1.5.0 (the owner, 2026-12-12)
+    "Model Fallback",
     "Linked Servers",
   ])
   await expect(heading("Agent Rules")).toHaveAttribute("aria-expanded", "true")
@@ -631,6 +633,193 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
   expect(
     await page.evaluate(() => localStorage.getItem("autocode.fold.settings")),
   ).toBe("[]")
+})
+
+/*
+ * 1.5.0 (the owner, 2026-12-12: "i want to implement the ability to auto
+ * switch the model and/or provider after X retries", "instead of per-agent
+ * fallback models list i want per-model (eg which model gets superseeded
+ * with each one, and +1/+2/-1/-2 on effort"): the model fallback's table
+ * on the Settings tab, against the server.
+ */
+test("Settings: Model Fallback adds a row, refuses a loop in the server's words, changes the row, marks its model down and up, and removes it; the heading says how many models are down, folded too", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const GW = "web-gw/opus-9"
+  const SUB = "web-direct/opus-9"
+  const table = async () =>
+    (await (await api.get("/v1/fallbacks", { headers: bearer(admin) })).json())
+      .fallbacks
+  try {
+    await signIn(page, admin)
+    await page.getByRole("link", { name: "Settings" }).click()
+    const section = page.locator("section.model-fallback")
+    const heading = section.locator("h2.fold-heading > button")
+    const model = section.getByLabel("Model", { exact: true })
+    const substitute = section.getByLabel("Substitute", { exact: true })
+    const shift = section.getByLabel("Effort", { exact: true })
+    const effort = section.getByLabel("An agent without an effort gets")
+    const add = section.getByRole("button", { name: "Add", exact: true })
+    await expect(heading).toHaveText("Model Fallback")
+    // it stands before the links to other servers
+    expect(
+      await section.evaluate(
+        (e) => e.parentElement?.nextElementSibling?.tagName,
+      ),
+    ).toBe("APP-LINKED-SERVERS")
+    await expect(section.locator("p.none")).toHaveText(
+      "No model has a substitute: nothing changes for any agent.",
+    )
+    await expect(add).toBeDisabled()
+    await model.fill(GW)
+    await substitute.fill(SUB)
+    await shift.selectOption("-1")
+    await effort.selectOption("high")
+    await add.click()
+    await expect(section.locator("p.notice")).toHaveText(
+      `${GW} has the substitute ${SUB}.`,
+    )
+    const row = section.locator(`table.fallback tr[data-model="${GW}"]`)
+    await expect(row.locator("td.model")).toHaveText([GW, SUB])
+    await expect(row.locator("td.shift")).toHaveText(
+      "−1 without an effort: high",
+    )
+    await expect(row.locator("td.state")).toHaveText("Up")
+    await expect(row.locator("td.count")).toHaveText("0")
+    await expect(row.locator("td.actions button")).toHaveText([
+      "Edit",
+      "Mark Down",
+      "Remove",
+    ])
+    expect(await table()).toMatchObject([
+      { model: GW, substitute: SUB, shift: -1, effort: "high", down: null },
+    ])
+    // the form is empty again; the table's models are offered to pick from
+    await expect(model).toHaveValue("")
+    await expect(substitute).toHaveValue("")
+    expect(
+      await section
+        .locator("datalist#fallback-models option")
+        .evaluateAll((list) => list.map((o) => (o as HTMLOptionElement).value)),
+    ).toEqual(expect.arrayContaining([GW, SUB]))
+    // a row that would lead a model back to itself: the server's words,
+    // and what was typed stays
+    await model.fill(SUB)
+    await substitute.fill(GW)
+    await add.click()
+    await expect(section.locator("p.errmsg")).toHaveText(
+      `${SUB} would come back to itself: ${SUB}, ${GW}, ${SUB}`,
+    )
+    await expect(model).toHaveValue(SUB)
+    await expect(substitute).toHaveValue(GW)
+    await expect(section.locator("table.fallback tbody tr")).toHaveCount(1)
+    await model.fill("")
+    await substitute.fill("")
+    // Edit: the model is fixed; Save
+    await row.getByRole("button", { name: "Edit" }).click()
+    await expect(model).toHaveValue(GW)
+    await expect(model).not.toBeEditable()
+    await expect(substitute).toHaveValue(SUB)
+    await expect(shift).toHaveValue("-1")
+    await expect(effort).toHaveValue("high")
+    await shift.selectOption("2")
+    await effort.selectOption("")
+    await section.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(row.locator("td.shift")).toHaveText("+2")
+    await expect(add).toBeVisible()
+    expect(await table()).toMatchObject([{ model: GW, shift: 2, effort: null }])
+    // Mark Down: the row's state, and beside the heading, in one color
+    await row.getByRole("button", { name: "Mark Down" }).click()
+    await expect(row.locator("td.state")).toHaveText(
+      /^\s*Down since .+, marked by you\s*$/,
+    )
+    const note = heading.locator(".fold-note")
+    await expect(note).toHaveText("1 model down")
+    const color = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color)
+    expect(await color(note)).toBe(await color(row.locator("td.state")))
+    expect(await color(note)).not.toBe(await color(row.locator("td.count")))
+    expect((await table())[0].down).toMatchObject({ by: "owner" })
+    // folded, the heading still says it
+    await heading.click()
+    await expect(section.locator("table.fallback")).toBeHidden()
+    await expect(note).toBeVisible()
+    await heading.click()
+    await expect(section.locator("table.fallback")).toBeVisible()
+    await row.getByRole("button", { name: "Mark Up" }).click()
+    await expect(row.locator("td.state")).toHaveText("Up")
+    await expect(note).toHaveCount(0)
+    // Remove asks first
+    let asked = ""
+    page.once("dialog", (dialog) => {
+      asked = dialog.message()
+      void dialog.accept()
+    })
+    await row.getByRole("button", { name: "Remove" }).click()
+    await expect(section.locator("p.notice")).toHaveText(
+      `${GW} has no substitute any more.`,
+    )
+    expect(asked).toBe(`Remove the substitute of ${GW}?`)
+    await expect(section.locator("table.fallback")).toHaveCount(0)
+    expect(await table()).toEqual([])
+  } finally {
+    // nothing is left for the tests after this one
+    await api.post("/v1/fallbacks", {
+      headers: bearer(admin),
+      data: { model: GW, remove: true },
+    })
+    await page
+      .evaluate(() => localStorage.removeItem("autocode.fold.settings"))
+      .catch(() => {})
+    await api.dispose()
+  }
+})
+
+// What the server says of an agent that the fallback moved is played here:
+// the move itself is the API tests' (tests/api/fallback.test.ts).
+test("Agents: an agent that the model fallback has on a substitute says its own model under its model, in the warning color, and since when in the tooltip", async ({
+  page,
+}) => {
+  const HOME = "web-gw/opus-9"
+  await page.route(/\/v1\/agents(\?.*)?$/, async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    for (const a of body.agents ?? [])
+      if (a.id === "smoke:agent")
+        Object.assign(a, {
+          model: "web-direct/opus-9",
+          effort: "high",
+          home_model: HOME,
+          home_effort: "xhigh",
+          away_since: "2026-12-12T20:02:00.000Z",
+        })
+    await route.fulfill({ response, json: body })
+  })
+  await signIn(page, admin)
+  await openTab(page, "Agents")
+  const cell = page.locator('tr[data-agent="smoke:agent"] td.model')
+  const away = cell.locator(".away")
+  await expect(away).toHaveText(`away from ${HOME}@xhigh`)
+  await expect(cell.locator("app-model")).toHaveText("web-direct/opus-9@high")
+  // on a line of its own under the model, in the warning color
+  const [model, line] = await Promise.all([
+    cell.locator("app-model").boundingBox(),
+    away.boundingBox(),
+  ])
+  expect(line!.y).toBeGreaterThanOrEqual(model!.y + model!.height - 1)
+  const warn = await page.evaluate(() => {
+    const probe = document.createElement("span")
+    probe.style.color = "var(--warn)"
+    document.body.append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
+  await expect(away).toHaveCSS("color", warn)
+  await expect(cell).toHaveAttribute(
+    "title",
+    /^Its own model is web-gw\/opus-9@xhigh: it runs on a substitute since .+, and goes back between turns once its own model works again \(Model Fallback on the Settings tab\)\nClick to set the model and effort$/,
+  )
 })
 
 // The owner, 2026-12-12, after the mock of the Settings tab: "rename agents
@@ -6259,7 +6448,7 @@ test("layout: every button's text is 15 px", async ({ page }) => {
         .evaluateAll((all) => all.map((b) => getComputedStyle(b).fontSize))
   }
   expect(sizes).toEqual(Object.fromEntries(TABS.map((t) => [t, ["15px"]])))
-  expect(headings).toEqual(Array(5).fill("16px"))
+  expect(headings).toEqual(Array(6).fill("16px"))
 })
 
 // Settings: Save and Reset sit as close as the Agents row buttons and are as

@@ -1721,6 +1721,14 @@ autocode job set daily-report --host HOST --model MODEL \
         agent's model or effort changes.
       </li>
       <li>
+        An agent that the model fallback moved to a substitute shows its own
+        model in amber under the model, like away from
+        gateway/claude-opus-5-5&#64;high. The tooltip says since when. It
+        goes back between turns once its own model works again: see
+        <a routerLink="/help" fragment="retries">{{ sec.retries.label }}</a
+        >.
+      </li>
+      <li>
         After the model and an &#64; comes its effort: how hard the model is
         set to think, like claude-agent/fable&#64;high. OpenCode calls it
         the model's variant; it is the Variant of a job and
@@ -2294,7 +2302,7 @@ autocode job set daily-report --host HOST --model MODEL \
       <span class="n">{{ sec['web-settings'].n }}</span>
       {{ sec['web-settings'].label }}
     </h3>
-    <p>The tab has five parts:</p>
+    <p>The tab has six parts:</p>
     <ul>
       <li>
         Server Settings: the settings of the server itself
@@ -2318,6 +2326,21 @@ autocode job set daily-report --host HOST --model MODEL \
         Per-Agent Overrides: values for one agent. To add one, fill in Agent
         ID, Setting and Value under the table and click Add. Change and Remove
         are in each row.
+      </li>
+      <li>
+        Model Fallback: which model takes a model's place when it keeps
+        failing (see
+        <a routerLink="/help" fragment="retries">{{ sec.retries.label }}</a
+        >). To add a row, type Model and Substitute as provider/model under
+        the table, or pick them from the list: it offers the models your
+        agents run on and those that OpenCode has on your machines. Effort
+        is how many steps the agent's effort moves on the substitute; choose
+        also what an agent without an effort gets. Then click Add. Edit,
+        Mark Down or Mark Up, and Remove are in each row. State says whether
+        a model is down, since when, and who marked it: Autocode, or you.
+        Agents says how many agents run on the model, and how many are away
+        from it. The heading says how many models are down, also while the
+        part is folded.
       </li>
       <li>
         Linked Servers: the links to other servers, to read only: state,

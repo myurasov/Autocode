@@ -4,7 +4,9 @@
  * heading is a button with the grouped tables' chevron before its name; the
  * folded sections are kept in the browser, as the tables' groups are
  * (fold.ts). A folded section is hidden, not removed: what was typed in it
- * is there when it opens again.
+ * is there when it opens again. A section may say a few words beside its
+ * heading, which show while it is folded too (1.5.0: how many models are
+ * down).
  */
 
 import { Component, computed, Injectable, inject, input } from '@angular/core';
@@ -33,6 +35,9 @@ export class SettingsFolds extends Folds {
         (click)="folds.toggle(name())"
       >
         <span class="chevron" aria-hidden="true"></span>{{ heading() }}
+        @if (note()) {
+          <span class="fold-note">{{ note() }}</span>
+        }
       </button>
     </h2>
     <div class="fold-body" [id]="id()" [hidden]="folded()">
@@ -45,6 +50,8 @@ export class SettingsSection {
   readonly heading = input.required<string>();
   // The page's first heading stands nearer to the tabs.
   readonly first = input(false);
+  // A few words beside the heading; '': none.
+  readonly note = input('');
 
   protected readonly folds = inject(SettingsFolds);
   protected readonly folded = computed(() => this.folds.folded(this.name()));

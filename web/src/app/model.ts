@@ -20,7 +20,7 @@
 
 import { Component, computed, input } from '@angular/core';
 import { Breaks } from './breaks';
-import { modelParts } from './format';
+import { localTime, modelParts } from './format';
 
 // The providers whose model IDs carry no version ("fable", "opus").
 const UNVERSIONED = ['claude-agent/'];
@@ -79,6 +79,25 @@ export class ModelText {
 // A model with its effort as its cell shows them, for sorting by it.
 export function shown(model?: string | null, effort?: string | null): string {
   return model ? (effort ? `${model}@${effort}` : model) : '';
+}
+
+/*
+ * What the tooltip of an agent's model says while the model fallback has
+ * the agent on a substitute (1.5.0): its own model and effort, and since
+ * when it is away from them; null for an agent on its own model.
+ */
+export function awayTip(
+  home?: string | null,
+  effort?: string | null,
+  since?: string | null,
+): string | null {
+  if (!home) return null;
+  return (
+    `Its own model is ${shown(home, effort)}: it runs on a substitute` +
+    `${since ? ` since ${localTime(since)}` : ''}, and goes back between ` +
+    'turns once its own model works again (Model Fallback on the Settings ' +
+    'tab)'
+  );
 }
 
 // Whether another model answered than the one that was asked for.

@@ -496,11 +496,18 @@ table.agents td.id {
 table.agents td.host {
   min-width: 6rem;
 }
-/* Another model answered than the one asked for (1.1.0-rc7). */
-td.model .answered {
+/*
+ * Another model answered than the one asked for (1.1.0-rc7); and an agent
+ * that the model fallback has on a substitute: its own model (1.5.0).
+ */
+td.model .answered,
+td.model .away {
   display: block;
   color: var(--warn);
   font-size: 0.9em;
+}
+td.model .away {
+  overflow-wrap: anywhere;
 }
 /*
  * A description may hold a long path with no place to break: it breaks
@@ -1513,6 +1520,42 @@ table.inbox .answer app-markdown {
  */
 table.links td.state {
   white-space: nowrap;
+}
+/*
+ * The Settings tab's Model Fallback (1.5.0): a model that is down, and how
+ * many are, in the warning color; the short cells stay on one line; the
+ * row that is in the form is tinted.
+ */
+table.fallback td.state.down,
+h2.fold-heading .fold-note {
+  color: var(--warn);
+}
+h2.fold-heading .fold-note {
+  margin-left: 0.9rem;
+  font-size: 0.87rem;
+  font-weight: normal;
+}
+table.fallback td.shift .muted {
+  display: block;
+  font-size: 0.9em;
+}
+table.fallback td.count,
+table.fallback td.actions {
+  white-space: nowrap;
+}
+table.fallback tr.editing > td {
+  background: var(--sel);
+}
+.model-fallback .add-row > div.narrow {
+  flex: none;
+  min-width: 6rem;
+}
+.model-fallback .add-row > div.go {
+  display: flex;
+  gap: 0.4rem;
+}
+.model-fallback .add-row input[readonly] {
+  color: var(--fg-dim);
 }
 /*
  * An agent or host ID that leads to its page (the owner, 2026-11-03): it looks

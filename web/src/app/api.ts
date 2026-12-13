@@ -97,7 +97,36 @@ export interface Agent {
   // asked for (1.1.0-rc7)
   answered_model?: string | null;
   requested_model?: string | null;
+  // while the model fallback has it on a substitute (1.5.0): its own
+  // model and effort, and since when it is away from them
+  home_model?: string | null;
+  home_effort?: string | null;
+  away_since?: string;
 }
+
+/*
+ * A row of the model fallback's table (1.5.0): which model takes a
+ * model's place when it keeps failing, how the agent's effort moves
+ * (-2 to 2 steps), what an agent without an effort gets (null: the
+ * substitute's default), whether the model is down (since when, and by
+ * whom: autocode or owner), how many agents run on it and how many are
+ * away from it.
+ */
+export interface Fallback {
+  model: string;
+  substitute: string;
+  shift: number;
+  effort: string | null;
+  down: { since: string; by: string } | null;
+  agents: number;
+  away: number;
+}
+
+// A change of the table: a row set, a row removed, or a model marked.
+export type FallbackChange =
+  | { model: string; substitute: string; shift: number; effort: string | null }
+  | { model: string; remove: true }
+  | { model: string; down: boolean };
 
 /*
  * A period's spend by kind (1.1.0-rc7): the dollars these numbers know of
@@ -910,6 +939,22 @@ export class Api {
         this.http.get<{ kinds: HistoryKind[] }>('/v1/history/kinds'),
       )
     ).kinds;
+  }
+
+  // The model fallback's table (1.5.0), by model.
+  async fallbacks(): Promise<Fallback[]> {
+    return (
+      await this.call(this.http.get<{ fallbacks: Fallback[] }>('/v1/fallbacks'))
+    ).fallbacks;
+  }
+
+  // One change of the table; the answer is the table after it.
+  async changeFallback(change: FallbackChange): Promise<Fallback[]> {
+    return (
+      await this.call(
+        this.http.post<{ fallbacks: Fallback[] }>('/v1/fallbacks', change),
+      )
+    ).fallbacks;
   }
 
   // The links to other servers (1.2.0).

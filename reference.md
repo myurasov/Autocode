@@ -1299,7 +1299,8 @@ same way, so Autocode looks at the model first:
 When a provider is down, every turn on its models fails and every retry fails the same way. With a **model
 fallback** an agent goes on with another model meanwhile, and comes back by itself.
 
-**The table.** One table for the server says which model takes a model's place:
+**The table.** One table for the server says which model takes a model's place. You fill it in **Model Fallback**
+on the Settings tab, or with the CLI:
 
 ```
 autocode fallback set gateway/claude-opus-5-5 anthropic/claude-opus-5-5
@@ -1336,12 +1337,14 @@ middle of one:
   works, the model is marked up and the other agents follow. If it fails, the agent is back on the substitute at
   that first failure, and waits twice as long before it tries again (at most 8 hours).
 
-**By hand.** `autocode fallback down MODEL` marks a model down yourself, and `autocode fallback up MODEL` marks it
-up. A mark by hand stays until you take it away. When you set an agent's model yourself (see
+**By hand.** **Mark Down** in a model's row on the Settings tab, or `autocode fallback down MODEL`, marks a model
+down yourself; **Mark Up**, or `autocode fallback up MODEL`, marks it up. A mark by hand stays until you take it
+away. When you set an agent's model yourself (see
 [Changing an Agent's Model](#changing-an-agents-model)), that model is the agent's own from then on.
 
-**What you see.** The Agents tab and `autocode agents AGENT --json` say the model that an agent is away from
-(`home_model`, `home_effort`, `away_since`). History has `agent.model` with `by: fallback`, and `model.down` and
+**What you see.** The table says each model's state, how many agents run on it and how many are away from it. The
+Agents tab says under an agent's model which model it is away from, and `autocode agents AGENT --json` has
+`home_model`, `home_effort` and `away_since`. History has `agent.model` with `by: fallback`, and `model.down` and
 `model.up`.
 
 - **A move that cannot be made** leaves the agent on its model with the usual retries, and you get one alert with
@@ -2223,6 +2226,9 @@ and Graph tabs are days in the server's zone.
     Autocode also reads from Claude Code's own transcript which model answered the last turn: the tooltip says
     `answered by claude-fable-5-2`. If that is not the model that was asked for, a second line in amber under the
     model says so, and History gets `agent.model`.
+  - **Away from its own model.** An agent that the model fallback moved to a substitute shows its own model in
+    amber under the model: `away from gateway/claude-opus-5-5@high`. The tooltip says since when. See
+    [A Model That Keeps Failing](#a-model-that-keeps-failing).
   - **This reading is best effort.** It uses two things that neither tool publishes as an interface: a field of
     OpenCode's messages and the place of Claude Code's transcripts. If either changes, the page simply stops
     showing the answering model. It needs OpenCode's local API: see
@@ -2398,6 +2404,14 @@ and Graph tabs are days in the server's zone.
 - The tab shows a setting's name without `server.` or `agent.` in front; the tooltip has the whole name.
 - What one agent gets, and from where: **Settings** in its row on the Agents tab.
 - A mode setting lists its values. **Agent...** or **Job...** picks one.
+- **Model Fallback:** which model takes a model's place when it keeps failing (see
+  [A Model That Keeps Failing](#a-model-that-keeps-failing)).
+  - **The table:** Model, Substitute, Effort (`same`, `+1`, `−2`: how many steps the agent's effort moves), State
+    (up, or down since when and marked by whom), Agents (how many run on the model, and how many are away from it).
+    Each row has **Edit**, **Mark Down** or **Mark Up**, and **Remove**.
+  - **The form under it** adds a row. Type Model and Substitute as `provider/model`, or pick them from the list: it
+    offers the models your agents run on and those that OpenCode has on your machines.
+  - The heading says how many models are down, also while the section is folded.
 - **Linked Servers:** the links to other servers, to read only: each one's URL, state, last contact, the messages
   that wait for it, the next try and the last error. You add and remove links with the CLI: see
   [Links to Other Servers](#links-to-other-servers).

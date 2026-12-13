@@ -201,6 +201,17 @@
                 [answered]="a.answered_model"
                 [requested]="a.requested_model"
               />
+              <!-- on a substitute meanwhile (the model fallback, 1.5.0):
+                   which model is its own -->
+              @if (a.home_model) {
+                &ngsp;<span class="away" role="note"
+                  >away from
+                  <span
+                    [appBreaks]="shown(a.home_model, a.home_effort)"
+                    breakAfter="/-"
+                  ></span
+                ></span>
+              }
             } @else {
               <span class="muted">—</span>
             }
