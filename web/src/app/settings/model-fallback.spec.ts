@@ -200,8 +200,13 @@ describe('ModelFallback', () => {
     expect(text(page.querySelector('p.none'))).toBe(
       'No model has a substitute: nothing changes for any agent.',
     );
-    // the form that adds one is there
+    // the form that adds one is there, and how rows are proposed
     expect(button(page, 'Add')).toBeDefined();
+    expect(text(page.querySelector('p.hint'))).toBe(
+      'autocode fallback defaults proposes rows from the models that ' +
+        'OpenCode offers on your machines, and writes them when you say ' +
+        'yes.',
+    );
     fixture.destroy();
     signedIn();
     fixture = TestBed.createComponent(ModelFallback);

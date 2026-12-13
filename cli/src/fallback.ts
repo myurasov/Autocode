@@ -6,12 +6,13 @@
  */
 
 import { CliError, type Parsed } from "./args.ts"
-import { local, table } from "./commands.ts"
-import { connect } from "./connect.ts"
+import { local, table as table_ } from "./commands.ts"
+import { type Connection, connect } from "./connect.ts"
+import { type Offered, type Proposal, propose } from "./fallback-defaults.ts"
 
 const USE =
   "fallback [set MODEL SUBSTITUTE [--shift N] [--effort EFFORT] | " +
-  "rm MODEL | down MODEL | up MODEL]"
+  "rm MODEL | down MODEL | up MODEL | defaults [--yes]]"
 
 function usage(): never {
   throw new CliError(`usage: autocode ${USE}`, 2)
@@ -33,6 +34,163 @@ function shiftWords(n: number): string {
   return `the effort ${steps} ${n > 0 ? "higher" : "lower"}`
 }
 
+const WHY: Record<Proposal["why"], string> = {
+  same: "the same model",
+  line: "the nearest model of its line",
+  none:
+    "OpenCode on its agents' machine offers no other provider of it and " +
+    "no model of its line",
+  unasked: "its agents' machine did not answer",
+}
+
+// Why a row is proposed, and what it does not help against.
+function whyText(p: Proposal): string {
+  if (!p.same_provider)
+    return (
+      WHY[p.why] +
+      (p.why === "line" ? ", through" : " through") +
+      " another provider"
+    )
+  const provider = p.model.slice(0, p.model.indexOf("/"))
+  return (
+    WHY[p.why] +
+    (p.why === "line" ? ", of" : " by another route of") +
+    ` the same provider: no help while ${provider} is down`
+  )
+}
+
+const count = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`
+
+// A yes or a no, typed at the terminal.
+async function asks(question: string): Promise<boolean> {
+  process.stdout.write(question)
+  for await (const line of console) return /^y(es)?$/i.test(line.trim())
+  return false
+}
+
+/*
+ * `fallback defaults [--yes]` (the owner, 2026-12-12: "i want sensible
+ * defaults that autocode cli can configure on request for the user from
+ * whats currently in oc config"): asks one agent a machine for the models
+ * that OpenCode offers there, proposes a row for each model in use that
+ * has none (fallback-defaults.ts), prints the proposal, and writes it on a
+ * yes. Rows that exist are kept.
+ */
+async function defaults(args: Parsed, c: Connection): Promise<number> {
+  const agents = ((await c.call("GET", "/v1/agents")).agents ?? []) as any[]
+  const table = ((await c.call("GET", "/v1/fallbacks")).fallbacks ??
+    []) as any[]
+  // the models in use, each with its agents' machines; an agent that is
+  // away counts for its own model
+  const inUse: Record<string, string[]> = {}
+  const machines = new Set<string>()
+  const ask = new Map<string, string>()
+  for (const a of agents) {
+    const machine = a.machine ?? a.host ?? "?"
+    machines.add(machine)
+    if (a.status !== "offline" && !ask.has(machine)) ask.set(machine, a.id)
+    const model = a.home_model ?? a.model
+    if (!model) continue
+    inUse[model] ??= []
+    if (!inUse[model].includes(machine)) inUse[model].push(machine)
+  }
+  const offered: Record<string, Offered[]> = {}
+  const unasked: { machine: string; reason: string }[] = []
+  await Promise.all(
+    [...machines].sort().map(async (machine) => {
+      const id = ask.get(machine)
+      if (!id) {
+        unasked.push({ machine, reason: "no agent of it is connected" })
+        return
+      }
+      try {
+        const list = await c.call(
+          "GET",
+          `/v1/agents/${encodeURIComponent(id)}/models`,
+        )
+        offered[machine] = list.models ?? []
+      } catch (err) {
+        unasked.push({
+          machine,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }),
+  )
+  unasked.sort((a, b) => (a.machine < b.machine ? -1 : 1))
+  const all = propose({
+    inUse,
+    offered,
+    rows: Object.fromEntries(table.map((r) => [r.model, r.substitute])),
+  })
+  const proposed = all.filter((p) => p.substitute)
+  const none = all
+    .filter((p) => !p.substitute)
+    .map(({ model, why }) => ({ model, why }))
+  const json = args.switches.has("json")
+  const say = (text: string) => {
+    if (!json) console.log(text)
+  }
+  if (proposed.length) {
+    say(`Proposed rows (${proposed.length}):`)
+    say(
+      table_(
+        proposed.map((p) => [p.model, p.substitute ?? "", whyText(p)]),
+        ["MODEL", "SUBSTITUTE", "WHY"],
+      ),
+    )
+  } else say("Nothing to propose.")
+  if (none.length) {
+    say(`\nNo substitute found (${none.length}):`)
+    for (const n of none) say(`${n.model}: ${WHY[n.why]}`)
+  }
+  if (table.length || unasked.length) say("")
+  if (table.length) say(`Kept: the table's ${count(table.length, "row")}.`)
+  for (const u of unasked) say(`Not asked: machine ${u.machine} (${u.reason}).`)
+  let write = args.switches.has("yes")
+  if (proposed.length && !write && !json && process.stdin.isTTY)
+    write = await asks(
+      `\nWrite ${proposed.length === 1 ? "this row" : `these ${proposed.length} rows`}? [y/N] `,
+    )
+  let written = 0
+  let failed = 0
+  if (write)
+    for (const p of proposed)
+      try {
+        await c.call("POST", "/v1/fallbacks", {
+          model: p.model,
+          substitute: p.substitute,
+          shift: 0,
+          effort: null,
+        })
+        written++
+      } catch (err) {
+        failed++
+        console.error(
+          `${p.model}: not written: ` +
+            (err instanceof Error ? err.message : String(err)),
+        )
+      }
+  if (json)
+    console.log(
+      JSON.stringify(
+        { proposed, none, kept: table.length, unasked, written },
+        null,
+        2,
+      ),
+    )
+  else if (write && proposed.length)
+    say(`\nWrote ${count(written, "row")}. The table: autocode fallback`)
+  else if (proposed.length)
+    say(
+      "\nNothing is written. Write these rows: autocode fallback " +
+        "defaults --yes\nThen look at the table (autocode fallback): " +
+        "change a row with fallback set, remove one with fallback rm.",
+    )
+  return failed ? 1 : 0
+}
+
 export async function fallback(args: Parsed): Promise<number> {
   const [verb, model, substitute, ...more] = args.words
   const c = connect(args)
@@ -45,7 +203,7 @@ export async function fallback(args: Parsed): Promise<number> {
           "No model has a substitute. Set one: autocode fallback set " +
           "MODEL SUBSTITUTE [--shift N] [--effort EFFORT]"
         )
-      return table(
+      return table_(
         rows.map((r) => [
           r.model,
           r.substitute,
@@ -67,6 +225,10 @@ export async function fallback(args: Parsed): Promise<number> {
       )
     })
     return 0
+  }
+  if (verb === "defaults") {
+    if (model !== undefined) usage()
+    return defaults(args, c)
   }
   if (verb === "set") {
     if (!model || !substitute || more.length) usage()

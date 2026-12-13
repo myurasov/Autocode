@@ -1557,6 +1557,9 @@ table.fallback tr.editing > td {
 .model-fallback .add-row input[readonly] {
   color: var(--fg-dim);
 }
+.model-fallback p.hint {
+  margin-top: 0.8rem;
+}
 /*
  * An agent or host ID that leads to its page (the owner, 2026-11-03): it looks
  * like the ID it is, underlined on hover.

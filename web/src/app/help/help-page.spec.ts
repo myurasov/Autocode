@@ -772,8 +772,14 @@ describe('HelpPage', () => {
       'autocode fallback rm MODEL',
       'autocode fallback down MODEL',
       'autocode fallback up MODEL',
+      'autocode fallback defaults [--yes]',
     ])
       expect(section(page, 'commands'), command).toContain(command);
+    expect(section(page, 'retries')).toContain(
+      'autocode fallback defaults proposes a row for each model that your ' +
+        'agents run on and that has none: the same model through another ' +
+        'provider, else the nearest model of its line',
+    );
     expect(settings.find((r) => r[0] === 'server.active_threshold')![2]).toBe(
       'an agent counts as active this long after its last activity (0: ' +
         'every agent does). Only active agents are told at once when their ' +

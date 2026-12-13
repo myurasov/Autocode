@@ -158,7 +158,8 @@ describe("autocode fallback", () => {
       expect(out.code, args.join(" ")).toBe(2)
       expect(out.stderr, args.join(" ")).toContain(
         "usage: autocode fallback [set MODEL SUBSTITUTE [--shift N] " +
-          "[--effort EFFORT] | rm MODEL | down MODEL | up MODEL]",
+          "[--effort EFFORT] | rm MODEL | down MODEL | up MODEL | " +
+          "defaults [--yes]]",
       )
     }
   })

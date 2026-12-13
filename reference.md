@@ -1318,6 +1318,21 @@ autocode fallback                                    # the table, with each mode
   model back to itself is refused.
 - An empty table is the default: nothing changes for anybody.
 
+**Rows proposed for you.** `autocode fallback defaults` looks at the models your agents run on and at the models
+that OpenCode offers on their machines, and proposes a row for each model that has none:
+
+- **The same model through another provider,** like `anthropic/claude-opus-5-5` for `gateway/claude-opus-5-5`.
+- **Else the nearest model of the same line,** like `gateway/gpt-5.4` for `gateway/gpt-5.5`. A model without a
+  version, like `claude-agent/fable`, stands for the newest of its line. It never proposes a model of another line:
+  you decide whether an Opus agent may run on something else.
+- **Another provider comes first.** A substitute of the model's own provider is proposed only where no other
+  provider has one, and the proposal says that it is no help while that provider is down.
+- A substitute must be offered on every machine where the model's agents run, and must not be deprecated.
+
+It prints the proposal and writes nothing. `autocode fallback defaults --yes` writes the rows; on a terminal the
+command asks first. Rows that the table has are kept as they are. Look at what was written, and change it with
+`autocode fallback set` and `autocode fallback rm`: the command knows the models' names, not which ones you trust.
+
 **When an agent moves.**
 
 1. A turn fails by the provider's doing: an error that Autocode retries. A bad key, an invalid request and a
@@ -1952,6 +1967,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]` | set a row. `--shift`: the effort moves -2, -1, 0, +1 or +2 steps; `--effort`: what an agent without an effort gets |
 | `autocode fallback rm MODEL` | remove a model's row |
 | `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand |
+| `autocode fallback defaults [--yes]` | propose a row for each model that an agent runs on and that has none, from the models OpenCode offers on the agents' machines; `--yes` writes them |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
