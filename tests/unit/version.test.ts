@@ -62,8 +62,12 @@ describe("the version", () => {
     // 1.4.4 (the owner, 2026-12-06: "i want model selector to be dropdown
     // list that has all models configured on oc on the machine where an
     // agent lives ..."; then "ok, release 1.4.4"): the model form's lists
-    expect(RELEASE).toBe("1.4.4")
-    expect(versionOf(RELEASE, "136")).toBe("1.4.4-build136")
+    // 1.5.0 (the owner, 2026-12-12: "i want to implement the ability to
+    // auto switch the model and/or provider after X retries"; "now
+    // impolement, deploy builds as we go to our hosts ..., cut a 1.5.0
+    // release with full testing"): the model fallback
+    expect(RELEASE).toBe("1.5.0")
+    expect(versionOf(RELEASE, "149")).toBe("1.5.0-build149")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
