@@ -696,6 +696,8 @@ describe('HelpPage', () => {
       'Agents: Session',
       'Agents: Costs',
       'Agents: Retries',
+      // 1.5.0 (the owner, 2026-12-12)
+      'Agents: Model Fallback',
     ]);
     const settings = rows(table).filter((r) => r.length > 1);
     expect(settings.map((r) => r.slice(0, 2))).toEqual([
@@ -732,7 +734,30 @@ describe('HelpPage', () => {
       ['agent.retry_interval', '1m'],
       ['agent.retry_attempts', '0'],
       ['agent.filter_recovery', 'retry compact'],
+      ['agent.fallback', 'on'],
+      ['agent.fallback_after', '3'],
+      ['agent.fallback_return', '30m'],
     ]);
+    // the model fallback, where failed turns are explained, and its
+    // commands
+    for (const part of [
+      'A model that keeps failing. When a provider is down, every turn on ' +
+        'its models fails',
+      'autocode fallback set MODEL SUBSTITUTE',
+      'After agent.fallback_after failed turns in a row (3) the agent goes ' +
+        'on with the substitute, and the failed turn is retried at once',
+      'The model is then marked down: every other agent on it moves at its ' +
+        'first failed turn, and your Inbox gets one alert for the outage',
+      'An agent goes back to its own model between turns',
+    ])
+      expect(section(page, 'retries'), part).toContain(part);
+    for (const command of [
+      'autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]',
+      'autocode fallback rm MODEL',
+      'autocode fallback down MODEL',
+      'autocode fallback up MODEL',
+    ])
+      expect(section(page, 'commands'), command).toContain(command);
     expect(settings.find((r) => r[0] === 'server.active_threshold')![2]).toBe(
       'an agent counts as active this long after its last activity (0: ' +
         'every agent does). Only active agents are told at once when their ' +

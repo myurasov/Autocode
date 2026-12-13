@@ -1340,8 +1340,14 @@ export class Hosts {
     try {
       const payload = JSON.parse(row.payload)
       const session = payload?.session
-      // not the recovery's own setting of a model
-      if (typeof session !== "string" || payload.recover === true) return
+      // not the recovery's own setting of a model, nor the fallback's
+      // (1.5.0: fallback.ts takes its answer)
+      if (
+        typeof session !== "string" ||
+        payload.recover === true ||
+        payload.fallback === true
+      )
+        return
       // a model or an effort, when it is one
       const said = (v: unknown, max: number) =>
         typeof v === "string" && v && v.length <= max ? v : null

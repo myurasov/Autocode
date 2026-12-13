@@ -42,6 +42,7 @@ const SELECT = `
          COALESCE(a.model_name, (SELECT n.name FROM model_names n
                                  WHERE n.model = a.model)) AS model_name,
          a.effort, a.answered_model, a.requested_model,
+         a.home_model, a.home_effort, a.away_since,
          s.host_id, s.directory,
          s.deleted_at, s.busy,
          s.idle_since, s.last_outcome, h.machine, h.online,
@@ -154,6 +155,16 @@ export class Agents {
       answered_model: row.answered_model ?? null,
       requested_model: row.requested_model ?? null,
       ...(row.error ? { error: errorView(row) } : {}),
+      // 1.5.0: away from its home model, on a substitute (fallback.ts)
+      ...(row.home_model
+        ? {
+            home_model: row.home_model,
+            home_effort: row.home_effort ?? null,
+            ...(row.away_since == null
+              ? {}
+              : { away_since: new Date(row.away_since).toISOString() }),
+          }
+        : {}),
       ...this.extra(row.id),
     }
   }
@@ -294,7 +305,13 @@ export class Agents {
             // a new session of the ID: nothing of its settings is pending,
             // and nothing of the old session's model is its own (1.4.3)
             "cut_at = NULL, settings_told = NULL, measured = NULL, " +
-            "lowered = NULL, model_told = NULL WHERE id = ?",
+            "lowered = NULL, model_told = NULL, " +
+            // nor is the old session's home model, or its count of
+            // failures (1.5.0: fallback.ts)
+            "model_failures = 0, fallback_step = 0, " +
+            "fallback_instruction = NULL, fallback_to = NULL, " +
+            "home_model = NULL, home_effort = NULL, away_since = NULL, " +
+            "home_tries = 0, home_trial = 0, home_at = NULL WHERE id = ?",
         )
         .run(session, this.now(), id)
       /*

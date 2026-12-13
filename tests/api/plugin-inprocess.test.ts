@@ -2635,6 +2635,41 @@ describe("the plugin in-process, tier 0b", () => {
       expect(lists()).toBe(1)
     })
 
+    // 1.5.0, the model fallback: Autocode asks with `nearest`, since the
+    // agent's effort moved along the ladder may be one the substitute
+    // does not offer
+    test("nearest (the model fallback): an effort the model does not offer is not refused: the nearest one it offers is set", async () => {
+      const dir = join(root, "work-own-nearest")
+      listed = [fable("low"), NEW]
+      await connected(() => startPlugin(dir, [session("ses_near", dir)]))
+      const ask = async (effort: unknown, nearest: boolean) => {
+        const state = await instruct(await hostOf(dir), "model", {
+          session: "ses_near",
+          model: "claude-agent/claude-fable-5-2[1m]",
+          effort,
+          ...(nearest ? { nearest: true, fallback: true } : {}),
+        })
+        return state.ok ? state.result : { error: state.error }
+      }
+      // the owner's form refuses xhigh: the model offers low, medium, high
+      expect(await ask("xhigh", false)).toMatchObject({ changed: false })
+      expect(sets("ses_near")).toEqual([])
+      expect(await ask("xhigh", true)).toEqual({
+        changed: true,
+        model: "claude-agent/claude-fable-5-2[1m]",
+        effort: "high",
+      })
+      expect(sets("ses_near")).toEqual([
+        {
+          model: {
+            providerID: "claude-agent",
+            id: "claude-fable-5-2[1m]",
+            variant: "high",
+          },
+        },
+      ])
+    })
+
     /*
      * 1.4.2 (the owner, 2026-12-05: "when i switch model, agent shopuld
      * cancel old model retruies and receive a message about that so it

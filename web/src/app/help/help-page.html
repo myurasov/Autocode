@@ -765,6 +765,25 @@ autocode settings set agent.compact_at \
         session.
       </li>
       <li>
+        A model that keeps failing. When a provider is down, every turn on
+        its models fails, and every retry too. Say which model takes a
+        model's place:
+        <code>autocode fallback set MODEL SUBSTITUTE</code>, with
+        <code>--shift N</code> to move the effort up or down by one or two
+        steps. After <code>agent.fallback_after</code> failed turns in a row
+        (3) the agent goes on with the substitute, and the failed turn is
+        retried at once. The model is then marked down: every other agent on
+        it moves at its first failed turn, and your Inbox gets one alert for
+        the outage. An agent goes back to its own model between turns: when
+        the model is marked up, or once
+        <code>agent.fallback_return</code> (30 minutes) has passed; its next
+        turn is the test. <code>autocode fallback</code> shows the table and
+        each model's state; <code>autocode fallback down MODEL</code> and
+        <code>up MODEL</code> mark a model by hand. A bad key, an invalid
+        request and a blocked reply do not count: another model does not mend
+        those.
+      </li>
+      <li>
         A turn that was cut because OpenCode restarted is resumed:
         OpenCode's background service goes on with it by itself, and where
         OpenCode does not, <code>[autocode] resume</code> tells the agent
@@ -2632,6 +2651,36 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
       </tbody>
+      <tbody>
+        <tr class="topic">
+          <th colspan="3" scope="rowgroup">Agents: Model Fallback</th>
+        </tr>
+        <tr>
+          <td><code>agent.fallback</code></td>
+          <td>on</td>
+          <td>
+            when the agent's model keeps failing: it goes on with the model's
+            substitute (<code>on</code>), or stays and is retried
+            (<code>off</code>)
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.fallback_after</code></td>
+          <td>3</td>
+          <td>
+            failed turns in a row on a model before the agent goes on with its
+            substitute
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.fallback_return</code></td>
+          <td>30m</td>
+          <td>
+            how long after it left its own model the agent tries it again (0:
+            only once the model is marked up)
+          </td>
+        </tr>
+      </tbody>
     </table>
     <p>
       One more setting, <code>server.listen</code>, holds the addresses and the port
@@ -3069,6 +3118,37 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             prints them as they are. A model or an effort that OpenCode does
             not offer there is refused, with what is offered
           </td>
+        </tr>
+        <tr>
+          <td><code>autocode fallback</code></td>
+          <td>
+            the model fallback's table: which model takes a model's place
+            when it keeps failing, and each model's state
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <code
+              >autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort
+              EFFORT]</code
+            >
+          </td>
+          <td>
+            set a row. MODEL and SUBSTITUTE are provider/model;
+            <code>--shift</code> moves the effort -2, -1, 0, +1 or +2 steps;
+            <code>--effort</code> is what an agent without an effort gets
+          </td>
+        </tr>
+        <tr>
+          <td><code>autocode fallback rm MODEL</code></td>
+          <td>remove a model's row</td>
+        </tr>
+        <tr>
+          <td>
+            <code>autocode fallback down MODEL</code>,
+            <code>autocode fallback up MODEL</code>
+          </td>
+          <td>mark a model down or up by hand</td>
         </tr>
         <tr>
           <td><code>autocode inbox [--all] [--match PATTERN]</code></td>

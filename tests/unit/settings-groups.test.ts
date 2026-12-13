@@ -36,6 +36,10 @@ const NAMES = [
   "agent.retry_interval",
   "agent.retry_attempts",
   "agent.filter_recovery",
+  // 1.5.0 (the owner, 2026-12-12): the model fallback
+  "agent.fallback",
+  "agent.fallback_after",
+  "agent.fallback_return",
   "server.timezone",
   "server.listen",
   "server.history_days",
@@ -51,7 +55,7 @@ describe("the settings' names and groups", () => {
       expect(key.startsWith(`${def.scope}.`), key).toBe(true)
     expect(
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
-    ).toBe(18)
+    ).toBe(21)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -62,6 +66,7 @@ describe("the settings' names and groups", () => {
       "Session",
       "Costs",
       "Retries",
+      "Model Fallback",
     ])
     const of = (topic: string) =>
       Object.entries(SETTINGS)
@@ -91,6 +96,30 @@ describe("the settings' names and groups", () => {
       "agent.retry_attempts",
       "agent.filter_recovery",
     ])
+    expect(of("Model Fallback")).toEqual([
+      "agent.fallback",
+      "agent.fallback_after",
+      "agent.fallback_return",
+    ])
+    // on by default (an empty table changes nothing), after three failed
+    // turns in a row, home again after half an hour (0: never by itself)
+    expect(SETTINGS["agent.fallback"]).toMatchObject({
+      kind: "enum",
+      default: "on",
+      values: ["on", "off"],
+    })
+    expect(SETTINGS["agent.fallback_after"]).toMatchObject({
+      kind: "int",
+      default: 3,
+      min: 1,
+    })
+    expect(SETTINGS["agent.fallback_return"]).toMatchObject({
+      kind: "duration",
+      default: "30m",
+    })
+    expect(normalizeSetting("agent.fallback_return", 0)).toBe("0s")
+    expect(() => normalizeSetting("agent.fallback_after", 0)).toThrow()
+    expect(() => normalizeSetting("agent.fallback", "maybe")).toThrow()
     // in the topics' order, with no topic twice
     const seen = Object.values(SETTINGS)
       .filter((d) => d.scope === "agent")
@@ -189,10 +218,16 @@ describe("a name from before 1.3.0", () => {
   })
 
   test("every old name has its new one; a new name is itself", () => {
+    // the settings that came with the groups, or later, had no other name
+    const LATER = [
+      "server.active_threshold",
+      "agent.fallback",
+      "agent.fallback_after",
+      "agent.fallback_return",
+    ]
     for (const name of NAMES) {
-      if (name === "server.active_threshold") continue
       const old = name.slice(name.indexOf(".") + 1)
-      expect(currentKey(old)).toBe(name)
+      expect(currentKey(old)).toBe(LATER.includes(name) ? old : name)
       expect(currentKey(name)).toBe(name)
     }
     expect(currentKey("active_threshold")).toBe("active_threshold")

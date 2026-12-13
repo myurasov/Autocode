@@ -1072,6 +1072,86 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 38 adds the model fallback: its table, and what an agent's row keeps of it; a database from before upgrades", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 37))
+    const columns = (db: ReturnType<typeof openStore>, table: string) =>
+      (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+        (c) => c.name,
+      )
+    const fill = (table: string) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const values = must.map((c) => (c.type === "TEXT" ? "'x'" : "100"))
+      old.run(
+        `INSERT INTO ${table} (${must.map((c) => c.name).join(", ")}) ` +
+          `VALUES (${values.join(", ")})`,
+      )
+    }
+    fill("hosts")
+    fill("sessions")
+    fill("agents")
+    const before = old.query("SELECT * FROM agents").all() as any[]
+    expect(before.length).toBe(1)
+    expect(schemaVersion(old)).toBe(37)
+    expect(columns(old, "fallbacks")).toEqual([])
+    expect(columns(old, "agents")).not.toContain("home_model")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBeGreaterThanOrEqual(38)
+    expect(columns(db, "fallbacks")).toEqual([
+      "model",
+      "substitute",
+      "shift",
+      "effort",
+      "down_since",
+      "down_by",
+      "down_error",
+      "alert",
+      "updated_at",
+    ])
+    // the agent from before: nothing failed, nothing asked, at home
+    expect(db.query("SELECT * FROM agents").all()).toEqual(
+      before.map((row) => ({
+        ...row,
+        model_failures: 0,
+        fallback_step: 0,
+        fallback_instruction: null,
+        fallback_to: null,
+        home_model: null,
+        home_effort: null,
+        away_since: null,
+        home_tries: 0,
+        home_trial: 0,
+        home_at: null,
+      })),
+    )
+    // a row's shift is 0 unless said
+    db.run(
+      "INSERT INTO fallbacks (model, substitute, updated_at) " +
+        "VALUES ('a/b', 'c/d', 1)",
+    )
+    expect(db.query("SELECT * FROM fallbacks").get()).toEqual({
+      model: "a/b",
+      substitute: "c/d",
+      shift: 0,
+      effort: null,
+      down_since: null,
+      down_by: null,
+      down_error: null,
+      alert: null,
+      updated_at: 1,
+    })
+    db.close()
+  })
+
   test("who wrote to whom, as the Graph tab asks it, is read from that index alone: no message's text is read, and nothing is sorted", () => {
     const plan = (db: ReturnType<typeof openStore>) =>
       (

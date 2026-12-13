@@ -29,7 +29,13 @@ describe("the settings' names over the API", () => {
   test("GET /v1/settings: every name with its group, the agents' with a topic, the threshold with its default", async () => {
     const view = (await owner("GET", "/v1/settings")).body
     const names = Object.keys(view.schema)
-    expect(names.length).toBe(24)
+    // 27 since 1.5.0: the model fallback's three
+    expect(names.length).toBe(27)
+    expect(view.schema["agent.fallback_after"]).toMatchObject({
+      scope: "agent",
+      topic: "Model Fallback",
+      default: 3,
+    })
     expect(names.every((n) => /^(agent|server)\.[a-z_]+$/.test(n))).toBe(true)
     expect(view.schema["agent.daily_usd"]).toMatchObject({
       scope: "agent",

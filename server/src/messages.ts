@@ -1409,6 +1409,18 @@ export class Inbox {
    * out) close once it recovers (the owner, 2026-11-09: one stayed open
    * long after the agent worked again, with no Retry to press).
    */
+  // An alert of Autocode's own that no longer holds (a model that was
+  // down works again): closed by its ID, with the reason in History.
+  closeAlert(id: string, why: string) {
+    const done = this.db
+      .query(
+        "UPDATE inbox SET closed_at = ? WHERE id = ? AND kind = 'alert' " +
+          "AND closed_at IS NULL",
+      )
+      .run(this.now(), id).changes
+    if (done) this.history.record("inbox.closed", { data: { id, why } })
+  }
+
   closeErrorAlerts(agent: string) {
     const open = this.db
       .query(

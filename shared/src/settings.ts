@@ -26,6 +26,7 @@ export const TOPICS = [
   "Session",
   "Costs",
   "Retries",
+  "Model Fallback",
 ] as const
 export type Topic = (typeof TOPICS)[number]
 
@@ -226,6 +227,44 @@ export const SETTINGS: Record<string, SettingDef> = {
       "a reply the provider's content filter blocked: a retry, then a " +
       "compaction and a retry (retry compact), one retry (retry), or none " +
       "(off)",
+  },
+  // 1.5.0 (the owner, 2026-12-12: "i want to implement the ability to auto
+  // switch the model and/or provider after X retries"): an agent whose
+  // model keeps failing goes on with the model's substitute, from the
+  // server's table (server/src/fallback.ts), and comes back.
+  "agent.fallback": {
+    kind: "enum",
+    scope: "agent",
+    topic: "Model Fallback",
+    default: "on",
+    values: ["on", "off"],
+    help:
+      "when the agent's model keeps failing: go on with the model's " +
+      "substitute from the table Model Fallback (on), or stay and be " +
+      "retried (off)",
+  },
+  "agent.fallback_after": {
+    kind: "int",
+    scope: "agent",
+    topic: "Model Fallback",
+    default: 3,
+    min: 1,
+    help:
+      "failed turns in a row on a model before the agent goes on with " +
+      "its substitute",
+  },
+  "agent.fallback_return": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Model Fallback",
+    // the auto-return (the owner, 2026-12-12: "an option \"auto-return\" so
+    // that agents are returned to original model/effort when problem with
+    // model/provider is resolved"; "if we already built it, then release
+    // in 1.5.0"): 0 turns it off
+    default: "30m",
+    help:
+      "try the agent's own model again this long after it left it (0: " +
+      "never by itself, only once the model is marked up)",
   },
   "server.timezone": {
     kind: "timezone",

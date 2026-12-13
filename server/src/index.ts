@@ -32,6 +32,7 @@ import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
 import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
 import { Costs } from "./costs.ts"
 import { Delivery } from "./delivery.ts"
+import { Fallbacks } from "./fallback.ts"
 import { graphView } from "./graph.ts"
 import { History } from "./history.ts"
 import { Hosts } from "./hosts.ts"
@@ -423,6 +424,32 @@ export async function startServer(
       )?.busy,
   )
   delivery.costs = costs
+  /*
+   * 1.5.0 (the owner, 2026-12-12): the model fallback. An agent whose
+   * model keeps failing goes on with the model's substitute from the
+   * server's table, and comes back (fallback.ts).
+   */
+  const fallbacks = new Fallbacks(db, history, settings, inbox, now)
+  fallbacks.enqueue = (host, type, payload, ms) =>
+    hosts.enqueue(host, type, payload, ms)
+  fallbacks.instruction = (id) => hosts.instruction(id)
+  fallbacks.drop = (id) => {
+    hosts.drop(id)
+  }
+  fallbacks.onModelSet = (agent, model, effort, more) =>
+    costs.modelSet(agent, model, effort, more)
+  fallbacks.onTell = (agent, text) => {
+    messages.notice(agent, MODEL_SUBJECT, text)
+  }
+  fallbacks.onRefused = (agent) => retries.resume(agent)
+  // its home was set again while it rested: its next prompt says so
+  fallbacks.onHome = (agent, was) => {
+    if (modelTold(agent) === undefined) tellModel(agent, was, "fallback")
+  }
+  retries.onProviderFailed = (agent, row, error) =>
+    fallbacks.failed(agent, row, error, fallbacks.count(agent, row))
+  retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
+  delivery.fallbacks = fallbacks
   // what each wake costs (1.1.0): due and skipped, its turns, their steps
   const wakeStats = new WakeStats(db, (at) => costs.day(at), now)
   wakes.stats = wakeStats
@@ -548,10 +575,32 @@ export async function startServer(
       return null
     }
   }
-  const tellModel = (agent: string, model: string | null | undefined) =>
+  // `by`: who changed it, when not the owner (1.5.0: "fallback", an
+  // agent set back to its home model)
+  const tellModel = (
+    agent: string,
+    model: string | null | undefined,
+    by?: string,
+  ) =>
     db
       .query("UPDATE agents SET model_told = ? WHERE id = ?")
-      .run(model === undefined ? null : JSON.stringify({ model }), agent)
+      .run(
+        model === undefined
+          ? null
+          : JSON.stringify({ model, ...(by ? { by } : {}) }),
+        agent,
+      )
+  const toldBy = (agent: string): string | undefined => {
+    try {
+      const row = db
+        .query("SELECT model_told FROM agents WHERE id = ?")
+        .get(agent) as { model_told: string | null } | null
+      const by = JSON.parse(row?.model_told ?? "null")?.by
+      return typeof by === "string" ? by : undefined
+    } catch {
+      return undefined
+    }
+  }
   /*
    * A prompt is being written for the agent, or a turn starts in its
    * session: a change of its model that waited is told now. Returns the
@@ -562,18 +611,30 @@ export async function startServer(
     try {
       const knew = modelTold(agent)
       if (knew === undefined) return undefined
+      const by = toldBy(agent)
       tellModel(agent, undefined)
       const now = db
         .query("SELECT model, effort FROM agents WHERE id = ?")
         .get(agent) as { model: string | null; effort: string | null } | null
       if (!now?.model || now.model === knew) return undefined
+      const rest =
+        "It holds from this turn on. Nothing else changed, and this asks " +
+        "nothing of you."
+      // 1.5.0: Autocode set it back to its home model (fallback.ts)
+      if (by === "fallback")
+        return messages.notice(
+          agent,
+          MODEL_SUBJECT,
+          `Autocode set your model back${knew ? ` from ${knew}` : ""} to ` +
+            `${now.model}${effortWords(now.effort)}, your own, while you ` +
+            `were not active. ${rest}`,
+        )
       return messages.notice(
         agent,
         MODEL_SUBJECT,
         `The owner changed your model${knew ? ` from ${knew}` : ""} to ` +
           `${now.model}${effortWords(now.effort)} while you were not ` +
-          "active. It holds from this turn on. Nothing else changed, and " +
-          "this asks nothing of you.",
+          `active. ${rest}`,
       )
     } catch {
       // never in the way of the prompt or the turn it would have joined
@@ -635,6 +696,8 @@ export async function startServer(
     const model = change.model ?? change.asked ?? from
     // no model known at all: the agent's next step says it
     if (!model) return
+    // the owner's own choice is the agent's home from now on (1.5.0)
+    fallbacks.ownerSet(agent)
     costs.modelSet(agent, model, change.effort, {
       by: "owner",
       ...(interrupted ? { interrupted: true } : {}),
@@ -1676,6 +1739,28 @@ export async function startServer(
       handler: ({ url }) => {
         const agent = url.searchParams.get("agent")
         return agent ? settings.resolved(agent) : settings.view()
+      },
+    },
+    {
+      method: "GET",
+      path: "/v1/fallbacks",
+      access: ["admin", "consumer"],
+      summary:
+        "the model fallback's table: which model takes a model's place, " +
+        "each model's state, and its agents",
+      handler: () => ({ fallbacks: fallbacks.list() }),
+    },
+    {
+      method: "POST",
+      path: "/v1/fallbacks",
+      access: ["admin"],
+      summary:
+        "set a row of the model fallback's table (model, substitute, " +
+        "shift, effort), remove it (remove), or mark its model down or " +
+        "up (down)",
+      handler: async ({ body }) => {
+        fallbacks.change(await body())
+        return { fallbacks: fallbacks.list() }
       },
     },
     {

@@ -26,6 +26,7 @@
  * /api/session/{id}/model ("the model the session uses from its next model
  * call on"), in 2.3.0 and later.
  */
+import { EFFORT_LADDER } from "@autocode/shared"
 import { costEntry } from "./costs.ts"
 
 // What OpenCode says of a session whose model was set without an effort
@@ -33,7 +34,7 @@ import { costEntry } from "./costs.ts"
 export const NO_EFFORT = "default"
 
 // The efforts as levels, lowest first. A name that is not here is no level.
-const LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+const LADDER: readonly string[] = EFFORT_LADDER
 
 /*
  * The effort to take in place of one a model no longer has: the highest it
@@ -160,12 +161,16 @@ const noModel = (model: unknown) =>
  * last saw a step of: the owner may have switched the session in OpenCode
  * since, and an effort alone must not set it back (the review of 1.4.0).
  * A session without a model of its own is refused as `unknown`.
+ *
+ * `nearest` (the model fallback, 1.5.0): an effort the model does not
+ * offer is not refused: the nearest one it offers is set, or none.
  */
 export function setting(
   model: unknown,
   effort: unknown,
   models: unknown,
   had?: any,
+  nearest = false,
 ): Setting {
   let ref = modelRef(model)
   if (noModel(model)) {
@@ -199,13 +204,24 @@ export function setting(
         why: `OpenCode does not list the model ${name} in this folder`,
       }
     const offered = effortsOf(listed)
-    if (wanted && !offered.includes(wanted))
+    if (wanted && !offered.includes(wanted)) {
+      // the model fallback (1.5.0): the nearest effort the model offers
+      // takes its place, or none
+      if (nearest) {
+        const near = nearestEffort(wanted, offered) ?? null
+        return {
+          set: true,
+          model: { ...ref, ...(near ? { variant: near } : {}) },
+          effort: near,
+        }
+      }
       return {
         set: false,
         why:
           `the model ${name} does not offer the effort ${wanted}; it ` +
           (offered.length ? `offers: ${offered.join(", ")}` : "offers none"),
       }
+    }
   }
   return {
     set: true,

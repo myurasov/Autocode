@@ -998,6 +998,51 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE sessions ADD COLUMN turn_unstarted INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX runs_bill_to ON runs (bill_to);
   `,
+  /*
+   * 38 (1.5.0; the owner, 2026-12-12: "i want to implement the ability to
+   * auto switch the model and/or provider after X retries (or when itc
+   * certail model or provider are down)", "instead of per-agent fallback
+   * models list i want per-model"): the model fallback (fallback.ts).
+   * - fallbacks: a row says which model takes a model's place (substitute),
+   *   by how many steps the agent's effort moves (shift, -2 to 2), and what
+   *   an agent without an effort gets (effort; none: the substitute's
+   *   default). With it the model's state: down_since, down_by (autocode
+   *   or owner), down_error (the error it went down with), alert (the
+   *   Inbox item of the outage).
+   * - agents.model_failures: its failed turns in a row on the model it
+   *   has; fallback_step: 1 the switch is due, 2 the plugin was asked, 3
+   *   it could not be made (not asked again until the agent is well), 4
+   *   the plugin was asked to set its home again; fallback_instruction:
+   *   that question; fallback_to: what was asked, as JSON.
+   * - agents.home_model, home_effort, away_since: the model and effort an
+   *   agent that is away had, and since when it is away; home_tries: how
+   *   often it went home and failed there (its wait doubles with each);
+   *   home_trial: it is home again and no turn has worked there yet;
+   *   home_at: a return that could not be made is not tried before then.
+   */
+  `
+  CREATE TABLE fallbacks (
+    model TEXT PRIMARY KEY,
+    substitute TEXT NOT NULL,
+    shift INTEGER NOT NULL DEFAULT 0,
+    effort TEXT,
+    down_since INTEGER,
+    down_by TEXT,
+    down_error TEXT,
+    alert TEXT,
+    updated_at INTEGER NOT NULL
+  );
+  ALTER TABLE agents ADD COLUMN model_failures INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN fallback_step INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN fallback_instruction TEXT;
+  ALTER TABLE agents ADD COLUMN fallback_to TEXT;
+  ALTER TABLE agents ADD COLUMN home_model TEXT;
+  ALTER TABLE agents ADD COLUMN home_effort TEXT;
+  ALTER TABLE agents ADD COLUMN away_since INTEGER;
+  ALTER TABLE agents ADD COLUMN home_tries INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN home_trial INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN home_at INTEGER;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

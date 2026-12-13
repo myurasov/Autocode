@@ -139,6 +139,16 @@ export class Retries {
   // job fails then (tier 0f).
   onGivenUp: (agent: string, reason: string) => void = () => {}
 
+  /*
+   * The model fallback (1.5.0, fallback.ts). `onProviderFailed`: a turn
+   * failed by its provider's doing; true when the fallback takes it from
+   * here (the agent goes on with its model's substitute). `onWorked`: a
+   * turn worked (`row`: the agent's, before).
+   */
+  onProviderFailed: (agent: string, row: any, error: string) => boolean = () =>
+    false
+  onWorked: (agent: string, row: any) => void = () => {}
+
   // The recovery set an agent's model and effort (set by the server: the
   // agent's views and History follow, as for the owner's change).
   onModelSet: (
@@ -443,6 +453,9 @@ export class Retries {
       return
     }
     if (outcome === "succeeded") {
+      try {
+        this.onWorked(agent, row)
+      } catch {}
       if (!row.error) {
         if (row.filter_step || row.model_step)
           this.set(agent, { filter_step: 0, model_step: 0 })
@@ -538,8 +551,25 @@ export class Retries {
         })
       return
     }
+    // 1.5.0: the provider keeps failing, and the agent's model has a
+    // substitute: the agent goes on with it, in place of a retry
+    if (error && type !== NO_ROUTE) {
+      let taken = false
+      try {
+        taken = this.onProviderFailed(agent, failed, type)
+      } catch {}
+      if (taken) return
+    }
     if (this.plan(agent, failed)) return
     this.exhausted(agent, row, type)
+  }
+
+  // The usual retries go on for an agent in the error state (its move to
+  // a substitute could not be made): the next one an interval from now.
+  resume(agent: string) {
+    const row = this.row(agent)
+    if (!row?.error || row.retry_at != null) return
+    if (!this.plan(agent, row)) this.exhausted(agent, row, row.error)
   }
 
   // The retries ran out: no more come, and the owner is told.
@@ -699,6 +729,10 @@ export class Retries {
       filter_instruction: null,
       model_step: 0,
       model_instruction: null,
+      model_failures: 0,
+      fallback_step: 0,
+      fallback_instruction: null,
+      fallback_to: null,
     })
   }
 }

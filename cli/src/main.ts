@@ -27,6 +27,7 @@ import {
   token,
 } from "./commands.ts"
 import { autocodeHome, inAgentShell, tokenFromFile } from "./connect.ts"
+import { fallback } from "./fallback.ts"
 import webFiles from "./generated/web.ts"
 import { install, uninstall } from "./install.ts"
 import { link, links } from "./links.ts"
@@ -160,6 +161,18 @@ Settings and History
                              set or clear a value: a server.NAME on
                              the server; an agent.NAME for all agents,
                              one agent, or the agents a pattern matches
+  fallback                   the model fallback's table: which model takes
+                             a model's place when it keeps failing, and
+                             each model's state
+  fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]
+                             set a row (MODEL, SUBSTITUTE: provider/model;
+                             --shift: the effort moves -2, -1, 0, +1 or +2
+                             steps; --effort: what an agent without an
+                             effort gets)
+  fallback rm MODEL          remove a model's row
+  fallback down MODEL        mark a model down by hand: its agents move at
+                             their first failed turn
+  fallback up MODEL          mark it up: the agents away from it go back
   history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME]
       [--limit N]            what happened, newest first: 100 entries, or
                              N (up to 1000)
@@ -379,6 +392,8 @@ async function main(argv: string[]): Promise<number> {
       return retry(args)
     case "model":
       return model(args)
+    case "fallback":
+      return fallback(args)
     case "locks":
       return locks(args)
     case "job":

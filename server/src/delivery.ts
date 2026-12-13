@@ -138,6 +138,16 @@ export class Delivery {
    * Tier 0e: compaction before an injection, and the resume prompt of a
    * cut turn (set by the server once its Costs exist).
    */
+  // 1.5.0: the model fallback (set by the server): what is due for an
+  // agent in the error state, and the plugin's answers.
+  fallbacks?: {
+    due(row: any): boolean
+    payload(row: any): Record<string, unknown>
+    sent(agent: string, instruction: string): void
+    settle(): void
+    tick(): void
+  }
+
   costs?: {
     compactDue(agent: string): CompactDue | null
     compacted(agent: string, due: CompactDue, instruction: string): void
@@ -245,6 +255,8 @@ export class Delivery {
   tick() {
     this.wakes.tick(this.enqueueWake)
     this.settle()
+    // 1.5.0: an agent that is away from its home model goes back
+    this.fallbacks?.tick()
     this.watchdog()
     // agents with something waiting, and those whose retry is due
     const agents = [
@@ -476,6 +488,8 @@ export class Delivery {
    * fetched within a day (or whose agent moved on), puts its items back.
    */
   private settle() {
+    // 1.5.0: the model fallback's questions to the plugin, answered
+    this.fallbacks?.settle()
     // 1.4.0: the look at a model that lost the session's effort, answered
     for (const r of this.db
       .query(
@@ -605,6 +619,7 @@ export class Delivery {
         `SELECT a.id, a.paused, a.last_injection_at, a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
                 a.filter_step, a.filter_compacting, a.model_step,
+                a.fallback_step, a.fallback_to,
                 a.compacting, s.busy, s.inject_pending_at, s.turn_started_at,
                 s.deleted_at, s.directory, s.host_id, h.online,
                 h.machine, h.directory AS host_directory, h.process_kind,
@@ -711,6 +726,18 @@ export class Delivery {
           10 * 60_000,
         )
         this.retries.modelSent(agent, id)
+        return
+      }
+      // 1.5.0: its model keeps failing and has a substitute: the plugin
+      // sets it, in place of a retry prompt; the retry follows its answer
+      if (this.fallbacks?.due(row)) {
+        const id = this.hosts.enqueue(
+          row.host_id,
+          "model",
+          this.fallbacks.payload(row),
+          10 * 60_000,
+        )
+        this.fallbacks.sent(agent, id)
         return
       }
       // Phase 2: a blocked reply's compaction, in place of a retry prompt (no

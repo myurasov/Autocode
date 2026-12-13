@@ -305,6 +305,39 @@ describe("what the owner's change sets, or why it is refused", () => {
     })
   })
 
+  // 1.5.0, the model fallback: Autocode sets a model's substitute with
+  // the agent's effort moved along the ladder; what the substitute does
+  // not offer is not refused
+  test("nearest: an effort the model does not offer becomes the nearest it offers, or none; a model the folder does not list is still refused", () => {
+    // ca/fable offers low and high
+    expect(setting("ca/fable", "xhigh", list, SESSION, true)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable", variant: "high" },
+      effort: "high",
+    })
+    expect(setting("ca/fable", "minimal", list, SESSION, true)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable", variant: "low" },
+      effort: "low",
+    })
+    // an effort it offers is set as asked
+    expect(setting("ca/fable", "low", list, SESSION, true)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable", variant: "low" },
+      effort: "low",
+    })
+    // a name that is no level: none, the model's default
+    expect(setting("ca/fable", "turbo", list, SESSION, true)).toEqual({
+      set: true,
+      model: { providerID: "ca", id: "fable" },
+      effort: null,
+    })
+    expect(setting("ca/gone", "high", list, SESSION, true)).toEqual({
+      set: false,
+      why: "OpenCode does not list the model ca/gone in this folder",
+    })
+  })
+
   test("no model asked for and the session has none of its own: refused as unknown, with what to do", () => {
     for (const had of [
       undefined,

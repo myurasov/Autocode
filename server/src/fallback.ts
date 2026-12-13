@@ -1,0 +1,762 @@
+/*
+ * The model fallback (1.5.0; the owner, 2026-12-12, during an outage of a
+ * provider that most of his agents ran on: "i want to implement the ability
+ * to auto switch the model and/or provider after X retries (or when itc
+ * certail model or provider are down)"; "instead of per-agent fallback
+ * models list i want per-model (eg which model gets superseeded with each
+ * one, and +1/+2/-1/-2 on effort").
+ *
+ * A table for the server says which model takes a model's place. An agent
+ * whose turns fail on its model agent.fallback_after times in a row, by
+ * the provider's own doing, goes on with the substitute: the plugin of its
+ * machine sets it (the owner's form of the `model` instruction, with the
+ * nearest effort the substitute offers), and the failed turn is retried
+ * at once. The model is then marked down, so that the others on it move
+ * at their first failure. The agent remembers its home, and goes back
+ * between turns: at once when its home is not down; else once
+ * agent.fallback_return has passed since it left (the auto-return; 0:
+ * never by itself). A turn that works on a model that Autocode marked
+ * down marks it up.
+ *
+ * Here: the table and its checks, the marks, and an agent's steps. The
+ * retries call in at a failed turn and at one that worked (retries.ts);
+ * the delivery sends what is due and takes the plugin's answers
+ * (delivery.ts).
+ */
+import type { Database } from "bun:sqlite"
+import {
+  AutocodeError,
+  onlyFields,
+  parseDuration,
+  resolveSettings,
+  shiftEffort,
+} from "@autocode/shared"
+import type { History } from "./history.ts"
+import type { Inbox } from "./messages.ts"
+import type { SettingsStore } from "./settings-store.ts"
+
+// The most rows the table holds.
+const ROWS_MAX = 500
+// The longest an agent waits before it tries its home again.
+const WAIT_MAX = 8 * 3600_000
+// How long the plugin has for a question (as the lost effort's look).
+export const FALLBACK_WAIT_MS = 10 * 60_000
+// A return that could not be made is not tried again before this.
+const HOME_AGAIN_MS = 10 * 60_000
+// OpenCode's word for a model that was set without an effort.
+const NO_EFFORT = "default"
+
+export interface FallbackView {
+  model: string
+  substitute: string
+  shift: number
+  // what an agent without an effort gets; null: the substitute's default
+  effort: string | null
+  down: { since: string; by: string } | null
+  // the agents that run on the model, and those that are away from it
+  agents: number
+  away: number
+}
+
+interface Row {
+  model: string
+  substitute: string
+  shift: number
+  effort: string | null
+  down_since: number | null
+  down_by: string | null
+  down_error: string | null
+  alert: string | null
+}
+
+// What the plugin was asked for an agent, kept on its row until answered.
+interface Asked {
+  model: string
+  effort: string | null
+  // the model it had
+  from: string
+  // back: its home again; else the error it left with, how many turns
+  // failed in a row, and whether the model was down already
+  back?: true
+  error?: string
+  count?: number
+  down?: boolean
+}
+
+const MODEL = /^[^/\s]+\/\S+$/
+const isModel = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 200 && MODEL.test(v)
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// " (effort high)", or nothing for none.
+const effortWords = (effort: string | null) =>
+  effort && effort !== NO_EFFORT ? ` (effort ${effort})` : ""
+
+// Whether a plugin's version is 1.5.0 or later: it knows `nearest`.
+function knows(version: string | null | undefined): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(version ?? "")
+  if (!m) return false
+  const [major, minor] = [Number(m[1]), Number(m[2])]
+  return major > 1 || (major === 1 && minor >= 5)
+}
+
+export class Fallbacks {
+  constructor(
+    private readonly db: Database,
+    private readonly history: History,
+    private readonly settings: SettingsStore,
+    private readonly inbox: Inbox,
+    private readonly now: () => number,
+  ) {}
+
+  // The agent's model and effort were set (costs.ts: its views, History).
+  onModelSet: (
+    agent: string,
+    model: string,
+    effort: string | null,
+    more: Record<string, unknown>,
+  ) => void = () => {}
+  // The agent is told (a notice, which its next prompt carries).
+  onTell: (agent: string, text: string) => void = () => {}
+  // The agent's home was set again while it was not active: its next
+  // prompt says so (`was`: the model it knew).
+  onHome: (agent: string, was: string) => void = () => {}
+  // A switch could not be made: the usual retries go on (retries.ts).
+  onRefused: (agent: string) => void = () => {}
+  // Queues an instruction for the agent's machine; returns its ID.
+  enqueue: (
+    host: string,
+    type: string,
+    payload: Record<string, unknown>,
+    expiresInMs: number,
+  ) => string = () => ""
+  // An instruction's state (hosts.ts).
+  instruction: (id: string) =>
+    | {
+        acked: boolean
+        ok: boolean
+        result: unknown
+        error: string | null
+      }
+    | undefined = () => undefined
+  // Drops an instruction that is not answered.
+  drop: (id: string) => void = () => {}
+
+  private get(model: string | null | undefined): Row | null {
+    if (!model) return null
+    return this.db
+      .query("SELECT * FROM fallbacks WHERE model = ?")
+      .get(model) as Row | null
+  }
+
+  private agent(id: string): any {
+    return this.db.query("SELECT * FROM agents WHERE id = ?").get(id)
+  }
+
+  private set(agent: string, fields: Record<string, unknown>) {
+    const keys = Object.keys(fields)
+    this.db
+      .query(
+        `UPDATE agents SET ${keys.map((k) => `${k} = ?`).join(", ")} ` +
+          "WHERE id = ?",
+      )
+      .run(...(Object.values(fields) as any[]), agent)
+  }
+
+  private values(agent: string) {
+    return resolveSettings(this.settings.layers(), agent).values
+  }
+
+  // The table, by model, with each model's state and its agents.
+  list(): FallbackView[] {
+    const count = (column: string, model: string) =>
+      (
+        this.db
+          .query(`SELECT COUNT(*) AS n FROM agents WHERE ${column} = ?`)
+          .get(model) as { n: number }
+      ).n
+    return (
+      this.db.query("SELECT * FROM fallbacks ORDER BY model").all() as Row[]
+    ).map((r) => ({
+      model: r.model,
+      substitute: r.substitute,
+      shift: r.shift,
+      effort: r.effort,
+      down:
+        r.down_since == null
+          ? null
+          : { since: iso(r.down_since), by: r.down_by ?? "autocode" },
+      agents: count("model", r.model),
+      away: count("home_model", r.model),
+    }))
+  }
+
+  /*
+   * The owner's change of the table: a row set (`model`, `substitute`,
+   * `shift`, `effort`), removed (`remove: true`), or its model marked down
+   * or up (`down: true`, `down: false`).
+   */
+  change(body: any): void {
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      throw new AutocodeError("bad_request", "the body must be an object")
+    onlyFields(body, [
+      "model",
+      "substitute",
+      "shift",
+      "effort",
+      "remove",
+      "down",
+    ])
+    if (!isModel(body.model))
+      throw new AutocodeError(
+        "bad_request",
+        "the model is provider/model, like openai/gpt-5",
+      )
+    const model: string = body.model
+    if (body.remove !== undefined || body.down !== undefined) {
+      onlyFields(body, ["model", body.remove !== undefined ? "remove" : "down"])
+      const row = this.get(model)
+      if (!row)
+        throw new AutocodeError("no_fallback", `${model} has no row`, 404)
+      if (body.remove !== undefined) {
+        if (body.remove !== true)
+          throw new AutocodeError("bad_request", "remove is true")
+        this.closeAlert(row, "its row was removed")
+        this.db.query("DELETE FROM fallbacks WHERE model = ?").run(model)
+        this.history.record("fallback.changed", {
+          data: { model, removed: true },
+        })
+        return
+      }
+      if (typeof body.down !== "boolean")
+        throw new AutocodeError("bad_request", "down is true or false")
+      if (body.down) this.markDown(row, "owner")
+      else this.markUp(row, "owner")
+      return
+    }
+    if (!isModel(body.substitute))
+      throw new AutocodeError(
+        "bad_request",
+        "the substitute is provider/model, like openai/gpt-5",
+      )
+    const substitute: string = body.substitute
+    if (substitute === model)
+      throw new AutocodeError(
+        "bad_request",
+        `${model} cannot be its own substitute`,
+      )
+    const shift = body.shift ?? 0
+    if (!Number.isInteger(shift) || shift < -2 || shift > 2)
+      throw new AutocodeError("bad_request", "the shift is -2, -1, 0, 1 or 2")
+    let effort: string | null = null
+    if (body.effort !== undefined && body.effort !== null && body.effort !== "")
+      if (
+        typeof body.effort !== "string" ||
+        body.effort.length > 100 ||
+        /\s/.test(body.effort)
+      )
+        throw new AutocodeError(
+          "bad_request",
+          "the effort is a name of at most 100 characters, like high",
+        )
+      else effort = body.effort
+    // a chain may be long; it may not come back to where it began
+    const chain = [model, substitute]
+    for (let next = this.get(substitute); next; ) {
+      // the row being set takes the place of the one the table has
+      const to = next.model === model ? substitute : next.substitute
+      chain.push(to)
+      if (to === model)
+        throw new AutocodeError(
+          "bad_request",
+          `${model} would come back to itself: ${chain.join(", ")}`,
+        )
+      if (chain.length > ROWS_MAX + 2) break
+      next = this.get(to)
+    }
+    const had = this.get(model)
+    if (!had) {
+      const n = (
+        this.db.query("SELECT COUNT(*) AS n FROM fallbacks").get() as {
+          n: number
+        }
+      ).n
+      if (n >= ROWS_MAX)
+        throw new AutocodeError(
+          "bad_request",
+          `the table holds at most ${ROWS_MAX} rows`,
+        )
+    }
+    this.db
+      .query(
+        "INSERT INTO fallbacks (model, substitute, shift, effort, " +
+          "updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (model) DO UPDATE " +
+          "SET substitute = excluded.substitute, shift = excluded.shift, " +
+          "effort = excluded.effort, updated_at = excluded.updated_at",
+      )
+      .run(model, substitute, shift, effort, this.now())
+    this.history.record("fallback.changed", {
+      data: { model, substitute, shift, effort },
+    })
+  }
+
+  private closeAlert(row: Row, why: string) {
+    if (!row.alert) return
+    try {
+      this.inbox.closeAlert(row.alert, why)
+    } catch {}
+    this.db
+      .query("UPDATE fallbacks SET alert = NULL WHERE model = ?")
+      .run(row.model)
+  }
+
+  /*
+   * A model is down: by Autocode (an agent left it after its failures: one
+   * alert for the outage) or by the owner's hand (his mark stays until he
+   * takes it away; an alert of Autocode's for the same outage closes).
+   */
+  private markDown(
+    row: Row,
+    by: "autocode" | "owner",
+    more: { agent?: string; error?: string; count?: number } = {},
+  ) {
+    if (row.down_since != null && (by === "autocode" || row.down_by === by))
+      return
+    if (by === "owner") this.closeAlert(row, "marked down by the owner")
+    let alert: string | null = null
+    if (by === "autocode") {
+      const n = more.count ?? 1
+      alert = this.inbox.open("alert", {
+        title:
+          `Model ${row.model} is down (${more.error}): its agents go on ` +
+          `with ${row.substitute}`,
+        body:
+          (n > 1
+            ? `The turns of ${more.agent} failed ${n} times in a row on ` +
+              `${row.model}. `
+            : `A turn of ${more.agent} failed on ${row.model}. `) +
+          "Each agent on it moves when a turn of its own fails, and goes " +
+          "back between turns once the model is up again: an agent tries " +
+          "its own model after agent.fallback_return (0: never by " +
+          "itself), and a turn that works on it marks it up. This alert " +
+          "closes then. To end it by hand: Mark Up in Model Fallback on " +
+          `the Settings tab, or \`autocode fallback up ${row.model}\`.`,
+      })
+    }
+    this.db
+      .query(
+        "UPDATE fallbacks SET down_since = ?, down_by = ?, down_error = ?, " +
+          "alert = ? WHERE model = ?",
+      )
+      .run(
+        row.down_since ?? this.now(),
+        by,
+        more.error ?? row.down_error ?? null,
+        alert,
+        row.model,
+      )
+    this.history.record("model.down", {
+      ...(more.agent ? { agent: more.agent } : {}),
+      data: {
+        model: row.model,
+        substitute: row.substitute,
+        by,
+        ...(more.error ? { error: more.error } : {}),
+      },
+    })
+  }
+
+  private markUp(row: Row, by: "autocode" | "owner", agent?: string) {
+    if (row.down_since == null) return
+    this.closeAlert(row, "the model works again")
+    this.db
+      .query(
+        "UPDATE fallbacks SET down_since = NULL, down_by = NULL, " +
+          "down_error = NULL, alert = NULL WHERE model = ?",
+      )
+      .run(row.model)
+    this.history.record("model.up", {
+      ...(agent ? { agent } : {}),
+      data: { model: row.model, by },
+    })
+  }
+
+  // The effort an agent gets on a row's substitute.
+  private effortOn(row: Row, had: string | null): string | null {
+    if (!had || had === NO_EFFORT) return row.effort
+    return shiftEffort(had, row.shift)
+  }
+
+  // Whether the plugin of the agent's machine knows `nearest` (1.5.0).
+  private capable(agent: string): boolean {
+    const row = this.db
+      .query(
+        "SELECT h.plugin_version AS v FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
+      )
+      .get(agent) as { v: string | null } | null
+    return knows(row?.v)
+  }
+
+  /*
+   * A turn of an agent failed by its provider's doing, for the `failures`th
+   * time in a row on its model (`row`: the agent's, with the error just
+   * set). True when the fallback takes it from here: the switch is due at
+   * once, in place of a retry prompt.
+   */
+  failed(agent: string, row: any, error: string, failures: number): boolean {
+    // asked already, and not answered: nothing else goes meanwhile
+    if (row.fallback_step === 1 || row.fallback_step === 2) return true
+    // it could not be made: not again until the agent is well
+    if (row.fallback_step === 3) return false
+    const values = this.values(agent)
+    if (values["agent.fallback"] !== "on") return false
+    const f = this.get(row.model)
+    if (!f) return false
+    const down = f.down_since != null
+    if (!down && failures < (Number(values["agent.fallback_after"]) || 3))
+      return false
+    const asked: Asked = {
+      model: f.substitute,
+      effort: this.effortOn(f, row.effort ?? null),
+      from: f.model,
+      error,
+      count: failures,
+      down,
+    }
+    if (!this.capable(agent)) {
+      this.refused(
+        agent,
+        asked,
+        "the Autocode plugin of its machine is older than 1.5.0: update " +
+          "it there (autocode plugin install)",
+        false,
+      )
+      return false
+    }
+    this.set(agent, {
+      fallback_step: 1,
+      fallback_to: JSON.stringify(asked),
+      retry_at: this.now(),
+    })
+    return true
+  }
+
+  // The switch is due for an agent's row: the delivery sends it.
+  due(row: any): boolean {
+    return (
+      !!row?.error &&
+      row.fallback_step === 1 &&
+      row.retry_at != null &&
+      this.now() >= row.retry_at
+    )
+  }
+
+  // What to ask the plugin for an agent's row that is due.
+  payload(row: any): Record<string, unknown> {
+    const asked = JSON.parse(row.fallback_to) as Asked
+    return {
+      session: row.session_id,
+      model: asked.model,
+      effort: asked.effort,
+      nearest: true,
+      fallback: true,
+    }
+  }
+
+  // It went out: the retry comes once the plugin has answered.
+  sent(agent: string, instruction: string) {
+    this.set(agent, {
+      fallback_step: 2,
+      retry_at: null,
+      fallback_instruction: instruction,
+    })
+  }
+
+  // A switch that could not be made: History, one alert, the usual retries.
+  private refused(agent: string, asked: Asked, why: string, said: boolean) {
+    this.set(agent, {
+      // an agent that is well again meanwhile is asked anew when it fails
+      fallback_step: this.agent(agent)?.error ? 3 : 0,
+      fallback_to: null,
+      fallback_instruction: null,
+    })
+    this.history.record("fallback.failed", {
+      agent,
+      data: { model: asked.from, substitute: asked.model, why },
+    })
+    this.inbox.open("alert", {
+      agent,
+      title:
+        `Agent ${agent}: could not go on with ${asked.model} (its model ` +
+        `${asked.from} keeps failing)`,
+      body:
+        (said ? `The plugin of its machine said: ${why}. ` : `${why}. `) +
+        `Its turns are retried on ${asked.from} as ever.`,
+    })
+  }
+
+  /*
+   * The plugin's answers to what was asked: taken at each tick. An
+   * instruction that is gone (its machine's record went, or nobody
+   * fetched it in time) is an answer too: none.
+   */
+  settle() {
+    for (const r of this.db
+      .query(
+        "SELECT id, fallback_instruction FROM agents " +
+          "WHERE fallback_instruction IS NOT NULL",
+      )
+      .all() as { id: string; fallback_instruction: string }[]) {
+      const state = this.instruction(r.fallback_instruction)
+      if (!state) this.answered(r.id, null, "lost")
+      else if (state.acked)
+        this.answered(
+          r.id,
+          state.ok ? ((state.result as any) ?? null) : null,
+          state.ok ? undefined : (state.error ?? "failed"),
+        )
+    }
+  }
+
+  private answered(agent: string, answer: any, failed?: string) {
+    const row = this.agent(agent)
+    if (!row) return
+    let asked: Asked | null = null
+    try {
+      asked = JSON.parse(row.fallback_to)
+    } catch {}
+    if (!asked) {
+      this.set(agent, {
+        fallback_step: 0,
+        fallback_instruction: null,
+        fallback_to: null,
+      })
+      return
+    }
+    const text = (v: unknown, max: number) =>
+      typeof v === "string" && v && v.length <= max ? v : null
+    const model =
+      !failed && answer?.changed === true ? text(answer.model, 200) : null
+    const effort = model ? text(answer.effort, 100) : null
+    const why =
+      failed === "lost"
+        ? "the plugin of its machine did not answer"
+        : failed
+          ? failed.slice(0, 300)
+          : (text(answer?.why, 300) ??
+            "the plugin of its machine did not say why")
+    if (asked.back) {
+      if (!model) {
+        // tried again later; the agent stays where it is
+        this.set(agent, {
+          fallback_step: 0,
+          fallback_instruction: null,
+          fallback_to: null,
+          home_at: this.now() + HOME_AGAIN_MS,
+        })
+        this.history.record("fallback.failed", {
+          agent,
+          data: { model: asked.from, home: asked.model, back: true, why },
+        })
+        return
+      }
+      this.set(agent, {
+        fallback_step: 0,
+        fallback_instruction: null,
+        fallback_to: null,
+        home_model: null,
+        home_effort: null,
+        away_since: null,
+        home_at: null,
+        home_trial: 1,
+        model_failures: 0,
+      })
+      this.onModelSet(agent, model, effort, { by: "fallback", back: true })
+      try {
+        this.onHome(agent, asked.from)
+      } catch {}
+      return
+    }
+    if (!model) {
+      this.refused(agent, asked, why, !failed)
+      try {
+        this.onRefused(agent)
+      } catch {}
+      return
+    }
+    // the first home is kept along a chain
+    const home = row.home_model ?? asked.from
+    this.set(agent, {
+      fallback_step: 0,
+      fallback_instruction: null,
+      fallback_to: null,
+      home_model: home,
+      home_effort: row.home_model ? row.home_effort : (row.effort ?? null),
+      away_since: row.away_since ?? this.now(),
+      home_at: null,
+      // it went home, and failed there: its wait doubles
+      home_tries: (row.home_tries ?? 0) + (row.home_trial ? 1 : 0),
+      home_trial: 0,
+      model_failures: 0,
+      // the failed turn is retried now, on the substitute
+      ...(row.error ? { retry_at: this.now() } : {}),
+    })
+    this.onModelSet(agent, model, effort, {
+      by: "fallback",
+      home,
+      error: asked.error,
+    })
+    const left = this.get(asked.from)
+    const n = asked.count ?? 1
+    const reason = asked.down
+      ? left?.down_error
+        ? `${asked.from} is down (${left.down_error})`
+        : `${asked.from} is marked down`
+      : n > 1
+        ? `your turns failed ${n} times in a row on ${asked.from} ` +
+          `(${asked.error})`
+        : `your turn failed on ${asked.from} (${asked.error})`
+    // it left after its own failures: the model is down for the others
+    if (left && !asked.down)
+      this.markDown(left, "autocode", {
+        agent,
+        error: asked.error,
+        count: n,
+      })
+    try {
+      this.onTell(
+        agent,
+        `Autocode changed your model from ${asked.from} to ${model}` +
+          `${effortWords(effort)}: ${reason}. You go back to ${home} once ` +
+          "it is up again. Continue where you left off, on the new model.",
+      )
+    } catch {}
+  }
+
+  /*
+   * A turn of an agent worked (`row`: the agent's, before): its count
+   * starts again; one that was home on trial has arrived; and a model that
+   * Autocode marked down is up.
+   */
+  worked(agent: string, row: any) {
+    const fields: Record<string, unknown> = {}
+    if (row.model_failures) fields.model_failures = 0
+    if (row.fallback_step === 3 || row.fallback_step === 1) {
+      fields.fallback_step = 0
+      fields.fallback_to = null
+    }
+    if (!row.home_model && (row.home_trial || row.home_tries)) {
+      fields.home_trial = 0
+      fields.home_tries = 0
+    }
+    if (Object.keys(fields).length) this.set(agent, fields)
+    const f = this.get(row.model)
+    if (f?.down_by === "autocode") this.markUp(f, "autocode", agent)
+  }
+
+  // An agent's failed turns in a row on its model, counted here.
+  count(agent: string, row: any): number {
+    const n = (row.model_failures ?? 0) + 1
+    this.set(agent, { model_failures: n })
+    return n
+  }
+
+  /*
+   * The owner set an agent's model himself: that is its home now. What
+   * was asked of the plugin for it and is not answered is taken back.
+   */
+  ownerSet(agent: string) {
+    const row = this.agent(agent)
+    if (!row) return
+    if (row.fallback_instruction)
+      try {
+        this.drop(row.fallback_instruction)
+      } catch {}
+    this.set(agent, {
+      fallback_step: 0,
+      fallback_instruction: null,
+      fallback_to: null,
+      home_model: null,
+      home_effort: null,
+      away_since: null,
+      home_at: null,
+      home_tries: 0,
+      home_trial: 0,
+      model_failures: 0,
+    })
+  }
+
+  /*
+   * The return, at each tick: an agent that is away and between turns (its
+   * session rests, it is not paused, not in the error state, its machine
+   * is connected) is set back to its home: at once when its home is not
+   * down; else, when Autocode marked it down, once agent.fallback_return
+   * has passed since it left, doubled for each time it went home and
+   * failed there.
+   */
+  tick() {
+    const now = this.now()
+    for (const row of this.db
+      .query(
+        `SELECT a.*, s.host_id, s.busy, s.deleted_at, h.online
+         FROM agents a JOIN sessions s ON s.id = a.session_id
+         JOIN hosts h ON h.id = s.host_id
+         WHERE a.home_model IS NOT NULL AND a.error IS NULL
+         AND COALESCE(a.paused, '') = '' AND a.fallback_step = 0`,
+      )
+      .all() as any[]) {
+      if (row.busy || row.deleted_at || !row.online) continue
+      if (row.home_at != null && now < row.home_at) continue
+      if (!this.capable(row.id)) continue
+      const home = this.get(row.home_model)
+      if (home?.down_since != null) {
+        if (home.down_by !== "autocode") continue
+        let wait = 0
+        try {
+          wait = parseDuration(
+            String(this.values(row.id)["agent.fallback_return"]),
+          )
+        } catch {}
+        if (!wait) continue
+        wait = Math.min(WAIT_MAX, wait * 2 ** Math.min(row.home_tries ?? 0, 20))
+        if (now < (row.away_since ?? now) + wait) continue
+      }
+      const asked: Asked = {
+        model: row.home_model,
+        effort: row.home_effort ?? null,
+        from: row.model,
+        back: true,
+      }
+      const id = this.enqueue(
+        row.host_id,
+        "model",
+        {
+          session: row.session_id,
+          model: asked.model,
+          effort: asked.effort,
+          nearest: true,
+          fallback: true,
+        },
+        FALLBACK_WAIT_MS,
+      )
+      this.set(row.id, {
+        fallback_step: 4,
+        fallback_instruction: id,
+        fallback_to: JSON.stringify(asked),
+      })
+    }
+  }
+
+  // What an agent's views say of it while it is away from its home.
+  view(row: any): Record<string, unknown> {
+    if (!row?.home_model) return {}
+    return {
+      home_model: row.home_model,
+      home_effort: row.home_effort ?? null,
+      ...(row.away_since == null ? {} : { away_since: iso(row.away_since) }),
+    }
+  }
+}

@@ -664,6 +664,8 @@ export default {
       session: string,
       model: unknown,
       effort: unknown,
+      // the model fallback: the nearest effort in place of a refusal
+      nearest = false,
     ) => {
       if (!api) return NO_API
       const info: any = await ctx.session
@@ -679,6 +681,7 @@ export default {
         effort,
         await modelsFor(api, info, 5000),
         info?.model,
+        nearest,
       )
       if (!found.set) {
         log(`model of ${session}: not set: ${found.why}`)
@@ -712,8 +715,8 @@ export default {
         effort: found.effort,
       }
       log(
-        `model of ${session}: set by the owner to ${now.model}, effort ` +
-          `${now.effort ?? "none"}`,
+        `model of ${session}: set by ${nearest ? "Autocode" : "the owner"} ` +
+          `to ${now.model}, effort ${now.effort ?? "none"}`,
       )
       /*
        * Another model, while the turn retries on the old one (1.4.2; the
@@ -915,7 +918,12 @@ export default {
           // the owner's change: a model with an effort or none, or an
           // effort alone for the model the session has
           if (typeof p.model === "string" || p.effort !== undefined)
-            return await setModel(session, p.model, p.effort)
+            return await setModel(
+              session,
+              p.model,
+              p.effort,
+              p.nearest === true,
+            )
           throw new Error(
             "model: neither a recovery nor a model or an effort to set",
           )

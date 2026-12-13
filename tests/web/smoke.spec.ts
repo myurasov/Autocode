@@ -507,6 +507,8 @@ test("admin: Settings shows agent.min_interval 1m and saves 2m", async ({
     "Session",
     "Costs",
     "Retries",
+    // 1.5.0 (the owner, 2026-12-12)
+    "Model Fallback",
   ])
   await expect(
     page.locator('table.settings[data-group="server"] tr.topic'),

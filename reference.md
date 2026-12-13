@@ -1294,6 +1294,64 @@ same way, so Autocode looks at the model first:
 - A job's runs recover the same way, each one, until the job's own effort (its variant) is one that the model
   offers. One Inbox alert says so for the job while it is open.
 
+### A Model That Keeps Failing
+
+When a provider is down, every turn on its models fails and every retry fails the same way. With a **model
+fallback** an agent goes on with another model meanwhile, and comes back by itself.
+
+**The table.** One table for the server says which model takes a model's place:
+
+```
+autocode fallback set gateway/claude-opus-5-5 anthropic/claude-opus-5-5
+autocode fallback set anthropic/claude-opus-5-5 openai/gpt-5.5 --shift +1 --effort high
+autocode fallback                                    # the table, with each model's state
+```
+
+- `MODEL` and `SUBSTITUTE` are `provider/model`, as OpenCode writes them and as the Agents tab shows them. The
+  machine of an agent that is to move must have the substitute in OpenCode.
+- **`--shift`** moves the agent's effort -2, -1, 0, +1 or +2 steps along none, minimal, low, medium, high, xhigh,
+  max. It stops at the ends, and the substitute then runs with the nearest effort that it offers.
+- **`--effort`** is what an agent that runs without an effort gets on the substitute. Without it: the substitute's
+  default.
+- **Chains are fine:** A to B, and B to C. An agent on B whose B fails too goes on to C. A row that would lead a
+  model back to itself is refused.
+- An empty table is the default: nothing changes for anybody.
+
+**When an agent moves.**
+
+1. A turn fails by the provider's doing: an error that Autocode retries. A bad key, an invalid request and a
+   blocked reply do not count: another model does not mend those.
+2. After `agent.fallback_after` such failures in a row (3), and when the agent's model has a row, the plugin of the
+   agent's machine sets the substitute in place of the next retry prompt.
+3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
+   why.
+4. The model is **marked down**. Every other agent on it then moves at its first failed turn. You get one alert in
+   the Inbox for the outage; it closes when the model works again.
+
+**When it comes back.** An agent remembers its own model and effort. It goes back between turns, never in the
+middle of one:
+
+- at once when its model is marked up;
+- else once `agent.fallback_return` (30 minutes) has passed since it left. Its next turn is the test. If the turn
+  works, the model is marked up and the other agents follow. If it fails, the agent is back on the substitute at
+  that first failure, and waits twice as long before it tries again (at most 8 hours).
+
+**By hand.** `autocode fallback down MODEL` marks a model down yourself, and `autocode fallback up MODEL` marks it
+up. A mark by hand stays until you take it away. When you set an agent's model yourself (see
+[Changing an Agent's Model](#changing-an-agents-model)), that model is the agent's own from then on.
+
+**What you see.** The Agents tab and `autocode agents AGENT --json` say the model that an agent is away from
+(`home_model`, `home_effort`, `away_since`). History has `agent.model` with `by: fallback`, and `model.down` and
+`model.up`.
+
+- **A move that cannot be made** leaves the agent on its model with the usual retries, and you get one alert with
+  the reason: the machine's OpenCode does not have the substitute, or its Autocode plugin is older than 1.5.0.
+- `agent.fallback off` keeps an agent, or the agents of a rule, on their model.
+- **Not covered:** Subagents, which keep the model that OpenCode gives them; a substitute whose context window is
+  smaller than what the session holds; and a turn that hangs in OpenCode's own retries without ever failing.
+- **Cost:** another model reads the whole conversation once at its own price, since the provider's cache does not
+  come along. This is why the switch waits for several failures.
+
 ### OpenCode Restarts and Unloaded Folders
 
 Autocode can start OpenCode and load a folder only on the server's own machine, and only for OpenCode's background
@@ -1887,6 +1945,10 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode resume AGENT` | end a pause. What waited is delivered |
 | `autocode retry AGENT` | retry an agent in `error` now |
 | `autocode model AGENT [MODEL] [--effort EFFORT]` | set an agent's model, its effort, or both, in its OpenCode session; with neither, print them as they are. `MODEL` is `provider/model`; `--effort ""` is none. It answers once the agent's machine has set it: see [Changing an Agent's Model](#changing-an-agents-model) |
+| `autocode fallback` | the model fallback's table: which model takes a model's place when it keeps failing, and each model's state (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
+| `autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]` | set a row. `--shift`: the effort moves -2, -1, 0, +1 or +2 steps; `--effort`: what an agent without an effort gets |
+| `autocode fallback rm MODEL` | remove a model's row |
+| `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
@@ -1971,7 +2033,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
-| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
+| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`; `fallback`: Autocode moved the agent to its model's substitute, with its `home` model and the `error`, or back to its own model, with `back`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
 | `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
@@ -1984,6 +2046,8 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
+| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with) |
+| `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
 | `wake.due`, `wake.fired` | a wake fell due; somebody fired a wake |
 | `wake.skipped`, `wake.check_failed` | a wake's check exited 1; it failed or ran too long |
@@ -2466,6 +2530,14 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 | `agent.retry_interval` | `1m` | the wait after a failed turn before a retry prompt, and between retries |
 | `agent.retry_attempts` | `0` | the most retries in a row before Autocode stops and tells you. 0: no limit |
 | `agent.filter_recovery` | `retry compact` | after a blocked reply: `retry compact`, `retry` or `off` (see [A Blocked Reply](#a-blocked-reply)) |
+
+**Model Fallback**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `agent.fallback` | `on` | when the agent's model keeps failing: `on`, it goes on with the model's substitute; `off`, it stays and is retried (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
+| `agent.fallback_after` | `3` | failed turns in a row on a model before the agent goes on with its substitute |
+| `agent.fallback_return` | `30m` | the agent's own model is tried again this long after the agent left it. `0`: only once the model is marked up |
 
 Durations look like `90s`, `5m`, `3h`, `7d` or `1h30m`.
 

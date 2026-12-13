@@ -923,6 +923,8 @@ test("the reference has the settings in two groups, the agents' by topic, and wh
     "**Session** |",
     "**Costs** |",
     "**Retries** |",
+    // 1.5.0
+    "**Model Fallback** |",
     "| `server.active_threshold` | `3h` | an agent counts as active this " +
       "long after its last activity. `0`: every agent does",
     "**Renamed in 1.3.0.** Every setting's name got its group in front: " +
