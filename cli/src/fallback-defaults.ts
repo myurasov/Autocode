@@ -5,10 +5,16 @@
  * model that an agent runs on and that has none. The substitute is the
  * same model through another provider; else the nearest model of the same
  * line; else nothing. It must be offered on every machine (of those that
- * answered) where the model's agents run, may not be deprecated, and may
- * not close a loop with the table's rows and the proposals before it.
- * Another provider (the ID's first part) comes before another route of the
- * model's own provider: while a provider is down, all of its routes are.
+ * answered) where the model's agents run, deprecated on none of them, and
+ * may not close a loop with the table's rows and the proposals before it.
+ * Another provider (the ID's first part) comes before the model's own:
+ * while a provider is down, all of its routes are.
+ *
+ * A model is told by the last part of its ID, as words. The review before
+ * 1.5.0 found that anything looser calls a variant "the same model" (a
+ * name's "(Non-Reasoning)", a "-fast", a larger context window), and
+ * `--yes` writes what is proposed: so every word that is no number, no
+ * cloud, no region and no maker is part of the model's line.
  */
 
 // A model as OpenCode's list of a machine has it.
@@ -22,18 +28,25 @@ export interface Offered {
 export interface Proposal {
   model: string
   substitute: string | null
-  // same: the same model through another provider; line: the nearest of
-  // its line; none: nothing found; unasked: none of its machines answered
-  why: "same" | "line" | "none" | "unasked"
+  /*
+   * same: the same model; line: the nearest of its line. Nothing proposed:
+   * none (nothing of its line is offered), deprecated (what is offered is
+   * deprecated), partial (it is not offered on every machine of the
+   * model's agents), loop (it would lead back to the model through the
+   * table), unasked (none of its agents' machines answered).
+   */
+  why: "same" | "line" | "none" | "deprecated" | "partial" | "loop" | "unasked"
   // the substitute comes through the model's own provider: no help while
   // that provider is down
   same_provider?: boolean
 }
 
-// A model told as words: its line (opus, gpt-mini) and its version.
+// A model told as words: its line (opus, gpt-mini), its version's
+// numbers, and a snapshot's date (20261101) where its ID has one.
 export interface ModelKey {
   line: string
   version: number[]
+  date: string
 }
 
 // Words that say nothing of which model it is: a cloud, a region, a maker.
@@ -54,46 +67,36 @@ const NOISE = new Set([
   "claude",
 ])
 
-function keyOf(text: string): ModelKey {
-  const words = text
+const words = (text: string) =>
+  text
     .toLowerCase()
-    // what stands in brackets: claude-fable-5-2[1m], "Opus 5.5 (pilot)"
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, "")
     .split(/[^a-z0-9]+/)
-    .filter(
-      (w) =>
-        w &&
-        !NOISE.has(w) &&
-        // a date (20261101), a context size (1m, 200k)
-        !/^\d{6,8}$/.test(w) &&
-        !/^\d+[km]$/.test(w),
-    )
+    .filter((w) => w && !NOISE.has(w))
+const isNumber = (w: string) => /^\d+$/.test(w)
+const isDate = (w: string) => /^\d{8}$/.test(w)
+
+/*
+ * A model's line, version and date, from the last part of its ID. Its
+ * name in OpenCode's list gives the version where the ID has none ("Fable
+ * 5.2" of claude-agent/fable), and nothing else; what a name says in
+ * brackets is left out.
+ */
+export function modelKey(model: Offered): ModelKey {
+  const own = words(model.id.slice(model.id.lastIndexOf("/") + 1))
+  let version = own.filter((w) => isNumber(w) && !isDate(w)).map(Number)
+  if (!version.length && model.name)
+    version = words(model.name.replace(/\[[^\]]*\]|\([^)]*\)/g, ""))
+      .filter((w) => isNumber(w) && !isDate(w))
+      .map(Number)
   return {
-    line: words.filter((w) => !/^\d+$/.test(w)).join("-"),
-    version: words.filter((w) => /^\d+$/.test(w)).map(Number),
+    line: own.filter((w) => !isNumber(w)).join("-"),
+    version,
+    date: own.find(isDate) ?? "",
   }
 }
 
 const same = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n, i) => n === b[i])
-
-/*
- * The ways a model is told: by its ID's last part, and by its name in
- * OpenCode's list where that says another thing ("Fable 5.2" of
- * claude-agent/fable).
- */
-export function modelKeys(model: Offered): ModelKey[] {
-  const keys = [keyOf(model.id.slice(model.id.lastIndexOf("/") + 1))]
-  if (model.name) {
-    const named = keyOf(model.name)
-    if (
-      named.line &&
-      !keys.some((k) => k.line === named.line && same(k.version, named.version))
-    )
-      keys.push(named)
-  }
-  return keys.filter((k) => k.line)
-}
 
 // A version as one whole number, for how near two are: 5.5 and 5.4 are
 // nearer than 5.5 and 4.9. Up to four parts, each below 1000.
@@ -126,76 +129,87 @@ export function propose(input: {
   const out: Proposal[] = []
   for (const model of Object.keys(input.inUse).sort()) {
     if (rows.has(model)) continue
-    const machines = (input.inUse[model] ?? []).filter((m) => input.offered[m])
-    if (!machines.length) {
+    const lists = (input.inUse[model] ?? [])
+      .map((m) => input.offered[m])
+      .filter((l): l is Offered[] => !!l)
+    if (!lists.length) {
       out.push({ model, substitute: null, why: "unasked" })
       continue
     }
-    const lists = machines.map((m) => input.offered[m] ?? [])
     // the model itself, with its name where a machine's list has it
-    const own =
-      lists.flat().find((o) => o.id === model && o.name) ??
-      ({ id: model } as Offered)
-    const keys = modelKeys(own)
-    // offered on every one of its machines, and fit to be taken
-    const fit = (lists[0] ?? []).filter(
-      (o) =>
-        o.id !== model &&
-        o.status !== "deprecated" &&
-        lists.every((l) => l.some((x) => x.id === o.id)) &&
-        !loops(model, o.id),
+    const key = modelKey(
+      lists.flat().find((o) => o.id === model && o.name) ?? { id: model },
     )
-    // another provider first, then one that agents run on, then by ID
-    const own_ = (o: Offered) => (provider(o.id) === provider(model) ? 1 : 0)
-    const used = (o: Offered) => (input.inUse[o.id] ? 0 : 1)
-    const rank = (a: Offered, b: Offered) =>
-      own_(a) - own_(b) || used(a) - used(b) || (a.id < b.id ? -1 : 1)
-    const twin = (o: Offered) =>
-      modelKeys(o).some((k) =>
-        keys.some(
-          (mine) => mine.line === k.line && same(mine.version, k.version),
-        ),
-      )
-    let pick: Offered | undefined = fit.filter(twin).sort(rank)[0]
-    let why: Proposal["why"] = "same"
-    if (!pick) {
-      /*
-       * The same line, another version: the nearest one, the newer of two
-       * equally near. A model without a version (an alias like "fable")
-       * stands for the newest of its line: the newest is its nearest.
-       */
-      const near = (o: Offered): [far: number, size: number] | null => {
-        let best: [number, number] | null = null
-        for (const k of modelKeys(o))
-          for (const mine of keys) {
-            if (mine.line !== k.line) continue
-            const at = size(k.version)
-            const far = mine.version.length
-              ? Math.abs(at - size(mine.version))
-              : -at
-            if (!best || far < best[0] || (far === best[0] && at > best[1]))
-              best = [far, at]
-          }
-        return best
-      }
-      pick = fit
-        .map((o) => ({ o, n: near(o) }))
-        .filter((c): c is { o: Offered; n: [number, number] } => !!c.n)
-        .sort(
-          (a, b) => a.n[0] - b.n[0] || b.n[1] - a.n[1] || rank(a.o, b.o),
-        )[0]?.o
-      why = "line"
-    }
-    if (!pick) {
+    // what is offered of its line, on any of its machines: each once
+    const related = [
+      ...new Map(
+        lists
+          .flat()
+          .filter((o) => o.id !== model && modelKey(o).line === key.line)
+          .map((o) => [o.id, o]),
+      ).values(),
+    ]
+    if (!key.line || !related.length) {
       out.push({ model, substitute: null, why: "none" })
       continue
     }
-    rows.set(model, pick.id)
+    const live = related.filter(
+      (o) =>
+        !lists.flat().some((x) => x.id === o.id && x.status === "deprecated"),
+    )
+    const everywhere = live.filter((o) =>
+      lists.every((l) => l.some((x) => x.id === o.id)),
+    )
+    const fit = everywhere.filter((o) => !loops(model, o.id))
+    if (!fit.length) {
+      const why = everywhere.length
+        ? "loop"
+        : live.length
+          ? "partial"
+          : "deprecated"
+      out.push({ model, substitute: null, why })
+      continue
+    }
+    /*
+     * A model without a version (an alias, like "fable") stands for the
+     * newest of its line: as the model in use, and as a candidate.
+     */
+    const newest = Math.max(
+      size(key.version),
+      ...fit.map((o) => size(modelKey(o).version)),
+    )
+    const at = (k: ModelKey) => (k.version.length ? size(k.version) : newest)
+    const twin = (k: ModelKey) =>
+      same(k.version, key.version) &&
+      (k.date === key.date || !k.date || !key.date)
+    const own = (o: Offered) => (provider(o.id) === provider(model) ? 1 : 0)
+    const used = (o: Offered) => (input.inUse[o.id] ? 0 : 1)
+    const ranked = fit
+      .map((o) => {
+        const k = modelKey(o)
+        return { o, k, twin: twin(k), far: Math.abs(at(k) - at(key)) }
+      })
+      .sort(
+        (a, b) =>
+          // another provider first; then the same model; then the nearest
+          // version, the newer of two equally near, the later snapshot;
+          // then one that agents run on; then by ID
+          own(a.o) - own(b.o) ||
+          Number(b.twin) - Number(a.twin) ||
+          a.far - b.far ||
+          at(b.k) - at(a.k) ||
+          (a.k.date < b.k.date ? 1 : a.k.date > b.k.date ? -1 : 0) ||
+          used(a.o) - used(b.o) ||
+          (a.o.id < b.o.id ? -1 : 1),
+      )
+    const pick = ranked[0]
+    if (!pick) continue
+    rows.set(model, pick.o.id)
     out.push({
       model,
-      substitute: pick.id,
-      why,
-      same_provider: provider(pick.id) === provider(model),
+      substitute: pick.o.id,
+      why: pick.twin ? "same" : "line",
+      same_provider: own(pick.o) === 1,
     })
   }
   return out

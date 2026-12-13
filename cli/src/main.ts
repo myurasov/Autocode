@@ -170,14 +170,15 @@ Settings and History
                              steps; --effort: what an agent without an
                              effort gets)
   fallback rm MODEL          remove a model's row
-  fallback down MODEL        mark a model down by hand: its agents move at
-                             their first failed turn
+  fallback down MODEL        mark a model down by hand (it needs a row): its
+                             agents move at their first failed turn
   fallback up MODEL          mark it up: the agents away from it go back
   fallback defaults [--yes]  propose a row for each model that an agent
                              runs on and that has none, from the models
                              OpenCode offers on the agents' machines: the
                              same model through another provider, else the
-                             nearest of its line; --yes writes them
+                             nearest of its line. On a terminal it asks
+                             before it writes; elsewhere --yes writes them
   history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME]
       [--limit N]            what happened, newest first: 100 entries, or
                              N (up to 1000)

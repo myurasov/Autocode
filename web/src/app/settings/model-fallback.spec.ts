@@ -157,6 +157,13 @@ describe('ModelFallback', () => {
       );
     expect(buttons(DIRECT)).toEqual(['Edit', 'Mark Down', 'Remove']);
     expect(buttons(GW)).toEqual(['Edit', 'Mark Up', 'Remove']);
+    // each says whose it is to one who hears the page: what it shows,
+    // then the row's model
+    expect(
+      [...tr(page, GW).querySelectorAll('td.actions button')].map((b) =>
+        b.getAttribute('aria-label'),
+      ),
+    ).toEqual([`Edit ${GW}`, `Mark Up ${GW}`, `Remove ${GW}`]);
     // how many are down stands beside the heading
     expect(text(heading(page).querySelector('.fold-note'))).toBe(
       '2 models down',
@@ -277,14 +284,23 @@ describe('ModelFallback', () => {
     expect(writing(document)).toBe(false);
   });
 
-  it("a refusal shows the server's words and keeps what was typed; Enter in a field sends too", async () => {
+  it("a refusal shows the server's words and keeps what was typed; Enter in a model's field sends nothing", async () => {
     const page = await open();
     type(field(page, 'model'), OTHER);
     type(field(page, 'substitute'), GW);
     await settle(fixture);
-    field(page, 'substitute').dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter' }),
-    );
+    /*
+     * The review before 1.5.0: Enter also picks an entry of the field's
+     * list, and would have sent a model that is half typed. Only the
+     * button sends.
+     */
+    for (const name of ['model', 'substitute'])
+      field(page, name).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter' }),
+      );
+    await settle(fixture);
+    http.expectNone('/v1/fallbacks');
+    button(page, 'Add')!.click();
     await settle(fixture);
     const req = sent();
     // no effort chosen: the substitute's default

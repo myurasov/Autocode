@@ -38,9 +38,16 @@ const WHY: Record<Proposal["why"], string> = {
   same: "the same model",
   line: "the nearest model of its line",
   none:
-    "OpenCode on its agents' machine offers no other provider of it and " +
-    "no model of its line",
-  unasked: "its agents' machine did not answer",
+    "OpenCode on its agents' machines offers no other provider of it and " +
+    "no other model of its line",
+  deprecated: "what could take its place is deprecated in OpenCode",
+  partial:
+    "what could take its place is not offered on every machine of its " +
+    "agents",
+  loop:
+    "what could take its place already leads back to it through the " +
+    "table: a loop",
+  unasked: "its agents' machines did not answer",
 }
 
 // Why a row is proposed, and what it does not help against.

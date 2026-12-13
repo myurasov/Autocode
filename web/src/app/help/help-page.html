@@ -779,12 +779,14 @@ autocode settings set agent.compact_at \
         <code>agent.fallback_return</code> (30 minutes) has passed; its next
         turn is the test. <code>autocode fallback</code> shows the table and
         each model's state; <code>autocode fallback down MODEL</code> and
-        <code>up MODEL</code> mark a model by hand.
+        <code>up MODEL</code> mark a model by hand; a mark by hand stays
+        until you take it away.
         <code>autocode fallback defaults</code> proposes a row for each
         model that your agents run on and that has none: the same model
-        through another provider, else the nearest model of its line. It
-        takes them from the models that OpenCode offers on your agents'
-        machines, and writes them with <code>--yes</code>. A bad key, an
+        through another provider, else the nearest model of its line, and
+        never a variant of it. It takes them from the models that OpenCode
+        offers on your agents' machines, and writes them with
+        <code>--yes</code>. A bad key, an
         invalid request and a blocked reply do not count: another model does
         not mend those.
       </li>
@@ -3176,7 +3178,7 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             <code>autocode fallback down MODEL</code>,
             <code>autocode fallback up MODEL</code>
           </td>
-          <td>mark a model down or up by hand</td>
+          <td>mark a model down or up by hand; the model needs a row</td>
         </tr>
         <tr>
           <td><code>autocode fallback defaults [--yes]</code></td>

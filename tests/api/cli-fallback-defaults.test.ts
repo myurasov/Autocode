@@ -157,9 +157,9 @@ describe("autocode fallback defaults", () => {
         "same provider: no help while gw is down",
       "",
       "No substitute found (2):",
-      "far/sonnet-5-5: its agents' machine did not answer",
-      "local/qwen3-coder: OpenCode on its agents' machine offers no " +
-        "other provider of it and no model of its line",
+      "far/sonnet-5-5: its agents' machines did not answer",
+      "local/qwen3-coder: OpenCode on its agents' machines offers no " +
+        "other provider of it and no other model of its line",
       "",
       "Not asked: machine three (no agent of it is connected).",
       "",
@@ -209,9 +209,9 @@ describe("autocode fallback defaults", () => {
       `${GW} | ${DIRECT} | the same model through another provider`,
       "",
       "No substitute found (2):",
-      "far/sonnet-5-5: its agents' machine did not answer",
-      "local/qwen3-coder: OpenCode on its agents' machine offers no " +
-        "other provider of it and no model of its line",
+      "far/sonnet-5-5: its agents' machines did not answer",
+      "local/qwen3-coder: OpenCode on its agents' machines offers no " +
+        "other provider of it and no other model of its line",
       "",
       "Kept: the table's 1 row.",
       "Not asked: machine three (no agent of it is connected).",
@@ -229,9 +229,9 @@ describe("autocode fallback defaults", () => {
       "Nothing to propose.",
       "",
       "No substitute found (2):",
-      "far/sonnet-5-5: its agents' machine did not answer",
-      "local/qwen3-coder: OpenCode on its agents' machine offers no " +
-        "other provider of it and no model of its line",
+      "far/sonnet-5-5: its agents' machines did not answer",
+      "local/qwen3-coder: OpenCode on its agents' machines offers no " +
+        "other provider of it and no other model of its line",
       "",
       "Kept: the table's 2 rows.",
       "Not asked: machine three (no agent of it is connected).",

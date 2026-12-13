@@ -74,8 +74,11 @@
                   }}@if (r.away) {<span class="away">, {{ r.away }} away</span>}
                 </td>
                 <td class="actions">
+                  <!-- to one who hears the page each button says whose it
+                       is: what it shows, then the row's model -->
                   <button
                     type="button"
+                    [attr.aria-label]="'Edit ' + r.model"
                     [disabled]="busy() || draft().editing !== null"
                     (click)="edit(r)"
                   >
@@ -83,6 +86,9 @@
                   </button>
                   <button
                     type="button"
+                    [attr.aria-label]="
+                      (r.down ? 'Mark Up ' : 'Mark Down ') + r.model
+                    "
                     [disabled]="busy() || draft().editing !== null"
                     (click)="mark(r, !r.down)"
                   >
@@ -90,6 +96,7 @@
                   </button>
                   <button
                     type="button"
+                    [attr.aria-label]="'Remove ' + r.model"
                     [disabled]="busy() || draft().editing !== null"
                     (click)="remove(r)"
                   >
@@ -106,7 +113,8 @@
         </p>
       }
       <!-- a model typed here and not sent is a draft: the page does not
-           reload itself meanwhile (upgrade.ts) -->
+           reload itself meanwhile (upgrade.ts). Only the button sends:
+           Enter in a field also picks an entry of its list -->
       <div class="add-row">
         <div>
           <label for="fallback-model">Model</label>
@@ -122,7 +130,6 @@
             [readOnly]="draft().editing !== null"
             (focus)="offer()"
             (input)="set('model', $any($event.target).value)"
-            (keydown.enter)="save()"
           />
         </div>
         <div>
@@ -138,7 +145,6 @@
             [value]="draft().substitute"
             (focus)="offer()"
             (input)="set('substitute', $any($event.target).value)"
-            (keydown.enter)="save()"
           />
         </div>
         <div class="narrow">

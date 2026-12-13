@@ -1323,15 +1323,20 @@ that OpenCode offers on their machines, and proposes a row for each model that h
 
 - **The same model through another provider,** like `anthropic/claude-opus-5-5` for `gateway/claude-opus-5-5`.
 - **Else the nearest model of the same line,** like `gateway/gpt-5.4` for `gateway/gpt-5.5`. A model without a
-  version, like `claude-agent/fable`, stands for the newest of its line. It never proposes a model of another line:
-  you decide whether an Opus agent may run on something else.
+  version, like `claude-agent/fable`, stands for the newest of its line.
+- **Never another line, and never a variant.** The command goes by the last part of a model's ID. Every word in it
+  that is not a number is part of the line: `gpt-5.5-mini`, `gpt-5.5-fast` and a model with a larger context window
+  (`[1m]`) are lines of their own. You decide whether an Opus agent may run on something else.
 - **Another provider comes first.** A substitute of the model's own provider is proposed only where no other
   provider has one, and the proposal says that it is no help while that provider is down.
-- A substitute must be offered on every machine where the model's agents run, and must not be deprecated.
+- A substitute must be offered on every machine where the model's agents run, and must not be deprecated. The
+  command asks one agent a machine, of the machines that answer. A folder with an OpenCode config of its own may
+  offer other models: a move that its OpenCode cannot make is refused, and you get an alert.
 
-It prints the proposal and writes nothing. `autocode fallback defaults --yes` writes the rows; on a terminal the
-command asks first. Rows that the table has are kept as they are. Look at what was written, and change it with
-`autocode fallback set` and `autocode fallback rm`: the command knows the models' names, not which ones you trust.
+Without `--yes` the command prints the proposal. On a terminal it then asks whether to write the rows; elsewhere
+it writes nothing. With `--yes` it writes them without asking. Rows that the table has are kept as they are. Look
+at what was written, and change it with `autocode fallback set` and `autocode fallback rm`: the command knows the
+models' names, not which ones you trust.
 
 **When an agent moves.**
 
@@ -1342,20 +1347,28 @@ command asks first. Rows that the table has are kept as they are. Look at what w
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
    why.
 4. The model is **marked down**. Every other agent on it then moves at its first failed turn. You get one alert in
-   the Inbox for the outage; it closes when the model works again.
+   the Inbox for the outage. It closes when the model works again, when you mark the model yourself, and when you
+   remove its row.
 
 **When it comes back.** An agent remembers its own model and effort. It goes back between turns, never in the
 middle of one:
 
 - at once when its model is marked up;
-- else once `agent.fallback_return` (30 minutes) has passed since it left. Its next turn is the test. If the turn
-  works, the model is marked up and the other agents follow. If it fails, the agent is back on the substitute at
-  that first failure, and waits twice as long before it tries again (at most 8 hours).
+- else once `agent.fallback_return` (30 minutes; at most 8 hours) has passed since it left. Its next turn is the
+  test. If the turn works, the model is marked up and the other agents follow. If it fails, the agent is back on
+  the substitute at that first failure, and waits twice as long before it tries again (at most 8 hours).
+- **When the substitute fails too** and has no substitute of its own, the agent is retried there as ever. Once its
+  own model is up, it goes home and the failed turn is retried there at once.
+- Nothing is typed into the agent's session while its model is being set: a prompt that waits comes after it.
 
 **By hand.** **Mark Down** in a model's row on the Settings tab, or `autocode fallback down MODEL`, marks a model
-down yourself; **Mark Up**, or `autocode fallback up MODEL`, marks it up. A mark by hand stays until you take it
-away. When you set an agent's model yourself (see
-[Changing an Agent's Model](#changing-an-agents-model)), that model is the agent's own from then on.
+down yourself; **Mark Up**, or `autocode fallback up MODEL`, marks it up. Both need a row for the model.
+
+- A mark by hand stays until you take it away: while a model is marked down by hand, its agents do not try it
+  again by themselves, whatever `agent.fallback_return` says.
+- **When you set an agent's model yourself,** that model is the agent's own from then on: in Autocode (see
+  [Changing an Agent's Model](#changing-an-agents-model)) or in OpenCode's own model list. A change of the effort
+  alone leaves an agent that is away its own model to go back to.
 
 **What you see.** The table says each model's state, how many agents run on it and how many are away from it. The
 Agents tab says under an agent's model which model it is away from, and `autocode agents AGENT --json` has
@@ -1364,9 +1377,16 @@ Agents tab says under an agent's model which model it is away from, and `autocod
 
 - **A move that cannot be made** leaves the agent on its model with the usual retries, and you get one alert with
   the reason: the machine's OpenCode does not have the substitute, or its Autocode plugin is older than 1.5.0.
+  The alert closes when the agent works again. Once you have mended the cause, **Retry** on the Agents tab (or
+  `autocode retry AGENT`) lets the move be asked again at the agent's next failed turn.
 - `agent.fallback off` keeps an agent, or the agents of a rule, on their model.
+- **With `agent.retry_attempts`** set to a number, the retries must not run out before the move:
+  `agent.fallback_after` may be at most that number plus one.
+- **An agent that is unregistered while it is away** leaves its session on the substitute. History's
+  `agent.unregistered` then names that model, and the one that was its own (`away_from`).
 - **Not covered:** Subagents, which keep the model that OpenCode gives them; a substitute whose context window is
-  smaller than what the session holds; and a turn that hangs in OpenCode's own retries without ever failing.
+  smaller than what the session holds; a turn that hangs in OpenCode's own retries without ever failing; and a
+  job's run whose very first request fails (a run that fails later does move).
 - **Cost:** another model reads the whole conversation once at its own price, since the provider's cache does not
   come along. This is why the switch waits for several failures.
 
@@ -1966,7 +1986,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode fallback` | the model fallback's table: which model takes a model's place when it keeps failing, and each model's state (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
 | `autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]` | set a row. `--shift`: the effort moves -2, -1, 0, +1 or +2 steps; `--effort`: what an agent without an effort gets |
 | `autocode fallback rm MODEL` | remove a model's row |
-| `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand |
+| `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand; the model needs a row |
 | `autocode fallback defaults [--yes]` | propose a row for each model that an agent runs on and that has none, from the models OpenCode offers on the agents' machines; `--yes` writes them |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
@@ -2567,7 +2587,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 |---|---|---|
 | `agent.fallback` | `on` | when the agent's model keeps failing: `on`, it goes on with the model's substitute; `off`, it stays and is retried (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
 | `agent.fallback_after` | `3` | failed turns in a row on a model before the agent goes on with its substitute |
-| `agent.fallback_return` | `30m` | the agent's own model is tried again this long after the agent left it. `0`: only once the model is marked up |
+| `agent.fallback_return` | `30m` | the agent's own model is tried again this long after the agent left it (at most 8 hours). `0`: only once the model is marked up |
 
 Durations look like `90s`, `5m`, `3h`, `7d` or `1h30m`.
 
