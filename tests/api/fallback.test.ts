@@ -75,7 +75,9 @@ const step = (id: string, more: Record<string, unknown> = {}) => ({
   step: `st_${Math.random()}`,
   ...more,
 })
-const fails = (id = "team:a", error: string | undefined = INTERNAL) =>
+// (null: a turn that failed without a type. An undefined would take the
+// default, as it did until the review before 1.5.0.)
+const fails = (id = "team:a", error: string | null = INTERNAL) =>
   report(t, HOST, [
     { type: "turn.started", session: SESSION[id] },
     {
@@ -394,7 +396,7 @@ describe("an agent whose model keeps failing", () => {
       "provider.auth",
       "provider.invalid-request",
       "provider.content-filter",
-      undefined,
+      null,
     ]) {
       for (let i = 0; i < 4; i++) await fails("team:a", error)
       await never()
@@ -435,6 +437,37 @@ describe("an agent whose model keeps failing", () => {
     })
     await fails()
     expect(types(await sent())).toEqual(["model"])
+  })
+
+  /*
+   * Found by the end-to-end test before 1.5.0, with a real OpenCode: a
+   * prompt that waited in the session started a turn right after the one
+   * that failed, before the switch went out. That turn failed too, and
+   * the agent then stood in the error state with no switch and no retry:
+   * the second failure took away the time at which the switch was due.
+   */
+  test("a turn that fails again before the switch went out: the switch still goes out, and the agent goes on", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    // two turns fail one after the other, with no tick between them
+    await fails()
+    await fails()
+    const out = await sent()
+    expect(types(out)).toEqual(["model"])
+    expect(out[0].payload).toMatchObject({ model: SUB, fallback: true })
+    // and a third, while the plugin has not answered: the retry comes
+    // with its answer
+    await fails()
+    expect(await asks()).toEqual([])
+    await ack(t, HOST, out[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
   })
 
   test("a refusal (the machine does not have the substitute): History, one alert, the usual retries; not asked again until the agent is well", async () => {
@@ -730,5 +763,273 @@ describe("the return", () => {
     const back = await sent()
     expect(types(back)).toEqual(["model"])
     expect(back[0].payload).toMatchObject({ session: "ses_b", model: HOME })
+  })
+})
+
+/*
+ * What the review before 1.5.0 and the end-to-end test found: each a state
+ * the fallback could be left in, or a change it took for its own.
+ */
+describe("the review before 1.5.0", () => {
+  const once = () =>
+    owner("PATCH", "/v1/settings", { server: { "agent.fallback_after": 1 } })
+  const refuse = (id: string) =>
+    ack(t, HOST, id, { changed: false, why: "no such model here" })
+  const message = () =>
+    call(t.url, t.admin, "POST", "/v1/messages", {
+      to: "team:a",
+      subject: "go on",
+      text: "please",
+    })
+
+  test("a failure of another kind after the switch fell due: the stale switch does not go out at the owner's Retry", async () => {
+    await once()
+    await fails()
+    // a bad key now: another model does not mend that
+    await fails("team:a", "provider.auth")
+    expect(types(await sent())).toEqual([])
+    expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
+    expect(types(await sent())).toEqual(["inject"])
+  })
+
+  test("paused while the switch is due, and another turn fails: the switch goes out after the resume", async () => {
+    await once()
+    await fails()
+    await owner("POST", "/v1/agents/team:a/pause")
+    expect(await asks()).toEqual([])
+    await fails()
+    expect(await asks()).toEqual([])
+    await owner("POST", "/v1/agents/team:a/resume")
+    expect(await asks()).toEqual(["model"])
+  })
+
+  test("the return and a prompt that waits: the model is set first, and nothing is typed into the session until the plugin has answered", async () => {
+    await away()
+    expect((await message()).status).toBeLessThan(300)
+    await set({ model: HOME, down: false })
+    t.clock.advance(MIN)
+    const first = await sent()
+    expect(types(first)).toEqual(["model"])
+    expect(first[0].payload).toMatchObject({ model: HOME })
+    await ack(t, HOST, first[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    // now the prompt, on the home model, and it says so
+    const prompt = await sent()
+    expect(types(prompt)).toEqual(["inject"])
+    expect(prompt[0].payload.text).toContain(
+      `Autocode set your model back from ${SUB} to ${HOME}`,
+    )
+  })
+
+  test("a model picked in OpenCode itself while the agent is away is the owner's choice: the remembered home goes, and the agent is not set back", async () => {
+    await away()
+    expect(await row()).toMatchObject({ away: 1 })
+    await succeeds("team:a", { model: "x/other", effort: "low" })
+    expect((await agent()).home_model).toBeUndefined()
+    expect(await row()).toMatchObject({ away: 0 })
+    await set({ model: HOME, down: false })
+    t.clock.advance(31 * MIN)
+    expect(await asks()).toEqual([])
+    expect(await agent()).toMatchObject({ model: "x/other", effort: "low" })
+  })
+
+  test("the count of failed turns starts again when the model becomes another in OpenCode itself", async () => {
+    await set({ model: "x/other", substitute: SUB })
+    await fails()
+    await retried()
+    await fails()
+    await retried()
+    // the owner switched the session to another model there: its first
+    // turn on it fails
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step("team:a", { model: "x/other" }),
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: INTERNAL,
+      },
+    ])
+    expect(await asks()).toEqual([])
+    expect((await row("x/other")).down).toBeNull()
+    expect(await alerts()).toEqual([])
+  })
+
+  test("the owner's change of the effort alone keeps the agent's home", async () => {
+    await away()
+    const change = owner("POST", "/v1/agents/team:a/model", { effort: "low" })
+    await Bun.sleep(100)
+    const [ask] = await instructions(t, HOST)
+    expect(ask.payload).toMatchObject({ session: "ses_a", effort: "low" })
+    await ack(t, HOST, ask.id, { changed: true, model: SUB, effort: "low" })
+    expect((await change).status).toBe(200)
+    expect(await agent()).toMatchObject({
+      model: SUB,
+      effort: "low",
+      home_model: HOME,
+      home_effort: "high",
+    })
+    expect(await row()).toMatchObject({ away: 1 })
+  })
+
+  test("a turn that works before the plugin has answered: the agent is moved, but the model that just worked is not marked down, and the agent goes home at once", async () => {
+    const ask = await failsToSwitch()
+    await succeeds()
+    await ack(t, HOST, ask.id, { changed: true, model: SUB, effort: "xhigh" })
+    const back = await sent()
+    expect((await row()).down).toBeNull()
+    expect(await alerts()).toEqual([])
+    expect(await kinds("model.down")).toEqual([])
+    // the way home, in the same tick: its home is not down
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ model: HOME, effort: "high" })
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    expect(types(await sent())).toEqual([])
+    expect(await agent()).toMatchObject({ model: HOME, effort: "high" })
+    expect((await agent()).home_model).toBeUndefined()
+  })
+
+  test("a turn fails while the return is out: the answer is still the return's, and the failed turn is retried at home", async () => {
+    // the substitute has a row of its own, and is down by hand
+    await set({ model: SUB, substitute: "third/opus" })
+    await away()
+    await set({ model: SUB, down: true })
+    t.clock.advance(30 * MIN)
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ model: HOME })
+    await fails()
+    // no second question while the first is out
+    expect(await asks()).toEqual([])
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect(retry[0].payload.text).toContain("retry 1")
+    const home = await agent()
+    expect(home).toMatchObject({ model: HOME, effort: "high" })
+    expect(home.home_model).toBeUndefined()
+    expect((await kinds("agent.model")).at(-1)?.[1]).toMatchObject({
+      model: HOME,
+      back: true,
+    })
+  })
+
+  test("a refusal's alert closes when the agent is well again: a second outage has one open alert, not two", async () => {
+    await refuse((await failsToSwitch()).id)
+    await sent()
+    expect((await alerts()).length).toBe(1)
+    await succeeds()
+    expect(await alerts()).toEqual([])
+    await refuse((await failsToSwitch()).id)
+    await sent()
+    expect((await alerts()).length).toBe(1)
+  })
+
+  test("set back silently, then the owner sets another model before the agent's next turn: the notice names the owner", async () => {
+    await away()
+    await set({ model: HOME, down: false })
+    const back = await sent()
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    expect(types(await sent())).toEqual([])
+    // a day later: the agent is not active, so it is told with its next
+    // turn, not woken
+    t.clock.advance(24 * 60 * MIN)
+    const change = owner("POST", "/v1/agents/team:a/model", {
+      model: "x/other",
+    })
+    await Bun.sleep(100)
+    const [ask] = await instructions(t, HOST)
+    await ack(t, HOST, ask.id, { changed: true, model: "x/other" })
+    expect((await change).status).toBe(200)
+    expect(types(await sent())).toEqual([])
+    expect((await message()).status).toBeLessThan(300)
+    t.clock.advance(MIN)
+    const prompt = await sent()
+    expect(types(prompt)).toEqual(["inject"])
+    expect(prompt[0].payload.text).toContain(
+      `The owner changed your model from ${SUB} to x/other`,
+    )
+    expect(prompt[0].payload.text).not.toContain("Autocode set your model")
+  })
+
+  test("in the error state on the substitute: it stays while its own model is down; once that is up it goes home, and its failed turn is retried there at once", async () => {
+    await away()
+    // the substitute fails too, and has no substitute of its own
+    await fails()
+    t.clock.advance(31 * MIN)
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await fails()
+    expect(await asks()).toEqual([])
+    await set({ model: HOME, down: false })
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ model: HOME, effort: "high" })
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    const again = await sent()
+    expect(types(again)).toEqual(["inject"])
+    expect(again[0].payload.text).toContain("retry 2")
+    expect(await agent()).toMatchObject({ model: HOME, effort: "high" })
+    expect((await agent()).home_model).toBeUndefined()
+  })
+
+  test("after a refusal the owner's Retry lets the plugin be asked again at the next failure: its cause may be mended", async () => {
+    await refuse((await failsToSwitch()).id)
+    expect(types(await sent())).toEqual([])
+    expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await fails()
+    expect(await asks()).toEqual(["model"])
+  })
+
+  test("a turn that starts on the substitute before the plugin's answer is taken: the effort remembered is the one the agent had, not the substitute's", async () => {
+    const ask = await failsToSwitch()
+    // the plugin has set the model, and a prompt that waited in the
+    // session starts a turn on it before the server takes the answer
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step("team:a", { model: SUB, effort: "max" }),
+    ])
+    await ack(t, HOST, ask.id, { changed: true, model: SUB, effort: "max" })
+    await sent()
+    expect(await agent()).toMatchObject({
+      model: SUB,
+      effort: "max",
+      home_model: HOME,
+      home_effort: "high",
+    })
+  })
+
+  test("an agent that is unregistered while it is away: History says which model its session was left on, and which is its own", async () => {
+    await away()
+    expect((await owner("DELETE", "/v1/agents/team:a")).status).toBe(200)
+    expect((await kinds("agent.unregistered")).at(-1)).toEqual([
+      "team:a",
+      { by: "owner", model: SUB, away_from: HOME },
+    ])
+    expect(await row()).toMatchObject({ away: 0 })
   })
 })

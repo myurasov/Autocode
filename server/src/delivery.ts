@@ -653,6 +653,14 @@ export class Delivery {
       this.steer(row)
       return
     }
+    /*
+     * 1.5.0: the plugin is asked to set the session's model (the move to
+     * a substitute, or the way home): nothing starts a turn until it has
+     * answered, so that no turn begins on one model and goes on with
+     * another (the review before 1.5.0: the way home and a waiting prompt
+     * went out in one tick).
+     */
+    if (row.fallback_step === 2 || row.fallback_step === 4) return
     // a cut turn found a moment ago: OpenCode may be resuming it itself
     if (this.costs?.cutFresh(agent)) return
     const values = this.values(agent)

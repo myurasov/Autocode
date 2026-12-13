@@ -413,7 +413,14 @@ export class Agents {
       agent: id,
       session: row.session_id,
       host: row.host_id,
-      data: { by },
+      // 1.5.0: away from its own model (the model fallback), its session
+      // stays on the substitute: said here, since nothing else will
+      data: {
+        by,
+        ...(row.home_model
+          ? { model: row.model, away_from: row.home_model }
+          : {}),
+      },
     })
     this.onUnregister(id)
     if (!row.deleted_at) this.notice(row.host_id, row.session_id, null)

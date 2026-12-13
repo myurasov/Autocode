@@ -11,6 +11,7 @@ import {
   agentStatus,
   callTool,
   readySession,
+  settingsTold,
 } from "../helpers/autocode.ts"
 import { nodes } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
@@ -340,3 +341,179 @@ test("a session whose effort its model no longer offers: the nearest one is set,
     await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
   }
 }, 180_000)
+
+/*
+ * 1.5.0 (the owner, 2026-12-12: "i want to implement the ability to auto
+ * switch the model and/or provider after X retries (or when itc certail
+ * model or provider are down)"; "i want to also have an option
+ * \"auto-return\" so that agents are returned to original model/effort
+ * when problem with model/provider is resolved"): the model fallback with
+ * a real OpenCode. fake/main keeps failing; its substitute in the table is
+ * fake/other. One machine after the other, since the table is the
+ * server's.
+ */
+test("a model that keeps failing: the agent goes on with its substitute and is told; the model is down with one alert; marked up, the agent is back on its own model; left alone, it tries its own model by itself and a turn that works there marks it up", async () => {
+  const HOME = "fake/main"
+  const SUB = "fake/other"
+  const table = async () =>
+    (await admin("GET", "/v1/fallbacks")).fallbacks.find(
+      (r: any) => r.model === HOME,
+    )
+  const alerts = async () =>
+    (await admin("GET", "/v1/inbox")).items.filter(
+      (i: any) =>
+        i.kind === "alert" && String(i.title).startsWith(`Model ${HOME} is`),
+    )
+  await admin("PATCH", "/v1/settings", {
+    // one failed turn is enough here (a failed turn takes OpenCode over a
+    // minute); nothing goes back by itself until the last part
+    server: { "agent.fallback_after": 1, "agent.fallback_return": "0s" },
+  })
+  await admin("POST", "/v1/fallbacks", { model: HOME, substitute: SUB })
+  try {
+    for (const node of nodes) {
+      const oc = new OpenCode(node)
+      const s = await readySession(oc)
+      const id = `e2e:${run}:${node}:fallback`
+      await callTool(oc, s.id, "autocode_me", { action: "register", id })
+      const fake = new FakeModel(node)
+      const asked = async (model: string) =>
+        (await fake.requests()).filter(
+          (r) =>
+            r.session === s.id && r.kind === "primary" && r.model === model,
+        )
+      const agent = async () =>
+        (await admin("GET", "/v1/agents")).agents.find((a: any) => a.id === id)
+      const on = (model: string, what: string, timeoutMs = 240_000) =>
+        until(
+          async () => {
+            const a = await agent()
+            return a?.model === model && a.status === "idle" && !a.error
+              ? a
+              : undefined
+          },
+          { timeoutMs, intervalMs: 500, what: `${what} on ${node}` },
+        )
+      // the model fails for good, for this session; any other answers
+      const failing = () =>
+        fake.script(
+          Array.from({ length: 60 }, () => ({
+            session: s.id,
+            model: "main",
+            kind: "primary" as const,
+            error: { status: 500 },
+          })),
+        )
+
+      // 1. the turn fails; in place of a retry on the same model, the
+      // agent goes on with the substitute
+      await failing()
+      await oc.prompt(s.id, `Work for ${id}.`)
+      const moved = await on(SUB, "the move to the substitute")
+      expect(moved.home_model, node).toBe(HOME)
+      expect(typeof moved.away_since, node).toBe("string")
+      const told = (await asked("other")).find((r) =>
+        JSON.stringify(r.messages).includes("Autocode changed your model"),
+      )
+      expect(JSON.stringify(told?.messages), node).toContain(
+        `Autocode changed your model from ${HOME} to ${SUB}`,
+      )
+      expect(JSON.stringify(told?.messages), node).toContain(
+        `You go back to ${HOME} once it is up again. Continue where you ` +
+          "left off, on the new model.",
+      )
+      const change = (
+        await admin("GET", `/v1/history?kind=agent.model&agent=${id}`)
+      ).history[0].data
+      expect(change, node).toMatchObject({
+        model: SUB,
+        was_model: HOME,
+        by: "fallback",
+      })
+      // the model is down, by Autocode, with one alert for the outage
+      expect((await table()).down, node).toMatchObject({ by: "autocode" })
+      expect((await alerts()).length, node).toBe(1)
+      expect((await alerts())[0].title, node).toBe(
+        `Model ${HOME} is down (provider.internal): its agents go on with ` +
+          SUB,
+      )
+      // no request goes to the model that is down meanwhile
+      const old = (await asked("main")).length
+      await oc.prompt(s.id, `More work for ${id}.`)
+      await on(SUB, "a turn on the substitute", 60_000)
+      expect((await asked("main")).length, node).toBe(old)
+
+      // 2. the owner marks the model up: the agent is back on its own
+      // model between turns, and the alert is closed
+      await fake.script([])
+      await admin("POST", "/v1/fallbacks", { model: HOME, down: false })
+      const home = await on(HOME, "the way home", 60_000)
+      expect(home.home_model, node).toBeUndefined()
+      expect((await alerts()).length, node).toBe(0)
+      // its next turn runs on its own model, and it is told
+      await oc.prompt(s.id, `Work at home for ${id}.`)
+      await until(
+        async () =>
+          (await asked("main")).find((r) =>
+            JSON.stringify(r.messages).includes(
+              `Autocode set your model back from ${SUB} to ${HOME}`,
+            ),
+          ),
+        { timeoutMs: 60_000, intervalMs: 500, what: `the notice on ${node}` },
+      )
+      await on(HOME, "a turn at home", 60_000)
+
+      // 3. the auto-return: the model fails again, the agent moves again;
+      // nobody marks the model up; after agent.fallback_return the agent
+      // tries its own model by itself, and a turn that works marks it up
+      await admin("PATCH", "/v1/settings", {
+        agents: { [id]: { "agent.fallback_return": "5s" } },
+      })
+      // the agent is told of its setting in a turn of its own: that one
+      // first, so that the next turn is this test's
+      await settingsTold(id, oc, s.id)
+      // its moves to the substitute, by History: the agent is back home
+      // five seconds after one, so its model alone is no sign of it
+      const moves = async () =>
+        (
+          await admin("GET", `/v1/history?kind=agent.model&agent=${id}`)
+        ).history.filter(
+          (h: any) => h.data.by === "fallback" && h.data.model === SUB,
+        ).length
+      const before = await moves()
+      await failing()
+      await oc.prompt(s.id, `Still more work for ${id}.`)
+      await until(async () => (await moves()) > before, {
+        timeoutMs: 240_000,
+        intervalMs: 500,
+        what: `the second move on ${node}`,
+      })
+      expect((await table()).down, node).toMatchObject({ by: "autocode" })
+      expect((await alerts()).length, node).toBe(1)
+      // the model answers again, and nobody says so
+      await fake.script([])
+      await on(HOME, "the return by itself", 120_000)
+      // nothing proved it yet: the model is still down
+      expect((await table()).down, node).toMatchObject({ by: "autocode" })
+      await oc.prompt(s.id, `Last work for ${id}.`)
+      await until(async () => (await table()).down === null, {
+        timeoutMs: 60_000,
+        intervalMs: 500,
+        what: `the model up again on ${node}`,
+      })
+      const well = await on(HOME, "the turn that proves it", 60_000)
+      expect(well.home_model, node).toBeUndefined()
+      expect((await alerts()).length, node).toBe(0)
+      await admin("PATCH", "/v1/settings", {
+        agents: { [id]: { "agent.fallback_return": null } },
+      })
+    }
+  } finally {
+    await admin("POST", "/v1/fallbacks", { model: HOME, remove: true }).catch(
+      () => {},
+    )
+    await admin("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": null, "agent.fallback_return": null },
+    })
+  }
+}, 1_500_000)

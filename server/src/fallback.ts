@@ -73,8 +73,10 @@ interface Row {
 interface Asked {
   model: string
   effort: string | null
-  // the model it had
+  // the model it had, and its effort then (`was`: a turn may start on the
+  // substitute, and say its effort, before the plugin's answer is taken)
   from: string
+  was?: string | null
   // back: its home again; else the error it left with, how many turns
   // failed in a row, and whether the model was down already
   back?: true
@@ -407,8 +409,10 @@ export class Fallbacks {
    * once, in place of a retry prompt.
    */
   failed(agent: string, row: any, error: string, failures: number): boolean {
-    // asked already, and not answered: nothing else goes meanwhile
-    if (row.fallback_step === 1 || row.fallback_step === 2) return true
+    // asked (to move, or to go home), and not answered: the retry comes
+    // with the plugin's answer; nothing else is asked meanwhile. (A move
+    // that was due and had not gone out is decided anew: retries.ts.)
+    if (row.fallback_step === 2 || row.fallback_step === 4) return true
     // it could not be made: not again until the agent is well
     if (row.fallback_step === 3) return false
     const values = this.values(agent)
@@ -422,6 +426,7 @@ export class Fallbacks {
       model: f.substitute,
       effort: this.effortOn(f, row.effort ?? null),
       from: f.model,
+      was: row.effort ?? null,
       error,
       count: failures,
       down,
@@ -561,6 +566,11 @@ export class Fallbacks {
           agent,
           data: { model: asked.from, home: asked.model, back: true, why },
         })
+        // a turn that failed meanwhile: the usual retries, where it is
+        if (row.error)
+          try {
+            this.onRefused(agent)
+          } catch {}
         return
       }
       this.set(agent, {
@@ -573,6 +583,9 @@ export class Fallbacks {
         home_at: null,
         home_trial: 1,
         model_failures: 0,
+        // in the error state (its substitute failed too, or a turn failed
+        // while this was out): the failed turn is retried now, at home
+        ...(row.error ? { retry_at: this.now() } : {}),
       })
       this.onModelSet(agent, model, effort, { by: "fallback", back: true })
       try {
@@ -594,7 +607,11 @@ export class Fallbacks {
       fallback_instruction: null,
       fallback_to: null,
       home_model: home,
-      home_effort: row.home_model ? row.home_effort : (row.effort ?? null),
+      home_effort: row.home_model
+        ? row.home_effort
+        : asked.was !== undefined
+          ? asked.was
+          : (row.effort ?? null),
       away_since: row.away_since ?? this.now(),
       home_at: null,
       // it went home, and failed there: its wait doubles
@@ -619,8 +636,13 @@ export class Fallbacks {
         ? `your turns failed ${n} times in a row on ${asked.from} ` +
           `(${asked.error})`
         : `your turn failed on ${asked.from} (${asked.error})`
-    // it left after its own failures: the model is down for the others
-    if (left && !asked.down)
+    /*
+     * It left after its own failures: the model is down for the others.
+     * Not when a turn of its own worked on it while the plugin was asked
+     * (the review before 1.5.0): the model works, the agent has a home
+     * that is not down, and goes back at the next tick.
+     */
+    if (left && !asked.down && row.error)
       this.markDown(left, "autocode", {
         agent,
         error: asked.error,
@@ -665,6 +687,51 @@ export class Fallbacks {
   }
 
   /*
+   * The agent's model became another in OpenCode itself (a step, or a
+   * turn's start, said another model than the one known): the owner picked
+   * it there, so it is the agent's own. The remembered home goes, and the
+   * count of failed turns starts again. Not while the plugin is asked to
+   * set a model for the fallback: that change is its own, on its way.
+   * (The review before 1.5.0: the agent was set back to its old home, and
+   * the failures on the old model counted against the new one.)
+   */
+  changedOutside(agent: string) {
+    const row = this.agent(agent)
+    if (!row) return
+    if (row.fallback_step === 2 || row.fallback_step === 4) return
+    if (
+      !row.home_model &&
+      !row.model_failures &&
+      !row.fallback_step &&
+      !row.home_tries &&
+      !row.home_trial
+    )
+      return
+    this.set(agent, {
+      fallback_step: 0,
+      fallback_to: null,
+      home_model: null,
+      home_effort: null,
+      away_since: null,
+      home_at: null,
+      home_tries: 0,
+      home_trial: 0,
+      model_failures: 0,
+    })
+  }
+
+  /*
+   * The owner retries an agent himself: a move that could not be made is
+   * asked again at its next failure (he may have mended its cause: added
+   * the model to that machine's OpenCode, updated its plugin).
+   */
+  again(agent: string) {
+    const row = this.agent(agent)
+    if (row?.fallback_step === 3)
+      this.set(agent, { fallback_step: 0, fallback_to: null })
+  }
+
+  /*
    * The owner set an agent's model himself: that is its home now. What
    * was asked of the plugin for it and is not answered is taken back.
    */
@@ -695,7 +762,11 @@ export class Fallbacks {
    * is connected) is set back to its home: at once when its home is not
    * down; else, when Autocode marked it down, once agent.fallback_return
    * has passed since it left, doubled for each time it went home and
-   * failed there.
+   * failed there. An agent in the error state on its substitute (that
+   * failed too, and has no substitute of its own that helped) goes home
+   * as soon as its home is not down, and its failed turn is retried there
+   * (the review before 1.5.0: it stayed on a model that failed while its
+   * own worked again).
    */
   tick() {
     const now = this.now()
@@ -704,15 +775,24 @@ export class Fallbacks {
         `SELECT a.*, s.host_id, s.busy, s.deleted_at, h.online
          FROM agents a JOIN sessions s ON s.id = a.session_id
          JOIN hosts h ON h.id = s.host_id
-         WHERE a.home_model IS NOT NULL AND a.error IS NULL
+         WHERE a.home_model IS NOT NULL
          AND COALESCE(a.paused, '') = '' AND a.fallback_step = 0`,
       )
       .all() as any[]) {
       if (row.busy || row.deleted_at || !row.online) continue
       if (row.home_at != null && now < row.home_at) continue
+      // another recovery of its failed turn is under way
+      if (
+        row.error &&
+        (row.model_step || row.filter_step || row.filter_compacting)
+      )
+        continue
       if (!this.capable(row.id)) continue
       const home = this.get(row.home_model)
       if (home?.down_since != null) {
+        // in the error state it stays where it is: its home is not known
+        // to be any better
+        if (row.error) continue
         if (home.down_by !== "autocode") continue
         let wait = 0
         try {

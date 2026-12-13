@@ -641,6 +641,10 @@ export class Costs {
     })
   }
 
+  // An agent's model became another in OpenCode itself (1.5.0: the model
+  // fallback forgets the home it remembered).
+  onModelOutside: (agent: string) => void = () => {}
+
   /*
    * What a step, or a turn's start, says of a model: its name by its ID
    * for every model (a Subagent's too), and for the agent's own session its
@@ -715,6 +719,11 @@ export class Costs {
     const now = this.db
       .query("SELECT model, effort FROM agents WHERE id = ?")
       .get(agent) as { model: string | null; effort: string | null }
+    // 1.5.0: another model than the one known, set in OpenCode itself
+    if (now.model !== was.model)
+      try {
+        this.onModelOutside(agent)
+      } catch {}
     if (now.model !== was.model || now.effort !== was.effort)
       this.history.record("agent.model", {
         agent,

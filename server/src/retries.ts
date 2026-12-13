@@ -487,15 +487,27 @@ export class Retries {
     if (outcome !== "failed") return
     const type = error || "failed"
     const first = !row.error
+    /*
+     * 1.5.0: a move to the model's substitute that fell due and did not go
+     * out yet (the agent was paused, its machine was away, or its session
+     * ran another turn first) is decided anew by this failure, whatever
+     * its kind: this one may not be the provider's. (Found end to end and
+     * by the review before 1.5.0: the failure took away the time at which
+     * the move was due, and the agent then stood in the error state with
+     * no move and no retry.)
+     */
+    const stale =
+      row.fallback_step === 1 ? { fallback_step: 0, fallback_to: null } : {}
     this.set(agent, {
       error: type,
       error_since: row.error_since ?? now,
       error_at: now,
       retry_at: null,
+      ...stale,
     })
     if (first)
       this.history.record("agent.error", { agent, data: { error: type } })
-    const failed = { ...row, error: type }
+    const failed = { ...row, error: type, ...stale }
     // 1.4.0: a turn that could not start as the session's model is set:
     // once in a failure, a look at what the model offers now, at once (an
     // older plugin does not know it: the usual retries, until it is new)

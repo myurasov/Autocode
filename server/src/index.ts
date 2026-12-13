@@ -449,6 +449,7 @@ export async function startServer(
   retries.onProviderFailed = (agent, row, error) =>
     fallbacks.failed(agent, row, error, fallbacks.count(agent, row))
   retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
+  costs.onModelOutside = (agent) => fallbacks.changedOutside(agent)
   delivery.fallbacks = fallbacks
   // what each wake costs (1.1.0): due and skipped, its turns, their steps
   const wakeStats = new WakeStats(db, (at) => costs.day(at), now)
@@ -696,8 +697,9 @@ export async function startServer(
     const model = change.model ?? change.asked ?? from
     // no model known at all: the agent's next step says it
     if (!model) return
-    // the owner's own choice is the agent's home from now on (1.5.0)
-    fallbacks.ownerSet(agent)
+    // the owner's own choice of a model is the agent's home from now on
+    // (1.5.0); an effort alone leaves an agent that is away its home
+    if (change.asked) fallbacks.ownerSet(agent)
     costs.modelSet(agent, model, change.effort, {
       by: "owner",
       ...(interrupted ? { interrupted: true } : {}),
@@ -726,7 +728,9 @@ export async function startServer(
       !retries.errorOf(agent) &&
       !settingsNotices.isActive(agent)
     ) {
-      if (knew === undefined) tellModel(agent, from)
+      // told as the owner's change, also where a silent return home
+      // waited to be told (the review before 1.5.0)
+      tellModel(agent, knew === undefined ? from : knew)
       return
     }
     tellModel(agent, undefined)
@@ -2465,6 +2469,8 @@ export async function startServer(
       handler: ({ params }) => {
         const id = String(params.id)
         retries.request(id, "owner")
+        // a move to a substitute that could not be made is asked again
+        fallbacks.again(id)
         return { agent: agents.get(id) }
       },
     },

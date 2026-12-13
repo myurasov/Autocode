@@ -1426,7 +1426,9 @@ export class Inbox {
       .query(
         "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
           "AND closed_at IS NULL AND (title LIKE '% not retried' " +
-          "OR title LIKE '%: its turns still fail after %')",
+          "OR title LIKE '%: its turns still fail after %' " +
+          // 1.5.0: a move to a substitute that could not be made
+          "OR title LIKE '%: could not go on with %')",
       )
       .all(agent) as { id: string }[]
     for (const r of open) {
