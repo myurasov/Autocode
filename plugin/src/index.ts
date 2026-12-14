@@ -64,7 +64,13 @@ import {
   shellVariables,
 } from "./localapi.ts"
 import { log } from "./log.ts"
-import { offered, recovery, sessionModel, setting } from "./models.ts"
+import {
+  offered,
+  recovery,
+  restoring,
+  sessionModel,
+  setting,
+} from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { Inputs, Shells } from "./starts.ts"
@@ -623,6 +629,75 @@ export default {
     }
 
     /*
+     * The effort's way back (1.5.2; models.ts): the server asks for an
+     * effort that a session lost to be set again. Set only when the
+     * session is still as the look left it and the model offers the
+     * effort now, by OpenCode's local API for the session's folder (not
+     * the plugin's own list: nothing is set on a guess).
+     */
+    const restoreEffort = async (
+      session: string,
+      model: unknown,
+      effort: unknown,
+      from: unknown,
+    ) => {
+      if (!api) return NO_API
+      const info: any = await ctx.session
+        .get({ sessionID: session })
+        .catch((err: unknown) => {
+          if (sessionIsGone(err))
+            throw new Error(`OpenCode has no session ${session}`)
+          throw err
+        })
+      const folder = String(info?.location?.directory ?? directory)
+      const where = new URLSearchParams({ "location[directory]": folder })
+      const models = await localCall(
+        api,
+        "GET",
+        `/api/model?${where}`,
+        undefined,
+        5000,
+      ).catch(() => undefined)
+      const found = restoring(info?.model, model, effort, from, models)
+      if (!found.set) {
+        log(`model of ${session}: its effort is not set back: ${found.why}`)
+        return {
+          changed: false,
+          ...(found.other ? { other: true } : {}),
+          ...(found.gone ? { gone: true } : {}),
+          why: found.why,
+        }
+      }
+      try {
+        await localCall(
+          api,
+          "POST",
+          `/api/session/${encodeURIComponent(session)}/model`,
+          { model: found.model },
+        )
+      } catch (err) {
+        // OpenCode answered, and refused: its words are the reason
+        const { status, words } = err as { status?: number; words?: string }
+        if (status === undefined) throw err
+        const reason = words ? `: ${words}` : ""
+        const why = `OpenCode refused it (${status})${reason}`
+        log(`model of ${session}: its effort is not set back: ${why}`)
+        return { changed: false, why }
+      }
+      const now = sessionModel(
+        await ctx.session.get({ sessionID: session }).catch(() => undefined),
+      ) ?? {
+        model: `${found.model.providerID}/${found.model.id}`,
+        effort: found.effort,
+      }
+      log(
+        `model of ${session}: the effort ${found.effort} is offered ` +
+          "again, set back by Autocode",
+      )
+      return { changed: true, model: now.model, effort: now.effort }
+    }
+
+    /*
      * The owner changes an agent's model and effort (1.4.0; models.ts):
      * the same look at what the session's folder offers, so that what
      * would only fail the agent's next turn is refused with the reason,
@@ -915,6 +990,9 @@ export default {
         case "model":
           // a turn that could not start: its effort is no longer offered
           if (p.recover === true) return await recoverModel(session)
+          // 1.5.2: an effort the session lost is offered again
+          if (p.restore === true)
+            return await restoreEffort(session, p.model, p.effort, p.from)
           // the owner's change: a model with an effort or none, or an
           // effort alone for the model the session has
           if (typeof p.model === "string" || p.effort !== undefined)

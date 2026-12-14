@@ -1345,7 +1345,9 @@ export class Hosts {
       if (
         typeof session !== "string" ||
         payload.recover === true ||
-        payload.fallback === true
+        payload.fallback === true ||
+        // 1.5.2: nor the question of an effort's way back
+        payload.restore === true
       )
         return
       // a model or an effort, when it is one

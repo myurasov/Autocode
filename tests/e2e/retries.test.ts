@@ -281,6 +281,11 @@ test("a session whose effort its model no longer offers: the nearest one is set,
     await callTool(oc, s.id, "autocode_me", { action: "register", id })
     const before = await agentStatus(id, "idle", 30_000)
     expect(before.effort).toBe("high")
+    // 1.5.2: the way back is tried five seconds after the loss, not ten
+    // minutes
+    await admin("PATCH", "/v1/settings", {
+      agents: { [id]: { "agent.effort_return": "5s" } },
+    })
     // as when OpenCode's list of models changed under the session: it is
     // set to an effort the model does not have (OpenCode takes any name)
     await oc.api("POST", `/api/session/${s.id}/model`, {
@@ -334,10 +339,40 @@ test("a session whose effort its model no longer offers: the nearest one is set,
       (i: any) => i.agent === id && i.kind === "alert",
     )
     expect(told.map((i: any) => i.title)).toEqual([
-      `Agent ${id}: its effort xhigh is no longer offered for fake/main; ` +
+      `Agent ${id}: its effort xhigh was not offered for fake/main; ` +
         "it now runs with high",
     ])
+    /*
+     * 1.5.2: the effort's way back. The rig's model still offers high
+     * alone, so the plugin, asked between turns, looks at OpenCode's own
+     * list for the session's folder and sets nothing: History says why,
+     * the session keeps high, and the alert stays.
+     */
+    const tried = await until(
+      async () =>
+        (
+          await admin(
+            "GET",
+            `/v1/history?kind=recovery.failed&agent=${enc(id)}`,
+          )
+        ).history.find((h: any) => h.data.back === true),
+      { timeoutMs: 90_000, intervalMs: 1000, what: "the way back's try" },
+    )
+    expect(tried.data).toEqual({
+      back: true,
+      effort: "xhigh",
+      why:
+        "the model fake/main does not offer the effort xhigh; it offers: " +
+        "high",
+    })
+    expect((await oc.getSession(s.id)).model).toMatchObject({
+      variant: "high",
+    })
+    expect((await agentStatus(id, "idle", 30_000)).lost_effort).toBe("xhigh")
   } finally {
+    await admin("PATCH", "/v1/settings", {
+      agents: { [id]: { "agent.effort_return": null } },
+    }).catch(() => {})
     await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
   }
 }, 180_000)

@@ -158,6 +158,15 @@ export class Retries {
     false
   onWorked: (agent: string, row: any) => void = () => {}
 
+  // 1.5.2: the look changed an agent's effort from `was` to `effort`
+  // (effort-back.ts remembers it, to set it back).
+  onEffortLost: (
+    agent: string,
+    model: string,
+    was: string | null,
+    effort: string | null,
+  ) => void = () => {}
+
   // The recovery set an agent's model and effort (set by the server: the
   // agent's views and History follow, as for the owner's change).
   onModelSet: (
@@ -340,17 +349,19 @@ export class Retries {
       // the retry now, whatever becomes of the telling: the turn that
       // could not start
       this.set(agent, { retry_at: this.now() })
+      const was = said.was ?? row.effort ?? null
       try {
         this.onModelSet(agent, said.model, said.effort, {
           by: "recovery",
           error: NO_ROUTE,
         })
-        this.tellModel(
-          agent,
-          said.model,
-          said.was ?? row.effort ?? null,
-          said.effort,
-        )
+        this.tellModel(agent, said.model, was, said.effort)
+      } catch {}
+      // 1.5.2: the effort is remembered, to be set back once the model
+      // offers it again (not a job's run: each starts with the job's own)
+      try {
+        if (!this.jobOf(agent))
+          this.onEffortLost(agent, said.model, was, said.effort)
       } catch {}
       return
     }
@@ -370,11 +381,23 @@ export class Retries {
     if (!this.plan(agent, row)) this.exhausted(agent, row, NO_ROUTE)
   }
 
+  // The job a run belongs to; undefined for an agent.
+  private jobOf(agent: string): string | undefined {
+    return (
+      this.db.query("SELECT job FROM runs WHERE id = ?").get(agent) as {
+        job: string
+      } | null
+    )?.job
+  }
+
   /*
-   * The owner is told of a changed effort: an Inbox alert, which stays
-   * until he closes it. A job's runs each recover this way until the job's
-   * own effort is changed: one alert for the job while it is open, not one
-   * for each run.
+   * The owner is told of a changed effort: an Inbox alert. It says when
+   * and on which machine OpenCode's list lacked the effort (1.5.2; the
+   * owner, 2026-12-13: one that was true for six minutes read as wrong
+   * hours later), and closes once the effort is set back, or when
+   * somebody sets the agent's model or effort (effort-back.ts). A job's
+   * runs each recover this way until the job's own effort is changed: one
+   * alert for the job while it is open, not one for each run.
    */
   private tellModel(
     agent: string,
@@ -386,29 +409,41 @@ export class Retries {
     // chosen
     const level = effort && effort !== "default"
     const now = level ? `with ${effort}` : "with the model's default effort"
-    const gone = `its effort ${was ?? "(none)"} is no longer offered for`
+    const gone = `its effort ${was ?? "(none)"} was not offered for`
+    const where = this.db
+      .query(
+        "SELECT h.machine, h.directory FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
+      )
+      .get(agent) as { machine: string; directory: string } | null
+    const tz = String(this.settings.value("server.timezone")) || "UTC"
     const how =
-      `A turn could not start (${NO_ROUTE}): OpenCode's list of models ` +
-      "no longer has that effort for the model. " +
+      `At ${localTime(this.now(), tz)}, OpenCode` +
+      (where ? ` on ${where.machine} (folder ${where.directory})` : "") +
+      ` listed ${model} without that effort, and a turn could not start ` +
+      `(${NO_ROUTE}). ` +
       (level
-        ? "Autocode set the nearest one the model still offers"
-        : "The model offers none to take its place, so Autocode set it " +
+        ? "Autocode set the nearest one the model still offered"
+        : "The model offered none to take its place, so Autocode set it " +
           "to run with its default effort") +
       " and retried the turn. "
-    const job = (
-      this.db.query("SELECT job FROM runs WHERE id = ?").get(agent) as {
-        job: string
-      } | null
-    )?.job
+    const job = this.jobOf(agent)
     if (!job) {
       this.inbox.open("alert", {
         agent,
         title: `Agent ${agent}: ${gone} ${model}; it now runs ${now}`,
         body:
           how +
-          "To give it another model or effort: click its model in its " +
-          `row of the Agents tab, or \`autocode model ${agent} MODEL ` +
-          "--effort EFFORT`.",
+          (was
+            ? `Autocode sets ${was} again between turns once the model ` +
+              "offers it, and closes this alert then (agent.effort_return; " +
+              "0: never by itself; the Autocode plugin of the agent's " +
+              "machine must be 1.5.2 or later). "
+            : "") +
+          "To give it another model or effort yourself: click its model " +
+          `in its row of the Agents tab, or \`autocode model ${agent} ` +
+          "MODEL --effort EFFORT`.",
       })
       return
     }
@@ -823,6 +858,13 @@ export class Retries {
       fallback_step: 0,
       fallback_instruction: null,
       fallback_to: null,
+      lost_model: null,
+      lost_effort: null,
+      lost_now: null,
+      lost_at: null,
+      lost_tried: null,
+      lost_tries: 0,
+      lost_instruction: null,
     })
   }
 }

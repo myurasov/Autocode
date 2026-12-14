@@ -86,11 +86,21 @@ const CHANGED = {
   effort: null,
   was_effort: "xhigh",
 }
+// What the alert says of the effort's way back (1.5.2).
+const BACK_WORDS =
+  "Autocode sets xhigh again between turns once the model offers it, and " +
+  "closes this alert then (agent.effort_return; 0: never by itself; the " +
+  "Autocode plugin of the agent's machine must be 1.5.2 or later)."
 
 beforeEach(async () => {
   t = await testServer()
   await owner("PATCH", "/v1/settings", {
-    server: { "agent.min_interval": "1s", "agent.retry_interval": "1m" },
+    server: {
+      "agent.min_interval": "1s",
+      "agent.retry_interval": "1m",
+      // 12:00 UTC is 05:00 PDT
+      "server.timezone": "America/Los_Angeles",
+    },
   })
   await hello(t, HOST, NEW)
   await registered(t, HOST, "ses_a", "team:a")
@@ -143,18 +153,23 @@ describe("an effort that is no longer offered", () => {
         },
       ],
     ])
+    // 1.5.2 (the owner, 2026-12-13: an alert that read as wrong hours
+    // later): in the past tense, with when and on which machine
     expect(await alerts()).toEqual([
-      "Agent team:a: its effort xhigh is no longer offered for " +
+      "Agent team:a: its effort xhigh was not offered for " +
         "claude-agent/fable; it now runs with the model's default effort",
     ])
     const item = (await owner("GET", "/v1/inbox")).body.items[0]
     expect(item.body).toBe(
-      "A turn could not start (provider.no-route): OpenCode's list of " +
-        "models no longer has that effort for the model. The model " +
-        "offers none to take its place, so Autocode set it to run with " +
-        "its default effort and retried the turn. To give it another " +
-        "model or effort: click its model in its row of the Agents tab, " +
-        "or `autocode model team:a MODEL --effort EFFORT`.",
+      "At 2026-10-28 05:00 PDT, OpenCode on m (folder /work) listed " +
+        "claude-agent/fable without that effort, and a turn could not " +
+        "start (provider.no-route). The model offered none to take its " +
+        "place, so Autocode set it to run with its default effort and " +
+        "retried the turn. " +
+        BACK_WORDS +
+        " To give it another model or effort yourself: click its model in " +
+        "its row of the Agents tab, or `autocode model team:a MODEL " +
+        "--effort EFFORT`.",
     )
     // the retry's turn works: the agent is well; what the owner was told of
     // its model stays in the Inbox
@@ -177,15 +192,18 @@ describe("an effort that is no longer offered", () => {
       by: "recovery",
     })
     expect(await alerts()).toEqual([
-      "Agent team:a: its effort xhigh is no longer offered for " +
+      "Agent team:a: its effort xhigh was not offered for " +
         "claude-agent/fable; it now runs with high",
     ])
     expect((await owner("GET", "/v1/inbox")).body.items[0].body).toBe(
-      "A turn could not start (provider.no-route): OpenCode's list of " +
-        "models no longer has that effort for the model. Autocode set " +
-        "the nearest one the model still offers and retried the turn. To " +
-        "give it another model or effort: click its model in its row of " +
-        "the Agents tab, or `autocode model team:a MODEL --effort EFFORT`.",
+      "At 2026-10-28 05:00 PDT, OpenCode on m (folder /work) listed " +
+        "claude-agent/fable without that effort, and a turn could not " +
+        "start (provider.no-route). Autocode set the nearest one the " +
+        "model still offered and retried the turn. " +
+        BACK_WORDS +
+        " To give it another model or effort yourself: click its model in " +
+        "its row of the Agents tab, or `autocode model team:a MODEL " +
+        "--effort EFFORT`.",
     )
   })
 
@@ -448,15 +466,27 @@ describe("an effort that is no longer offered", () => {
       )
     const first = await recovers("ses_run1")
     expect((await told()).map((i: any) => i.title)).toEqual([
-      "Job mail: its effort xhigh is no longer offered for " +
+      "Job mail: its effort xhigh was not offered for " +
         `claude-agent/fable; its run ${first} goes on with the model's ` +
         "default effort",
     ])
     const [item] = await told()
+    expect(item.body).toStartWith(
+      "At 2026-10-28 05:00 PDT, OpenCode on m (folder /work) listed " +
+        "claude-agent/fable without that effort, and a turn could not " +
+        "start (provider.no-route). ",
+    )
     expect(item.body).toEndWith(
       "Each run of the job recovers the same way until the job's own " +
         "effort (its variant) is one the model offers.",
     )
+    // a run's effort is not set back: each run starts with the job's own
+    expect(item.body).not.toContain("again between turns")
+    expect(
+      t.server.db
+        .query("SELECT COUNT(*) AS n FROM agents WHERE lost_effort IS NOT NULL")
+        .get(),
+    ).toEqual({ n: 0 })
     // the next run, a minute later: it recovers too, and no second alert
     t.clock.advance(MIN)
     const second = await recovers("ses_run2")
@@ -474,5 +504,333 @@ describe("an effort that is no longer offered", () => {
     t.clock.advance(MIN)
     expect(types(await sent())).toEqual(["inject"])
     expect(await kinds("recovery.model")).toEqual([])
+  })
+})
+
+/*
+ * The effort's way back (1.5.2). The owner, 2026-12-13: "i got a message
+ * saying Agent ...: its effort max is no longer offered for ...; it now
+ * runs with the model's default effort", "but im pretty sure max is still
+ * offrered for that endpoint". It was not, for six minutes: a change of a
+ * provider's entry in OpenCode's config on one machine left its models
+ * listed with no effort, and a second change brought the efforts back.
+ * The agents stayed on the default effort, and the alert stayed open. His
+ * "yes" to: Autocode remembers the effort the agent had, sets it back
+ * between turns once the model offers it again, and closes the alert.
+ */
+describe("the effort's way back (1.5.2)", () => {
+  const FABLE = "claude-agent/fable"
+  const BACK = { plugin: { version: "1.5.2-build154" } }
+  const TITLE =
+    `Agent team:a: its effort xhigh was not offered for ${FABLE}; it now ` +
+    "runs with the model's default effort"
+  // OpenCode's word for a session's model that was set with no effort
+  const NONE = "default"
+  const turn = (effort: string, model = FABLE) =>
+    report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step({ effort, model }),
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+  // The look set another effort (none: the model's default), and the
+  // retry's turn worked.
+  async function lost(effort = NONE) {
+    await hello(t, HOST, BACK)
+    await fails()
+    const [ask] = await sent()
+    await ack(t, HOST, ask.id, { ...CHANGED, effort })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id)
+    await turn(effort)
+    expect(await agent()).toMatchObject({ status: "idle", effort })
+  }
+  const restores = async () =>
+    (await sent()).filter((i) => i.type === "model" && i.payload.restore)
+  const NOT_YET = `the model ${FABLE} does not offer the effort xhigh; it offers none`
+  const SET = { changed: true, model: FABLE, effort: "xhigh" }
+
+  test("ten minutes after the loss an idle agent's plugin is asked to set the effort back; set: the agent's effort follows, History has it, and the alert closes", async () => {
+    await lost()
+    expect(await agent()).toMatchObject({
+      lost_effort: "xhigh",
+      lost_since: "2026-10-28T12:00:00.000Z",
+    })
+    expect(await alerts()).toEqual([TITLE])
+    t.clock.advance(9 * MIN)
+    expect(types(await sent())).toEqual([])
+    t.clock.advance(MIN)
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toEqual({
+      session: "ses_a",
+      model: FABLE,
+      effort: "xhigh",
+      from: null,
+      restore: true,
+    })
+    // nothing more until it answers
+    expect(types(await sent())).toEqual([])
+    await ack(t, HOST, back[0].id, SET)
+    // no prompt, no turn
+    expect(types(await sent())).toEqual([])
+    const now = await agent()
+    expect(now).toMatchObject({ status: "idle", model: FABLE, effort: "xhigh" })
+    expect(now.lost_effort).toBeUndefined()
+    expect(now.lost_since).toBeUndefined()
+    expect((await kinds("agent.model")).at(-1)).toEqual([
+      "team:a",
+      {
+        model: FABLE,
+        effort: "xhigh",
+        was_model: FABLE,
+        was_effort: NONE,
+        by: "recovery",
+        back: true,
+      },
+    ])
+    expect(await alerts()).toEqual([])
+    // and it is not asked again
+    t.clock.advance(24 * 60 * MIN)
+    expect(types(await sent())).toEqual([])
+  })
+
+  test("not offered yet: tried again after twice the wait, at most 8 hours apart; History says why; the alert stays", async () => {
+    await lost()
+    const waits = [10, 20, 40, 80, 160, 320, 480, 480]
+    for (const [n, wait] of waits.entries()) {
+      t.clock.advance((wait - 1) * MIN)
+      expect(await restores(), `try ${n + 1}`).toEqual([])
+      t.clock.advance(MIN)
+      const [ask] = await restores()
+      expect(ask, `try ${n + 1}`).toBeDefined()
+      await ack(t, HOST, ask.id, { changed: false, why: NOT_YET })
+      // the answer is taken at the next tick
+      expect(await restores()).toEqual([])
+    }
+    expect((await kinds("recovery.failed")).slice(0, 2)).toEqual([
+      ["team:a", { back: true, effort: "xhigh", why: NOT_YET }],
+      ["team:a", { back: true, effort: "xhigh", why: NOT_YET }],
+    ])
+    expect(await alerts()).toEqual([TITLE])
+    expect(await agent()).toMatchObject({ effort: NONE, lost_effort: "xhigh" })
+  })
+
+  test("a plugin that failed at it, a model that is gone from the list, and a question that nobody fetched: tried again later", async () => {
+    await lost()
+    t.clock.advance(10 * MIN)
+    const [first] = await restores()
+    await report(t, HOST, [
+      { type: "ack", id: first.id, ok: false, error: "OpenCode is busy" },
+    ])
+    expect(await restores()).toEqual([])
+    t.clock.advance(20 * MIN)
+    const [second] = await restores()
+    await ack(t, HOST, second.id, {
+      changed: false,
+      gone: true,
+      why: `OpenCode does not list the model ${FABLE} in this folder`,
+    })
+    expect(await restores()).toEqual([])
+    expect((await kinds("recovery.failed")).map((k: any) => k[1].why)).toEqual([
+      "OpenCode is busy",
+      `OpenCode does not list the model ${FABLE} in this folder`,
+    ])
+    // the machine does not fetch the third one for ten minutes
+    t.clock.advance(40 * MIN)
+    t.server.tick()
+    t.clock.advance(11 * MIN)
+    t.server.maintenance()
+    t.server.tick()
+    expect((await kinds("recovery.failed")).at(-1)).toEqual([
+      "team:a",
+      { back: true, effort: "xhigh", why: "lost" },
+    ])
+    expect((await agent()).lost_effort).toBe("xhigh")
+    await hello(t, HOST, BACK)
+    // not counted: the same wait again
+    t.clock.advance(80 * MIN)
+    expect((await restores()).length).toBe(1)
+  })
+
+  test("the session runs another model or effort now (picked in OpenCode): what was remembered goes, and the alert closes", async () => {
+    await lost()
+    t.clock.advance(10 * MIN)
+    const [ask] = await restores()
+    await ack(t, HOST, ask.id, {
+      changed: false,
+      other: true,
+      why: `the session runs ${FABLE} with the effort high now`,
+    })
+    expect(await restores()).toEqual([])
+    expect((await agent()).lost_effort).toBeUndefined()
+    expect(await alerts()).toEqual([])
+    t.clock.advance(24 * 60 * MIN)
+    expect(await restores()).toEqual([])
+  })
+
+  test("nothing starts a turn while the question is out: a prompt that waits comes after the answer", async () => {
+    await lost()
+    t.clock.advance(10 * MIN)
+    const message = await call(t.url, t.admin, "POST", "/v1/messages", {
+      to: "team:a",
+      subject: "go on",
+      text: "please",
+    })
+    expect(message.status).toBeLessThan(300)
+    const out = await sent()
+    expect(types(out)).toEqual(["model"])
+    expect(types(await sent())).toEqual([])
+    await ack(t, HOST, out[0].id, SET)
+    expect(types(await sent())).toEqual(["inject"])
+  })
+
+  test("an agent that is paused or in the error state is not asked; agent.effort_return 0 never asks; a plugin older than 1.5.2 is not asked", async () => {
+    await lost()
+    await owner("POST", "/v1/agents/team:a/pause")
+    t.clock.advance(30 * MIN)
+    expect(await restores()).toEqual([])
+    await owner("POST", "/v1/agents/team:a/resume")
+    // in the error state: its retries only
+    await fails("provider.internal")
+    t.clock.advance(MIN)
+    // (a pause and a resume tell the machine of its own instructions)
+    const out = (await sent()).filter((i) => i.type !== "automations")
+    expect(types(out)).toEqual(["inject"])
+    await ack(t, HOST, out[0].id)
+    await turn(NONE)
+    // off for the agent
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.effort_return": "0" } },
+    })
+    t.clock.advance(24 * 60 * MIN)
+    expect(await restores()).toEqual([])
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.effort_return": null } },
+    })
+    // the machine's plugin is an older one
+    await hello(t, HOST, { plugin: { version: "1.5.1-build153" } })
+    expect(await restores()).toEqual([])
+    await hello(t, HOST, BACK)
+    expect((await restores()).length).toBe(1)
+  })
+
+  test("agent.effort_return sets the first wait", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.effort_return": "1h" },
+    })
+    await lost()
+    t.clock.advance(59 * MIN)
+    expect(await restores()).toEqual([])
+    t.clock.advance(MIN)
+    expect((await restores()).length).toBe(1)
+  })
+
+  test("the owner's own change of the agent's effort ends it: no question, and the alert closes", async () => {
+    await lost()
+    const open = owner("POST", "/v1/agents/team:a/model", { effort: "high" })
+    let ask: any
+    for (let i = 0; i < 100 && !ask; i++) {
+      ask = (await instructions(t, HOST)).find((x: any) => x.type === "model")
+      if (!ask) await Bun.sleep(20)
+    }
+    expect(ask.payload.restore).toBeUndefined()
+    await ack(t, HOST, ask.id, { changed: true, model: FABLE, effort: "high" })
+    expect((await open).status).toBe(200)
+    const now = await agent()
+    expect(now.effort).toBe("high")
+    expect(now.lost_effort).toBeUndefined()
+    expect(await alerts()).toEqual([])
+    t.clock.advance(24 * 60 * MIN)
+    expect(await restores()).toEqual([])
+  })
+
+  test("a step that says another effort than the look left (picked in OpenCode itself) ends it, and the alert closes", async () => {
+    await lost()
+    await turn("high")
+    expect(await restores()).toEqual([])
+    expect((await agent()).lost_effort).toBeUndefined()
+    expect(await alerts()).toEqual([])
+    t.clock.advance(24 * 60 * MIN)
+    expect(await restores()).toEqual([])
+  })
+
+  test("a second loss on the same model keeps the first effort: that one is set back", async () => {
+    await lost("high")
+    // the model loses high too
+    await fails()
+    const [ask] = await sent()
+    await ack(t, HOST, ask.id, { ...CHANGED, effort: NONE, was_effort: "high" })
+    const retry = await sent()
+    await ack(t, HOST, retry[0].id)
+    await turn(NONE)
+    expect(await agent()).toMatchObject({
+      effort: NONE,
+      lost_effort: "xhigh",
+      lost_since: "2026-10-28T12:00:00.000Z",
+    })
+    t.clock.advance(10 * MIN)
+    const [back] = await restores()
+    expect(back.payload).toMatchObject({ effort: "xhigh", from: null })
+    await ack(t, HOST, back.id, SET)
+    expect(await restores()).toEqual([])
+    // both alerts close
+    expect(await alerts()).toEqual([])
+  })
+
+  test("while the fallback has the agent on a substitute the way back waits; home again, the effort is set back", async () => {
+    const SUB = "direct/fable"
+    expect(
+      (await owner("POST", "/v1/fallbacks", { model: FABLE, substitute: SUB }))
+        .status,
+    ).toBe(200)
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    await lost()
+    // its provider fails: the agent goes on with the substitute
+    await fails("provider.internal")
+    const [move] = await sent()
+    expect(move.payload).toMatchObject({ model: SUB, fallback: true })
+    await ack(t, HOST, move.id, { changed: true, model: SUB, effort: NONE })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id)
+    await turn(NONE, SUB)
+    expect(await agent()).toMatchObject({
+      model: SUB,
+      home_model: FABLE,
+      lost_effort: "xhigh",
+    })
+    // away: only the fallback's own question, after agent.fallback_return
+    t.clock.advance(29 * MIN)
+    expect(types(await sent())).toEqual([])
+    t.clock.advance(MIN)
+    const [home] = await sent()
+    expect(home.payload).toMatchObject({ model: FABLE, fallback: true })
+    expect(home.payload.restore).toBeUndefined()
+    await ack(t, HOST, home.id, { changed: true, model: FABLE, effort: NONE })
+    // home with the effort the look left: the way back goes on, in the
+    // tick that takes the fallback's answer
+    const [back] = await restores()
+    expect(back.payload).toMatchObject({ model: FABLE, effort: "xhigh" })
+    await ack(t, HOST, back.id, SET)
+    expect(await restores()).toEqual([])
+    expect(await agent()).toMatchObject({ model: FABLE, effort: "xhigh" })
+    expect((await agent()).lost_effort).toBeUndefined()
+  })
+
+  test("the agent's ID moved to another session: what was remembered goes with the old session's state", async () => {
+    await lost()
+    await sessionToken(t, HOST, "ses_c")
+    const moved = await owner("POST", "/v1/agents", {
+      id: "team:a",
+      session: "ses_c",
+      force: true,
+    })
+    expect(moved.status).toBe(200)
+    expect((await agent()).lost_effort).toBeUndefined()
+    t.clock.advance(24 * 60 * MIN)
+    expect(await restores()).toEqual([])
   })
 })

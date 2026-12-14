@@ -228,6 +228,20 @@ export const SETTINGS: Record<string, SettingDef> = {
       "compaction and a retry (retry compact), one retry (retry), or none " +
       "(off)",
   },
+  // 1.5.2 (the owner, 2026-12-13: an alert that an agent's effort was no
+  // longer offered, hours after the model offered it again; "yes" to
+  // setting it back): an effort that an agent lost is set back between
+  // turns once its model offers it again (server/src/effort-back.ts).
+  "agent.effort_return": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Retries",
+    default: "10m",
+    help:
+      "set an effort that the agent lost back this long after the loss, " +
+      "once its model offers it again; then after twice the wait each " +
+      "time, at most 8h apart (0: never by itself)",
+  },
   // 1.5.0 (the owner, 2026-12-12: "i want to implement the ability to auto
   // switch the model and/or provider after X retries"): an agent whose
   // model keeps failing goes on with the model's substitute, from the

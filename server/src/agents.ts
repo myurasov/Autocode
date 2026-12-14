@@ -14,6 +14,7 @@ import {
   matchesPattern,
   parsePattern,
 } from "@autocode/shared"
+import { EffortBack } from "./effort-back.ts"
 import type { History } from "./history.ts"
 import type { Hosts } from "./hosts.ts"
 import { dropAlias, renameAgent } from "./rename.ts"
@@ -43,6 +44,7 @@ const SELECT = `
                                  WHERE n.model = a.model)) AS model_name,
          a.effort, a.answered_model, a.requested_model,
          a.home_model, a.home_effort, a.away_since,
+         a.lost_effort, a.lost_at,
          s.host_id, s.directory,
          s.deleted_at, s.busy,
          s.idle_since, s.last_outcome, h.machine, h.online,
@@ -165,6 +167,8 @@ export class Agents {
               : { away_since: new Date(row.away_since).toISOString() }),
           }
         : {}),
+      // 1.5.2: an effort it lost, to be set back (effort-back.ts)
+      ...EffortBack.view(row),
       ...this.extra(row.id),
     }
   }
@@ -311,7 +315,12 @@ export class Agents {
             "model_failures = 0, fallback_step = 0, " +
             "fallback_instruction = NULL, fallback_to = NULL, " +
             "home_model = NULL, home_effort = NULL, away_since = NULL, " +
-            "home_tries = 0, home_trial = 0, home_at = NULL WHERE id = ?",
+            "home_tries = 0, home_trial = 0, home_at = NULL, " +
+            // nor an effort that the old session lost (1.5.2:
+            // effort-back.ts)
+            "lost_model = NULL, lost_effort = NULL, lost_now = NULL, " +
+            "lost_at = NULL, lost_tried = NULL, lost_tries = 0, " +
+            "lost_instruction = NULL WHERE id = ?",
         )
         .run(session, this.now(), id)
       /*

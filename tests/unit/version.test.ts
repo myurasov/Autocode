@@ -69,8 +69,12 @@ describe("the version", () => {
     // 1.5.1 (the owner, 2026-12-13: an agent "seems to error out with 403
     // and no recovery attempts"; "fix it, deploy with light tsting so were
     // unblocked, release 1.5.1"): a refused request is retried
-    expect(RELEASE).toBe("1.5.1")
-    expect(versionOf(RELEASE, "152")).toBe("1.5.1-build152")
+    // 1.5.2 (the owner, 2026-12-13, of an alert that an agent's effort
+    // was no longer offered: "but im pretty sure max is still offrered
+    // for that endpoint"; and "yes" to setting it back): the effort's
+    // way back
+    expect(RELEASE).toBe("1.5.2")
+    expect(versionOf(RELEASE, "154")).toBe("1.5.2-build154")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

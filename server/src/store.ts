@@ -1043,6 +1043,27 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN home_trial INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE agents ADD COLUMN home_at INTEGER;
   `,
+  /*
+   * 39 (1.5.2; the owner, 2026-12-13, of an alert that an agent's effort
+   * was no longer offered: "but im pretty sure max is still offrered for
+   * that endpoint"; and his "yes" to setting it back): the effort's way
+   * back (effort-back.ts).
+   * - agents.lost_model, lost_effort, lost_now, lost_at: the model an
+   *   agent lost an effort on, the effort it had, the one the look set
+   *   (none: the model's default), and when; lost_tried: when the way
+   *   back was last tried (the loss itself at first); lost_tries: how
+   *   often it was not offered yet (the wait doubles with each);
+   *   lost_instruction: the question to the plugin that is out.
+   */
+  `
+  ALTER TABLE agents ADD COLUMN lost_model TEXT;
+  ALTER TABLE agents ADD COLUMN lost_effort TEXT;
+  ALTER TABLE agents ADD COLUMN lost_now TEXT;
+  ALTER TABLE agents ADD COLUMN lost_at INTEGER;
+  ALTER TABLE agents ADD COLUMN lost_tried INTEGER;
+  ALTER TABLE agents ADD COLUMN lost_tries INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN lost_instruction TEXT;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

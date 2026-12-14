@@ -32,6 +32,7 @@ import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
 import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
 import { Costs } from "./costs.ts"
 import { Delivery } from "./delivery.ts"
+import { EffortBack } from "./effort-back.ts"
 import { Fallbacks } from "./fallback.ts"
 import { graphView } from "./graph.ts"
 import { History } from "./history.ts"
@@ -451,6 +452,23 @@ export async function startServer(
   retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
   costs.onModelOutside = (agent) => fallbacks.changedOutside(agent)
   delivery.fallbacks = fallbacks
+  /*
+   * 1.5.2 (the owner, 2026-12-13): an effort that an agent lost (its
+   * model no longer offered it, so the look set another) is set back
+   * between turns once the model offers it again (effort-back.ts).
+   */
+  const effortBack = new EffortBack(db, history, settings, inbox, now)
+  effortBack.enqueue = (host, type, payload, ms) =>
+    hosts.enqueue(host, type, payload, ms)
+  effortBack.instruction = (id) => hosts.instruction(id)
+  effortBack.drop = (id) => {
+    hosts.drop(id)
+  }
+  effortBack.onModelSet = (agent, model, effort, more) =>
+    costs.modelSet(agent, model, effort, more)
+  retries.onEffortLost = (agent, model, was, effort) =>
+    effortBack.lost(agent, model, was, effort)
+  delivery.effortBack = effortBack
   // what each wake costs (1.1.0): due and skipped, its turns, their steps
   const wakeStats = new WakeStats(db, (at) => costs.day(at), now)
   wakes.stats = wakeStats
@@ -700,6 +718,9 @@ export async function startServer(
     // the owner's own choice of a model is the agent's home from now on
     // (1.5.0); an effort alone leaves an agent that is away its home
     if (change.asked) fallbacks.ownerSet(agent)
+    // his own choice of a model or an effort: an effort the agent lost
+    // is not set back over it (1.5.2)
+    effortBack.ownerSet(agent)
     costs.modelSet(agent, model, change.effort, {
       by: "owner",
       ...(interrupted ? { interrupted: true } : {}),

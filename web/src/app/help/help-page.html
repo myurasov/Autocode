@@ -767,7 +767,14 @@ autocode settings set agent.compact_at \
         sets the same model with the nearest effort that it still has, or
         with its default when it has none, and retries the turn at once.
         The agent shows the new effort ("default" when none is chosen), and
-        an alert in your Inbox says what changed. A model that
+        an alert in your Inbox says what changed, when, and on which machine
+        OpenCode's list lacked the effort. Autocode remembers the effort the
+        agent had and sets it back between turns once the model offers it
+        again: it first tries
+        <code>agent.effort_return</code> (10 minutes) after the loss, then
+        after twice the wait each time, at most 8 hours apart. The alert
+        closes then. Your own choice stands: once you set the agent's model
+        or effort yourself, nothing is set back. A model that
         is gone from the list is not replaced: choose another with a
         click on the agent's model on the Agents tab, or in its OpenCode
         session.
@@ -2687,6 +2694,15 @@ autocode settings --agent kaggle:lead</pre
             a reply the content filter blocked: a retry, then a compaction and
             a retry (<code>retry compact</code>), one retry
             (<code>retry</code>), or none (<code>off</code>)
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.effort_return</code></td>
+          <td>10m</td>
+          <td>
+            how long after an agent lost its effort Autocode first tries to
+            set it back; then after twice the wait each time, at most 8 hours
+            apart (0: never by itself)
           </td>
         </tr>
       </tbody>

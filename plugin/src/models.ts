@@ -230,6 +230,84 @@ export function setting(
   }
 }
 
+export type Restoring =
+  | { set: true; model: ModelRef; effort: string }
+  | { set: false; why: string; other?: true; gone?: true }
+
+/*
+ * The effort's way back (1.5.2; the owner, 2026-12-13: an alert that an
+ * agent's effort "is no longer offered" was read hours after the model
+ * offered it again; "yes" to setting it back). The server asks for the
+ * effort a session lost (`effort`) to be set again on its model, in
+ * place of the one the look set (`from`; none: the model's default).
+ * That is done only when all hold:
+ * - the session (`had`: its model as OpenCode says it now) still runs
+ *   that model with the effort `from`. Else somebody set it since, in
+ *   OpenCode itself (`other`): that choice is not undone;
+ * - OpenCode's list of models for the session's folder could be read
+ *   (unlike the owner's change, nothing is set on a list that could
+ *   not), has the model (else `gone`), and the model offers the effort.
+ */
+export function restoring(
+  had: any,
+  model: unknown,
+  effort: unknown,
+  from: unknown,
+  models: unknown,
+): Restoring {
+  const ref = modelRef(model)
+  if (!ref || typeof effort !== "string" || noEffort(effort))
+    return { set: false, why: "no model and effort to set back" }
+  const name = `${ref.providerID}/${ref.id}`
+  const own =
+    typeof had?.providerID === "string" &&
+    typeof had?.id === "string" &&
+    had.providerID &&
+    had.id
+  const has = own && !noEffort(had.variant) ? String(had.variant) : null
+  const left = noEffort(from) ? null : String(from)
+  if (
+    !own ||
+    had.providerID !== ref.providerID ||
+    had.id !== ref.id ||
+    has !== left
+  )
+    return {
+      set: false,
+      other: true,
+      why:
+        "the session runs " +
+        (own
+          ? `${had.providerID}/${had.id} with ` +
+            (has ? `the effort ${has}` : "no effort")
+          : "no model of its own") +
+        " now",
+    }
+  if (!Array.isArray(models) || !models.length)
+    return {
+      set: false,
+      why: "OpenCode's list of models could not be read",
+    }
+  const listed = models.find(
+    (m: any) => m?.providerID === ref.providerID && m?.id === ref.id,
+  )
+  if (!listed)
+    return {
+      set: false,
+      gone: true,
+      why: `OpenCode does not list the model ${name} in this folder`,
+    }
+  const offered = effortsOf(listed)
+  if (!offered.includes(effort))
+    return {
+      set: false,
+      why:
+        `the model ${name} does not offer the effort ${effort}; it ` +
+        (offered.length ? `offers: ${offered.join(", ")}` : "offers none"),
+    }
+  return { set: true, model: { ...ref, variant: effort }, effort }
+}
+
 /*
  * The models of the owner's model form (the owner, 2026-12-06: "i want
  * model selector to be dropdown list that has all models configured on oc

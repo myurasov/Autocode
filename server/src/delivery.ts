@@ -148,6 +148,14 @@ export class Delivery {
     tick(): void
   }
 
+  // 1.5.2: the effort's way back (set by the server): the question to
+  // the plugin between turns, and its answers.
+  effortBack?: {
+    out(row: any): boolean
+    settle(): void
+    tick(): void
+  }
+
   costs?: {
     compactDue(agent: string): CompactDue | null
     compacted(agent: string, due: CompactDue, instruction: string): void
@@ -257,6 +265,8 @@ export class Delivery {
     this.settle()
     // 1.5.0: an agent that is away from its home model goes back
     this.fallbacks?.tick()
+    // 1.5.2: an effort that an agent lost is set back
+    this.effortBack?.tick()
     this.watchdog()
     // agents with something waiting, and those whose retry is due
     const agents = [
@@ -490,6 +500,8 @@ export class Delivery {
   private settle() {
     // 1.5.0: the model fallback's questions to the plugin, answered
     this.fallbacks?.settle()
+    // 1.5.2: the question of an effort's way back, answered
+    this.effortBack?.settle()
     // 1.4.0: the look at a model that lost the session's effort, answered
     for (const r of this.db
       .query(
@@ -619,7 +631,7 @@ export class Delivery {
         `SELECT a.id, a.paused, a.last_injection_at, a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
                 a.filter_step, a.filter_compacting, a.model_step,
-                a.fallback_step, a.fallback_to,
+                a.fallback_step, a.fallback_to, a.lost_instruction,
                 a.compacting, s.busy, s.inject_pending_at, s.turn_started_at,
                 s.deleted_at, s.directory, s.host_id, h.online,
                 h.machine, h.directory AS host_directory, h.process_kind,
@@ -661,6 +673,8 @@ export class Delivery {
      * went out in one tick).
      */
     if (row.fallback_step === 2 || row.fallback_step === 4) return
+    // 1.5.2: nor while it is asked to set an effort back
+    if (this.effortBack?.out(row)) return
     // a cut turn found a moment ago: OpenCode may be resuming it itself
     if (this.costs?.cutFresh(agent)) return
     const values = this.values(agent)

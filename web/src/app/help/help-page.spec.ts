@@ -734,6 +734,7 @@ describe('HelpPage', () => {
       ['agent.retry_interval', '1m'],
       ['agent.retry_attempts', '0'],
       ['agent.filter_recovery', 'retry compact'],
+      ['agent.effort_return', '10m'],
       ['agent.fallback', 'on'],
       ['agent.fallback_after', '3'],
       ['agent.fallback_return', '30m'],
@@ -1797,7 +1798,14 @@ describe('HelpPage', () => {
       'the same model with the nearest effort that it still has, or with ' +
         'its default when it has none',
       'retries the turn at once',
-      'an alert in your Inbox says what changed',
+      'an alert in your Inbox says what changed, when, and on which ' +
+        "machine OpenCode's list lacked the effort",
+      // 1.5.2 (the owner, 2026-12-13: "yes" to setting the effort back)
+      'sets it back between turns once the model offers it again',
+      'agent.effort_return',
+      'The alert closes then',
+      "once you set the agent's model or effort yourself, nothing is set " +
+        'back',
       'A model that is gone from the list is not replaced',
       '[autocode] resume',
     ])

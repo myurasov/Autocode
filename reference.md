@@ -185,12 +185,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.5.1-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.5.2-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.5.1/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.5.1-build1` runs the release `v1.5.1`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.5.2/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.5.2-build1` runs the release `v1.5.2`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +244,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.5.1-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.5.2-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +348,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.5.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.5.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1297,7 +1297,13 @@ same way, so Autocode looks at the model first:
    `low`, `medium`, `high`, `xhigh` and `max`. A model that offers no effort runs with its default: the agent's
    model then ends in `@default`, which is OpenCode's word for no effort chosen.
 3. **The turn is retried at once.** The agent shows the new effort, History gets `agent.model` with `by` set to
-   `recovery`, and an Inbox alert says what changed. The alert stays open until you close it.
+   `recovery`, and an Inbox alert says what changed, at what time, and on which machine and in which folder
+   OpenCode's list lacked the effort.
+4. **The effort comes back by itself.** A list can lose its efforts for minutes only, for example while a
+   provider's entry in OpenCode's config is being changed. Autocode remembers the effort the agent had. Between
+   turns it asks the plugin to set it again: first `agent.effort_return` after the loss (10 minutes), then after
+   twice the wait each time, at most 8 hours apart. The plugin sets it once the model offers it again, and the
+   alert closes. Until then History says why not (`recovery.failed` with `back`).
 
 - **A model that is gone from the list is not replaced.** Which model takes its place is yours to say: set it with
   a click on the agent's model on the Agents tab or `autocode model AGENT MODEL` (see
@@ -1308,8 +1314,20 @@ same way, so Autocode looks at the model first:
   starts this over, and so does **Retry** on the Agents tab or `autocode retry AGENT`.
 - A machine whose plugin is older than 1.4.0 is not asked. Its agents get the usual retries until its OpenCode
   starts again with the new plugin.
+- **The effort is set back only between turns,** when the agent is idle, not paused and not in `error`, and its
+  machine is connected. No prompt goes to the agent while the plugin is asked, and the agent is not told: nothing
+  changes in what it does.
+- **Your own choice stands.** Once you set the agent's model or effort, through Autocode or in its OpenCode
+  session, Autocode sets nothing back and closes the alert.
+- **While the model fallback has the agent on a substitute,** the effort waits. It is set back once the agent is
+  on its own model again.
+- **To leave an agent as the recovery set it:** `autocode settings set agent.effort_return 0 --agent AGENT`.
+- `autocode agents AGENT --json` has `lost_effort` and `lost_since` while an effort is remembered.
+- Setting the effort back needs the Autocode plugin 1.5.2 or later on the agent's machine. With an older one the
+  agent stays as the recovery set it, and the alert stays open until you close it.
 - A job's runs recover the same way, each one, until the job's own effort (its variant) is one that the model
-  offers. One Inbox alert says so for the job while it is open.
+  offers. One Inbox alert says so for the job while it is open. A run's effort is not set back: each run starts
+  with the job's own effort, and the job's alert stays until you close it.
 
 ### A Model That Keeps Failing
 
@@ -2090,7 +2108,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.refused` | a registration was refused: `id_taken` or `session_has_id` |
 | `agent.changed` | an agent's description changed |
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
-| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`; `fallback`: Autocode moved the agent to its model's substitute, with its `home` model and the `error`, or back to its own model, with `back`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
+| `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`, or set that effort back once the model offered it again, with `back`; `fallback`: Autocode moved the agent to its model's substitute, with its `home` model and the `error`, or back to its own model, with `back`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
 | `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
@@ -2101,7 +2119,7 @@ by one kind, or by a group such as `wake.*`.
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself, or went on by itself; `resume: not typed` when the resume prompt had been sent and the plugin did not type it, because the session ran a turn already |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
-| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason |
+| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
 | `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with) |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
@@ -2598,6 +2616,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 | `agent.retry_interval` | `1m` | the wait after a failed turn before a retry prompt, and between retries |
 | `agent.retry_attempts` | `0` | the most retries in a row before Autocode stops and tells you. 0: no limit |
 | `agent.filter_recovery` | `retry compact` | after a blocked reply: `retry compact`, `retry` or `off` (see [A Blocked Reply](#a-blocked-reply)) |
+| `agent.effort_return` | `10m` | how long after an agent lost its effort Autocode first tries to set it back; then after twice the wait each time, at most 8 hours apart. 0: never by itself (see [An Effort That Is No Longer Offered](#an-effort-that-is-no-longer-offered)) |
 
 **Model Fallback**
 

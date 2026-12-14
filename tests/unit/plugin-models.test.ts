@@ -23,6 +23,7 @@ import {
   modelRef,
   nearestEffort,
   recovery,
+  restoring,
   sessionModel,
   setting,
 } from "../../plugin/src/models.ts"
@@ -386,5 +387,110 @@ describe("a session's model and effort as OpenCode says them", () => {
     for (const none of [undefined, null, {}, { model: {} }, { model: "x" }])
       expect(sessionModel(none)).toBeUndefined()
     expect(sessionModel({ model: { providerID: "ca" } })).toBeUndefined()
+  })
+})
+
+/*
+ * The effort's way back (1.5.2; the owner, 2026-12-13: an alert that an
+ * agent's effort "is no longer offered", read hours after the model
+ * offered it again; "yes" to setting it back). The server asks for the
+ * effort an agent lost to be set again. The plugin does so only when the
+ * session is still as the look left it and the model offers the effort
+ * now: here that choice, against OpenCode's list as plain data.
+ */
+describe("an effort that is set back", () => {
+  const LIST = [
+    model("fable", ids("low", "high", "max")),
+    model("opus", ids("low")),
+  ]
+  const had = (variant?: string, id = "fable") => ({
+    providerID: "ca",
+    id,
+    ...(variant === undefined ? {} : { variant }),
+  })
+
+  test("the session still runs the model with the effort the look left, and the model offers the effort again: set", () => {
+    const set = {
+      set: true as const,
+      model: { providerID: "ca", id: "fable", variant: "max" },
+      effort: "max",
+    }
+    // the look left the model's default: no variant, "", or OpenCode's word
+    for (const variant of [undefined, "", "default"])
+      for (const from of [null, undefined, "", "default"])
+        expect(restoring(had(variant), "ca/fable", "max", from, LIST)).toEqual(
+          set,
+        )
+    // or a lower effort
+    expect(restoring(had("high"), "ca/fable", "max", "high", LIST)).toEqual(set)
+  })
+
+  test("the session runs another model, or another effort than the look left: not set, as the owner's choice in OpenCode", () => {
+    expect(
+      restoring(had("low", "opus"), "ca/fable", "max", null, LIST),
+    ).toEqual({
+      set: false,
+      other: true,
+      why: "the session runs ca/opus with the effort low now",
+    })
+    // somebody set the effort since: max already, or another
+    for (const variant of ["max", "low"])
+      expect(restoring(had(variant), "ca/fable", "max", null, LIST)).toEqual({
+        set: false,
+        other: true,
+        why: `the session runs ca/fable with the effort ${variant} now`,
+      })
+    expect(restoring(had(), "ca/fable", "max", "high", LIST)).toEqual({
+      set: false,
+      other: true,
+      why: "the session runs ca/fable with no effort now",
+    })
+    for (const none of [undefined, null, {}, { providerID: "ca" }])
+      expect(restoring(none, "ca/fable", "max", null, LIST)).toEqual({
+        set: false,
+        other: true,
+        why: "the session runs no model of its own now",
+      })
+  })
+
+  test("the model does not offer the effort yet, is not listed, or the list could not be read: not set, with the reason", () => {
+    const none = [model("fable"), model("opus", ids("low"))]
+    expect(restoring(had(), "ca/fable", "max", null, none)).toEqual({
+      set: false,
+      why: "the model ca/fable does not offer the effort max; it offers none",
+    })
+    const some = [model("fable", ids("low", "high"))]
+    expect(restoring(had(), "ca/fable", "max", null, some)).toEqual({
+      set: false,
+      why:
+        "the model ca/fable does not offer the effort max; it offers: " +
+        "low, high",
+    })
+    expect(restoring(had(), "ca/fable", "max", null, [model("opus")])).toEqual({
+      set: false,
+      gone: true,
+      why: "OpenCode does not list the model ca/fable in this folder",
+    })
+    // nothing is set on a list that could not be read
+    for (const list of [undefined, null, [], "x"])
+      expect(restoring(had(), "ca/fable", "max", null, list)).toEqual({
+        set: false,
+        why: "OpenCode's list of models could not be read",
+      })
+  })
+
+  test("what is no model, or no effort to set back, is refused before any look", () => {
+    for (const [m, e] of [
+      ["fable", "max"],
+      [undefined, "max"],
+      ["ca/fable", ""],
+      ["ca/fable", "default"],
+      ["ca/fable", null],
+      ["ca/fable", 3],
+    ])
+      expect(restoring(had(), m, e, null, LIST)).toEqual({
+        set: false,
+        why: "no model and effort to set back",
+      })
   })
 })

@@ -2285,7 +2285,7 @@ describe("the plugin in-process, tier 0b", () => {
         await call(t.url, t.admin, "GET", "/v1/inbox")
       ).body.items.find((i: any) => i.agent === "inproc:rec")
       expect(alert.title).toBe(
-        "Agent inproc:rec: its effort xhigh is no longer offered for " +
+        "Agent inproc:rec: its effort xhigh was not offered for " +
           "claude-agent/fable; it now runs with the model's default effort",
       )
       expect(await kept("agent.model", "inproc:rec")).toEqual([
@@ -2313,6 +2313,105 @@ describe("the plugin in-process, tier 0b", () => {
       expect(sets("ses_rec").length).toBe(1)
       expect((await kept("agent.model", "inproc:rec")).length).toBe(1)
       expect((await agentOf("inproc:rec")).effort).toBe("default")
+    })
+
+    /*
+     * 1.5.2 (the owner, 2026-12-13: an alert that an agent's effort "is
+     * no longer offered", hours after the model offered it again; "yes"
+     * to setting it back). The whole way back: the server's question
+     * between turns, the plugin's look at OpenCode's list for the
+     * session's folder, the effort set through OpenCode's local API.
+     */
+    test("the model offers the effort again: asked ten minutes later, the plugin does not set it while the model has none; once it has it, the effort is set back and the alert closes", async () => {
+      const dir = join(root, "work-rec-back")
+      listed = [fable()]
+      const fake = await connected(() =>
+        startPlugin(dir, [session("ses_back", dir)]),
+      )
+      await register(fake, "ses_back", "inproc:back")
+      noRoute(fake, "ses_back", dir)
+      await until(
+        () => {
+          t.server.tick()
+          return retried(fake, "ses_back")
+        },
+        { what: "the retry" },
+      )
+      const event = (type: string) => ({
+        type,
+        location: { directory: dir },
+        data: { sessionID: "ses_back" },
+      })
+      fake.emit(event("session.execution.started"))
+      fake.emit(event("session.execution.succeeded"))
+      await until(
+        async () => (await agentOf("inproc:back")).status === "idle",
+        { what: "the agent to be well again" },
+      )
+      expect(await agentOf("inproc:back")).toMatchObject({
+        effort: "default",
+        lost_effort: "xhigh",
+      })
+      const alerts = async () =>
+        (await call(t.url, t.admin, "GET", "/v1/inbox")).body.items.filter(
+          (i: any) => i.agent === "inproc:back" && i.kind === "alert",
+        )
+      expect((await alerts()).length).toBe(1)
+      // ten minutes later the model still offers none: asked, not set
+      t.clock.advance(10 * 60_000)
+      await until(
+        async () => {
+          t.server.tick()
+          return (await kept("recovery.failed", "inproc:back")).length > 0
+        },
+        { what: "the first try's answer" },
+      )
+      expect(await kept("recovery.failed", "inproc:back")).toEqual([
+        {
+          back: true,
+          effort: "xhigh",
+          why:
+            "the model claude-agent/fable does not offer the effort " +
+            "xhigh; it offers none",
+        },
+      ])
+      expect(sets("ses_back").length).toBe(1)
+      expect((await alerts()).length).toBe(1)
+      // the efforts are back in OpenCode's list
+      listed = [fable("low", "medium", "high", "xhigh")]
+      t.clock.advance(20 * 60_000)
+      await until(
+        () => {
+          t.server.tick()
+          return sets("ses_back").length > 1
+        },
+        { what: "the plugin to set the effort back" },
+      )
+      expect(sets("ses_back")[1]).toEqual({
+        model: { providerID: "claude-agent", id: "fable", variant: "xhigh" },
+      })
+      await until(
+        async () => {
+          t.server.tick()
+          return (await agentOf("inproc:back")).effort === "xhigh"
+        },
+        { what: "the agent's effort to follow" },
+      )
+      expect((await agentOf("inproc:back")).lost_effort).toBeUndefined()
+      expect((await kept("agent.model", "inproc:back")).at(-1)).toEqual({
+        model: "claude-agent/fable",
+        effort: "xhigh",
+        was_model: "claude-agent/fable",
+        was_effort: "default",
+        by: "recovery",
+        back: true,
+      })
+      expect(await alerts()).toEqual([])
+      // and nothing more is set
+      t.clock.advance(24 * 3600_000)
+      t.server.tick()
+      await Bun.sleep(200)
+      expect(sets("ses_back").length).toBe(2)
     })
 
     test("the model lost that effort only: the nearest it still has; with OpenCode's API silent on models, the plugin's own list", async () => {

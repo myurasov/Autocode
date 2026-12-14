@@ -29,8 +29,14 @@ describe("the settings' names over the API", () => {
   test("GET /v1/settings: every name with its group, the agents' with a topic, the threshold with its default", async () => {
     const view = (await owner("GET", "/v1/settings")).body
     const names = Object.keys(view.schema)
-    // 27 since 1.5.0: the model fallback's three
-    expect(names.length).toBe(27)
+    // 27 since 1.5.0: the model fallback's three; 28 since 1.5.2: the
+    // effort's way back
+    expect(names.length).toBe(28)
+    expect(view.schema["agent.effort_return"]).toMatchObject({
+      scope: "agent",
+      topic: "Retries",
+      default: "10m",
+    })
     expect(view.schema["agent.fallback_after"]).toMatchObject({
       scope: "agent",
       topic: "Model Fallback",

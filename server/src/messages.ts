@@ -1445,6 +1445,32 @@ export class Inbox {
   }
 
   /*
+   * An agent's open alerts about an effort that was not offered (1.5.2):
+   * closed when the effort is set back, or when somebody set the agent's
+   * model or effort since: they no longer say how it runs. Also those in
+   * the words of 1.4.0 to 1.5.1 ("is no longer offered").
+   */
+  closeEffortAlerts(agent: string, why: string) {
+    const open = this.db
+      .query(
+        "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+          "AND closed_at IS NULL " +
+          "AND (title LIKE '%: its effort % was not offered for %' " +
+          "OR title LIKE '%: its effort % is no longer offered for %')",
+      )
+      .all(agent) as { id: string }[]
+    for (const r of open) {
+      this.db
+        .query("UPDATE inbox SET closed_at = ? WHERE id = ?")
+        .run(this.now(), r.id)
+      this.history.record("inbox.closed", {
+        agent,
+        data: { id: r.id, why },
+      })
+    }
+  }
+
+  /*
    * Unregistering closes the agent's open alerts. Its messages to the owner
    * stay open until the owner answers or closes them (1.1.0; the owner,
    * 2026-11-20: a report closed unread when its agent was unregistered and

@@ -1104,8 +1104,8 @@ describe("store", () => {
     expect(columns(old, "fallbacks")).toEqual([])
     expect(columns(old, "agents")).not.toContain("home_model")
     old.close()
-    const db = openStore(path)
-    expect(schemaVersion(db)).toBeGreaterThanOrEqual(38)
+    const db = openStore(path, MIGRATIONS.slice(0, 38))
+    expect(schemaVersion(db)).toBe(38)
     expect(columns(db, "fallbacks")).toEqual([
       "model",
       "substitute",
@@ -1149,6 +1149,58 @@ describe("store", () => {
       alert: null,
       updated_at: 1,
     })
+    db.close()
+  })
+
+  /*
+   * 39 (1.5.2; the owner, 2026-12-13, of an alert that an agent's effort
+   * was no longer offered: "but im pretty sure max is still offrered for
+   * that endpoint"; "yes" to setting it back): what an agent's row keeps
+   * of an effort it lost.
+   */
+  test("migration 39 adds what an agent's row keeps of a lost effort; a database from before upgrades", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 38))
+    const fill = (table: string) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const values = must.map((c) => (c.type === "TEXT" ? "'x'" : "100"))
+      old.run(
+        `INSERT INTO ${table} (${must.map((c) => c.name).join(", ")}) ` +
+          `VALUES (${values.join(", ")})`,
+      )
+    }
+    fill("hosts")
+    fill("sessions")
+    fill("agents")
+    const before = old.query("SELECT * FROM agents").all() as any[]
+    expect(before.length).toBe(1)
+    expect(schemaVersion(old)).toBe(38)
+    expect(Object.keys(before[0])).not.toContain("lost_effort")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(39)
+    expect(MIGRATIONS.length).toBe(39)
+    // the agent from before: nothing lost, nothing asked
+    expect(db.query("SELECT * FROM agents").all()).toEqual(
+      before.map((row) => ({
+        ...row,
+        lost_model: null,
+        lost_effort: null,
+        lost_now: null,
+        lost_at: null,
+        lost_tried: null,
+        lost_tries: 0,
+        lost_instruction: null,
+      })),
+    )
     db.close()
   })
 
