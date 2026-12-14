@@ -574,7 +574,10 @@ export class Retries {
     }
     // 1.5.1: a refused request is retried, and counts as the provider
     // failing; a key that is wrong needs the owner's hand: he is told
-    if (type === REFUSED) this.tellRefused(agent)
+    if (type === REFUSED)
+      try {
+        this.tellRefused(agent, row.error_since ?? now)
+      } catch {}
     // 1.5.0: the provider keeps failing, and the agent's model has a
     // substitute: the agent goes on with it, in place of a retry
     if (error && type !== NO_ROUTE) {
@@ -588,22 +591,26 @@ export class Retries {
     this.exhausted(agent, row, type)
   }
 
-  // A refused request: one alert for the agent while it is open. It
-  // closes when a turn of the agent works (Inbox.closeErrorAlerts).
-  private tellRefused(agent: string) {
-    const title =
-      `Agent ${agent}: its provider refused the request (${REFUSED}); ` +
-      "Autocode retries it"
-    const open = this.db
+  /*
+   * A refused request: one alert for the agent in an error state (`since`:
+   * when it began), also when the owner closed it meanwhile (the review
+   * before 1.5.1: it came back with every retry). It closes when a turn
+   * of the agent works (Inbox.closeErrorAlerts). Its title does not say
+   * what Autocode does next: that may be a retry, a move to a substitute,
+   * or nothing more once the retries ran out.
+   */
+  private tellRefused(agent: string, since: number) {
+    const told = this.db
       .query(
-        "SELECT 1 FROM inbox WHERE kind = 'alert' AND closed_at IS NULL " +
-          "AND agent_id = ? AND title = ?",
+        "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+          "AND created_at >= ? " +
+          "AND title LIKE '%: its provider refused the request (%'",
       )
-      .get(agent, title)
-    if (open) return
+      .get(agent, since)
+    if (told) return
     this.inbox.open("alert", {
       agent,
-      title,
+      title: `Agent ${agent}: its provider refused the request (${REFUSED})`,
       body:
         "HTTP 401 or 403: a key that is wrong, expired or without access " +
         "to the model, or a refusal of the provider's that passes. " +
@@ -618,19 +625,33 @@ export class Retries {
   /*
    * At the server's start (1.5.1): an agent that an earlier version left
    * in the error state after a refused request, which it did not retry
-   * (no retry planned, no move to a substitute under way, its retries not
-   * run out), gets its retries: the first one an interval from now. One
-   * whose retry runs right now is planned too, which changes nothing: the
-   * end of that turn plans anew or clears the error.
+   * (no retry planned, its retries not run out), gets its retries: the
+   * first one an interval from now. Also one whose move to a substitute
+   * was refused before (the review before 1.5.1: that one was left out);
+   * not one whose model the plugin is asked to set (a move, or its way
+   * home): the retry comes with that answer. The alert that said "not
+   * retried" closes: it no longer holds. One whose retry runs right now
+   * is planned too, which changes nothing: the end of that turn plans
+   * anew or clears the error.
    */
   revive() {
     for (const r of this.db
       .query(
         "SELECT id FROM agents WHERE error = ? AND retry_at IS NULL " +
-          "AND COALESCE(fallback_step, 0) = 0",
+          "AND COALESCE(fallback_step, 0) NOT IN (2, 4)",
       )
-      .all(REFUSED) as { id: string }[])
-      this.plan(r.id, this.row(r.id))
+      .all(REFUSED) as { id: string }[]) {
+      if (!this.plan(r.id, this.row(r.id))) continue
+      for (const old of this.db
+        .query(
+          "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+            "AND closed_at IS NULL AND title LIKE ?",
+        )
+        .all(r.id, `%: its turn failed (${REFUSED}); not retried`) as {
+        id: string
+      }[])
+        this.inbox.closeAlert(old.id, "it is retried since 1.5.1")
+    }
   }
 
   // The usual retries go on for an agent in the error state (its move to

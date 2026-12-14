@@ -739,16 +739,16 @@ autocode settings set agent.compact_at \
       Fix the cause, then click Retry. The alert closes by itself once the
       agent works again.
     </p>
-    <p>
-      A refused request (<code>provider.auth</code>: HTTP 401 or 403) is
-      retried like any other failure. It can be a key that is wrong or
-      expired, and it can be a refusal that passes. It counts for the model
-      fallback: a model of another provider does not need that key. You are
-      told at once all the same: an alert says that the provider refused the
-      request and that Autocode retries it. If it does not pass, set the key
-      right in OpenCode on the agent's machine.
-    </p>
     <ul>
+      <li>
+        A refused request (<code>provider.auth</code>: HTTP 401 or 403) is
+        retried like any other failure. It can be a key that is wrong or
+        expired, and it can be a refusal that passes. It counts for the
+        model fallback: a model of another provider does not need that key.
+        You are told at once all the same: an alert says that the provider
+        refused the request and that Autocode retries it. If it does not
+        pass, set the key right in OpenCode on the agent's machine.
+      </li>
       <li>
         A reply that the provider's content filter blocked
         (<code>provider.content-filter</code>) is retried once, asking the

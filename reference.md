@@ -1249,6 +1249,13 @@ with its own "403 Forbidden" page for a while.
   [A Model That Keeps Failing](#a-model-that-keeps-failing)): a model of another provider does not need that key.
 - **You are told at once,** because a wrong key needs you. One Inbox alert says that the provider refused the
   request and that Autocode retries it. If it does not pass, set the key right in OpenCode on the agent's machine.
+  An alert that you close does not come back while the agent stays in that error.
+- **With no limit on the retries, a wrong key is retried every minute** until you set it right or pause the agent.
+  Each retry is refused at once and costs nothing, but it puts a short prompt in the session.
+- **A key that is wrong on one machine only.** A model is marked down for the whole server. When another machine's
+  agent works on the model, the model is up again, and the agent with the wrong key goes back to it and fails
+  there again: three failed turns and a move to the substitute, each time. Set the key right, or turn the
+  fallback off for that agent (`agent.fallback off`) until you have.
 - **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.1 or later.
 

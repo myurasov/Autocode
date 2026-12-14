@@ -495,8 +495,7 @@ describe("limits and alerts", () => {
    * wakes held, until the owner's Retry.
    */
   const REFUSED =
-    "Agent team:a: its provider refused the request (provider.auth); " +
-    "Autocode retries it"
+    "Agent team:a: its provider refused the request (provider.auth)"
 
   test("a refused request (provider.auth) is retried as any other failure; the owner is told at once, in one alert that closes when a turn works", async () => {
     await fail("provider.auth")
@@ -560,57 +559,99 @@ describe("limits and alerts", () => {
     })
   })
 
-  test("at the start, an agent that an earlier version left in the error state after a refused request gets its retries", async () => {
+  test("at the start, an agent that an earlier version left in the error state after a refused request gets its retries, also after a move to a substitute that was refused; its old alert closes; one whose retries ran out, and one whose model is being set, stay as they are", async () => {
     await t.stop()
     const dir = mkdtempSync(join(tmpdir(), "autocode-refused-"))
+    const failed = (session: string) =>
+      report(t, HOST, [
+        {
+          type: "turn.ended",
+          session,
+          outcome: "failed",
+          error: "provider.auth",
+        },
+      ])
+    const errorOf = async (id: string) =>
+      (await owner("GET", `/v1/agents/${id}`)).body.agent.error
     try {
       t = await testServer({ dataDir: dir })
       await hello(t, HOST)
       await registered(t, HOST, "ses_a", "team:a")
       await registered(t, HOST, "ses_b", "team:b")
+      await registered(t, HOST, "ses_c", "team:c")
       for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
-      await fail("provider.auth")
-      // one that ran out of its retries stays as it is
       await owner("PATCH", "/v1/settings", {
         agents: { "team:b": { "agent.retry_attempts": 1 } },
       })
-      await report(t, HOST, [
-        {
-          type: "turn.ended",
-          session: "ses_b",
-          outcome: "failed",
-          error: "provider.auth",
-        },
-      ])
-      // as 1.5.0 left them: no retry planned; team:b after its one retry
-      t.server.db
-        .query("UPDATE agents SET retry_at = NULL WHERE id IN (?, ?)")
-        .run("team:a", "team:b")
-      t.server.db
-        .query("UPDATE agents SET retries = 1 WHERE id = 'team:b'")
-        .run()
+      for (const session of ["ses_a", "ses_b", "ses_c"]) await failed(session)
+      /*
+       * As 1.5.0 left them: no retry planned, and the alert it opened.
+       * team:a after a move to a substitute that its machine refused
+       * (the review before 1.5.1: that one was left out); team:b after
+       * its one retry; team:c while the plugin is asked for a model.
+       */
+      const db = t.server.db
+      db.query("UPDATE agents SET retry_at = NULL").run()
+      db.query("UPDATE agents SET fallback_step = 3 WHERE id = 'team:a'").run()
+      db.query("UPDATE agents SET retries = 1 WHERE id = 'team:b'").run()
+      db.query("UPDATE agents SET fallback_step = 2 WHERE id = 'team:c'").run()
+      db.query(
+        "UPDATE inbox SET title = 'Agent team:a: its turn failed " +
+          "(provider.auth); not retried' WHERE agent_id = 'team:a'",
+      ).run()
       const clock = t.clock
       await t.stop()
       t = await testServer({ dataDir: dir, clock })
       await hello(t, HOST)
-      expect((await agent()).error).toMatchObject({
+      expect(await errorOf("team:a")).toMatchObject({
         type: "provider.auth",
         retries: 0,
         next_retry: "2026-10-28T12:01:00.000Z",
         retryable: true,
       })
-      const other = (await owner("GET", "/v1/agents/team:b")).body.agent
-      expect(other.error).toMatchObject({ retries: 1, next_retry: null })
+      // what the old alert said no longer holds
+      expect(await alerts()).toEqual([])
+      expect(await errorOf("team:b")).toMatchObject({
+        retries: 1,
+        next_retry: null,
+      })
+      expect(await errorOf("team:c")).toMatchObject({ next_retry: null })
       t.clock.advance(MIN)
       const prompts = await tick()
       expect(prompts.length).toBe(1)
       expect(prompts[0]).toStartWith("[autocode] retry 1\n\n")
+      // refused again: the alert of 1.5.1
+      await started()
+      await fail("provider.auth")
+      expect((await alerts()).map((i: any) => i.title)).toEqual([REFUSED])
     } finally {
       await t.stop()
       rmSync(dir, { recursive: true, force: true })
       // afterEach stops it again: a fresh one to stop
       t = await testServer()
     }
+  })
+
+  // The review before 1.5.1: closed by hand, the alert came back with
+  // every retry, a minute apart, for as long as the key was wrong.
+  test("the alert about a refused request comes once in an error state: closed by hand, it does not come back with the next retry; after the agent worked, a new refusal opens one", async () => {
+    await fail("provider.auth")
+    const [alert] = await alerts()
+    const closed = await owner("POST", `/v1/inbox/${alert.id}/close`)
+    expect(closed.status).toBeLessThan(300)
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail("provider.auth")
+    expect(await alerts()).toEqual([])
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await ended("succeeded")
+    t.clock.advance(MIN)
+    await started()
+    await fail("provider.auth")
+    expect((await alerts()).map((i: any) => i.title)).toEqual([REFUSED])
   })
 
   test("the owner's retry: one now, also when not retried or after the retries ran out; only in the error state", async () => {

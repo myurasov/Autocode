@@ -1107,6 +1107,70 @@ describe("a refused request (1.5.1)", () => {
     ])
   })
 
+  // The review before 1.5.1: the states a refused request may meet.
+  test("a move that its machine refused: the refused requests are retried on the agent's own model, and the plugin is not asked again", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    await fails("team:a", AUTH)
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    await ack(t, HOST, ask[0].id, { changed: false, why: "no such model" })
+    // the answer is taken at the next tick; no retry before its interval
+    expect(types(await sent())).toEqual([])
+    for (let i = 0; i < 3; i++) {
+      expect(await retried()).toContain(`Your last turn failed: ${AUTH}`)
+      await fails("team:a", AUTH)
+    }
+    expect((await agent()).model).toBe(HOME)
+    expect((await kinds("fallback.failed")).length).toBe(1)
+  })
+
+  test("refused while the plugin is asked to set its home again: the answer is the return's, and the failed turn is retried at home", async () => {
+    await away()
+    t.clock.advance(30 * MIN)
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    await fails("team:a", AUTH)
+    expect(types(await sent())).toEqual([])
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect((await agent()).model).toBe(HOME)
+  })
+
+  test("a chain whose models all refuse: the agent goes on to each substitute, then is retried on the last one", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    expect((await set({ model: SUB, substitute: "far/opus" })).status).toBe(200)
+    for (const [model, effort] of [
+      [SUB, "xhigh"],
+      ["far/opus", "xhigh"],
+    ]) {
+      await fails("team:a", AUTH)
+      const ask = await sent()
+      expect(types(ask)).toEqual(["model"])
+      expect(ask[0].payload.model).toBe(model)
+      await ack(t, HOST, ask[0].id, { changed: true, model, effort })
+      const retry = await sent()
+      expect(types(retry)).toEqual(["inject"])
+      await ack(t, HOST, retry[0].id, { ok: true })
+    }
+    // the last one has no substitute: the usual retries, there
+    await fails("team:a", AUTH)
+    expect(types(await sent())).toEqual([])
+    expect(await retried()).toContain(`Your last turn failed: ${AUTH}`)
+    expect(await agent()).toMatchObject({
+      model: "far/opus",
+      home_model: HOME,
+    })
+  })
+
   test("agent.fallback off: a refused request is retried on the agent's own model", async () => {
     await owner("PATCH", "/v1/settings", {
       agents: { "team:a": { "agent.fallback": "off" } },
