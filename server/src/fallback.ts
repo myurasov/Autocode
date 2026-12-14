@@ -776,9 +776,12 @@ export class Fallbacks {
          FROM agents a JOIN sessions s ON s.id = a.session_id
          JOIN hosts h ON h.id = s.host_id
          WHERE a.home_model IS NOT NULL
-         AND COALESCE(a.paused, '') = '' AND a.fallback_step = 0`,
+         AND COALESCE(a.paused, '') = '' AND a.fallback_step = 0
+         AND a.lost_instruction IS NULL`,
       )
       .all() as any[]) {
+      // (1.5.2: not while the plugin is asked to set an effort back for
+      // it: one question about a session's model at a time)
       if (row.busy || row.deleted_at || !row.online) continue
       if (row.home_at != null && now < row.home_at) continue
       // another recovery of its failed turn is under way

@@ -1315,12 +1315,13 @@ same way, so Autocode looks at the model first:
 - A machine whose plugin is older than 1.4.0 is not asked. Its agents get the usual retries until its OpenCode
   starts again with the new plugin.
 - **The effort is set back only between turns,** when the agent is idle, not paused and not in `error`, and its
-  machine is connected. No prompt goes to the agent while the plugin is asked, and the agent is not told: nothing
-  changes in what it does.
-- **Your own choice stands.** Once you set the agent's model or effort, through Autocode or in its OpenCode
-  session, Autocode sets nothing back and closes the alert.
+  machine is connected. Autocode starts no turn of the agent while the plugin is asked, which takes seconds, and
+  the plugin sets nothing when OpenCode says that the session runs a turn. The agent is not told: nothing changes
+  in what it does.
+- **Your own choice stands.** Once you set the agent's model or effort through Autocode, or pick another model or
+  effort in its OpenCode session, Autocode sets nothing back and closes the alert.
 - **While the model fallback has the agent on a substitute,** the effort waits. It is set back once the agent is
-  on its own model again.
+  on its own model again, whatever was picked for the substitute meanwhile.
 - **To leave an agent as the recovery set it:** `autocode settings set agent.effort_return 0 --agent AGENT`.
 - `autocode agents AGENT --json` has `lost_effort` and `lost_since` while an effort is remembered.
 - Setting the effort back needs the Autocode plugin 1.5.2 or later on the agent's machine. With an older one the

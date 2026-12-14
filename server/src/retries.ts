@@ -159,13 +159,14 @@ export class Retries {
   onWorked: (agent: string, row: any) => void = () => {}
 
   // 1.5.2: the look changed an agent's effort from `was` to `effort`
-  // (effort-back.ts remembers it, to set it back).
+  // (effort-back.ts remembers it, to set it back). Returns the effort
+  // that is to be set back, or null when none is.
   onEffortLost: (
     agent: string,
     model: string,
     was: string | null,
     effort: string | null,
-  ) => void = () => {}
+  ) => string | null = () => null
 
   // The recovery set an agent's model and effort (set by the server: the
   // agent's views and History follow, as for the owner's change).
@@ -355,13 +356,16 @@ export class Retries {
           by: "recovery",
           error: NO_ROUTE,
         })
-        this.tellModel(agent, said.model, was, said.effort)
       } catch {}
       // 1.5.2: the effort is remembered, to be set back once the model
       // offers it again (not a job's run: each starts with the job's own)
+      let back: string | null = null
       try {
         if (!this.jobOf(agent))
-          this.onEffortLost(agent, said.model, was, said.effort)
+          back = this.onEffortLost(agent, said.model, was, said.effort)
+      } catch {}
+      try {
+        this.tellModel(agent, said.model, was, said.effort, back)
       } catch {}
       return
     }
@@ -404,15 +408,20 @@ export class Retries {
     model: string,
     was: string | null,
     effort: string | null,
+    // the effort that is to be set back (not always the one just lost:
+    // a second loss keeps the first), or null when none is
+    back: string | null = null,
   ) {
     // "default" is OpenCode's word for a model that runs with no effort
     // chosen
     const level = effort && effort !== "default"
     const now = level ? `with ${effort}` : "with the model's default effort"
     const gone = `its effort ${was ?? "(none)"} was not offered for`
+    // the session's own folder: the list is read for that one
     const where = this.db
       .query(
-        "SELECT h.machine, h.directory FROM agents a " +
+        "SELECT h.machine, COALESCE(NULLIF(s.directory, ''), h.directory) " +
+          "AS directory FROM agents a " +
           "JOIN sessions s ON s.id = a.session_id " +
           "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
       )
@@ -435,8 +444,8 @@ export class Retries {
         title: `Agent ${agent}: ${gone} ${model}; it now runs ${now}`,
         body:
           how +
-          (was
-            ? `Autocode sets ${was} again between turns once the model ` +
+          (back
+            ? `Autocode sets ${back} again between turns once the model ` +
               "offers it, and closes this alert then (agent.effort_return; " +
               "0: never by itself; the Autocode plugin of the agent's " +
               "machine must be 1.5.2 or later). "
@@ -448,12 +457,15 @@ export class Retries {
       return
     }
     const start = `Job ${job}: ${gone} `
+    // (also one in the words of 1.4.0 to 1.5.1, open at the upgrade)
+    const lost = was ?? "(none)"
+    const old = `Job ${job}: its effort ${lost} is no longer offered for `
     const open = this.db
       .query(
         "SELECT 1 FROM inbox WHERE kind = 'alert' AND closed_at IS NULL " +
-          "AND substr(title, 1, ?) = ?",
+          "AND (substr(title, 1, ?) = ? OR substr(title, 1, ?) = ?)",
       )
-      .get(start.length, start)
+      .get(start.length, start, old.length, old)
     if (open) return
     // not the run's own: a run's alerts close when it ends
     this.inbox.open("alert", {

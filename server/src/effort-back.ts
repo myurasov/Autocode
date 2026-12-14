@@ -26,8 +26,9 @@ import type { SettingsStore } from "./settings-store.ts"
 
 // The longest between two tries.
 const WAIT_MAX = 8 * 3600_000
-// How long the plugin has for the question (as the fallback's).
-export const EFFORT_WAIT_MS = 10 * 60_000
+// How long the plugin has for the question: it takes seconds, and
+// nothing starts a turn of the agent while it is out.
+export const EFFORT_WAIT_MS = 2 * 60_000
 // OpenCode's word for a model that was set without an effort.
 const NO_EFFORT = "default"
 
@@ -109,21 +110,31 @@ export class EffortBack {
   /*
    * The look changed an agent's effort (`was`: the one it had; `effort`:
    * the one it has now, none for the model's default): remembered, to be
-   * set back. A second loss on the same model keeps the first effort and
-   * its time: that is the one the agent is to have again.
+   * set back. Returns the effort that is to be set back, or null when
+   * none is. A second loss on the same model keeps the first effort and
+   * its time: that is the one the agent is to have again. A loss on a
+   * substitute, while one is remembered for the agent's own model, is
+   * not kept in its place (the review before 1.5.2: home again, the
+   * first one was forgotten and its alert closed).
    */
   lost(
     agent: string,
     model: string,
     was: string | null,
     effort: string | null,
-  ) {
+  ): string | null {
     const row = this.agent(agent)
-    if (!row) return
+    if (!row) return null
+    if (
+      row.lost_effort &&
+      row.lost_model !== model &&
+      row.home_model === row.lost_model
+    )
+      return null
     const again = !!row.lost_effort && row.lost_model === model
     const wanted = again ? row.lost_effort : level(was)
     // it had none to set back, or it has it (nothing was lost)
-    if (!wanted || wanted === level(effort)) return
+    if (!wanted || wanted === level(effort)) return null
     this.set(agent, {
       lost_model: model,
       lost_effort: wanted,
@@ -132,6 +143,24 @@ export class EffortBack {
       lost_tried: this.now(),
       lost_tries: 0,
     })
+    return wanted
+  }
+
+  /*
+   * The fallback set the agent's own model again (`effort`: as the plugin
+   * said it; the nearest one where the model no longer offers the one
+   * the agent left with). That is the effort the way back goes on from:
+   * Autocode set it, nobody chose it (the review before 1.5.2: it was
+   * taken for somebody's choice, and the alert closed).
+   */
+  home(agent: string, model: string, effort: string | null) {
+    const row = this.agent(agent)
+    if (!row?.lost_effort || row.lost_model !== model) return
+    if (level(effort) === row.lost_effort) {
+      this.forget(row, "the effort is offered again")
+      return
+    }
+    this.set(agent, { lost_now: level(effort) })
   }
 
   // What was remembered goes; with `why`, the alerts that told of it
@@ -226,7 +255,8 @@ export class EffortBack {
 
   /*
    * The plugin's answers, taken at each tick. An instruction that is gone
-   * (nobody fetched it in time, or its machine's record went) is one too.
+   * (nobody fetched or answered it in time, or its machine's record went)
+   * is one too.
    */
   settle() {
     for (const r of this.db
@@ -256,7 +286,14 @@ export class EffortBack {
     const model =
       !failed && answer?.changed === true ? text(answer.model, 200) : null
     const effort = model ? text(answer.effort, 100) : null
-    if (model && effort) {
+    // set, as OpenCode says the session now: the model and the effort
+    // that were asked for, nothing else (the review before 1.5.2)
+    if (
+      model &&
+      effort &&
+      model === row.lost_model &&
+      effort === row.lost_effort
+    ) {
       this.set(agent, FORGOTTEN)
       this.onModelSet(agent, model, effort, { by: "recovery", back: true })
       try {
@@ -278,17 +315,19 @@ export class EffortBack {
         : failed
           ? failed.slice(0, 300)
           : answer?.changed === true
-            ? "the plugin's answer was not understood"
+            ? "the plugin's answer was not the model and effort asked for"
             : (text(answer?.why, 300) ??
               "the plugin of its machine did not say why")
     this.history.record("recovery.failed", {
       agent,
       data: { back: true, effort: row.lost_effort, why },
     })
+    // a question that got no answer counts too (the review before 1.5.2:
+    // one that the plugin fetched and never answered came again and
+    // again, with no turn of the agent starting meanwhile)
     this.set(agent, {
       lost_tried: this.now(),
-      // a question that never reached the plugin does not count
-      lost_tries: (row.lost_tries ?? 0) + (failed === "lost" ? 0 : 1),
+      lost_tries: (row.lost_tries ?? 0) + 1,
     })
   }
 

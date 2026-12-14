@@ -2232,6 +2232,7 @@ describe("the plugin in-process, tier 0b", () => {
       )
     afterEach(() => {
       listed = undefined
+      working = undefined
       modelsSet.clear()
       modelRefused.clear()
     })
@@ -2377,9 +2378,28 @@ describe("the plugin in-process, tier 0b", () => {
       ])
       expect(sets("ses_back").length).toBe(1)
       expect((await alerts()).length).toBe(1)
-      // the efforts are back in OpenCode's list
+      // the efforts are back in OpenCode's list, but OpenCode says the
+      // session runs a turn right then (the review before 1.5.2: the
+      // effort would have changed in the middle of that turn)
       listed = [fable("low", "medium", "high", "xhigh")]
+      working = ["ses_back"]
       t.clock.advance(20 * 60_000)
+      await until(
+        async () => {
+          t.server.tick()
+          return (await kept("recovery.failed", "inproc:back")).length > 1
+        },
+        { what: "the second try's answer" },
+      )
+      expect((await kept("recovery.failed", "inproc:back"))[1]).toEqual({
+        back: true,
+        effort: "xhigh",
+        why: "the session runs a turn right now",
+      })
+      expect(sets("ses_back").length).toBe(1)
+      // at rest again
+      working = undefined
+      t.clock.advance(40 * 60_000)
       await until(
         () => {
           t.server.tick()

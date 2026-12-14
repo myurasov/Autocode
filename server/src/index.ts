@@ -468,6 +468,12 @@ export async function startServer(
     costs.modelSet(agent, model, effort, more)
   retries.onEffortLost = (agent, model, was, effort) =>
     effortBack.lost(agent, model, was, effort)
+  // home again by the fallback: the effort it has there now is the one
+  // the way back goes on from
+  fallbacks.onModelSet = (agent, model, effort, more) => {
+    costs.modelSet(agent, model, effort, more)
+    if (more.back === true) effortBack.home(agent, model, effort)
+  }
   delivery.effortBack = effortBack
   // what each wake costs (1.1.0): due and skipped, its turns, their steps
   const wakeStats = new WakeStats(db, (at) => costs.day(at), now)

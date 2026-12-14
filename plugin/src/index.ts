@@ -642,13 +642,17 @@ export default {
       from: unknown,
     ) => {
       if (!api) return NO_API
-      const info: any = await ctx.session
-        .get({ sessionID: session })
-        .catch((err: unknown) => {
-          if (sessionIsGone(err))
-            throw new Error(`OpenCode has no session ${session}`)
-          throw err
-        })
+      // each look has its time: the server gives the whole two minutes,
+      // and starts no turn of the agent meanwhile
+      const info: any = await inTime(
+        ctx.session.get({ sessionID: session }),
+        5000,
+        "OpenCode did not answer about the session in 5 seconds",
+      ).catch((err: unknown) => {
+        if (sessionIsGone(err))
+          throw new Error(`OpenCode has no session ${session}`)
+        throw err
+      })
       const folder = String(info?.location?.directory ?? directory)
       const where = new URLSearchParams({ "location[directory]": folder })
       const models = await localCall(
@@ -668,6 +672,14 @@ export default {
           why: found.why,
         }
       }
+      // between turns only: a turn that began meanwhile (in OpenCode
+      // itself) is not to go on with another effort than it began with
+      const busy = await activeSessions(api).catch(() => undefined)
+      if (busy?.includes(session)) {
+        const why = "the session runs a turn right now"
+        log(`model of ${session}: its effort is not set back: ${why}`)
+        return { changed: false, why }
+      }
       try {
         await localCall(
           api,
@@ -685,7 +697,11 @@ export default {
         return { changed: false, why }
       }
       const now = sessionModel(
-        await ctx.session.get({ sessionID: session }).catch(() => undefined),
+        await inTime(
+          ctx.session.get({ sessionID: session }),
+          5000,
+          "late",
+        ).catch(() => undefined),
       ) ?? {
         model: `${found.model.providerID}/${found.model.id}`,
         effort: found.effort,
