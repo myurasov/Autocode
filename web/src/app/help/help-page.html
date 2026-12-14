@@ -728,7 +728,6 @@ autocode settings set agent.compact_at \
       and puts an alert in your Inbox:
     </p>
     <ul>
-      <li><code>provider.auth</code>: the provider refused the sign-in;</li>
       <li><code>provider.invalid-request</code>: an invalid request;</li>
       <li><code>provider.unknown</code>: an unknown model;</li>
       <li>
@@ -739,6 +738,15 @@ autocode settings set agent.compact_at \
     <p>
       Fix the cause, then click Retry. The alert closes by itself once the
       agent works again.
+    </p>
+    <p>
+      A refused request (<code>provider.auth</code>: HTTP 401 or 403) is
+      retried like any other failure. It can be a key that is wrong or
+      expired, and it can be a refusal that passes. It counts for the model
+      fallback: a model of another provider does not need that key. You are
+      told at once all the same: an alert says that the provider refused the
+      request and that Autocode retries it. If it does not pass, set the key
+      right in OpenCode on the agent's machine.
     </p>
     <ul>
       <li>
@@ -786,7 +794,8 @@ autocode settings set agent.compact_at \
         through another provider, else the nearest model of its line, and
         never a variant of it. It takes them from the models that OpenCode
         offers on your agents' machines, and writes them with
-        <code>--yes</code>. A bad key, an
+        <code>--yes</code>. A refused request
+        (<code>provider.auth</code>) counts as the provider failing. An
         invalid request and a blocked reply do not count: another model does
         not mend those.
       </li>

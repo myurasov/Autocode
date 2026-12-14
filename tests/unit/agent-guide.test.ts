@@ -384,7 +384,7 @@ describe("autocode_me", () => {
     const auth = await runMe(
       { action: "status" },
       failing({
-        type: "provider.auth",
+        type: "provider.invalid-request",
         since: at,
         at,
         retries: 0,
@@ -393,7 +393,7 @@ describe("autocode_me", () => {
       }),
     )
     expect(auth).toContain(
-      "Status error: your last turn failed (provider.auth) at " +
+      "Status error: your last turn failed (provider.invalid-request) at " +
         "2026-10-28 04:58 PDT. It is not retried (the owner is told); your " +
         "wakes and messages wait until a turn succeeds.",
     )

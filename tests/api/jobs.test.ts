@@ -934,13 +934,31 @@ describe("review of 0f", () => {
         type: "turn.ended",
         session: "ses_run1",
         outcome: "failed",
-        error: "provider.auth",
+        error: "provider.invalid-request",
       },
     ])
     expect((await runs("mail"))[0]).toMatchObject({
       state: "failed",
-      reason: "its turn failed (provider.auth); not retried",
+      reason: "its turn failed (provider.invalid-request); not retried",
     })
+  })
+
+  // 1.5.1: a refused request (HTTP 401 or 403) is retried, so a run
+  // does not end with it
+  test("a run whose turn the provider refused goes on: it is retried", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "failed",
+        error: "provider.auth",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
   })
 
   // Phase 2 (the owner, 2026-11-09): a run takes the same steps before it

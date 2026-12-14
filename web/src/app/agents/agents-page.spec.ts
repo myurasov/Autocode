@@ -1336,7 +1336,7 @@ describe('AgentsPage', () => {
       // A failure that comes back the same way.
       expect(
         state('error', {
-          type: 'provider.auth',
+          type: 'provider.invalid-request',
           next_retry: null,
           retryable: false,
         }),

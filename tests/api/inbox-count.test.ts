@@ -70,7 +70,7 @@ test("messages, alerts and the owner's asks count; reports and asks sent to an a
       type: "turn.ended",
       session: "ses_a",
       outcome: "failed",
-      error: "provider.auth",
+      error: "provider.invalid-request",
     },
   ])
   expect(await count()).toEqual({ open: 2 })

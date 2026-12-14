@@ -542,7 +542,7 @@ describe("the agent is told at every change of its model", () => {
           type: "turn.ended",
           session: "ses_a",
           outcome: "failed",
-          error: "provider.auth",
+          error: "provider.invalid-request",
         },
       ])
       t.clock.advance(3 * HOURS + 1)
@@ -551,8 +551,8 @@ describe("the agent is told at every change of its model", () => {
       const prompt = (await typed())[0] ?? ""
       expect(prompt).toContain(
         "The owner changed your model from hub/opus to hub/other. Your " +
-          "last turn failed (provider.auth). Continue where you left " +
-          "off, on the new model.",
+          "last turn failed (provider.invalid-request). Continue where " +
+          "you left off, on the new model.",
       )
     })
 

@@ -1118,6 +1118,9 @@ export async function startServer(
     )
     .all() as { id: string }[])
     inbox.closeErrorAlerts(r.id)
+  // 1.5.1: agents an earlier version left in the error state after a
+  // refused request (HTTP 401 or 403), which it did not retry
+  retries.revive()
 
   // The calling session's agent ID; a session that is not registered has no
   // wakes or messages.

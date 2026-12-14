@@ -272,7 +272,7 @@ describe("the owner", () => {
         type: "turn.ended",
         session: "ses_a",
         outcome: "failed",
-        error: "provider.auth",
+        error: "provider.invalid-request",
       },
     ])
     const kinds = async () =>

@@ -228,7 +228,7 @@ describe("a blocked reply", () => {
   })
 
   test("other failures that are not retried stay so", async () => {
-    await turn("failed", "provider.auth")
+    await turn("failed", "provider.invalid-request")
     expect((await agent()).error).toMatchObject({
       retryable: false,
       recovery: null,

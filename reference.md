@@ -185,12 +185,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.5.0-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.5.1-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.5.0/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.5.0-build1` runs the release `v1.5.0`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.5.1/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.5.1-build1` runs the release `v1.5.1`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +244,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.5.0-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.5.1-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +348,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.5.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.5.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1231,18 +1231,28 @@ Your last turn failed: provider.internal (...). Continue where you left off.
   says so.
 - **To stop the retries of one agent,** pause it: `autocode pause AGENT`.
 
-**Errors that are not retried.** Four error types fail the same way again, so Autocode sends no retry, and an Inbox
+**Errors that are not retried.** Three error types fail the same way again, so Autocode sends no retry, and an Inbox
 alert says so:
 
-- `provider.auth`
 - `provider.invalid-request`
 - `provider.unsupported-operation`
 - `provider.unknown`
 
-The names are OpenCode's. Fix the cause, for example an API key or the model's name. Then press **Retry** on the
-Agents tab, or run `autocode retry AGENT`. Both also work after the retries ran out.
+The names are OpenCode's. Fix the cause, for example the model's name. Then press **Retry** on the Agents tab, or
+run `autocode retry AGENT`. Both also work after the retries ran out.
 
-Both alerts close by themselves once a turn of the agent succeeds again.
+**A refused request is retried.** OpenCode calls every HTTP 401 and 403 `provider.auth`. That can be a key that is
+wrong, expired or without access to the model. It can also be a refusal that passes, as when a gateway answers
+with its own "403 Forbidden" page for a while.
+
+- **Autocode retries it** like any other failure, and it counts for the model fallback (see
+  [A Model That Keeps Failing](#a-model-that-keeps-failing)): a model of another provider does not need that key.
+- **You are told at once,** because a wrong key needs you. One Inbox alert says that the provider refused the
+  request and that Autocode retries it. If it does not pass, set the key right in OpenCode on the agent's machine.
+- **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
+  that such a version left there is retried by itself once the server runs 1.5.1 or later.
+
+These alerts close by themselves once a turn of the agent succeeds again.
 
 ### A Blocked Reply
 
@@ -1340,8 +1350,9 @@ models' names, not which ones you trust.
 
 **When an agent moves.**
 
-1. A turn fails by the provider's doing: an error that Autocode retries. A bad key, an invalid request and a
-   blocked reply do not count: another model does not mend those.
+1. A turn fails by the provider's doing: an error that Autocode retries. A refused request (`provider.auth`: HTTP
+   401 or 403) counts since 1.5.1. An invalid request and a blocked reply do not count: another model does not
+   mend those.
 2. After `agent.fallback_after` such failures in a row (3), and when the agent's model has a row, the plugin of the
    agent's machine sets the substitute in place of the next retry prompt.
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and

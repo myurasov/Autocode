@@ -1777,10 +1777,16 @@ describe('HelpPage', () => {
       'not retried',
       'retries ran out',
       'autocode retry AGENT',
-      'provider.auth',
       'provider.invalid-request',
       'provider.unknown',
       'provider.unsupported-operation',
+      // 1.5.1 (the owner, 2026-12-13: an agent "seems to error out with
+      // 403 and no recovery attempts"): a refused request is retried
+      'A refused request (provider.auth: HTTP 401 or 403) is retried like ' +
+        'any other failure',
+      'It counts for the model fallback',
+      'an alert says that the provider refused the request and that ' +
+        'Autocode retries it',
       'provider.content-filter',
       'agent.filter_recovery',
       'The alert closes by itself once the agent works again',

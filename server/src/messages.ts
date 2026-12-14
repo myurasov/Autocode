@@ -1427,6 +1427,8 @@ export class Inbox {
         "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
           "AND closed_at IS NULL AND (title LIKE '% not retried' " +
           "OR title LIKE '%: its turns still fail after %' " +
+          // 1.5.1: a refused request, which is retried
+          "OR title LIKE '%: its provider refused the request (%' " +
           // 1.5.0: a move to a substitute that could not be made
           "OR title LIKE '%: could not go on with %')",
       )

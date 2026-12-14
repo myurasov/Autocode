@@ -465,7 +465,6 @@ describe("limits and alerts", () => {
       server: { "agent.filter_recovery": "off" },
     })
     for (const type of [
-      "provider.auth",
       "provider.invalid-request",
       "provider.content-filter",
       "provider.unknown",
@@ -478,26 +477,153 @@ describe("limits and alerts", () => {
       })
       await ended("succeeded")
     }
-    await fail("provider.auth")
+    await fail("provider.invalid-request")
     t.clock.advance(10 * MIN)
     expect(await tick()).toEqual([])
     const titles = (await alerts()).map((i: any) => i.title)
     expect(titles).toContain(
-      "Agent team:a: its turn failed (provider.auth); not retried",
+      "Agent team:a: its turn failed (provider.invalid-request); not retried",
     )
+  })
+
+  /*
+   * 1.5.1 (the owner, 2026-12-13: an agent "seems to error out with 403
+   * and no recovery attempts"). OpenCode types every HTTP 401 and 403
+   * provider.auth: a key that is wrong, and a refusal that passes (seen: a
+   * gateway's own "403 Forbidden" page the day after its outage). Through
+   * 1.5.0 it was not retried: the agent stood in the error state, its
+   * wakes held, until the owner's Retry.
+   */
+  const REFUSED =
+    "Agent team:a: its provider refused the request (provider.auth); " +
+    "Autocode retries it"
+
+  test("a refused request (provider.auth) is retried as any other failure; the owner is told at once, in one alert that closes when a turn works", async () => {
+    await fail("provider.auth")
+    expect(await agent()).toMatchObject({
+      status: "error",
+      error: {
+        type: "provider.auth",
+        retries: 0,
+        next_retry: "2026-10-28T12:01:00.000Z",
+        retryable: true,
+      },
+    })
+    const [alert] = await alerts()
+    expect(alert.title).toBe(REFUSED)
+    expect(alert.body).toBe(
+      "HTTP 401 or 403: a key that is wrong, expired or without access to " +
+        "the model, or a refusal of the provider's that passes. Autocode " +
+        "retries the turn; when the model has a substitute in Model " +
+        "Fallback, the agent goes on with it after agent.fallback_after " +
+        "such turns in a row. If it does not pass, set the key right in " +
+        "OpenCode on the agent's machine. This alert closes when a turn " +
+        "of the agent works.",
+    )
+    t.clock.advance(MIN)
+    const [prompt] = await tick()
+    expect(prompt).toStartWith("[autocode] retry 1\n\n")
+    expect(prompt).toContain("Your last turn failed: provider.auth")
+    // refused again: the next retry, and no second alert
+    await started()
+    await fail("provider.auth")
+    expect((await alerts()).map((i: any) => i.title)).toEqual([REFUSED])
+    t.clock.advance(MIN)
+    expect((await tick())[0]).toStartWith("[autocode] retry 2\n\n")
+    await started()
+    await ended("succeeded")
+    expect(await alerts()).toEqual([])
+    expect((await agent()).error).toBeUndefined()
+    expect((await kinds("agent.recovered"))[0].data).toEqual({
+      error: "provider.auth",
+      retries: 2,
+    })
+  })
+
+  test("agent.retry_attempts holds for a refused request: when its retries ran out the owner is told so", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
+    await fail("provider.auth")
+    t.clock.advance(MIN)
+    expect((await tick())[0]).toStartWith("[autocode] retry 1 of 1\n\n")
+    await started()
+    await fail("provider.auth")
+    t.clock.advance(10 * MIN)
+    expect(await tick()).toEqual([])
+    expect((await alerts()).map((i: any) => i.title).sort()).toEqual([
+      REFUSED,
+      "Agent team:a: its turns still fail after 1 retries (provider.auth)",
+    ])
+    expect(await agent()).toMatchObject({
+      error: { retries: 1, next_retry: null, retryable: true },
+    })
+  })
+
+  test("at the start, an agent that an earlier version left in the error state after a refused request gets its retries", async () => {
+    await t.stop()
+    const dir = mkdtempSync(join(tmpdir(), "autocode-refused-"))
+    try {
+      t = await testServer({ dataDir: dir })
+      await hello(t, HOST)
+      await registered(t, HOST, "ses_a", "team:a")
+      await registered(t, HOST, "ses_b", "team:b")
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await fail("provider.auth")
+      // one that ran out of its retries stays as it is
+      await owner("PATCH", "/v1/settings", {
+        agents: { "team:b": { "agent.retry_attempts": 1 } },
+      })
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_b",
+          outcome: "failed",
+          error: "provider.auth",
+        },
+      ])
+      // as 1.5.0 left them: no retry planned; team:b after its one retry
+      t.server.db
+        .query("UPDATE agents SET retry_at = NULL WHERE id IN (?, ?)")
+        .run("team:a", "team:b")
+      t.server.db
+        .query("UPDATE agents SET retries = 1 WHERE id = 'team:b'")
+        .run()
+      const clock = t.clock
+      await t.stop()
+      t = await testServer({ dataDir: dir, clock })
+      await hello(t, HOST)
+      expect((await agent()).error).toMatchObject({
+        type: "provider.auth",
+        retries: 0,
+        next_retry: "2026-10-28T12:01:00.000Z",
+        retryable: true,
+      })
+      const other = (await owner("GET", "/v1/agents/team:b")).body.agent
+      expect(other.error).toMatchObject({ retries: 1, next_retry: null })
+      t.clock.advance(MIN)
+      const prompts = await tick()
+      expect(prompts.length).toBe(1)
+      expect(prompts[0]).toStartWith("[autocode] retry 1\n\n")
+    } finally {
+      await t.stop()
+      rmSync(dir, { recursive: true, force: true })
+      // afterEach stops it again: a fresh one to stop
+      t = await testServer()
+    }
   })
 
   test("the owner's retry: one now, also when not retried or after the retries ran out; only in the error state", async () => {
     expect(
       (await owner("POST", "/v1/agents/team:a/retry")).body.error.code,
     ).toBe("not_in_error")
-    await fail("provider.auth")
+    await fail("provider.invalid-request")
     const res = await owner("POST", "/v1/agents/team:a/retry")
     expect(res.status).toBe(200)
     expect(res.body.agent.error.next_retry).toBe("2026-10-28T12:00:00.000Z")
     const [prompt] = await tick()
     expect(prompt).toStartWith("[autocode] retry 1\n\n")
-    expect(prompt).toContain("Your last turn failed: provider.auth")
+    expect(prompt).toContain("Your last turn failed: provider.invalid-request")
     const [requested] = await kinds("retry.requested")
     expect(requested.data).toMatchObject({ by: "owner" })
   })

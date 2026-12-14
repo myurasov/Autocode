@@ -66,8 +66,11 @@ describe("the version", () => {
     // auto switch the model and/or provider after X retries"; "now
     // impolement, deploy builds as we go to our hosts ..., cut a 1.5.0
     // release with full testing"): the model fallback
-    expect(RELEASE).toBe("1.5.0")
-    expect(versionOf(RELEASE, "149")).toBe("1.5.0-build149")
+    // 1.5.1 (the owner, 2026-12-13: an agent "seems to error out with 403
+    // and no recovery attempts"; "fix it, deploy with light tsting so were
+    // unblocked, release 1.5.1"): a refused request is retried
+    expect(RELEASE).toBe("1.5.1")
+    expect(versionOf(RELEASE, "152")).toBe("1.5.1-build152")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

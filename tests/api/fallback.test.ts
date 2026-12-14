@@ -393,7 +393,6 @@ describe("an agent whose model keeps failing", () => {
       }
     }
     for (const error of [
-      "provider.auth",
       "provider.invalid-request",
       "provider.content-filter",
       null,
@@ -785,8 +784,8 @@ describe("the review before 1.5.0", () => {
   test("a failure of another kind after the switch fell due: the stale switch does not go out at the owner's Retry", async () => {
     await once()
     await fails()
-    // a bad key now: another model does not mend that
-    await fails("team:a", "provider.auth")
+    // an invalid request now: another model does not mend that
+    await fails("team:a", "provider.invalid-request")
     expect(types(await sent())).toEqual([])
     expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
     expect(types(await sent())).toEqual(["inject"])
@@ -1031,5 +1030,92 @@ describe("the review before 1.5.0", () => {
       { by: "owner", model: SUB, away_from: HOME },
     ])
     expect(await row()).toMatchObject({ away: 0 })
+  })
+})
+
+/*
+ * 1.5.1. The owner, 2026-12-13: an agent "seems to error out with 403
+ * and no recovery attempts". That agent had gone home to try its own
+ * model, still marked down; its next turn got the gateway's own "403
+ * Forbidden" page, which OpenCode types provider.auth (as every HTTP 401
+ * and 403). Through 1.5.0 that was not retried and did not count as the
+ * provider failing: the agent stood in the error state for eight hours,
+ * though it had worked on its substitute the evening before.
+ */
+describe("a refused request (1.5.1)", () => {
+  const AUTH = "provider.auth"
+
+  test("home on trial, its model still down, the request refused: back on the substitute at that first failure", async () => {
+    await away()
+    t.clock.advance(30 * MIN)
+    const back = await sent()
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    expect(types(await sent())).toEqual([])
+    await fails("team:a", AUTH)
+    const again = await sent()
+    expect(types(again)).toEqual(["model"])
+    expect(again[0].payload).toMatchObject({ model: SUB, effort: "xhigh" })
+    await ack(t, HOST, again[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    const now = await agent()
+    expect(now).toMatchObject({ model: SUB, home_model: HOME })
+    expect(now.error).toBeUndefined()
+    // the model's alert stays; the agent's own closed as it worked again
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down (${INTERNAL}): its agents go on with ${SUB}`,
+    ])
+  })
+
+  test("refused requests count as the provider failing: after agent.fallback_after of them in a row the agent goes on with the substitute, and the model is down", async () => {
+    await fails("team:a", AUTH)
+    expect(types(await sent())).toEqual([])
+    await retried()
+    await fails("team:a", AUTH)
+    await retried()
+    await fails("team:a", AUTH)
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    await ack(t, HOST, ask[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect(retry[0].payload.text).toContain(
+      `your turns failed 3 times in a row on ${HOME} (${AUTH})`,
+    )
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    expect((await kinds("model.down")).at(-1)).toEqual([
+      "team:a",
+      { model: HOME, substitute: SUB, by: "autocode", error: AUTH },
+    ])
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down (${AUTH}): its agents go on with ${SUB}`,
+    ])
+  })
+
+  test("agent.fallback off: a refused request is retried on the agent's own model", async () => {
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback": "off" } },
+    })
+    for (let i = 0; i < 4; i++) {
+      await fails("team:a", AUTH)
+      expect(await retried()).toContain(`Your last turn failed: ${AUTH}`)
+    }
+    expect(await kinds("model.down")).toEqual([])
+    expect((await agent()).model).toBe(HOME)
   })
 })

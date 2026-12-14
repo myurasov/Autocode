@@ -6,7 +6,9 @@
  * stops; failures that would fail the same way again are not retried. The owner
  * can ask for a retry at once. Phase 2 (the owner, 2026-11-09): a reply the
  * content filter blocked is retried once, then the session is compacted and
- * retried (agent.filter_recovery), then the owner is told.
+ * retried (agent.filter_recovery), then the owner is told. 1.5.1 (the owner,
+ * 2026-12-13: an agent "seems to error out with 403 and no recovery
+ * attempts"): a refused request is retried too, and the owner is told at once.
  */
 import type { Database } from "bun:sqlite"
 import {
@@ -19,9 +21,13 @@ import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
 import type { SettingsStore } from "./settings-store.ts"
 
-// OpenCode's error types that fail again the same way: not retried.
+/*
+ * OpenCode's error types that fail again the same way: not retried. Not
+ * provider.auth since 1.5.1: OpenCode gives that type to every HTTP 401
+ * and 403, a key that is wrong and a refusal that passes alike (seen: a
+ * gateway's own "403 Forbidden" page the day after its outage).
+ */
 export const NOT_RETRIED = new Set([
-  "provider.auth",
   "provider.invalid-request",
   "provider.content-filter",
   "provider.unknown",
@@ -32,6 +38,9 @@ export const retryable = (type: string) => !NOT_RETRIED.has(type)
 
 // The content filter's block: recovered from by Phase 2's steps.
 export const FILTER = "provider.content-filter"
+
+// A refused request (HTTP 401 or 403): retried, and the owner is told.
+export const REFUSED = "provider.auth"
 
 /*
  * A turn that could not start because OpenCode has no way to run the
@@ -563,6 +572,9 @@ export class Retries {
         })
       return
     }
+    // 1.5.1: a refused request is retried, and counts as the provider
+    // failing; a key that is wrong needs the owner's hand: he is told
+    if (type === REFUSED) this.tellRefused(agent)
     // 1.5.0: the provider keeps failing, and the agent's model has a
     // substitute: the agent goes on with it, in place of a retry
     if (error && type !== NO_ROUTE) {
@@ -574,6 +586,51 @@ export class Retries {
     }
     if (this.plan(agent, failed)) return
     this.exhausted(agent, row, type)
+  }
+
+  // A refused request: one alert for the agent while it is open. It
+  // closes when a turn of the agent works (Inbox.closeErrorAlerts).
+  private tellRefused(agent: string) {
+    const title =
+      `Agent ${agent}: its provider refused the request (${REFUSED}); ` +
+      "Autocode retries it"
+    const open = this.db
+      .query(
+        "SELECT 1 FROM inbox WHERE kind = 'alert' AND closed_at IS NULL " +
+          "AND agent_id = ? AND title = ?",
+      )
+      .get(agent, title)
+    if (open) return
+    this.inbox.open("alert", {
+      agent,
+      title,
+      body:
+        "HTTP 401 or 403: a key that is wrong, expired or without access " +
+        "to the model, or a refusal of the provider's that passes. " +
+        "Autocode retries the turn; when the model has a substitute in " +
+        "Model Fallback, the agent goes on with it after " +
+        "agent.fallback_after such turns in a row. If it does not pass, " +
+        "set the key right in OpenCode on the agent's machine. This alert " +
+        "closes when a turn of the agent works.",
+    })
+  }
+
+  /*
+   * At the server's start (1.5.1): an agent that an earlier version left
+   * in the error state after a refused request, which it did not retry
+   * (no retry planned, no move to a substitute under way, its retries not
+   * run out), gets its retries: the first one an interval from now. One
+   * whose retry runs right now is planned too, which changes nothing: the
+   * end of that turn plans anew or clears the error.
+   */
+  revive() {
+    for (const r of this.db
+      .query(
+        "SELECT id FROM agents WHERE error = ? AND retry_at IS NULL " +
+          "AND COALESCE(fallback_step, 0) = 0",
+      )
+      .all(REFUSED) as { id: string }[])
+      this.plan(r.id, this.row(r.id))
   }
 
   // The usual retries go on for an agent in the error state (its move to
