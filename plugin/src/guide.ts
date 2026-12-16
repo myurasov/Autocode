@@ -12,11 +12,12 @@ import guideSource from "../../autocode.consumer.agent.md" with { type: "text" }
 export const SKILL_ID = "autocode"
 
 /*
- * What an agent decides by whether to load the whole guide: OpenCode puts
- * this in every session's system text. It says when (1.5.3): once, at the
- * first set-up. It used to name "prompts that start with [autocode]" among
- * what the skill is for, and agents loaded the 38,000 characters again
- * after each compaction ("compaction done" is such a prompt).
+ * What an agent goes by when it decides whether to load the whole guide:
+ * OpenCode puts this in every session's system text. It says when (1.5.3):
+ * once, at the first set-up. It used to name "prompts that start with
+ * [autocode]" among what the skill is for, and agents loaded the 38,000
+ * characters again after each compaction ("compaction done" is such a
+ * prompt).
  */
 export const SKILL_DESCRIPTION =
   "Autocode's whole guide (long): what it is and how to use it. Load it " +

@@ -73,8 +73,11 @@ describe("the version", () => {
     // was no longer offered: "but im pretty sure max is still offrered
     // for that endpoint"; and "yes" to setting it back): the effort's
     // way back
-    expect(RELEASE).toBe("1.5.2")
-    expect(versionOf(RELEASE, "154")).toBe("1.5.2-build154")
+    // 1.5.3 (the owner, 2026-12-15: "2 yes" to a description that has an
+    // agent load the whole guide once, then "now"): the guide is loaded
+    // once
+    expect(RELEASE).toBe("1.5.3")
+    expect(versionOf(RELEASE, "155")).toBe("1.5.3-build155")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

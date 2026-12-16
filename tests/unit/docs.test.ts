@@ -1358,3 +1358,21 @@ test("the reference names the Settings tab's sections as they are, and the Agent
     expect(ref, part).toContain(part)
   expect(ref).not.toContain("Resolved for an Agent")
 })
+
+// The review before 1.5.3: the snippet said "load the `autocode` skill once
+// for the details" in a sentence of its own. A project's AGENTS.md is read
+// in every model call, and after a compaction an agent cannot tell whether
+// "once" has happened: the whole guide is loaded as it registers, not later.
+test("the reference's snippet for a project has the guide loaded as the session registers", () => {
+  const ref = flat("reference.md")
+  expect(ref).toContain(
+    "shows you unregistered, register as `<project>:<role>:<name>` and " +
+      "load the `autocode` skill for the details.",
+  )
+  expect(ref).not.toContain("skill once for the details")
+  // when an agent loads the whole guide (1.5.3)
+  expect(ref).toContain(
+    "The skill's description tells an agent when to load it: once, when " +
+      "it first sets Autocode up.",
+  )
+})

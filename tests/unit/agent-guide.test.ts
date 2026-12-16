@@ -1026,11 +1026,13 @@ test("the line for registered sessions points to the tools and to one part of th
       "plain words.",
   )
   expect(line).not.toContain("skill")
-  // the topics it gives as examples exist, and the tool names them all
-  for (const topic of ["wakes", "messages"]) {
+  // the topics it gives as examples exist, and the tool's `topic` names
+  // every topic (the review before 1.5.3: the tool's description has
+  // "wakes" and "messages" without its list of topics too)
+  for (const topic of ["wakes", "messages"])
     expect(TOPICS as readonly string[]).toContain(topic)
-    expect(ME_TOOL.description).toContain(topic)
-  }
+  const named = ME_TOOL.input.properties.topic.description
+  for (const topic of TOPICS) expect(named).toContain(topic)
 })
 
 /*
