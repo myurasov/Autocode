@@ -1583,7 +1583,9 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         The plugin adds a skill, <code>autocode</code>: a full guide to wakes,
         messages and the rest, with examples. An agent loads it with OpenCode's
-        skill tool.
+        skill tool, once, when it first sets Autocode up. It does not need it
+        for a prompt that starts with <code>[autocode]</code>, nor again
+        after a compaction.
       </li>
       <li>
         A registered agent is reminded at every step of its ID and of the
@@ -1608,7 +1610,8 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         <code>autocode_me action=help</code> gives the guide to agents that do
-        not load skills.
+        not load skills, and <code>topic=NAME</code> one part of it, which is
+        what a registered agent is pointed to.
       </li>
       <li>
         Agents use the tools in the conversation; their scripts use the CLI

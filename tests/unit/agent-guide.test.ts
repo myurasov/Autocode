@@ -14,6 +14,7 @@ import {
   guideText,
   helpText,
   parseGuide,
+  SKILL_DESCRIPTION,
   TOPICS,
 } from "../../plugin/src/guide.ts"
 import {
@@ -1011,14 +1012,63 @@ describe("the guide", () => {
   })
 })
 
-test("the line for registered sessions points to the tools and the guide", () => {
-  expect(agentLine("team:a", "api-test")).toBe(
+// 1.5.3: the line names the help tool with a topic, not the skill (a
+// registered session has set Autocode up; the whole guide is 38,000
+// characters).
+test("the line for registered sessions points to the tools and to one part of the guide", () => {
+  const line = agentLine("team:a", "api-test")
+  expect(line).toBe(
     "This session is Autocode agent `team:a` on server `api-test`. Use " +
       "the `autocode_*` tools (not the `autocode` CLI); `autocode_me " +
-      "action=help` or the `autocode` skill explains exactly how wakes " +
-      "and messages work. Write to the owner briefly: only what they " +
-      "need, the point first, in plain words.",
+      "action=help topic=NAME` explains exactly how one part works " +
+      "(`wakes`, `messages` and the other topics the tool names). Write " +
+      "to the owner briefly: only what they need, the point first, in " +
+      "plain words.",
   )
+  expect(line).not.toContain("skill")
+  // the topics it gives as examples exist, and the tool names them all
+  for (const topic of ["wakes", "messages"]) {
+    expect(TOPICS as readonly string[]).toContain(topic)
+    expect(ME_TOOL.description).toContain(topic)
+  }
+})
+
+/*
+ * 1.5.3 (the owner, 2026-12-15: "2 yes"): the description said the skill is
+ * for "prompts that start with [autocode]", and "compaction done" is one, so
+ * an agent loaded the whole guide again after each compaction. OpenCode puts
+ * the description in every session's system text: it is what an agent decides
+ * by.
+ */
+describe("the skill's description says when to load the whole guide", () => {
+  test("its text", () => {
+    expect(SKILL_DESCRIPTION).toBe(
+      "Autocode's whole guide (long): what it is and how to use it. Load " +
+        "it once, when you first set Autocode up in a session: registering " +
+        "as an agent, wakes (prompts injected later, on a schedule or when " +
+        "idle), messages between agents and the owner, locks shared by " +
+        "agents. Not for a prompt that starts with [autocode], and not " +
+        "again after a compaction: the prompt says what to do, and " +
+        "autocode_me action=help topic=NAME gives one part.",
+    )
+  })
+
+  test("an [autocode] prompt and a compaction are named as no reason to load it", () => {
+    // nothing before the "Not for" says [autocode] or compaction
+    const [when, not] = SKILL_DESCRIPTION.split("Not for ")
+    expect(not).toBeDefined()
+    expect(when).not.toContain("[autocode]")
+    expect(when).not.toContain("compaction")
+    expect(not).toContain("a prompt that starts with [autocode]")
+    expect(not).toContain("not again after a compaction")
+  })
+
+  test("it names the way to one part, which is far shorter than the whole", () => {
+    expect(SKILL_DESCRIPTION).toContain("autocode_me action=help topic=NAME")
+    const whole = guideText(FACTS).length
+    for (const topic of TOPICS)
+      expect(helpText(FACTS, topic).length).toBeLessThan(whole / 3)
+  })
 })
 
 // The owner, 2026-11-09: "why messages/questions to owner are so long. i

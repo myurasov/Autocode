@@ -1702,7 +1702,11 @@ describe("the plugin in-process, tier 0b", () => {
     const [skill, ...more] = fake.skills()
     expect(more).toEqual([])
     expect(skill).toMatchObject({ id: "autocode", name: "Autocode" })
-    expect(skill.description).toContain("[autocode]")
+    // 1.5.3: the description says when to load the whole guide
+    expect(skill.description).toContain("Load it once")
+    expect(skill.description).toContain(
+      "Not for a prompt that starts with [autocode]",
+    )
     expect(skill.path).toMatch(/^\/.*SKILL\.md$/)
     expect(skill.content).toContain("`api-test`")
     for (const name of ["autocode_me", "autocode_wake", "autocode_message"])
@@ -1733,9 +1737,10 @@ describe("the plugin in-process, tier 0b", () => {
       text:
         "This session is Autocode agent `inproc:guide` on server `api-test`. " +
         "Use the `autocode_*` tools (not the `autocode` CLI); `autocode_me " +
-        "action=help` or the `autocode` skill explains exactly how wakes and " +
-        "messages work. Write to the owner briefly: only what they need, " +
-        "the point first, in plain words.",
+        "action=help topic=NAME` explains exactly how one part works " +
+        "(`wakes`, `messages` and the other topics the tool names). Write " +
+        "to the owner briefly: only what they need, the point first, in " +
+        "plain words.",
     }
     await until(async () => (await context("ses_guide")).length === 1, {
       what: "the registration to reach the plugin",

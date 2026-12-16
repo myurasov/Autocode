@@ -389,7 +389,9 @@ OpenCode's own question tool and its permission prompts also reach you through A
 
 [`autocode.consumer.agent.md`](autocode.consumer.agent.md) is the exact text that agents get.
 
-- The plugin gives it to every session as the `autocode` skill.
+- The plugin gives it to every session as the `autocode` skill. The skill's description tells an agent when to load
+  it: once, when it first sets Autocode up. An agent does not need it for a prompt that starts with `[autocode]`,
+  nor again after a compaction: the prompt says what to do, and one part of the guide is far shorter.
 - `autocode_me action=help` returns it whole, or `topic=` one part: `overview`, `delivery`, `wakes`, `checks`,
   `recipes`, `messages`, `owner`, `locks`, `asks`, `costs`, `jobs`, `prompts`, `scripts`, `trouble`.
 - Once a session is registered, each model call carries one extra line of system text that names its agent ID.

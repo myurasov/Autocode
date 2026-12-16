@@ -11,11 +11,21 @@ import guideSource from "../../autocode.consumer.agent.md" with { type: "text" }
 
 export const SKILL_ID = "autocode"
 
+/*
+ * What an agent decides by whether to load the whole guide: OpenCode puts
+ * this in every session's system text. It says when (1.5.3): once, at the
+ * first set-up. It used to name "prompts that start with [autocode]" among
+ * what the skill is for, and agents loaded the 38,000 characters again
+ * after each compaction ("compaction done" is such a prompt).
+ */
 export const SKILL_DESCRIPTION =
-  "Autocode: what it is and how to use it. Registering this session as an " +
+  "Autocode's whole guide (long): what it is and how to use it. Load it " +
+  "once, when you first set Autocode up in a session: registering as an " +
   "agent, wakes (prompts injected later, on a schedule or when idle), " +
-  "messages between agents and the owner, locks shared by agents, and " +
-  "prompts that start with [autocode]."
+  "messages between agents and the owner, locks shared by agents. Not for " +
+  "a prompt that starts with [autocode], and not again after a " +
+  "compaction: the prompt says what to do, and autocode_me action=help " +
+  "topic=NAME gives one part."
 
 export interface GuideFacts {
   serverId?: string
@@ -120,8 +130,9 @@ export function agentLine(agent: string, serverId?: string): string {
     `This session is Autocode agent \`${agent}\`` +
     (serverId ? ` on server \`${serverId}\`` : "") +
     ". Use the `autocode_*` tools (not the `autocode` CLI); " +
-    "`autocode_me action=help` or the `autocode` skill explains exactly " +
-    "how wakes and messages work. Write to the owner briefly: only what " +
-    "they need, the point first, in plain words."
+    "`autocode_me action=help topic=NAME` explains exactly how one part " +
+    "works (`wakes`, `messages` and the other topics the tool names). " +
+    "Write to the owner briefly: only what they need, the point first, " +
+    "in plain words."
   )
 }
