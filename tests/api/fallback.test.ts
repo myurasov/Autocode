@@ -1183,3 +1183,110 @@ describe("a refused request (1.5.1)", () => {
     expect((await agent()).model).toBe(HOME)
   })
 })
+
+/*
+ * 1.5.4. The owner, 2026-12-18, of an agent that stood in the error state
+ * for 54 hours after the program that runs its model exited at a turn's
+ * start (OpenCode types that provider.unknown, which was not retried):
+ * "lets do retries and if the error persist, switch to another model (add
+ * setting for that)". The setting is agent.fallback_unknown.
+ */
+describe("a failure OpenCode cannot name (1.5.4)", () => {
+  const UNKNOWN = "provider.unknown"
+  // Its retries come after waits that double: one interval, two, four.
+  async function retriedAfter(minutes: number): Promise<string> {
+    t.clock.advance(minutes * MIN - 1000)
+    expect(types(await sent())).toEqual([])
+    t.clock.advance(1000)
+    const out = await sent()
+    expect(types(out)).toEqual(["inject"])
+    await ack(t, HOST, out[0].id, { ok: true })
+    return out[0].payload.text
+  }
+
+  test("it counts as the model failing: after agent.fallback_after of them in a row the agent goes on with the substitute, and the model is marked down", async () => {
+    // on by default
+    const view = (await owner("GET", "/v1/settings")).body
+    expect(view.schema["agent.fallback_unknown"]).toMatchObject({
+      scope: "agent",
+      topic: "Model Fallback",
+      kind: "enum",
+      default: "on",
+      values: ["on", "off"],
+    })
+    await fails("team:a", UNKNOWN)
+    expect(types(await sent())).toEqual([])
+    expect(await retriedAfter(1)).toContain(`Your last turn failed: ${UNKNOWN}`)
+    await fails("team:a", UNKNOWN)
+    await retriedAfter(2)
+    await fails("team:a", UNKNOWN)
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    expect(ask[0].payload).toMatchObject({ model: SUB, effort: "xhigh" })
+    await ack(t, HOST, ask[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect(retry[0].payload.text).toContain(
+      `your turns failed 3 times in a row on ${HOME} (${UNKNOWN})`,
+    )
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
+    expect((await kinds("model.down")).at(-1)).toEqual([
+      "team:a",
+      { model: HOME, substitute: SUB, by: "autocode", error: UNKNOWN },
+    ])
+    // the agent's own alert closed as it worked again; the model's stays
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down (${UNKNOWN}): its agents go on with ${SUB}`,
+    ])
+  })
+
+  test("agent.fallback_unknown off: it is only retried, on the agent's own model; another failure of the provider's still counts", async () => {
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_unknown": "off" } },
+    })
+    for (const minutes of [1, 2, 4, 8]) {
+      await fails("team:a", UNKNOWN)
+      expect(await retriedAfter(minutes)).toContain(
+        `Your last turn failed: ${UNKNOWN}`,
+      )
+    }
+    expect(await kinds("model.down")).toEqual([])
+    expect((await agent()).model).toBe(HOME)
+    // the setting is about this type only
+    await succeeds()
+    const ask = await failsToSwitch()
+    expect(ask.payload).toMatchObject({ model: SUB })
+  })
+
+  test("with it off the failures are not counted either: three of them, then one of the provider's, and the agent stays", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_unknown": "off" },
+    })
+    for (const minutes of [1, 2, 4]) {
+      await fails("team:a", UNKNOWN)
+      await retriedAfter(minutes)
+    }
+    await fails()
+    expect(types(await sent())).toEqual([])
+    expect((await agent()).model).toBe(HOME)
+  })
+
+  test("a model without a row: the failures are retried, and nothing is asked of the plugin", async () => {
+    await joins("team:b", { model: "solo/model" })
+    for (const minutes of [1, 2, 4]) {
+      await fails("team:b", UNKNOWN)
+      t.clock.advance(minutes * MIN)
+      const out = await sent()
+      expect(types(out)).toEqual(["inject"])
+      await ack(t, HOST, out[0].id, { ok: true })
+    }
+    expect((await agent("team:b")).model).toBe("solo/model")
+    expect(await kinds("model.down")).toEqual([])
+  })
+})

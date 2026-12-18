@@ -267,6 +267,22 @@ export const SETTINGS: Record<string, SettingDef> = {
       "failed turns in a row on a model before the agent goes on with " +
       "its substitute",
   },
+  // 1.5.4 (the owner, 2026-12-18, of an agent that stood in the error
+  // state after the program that runs its model exited: "lets do retries
+  // and if the error persist, switch to another model (add setting for
+  // that)"): whether a failure OpenCode cannot name counts for the
+  // fallback, as the provider's own failures do.
+  "agent.fallback_unknown": {
+    kind: "enum",
+    scope: "agent",
+    topic: "Model Fallback",
+    default: "on",
+    values: ["on", "off"],
+    help:
+      "a turn that failed for a reason OpenCode could not name " +
+      "(provider.unknown): count it as the model failing (on), or only " +
+      "retry it (off)",
+  },
   "agent.fallback_return": {
     kind: "duration",
     scope: "agent",

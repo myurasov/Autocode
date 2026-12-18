@@ -467,7 +467,7 @@ describe("limits and alerts", () => {
     for (const type of [
       "provider.invalid-request",
       "provider.content-filter",
-      "provider.unknown",
+      // not provider.unknown since 1.5.4: it is retried (below)
       "provider.unsupported-operation",
     ]) {
       await fail(type)
@@ -652,6 +652,194 @@ describe("limits and alerts", () => {
     await started()
     await fail("provider.auth")
     expect((await alerts()).map((i: any) => i.title)).toEqual([REFUSED])
+  })
+
+  /*
+   * 1.5.4 (the owner, 2026-12-18: an agent "was stuck with error / Error:
+   * Claude Code process exited with code 1 [...] how we can automaticallyn
+   * recover from errors like thos?"; then "lets do retries and if the
+   * error persist, switch to another model (add setting for that)").
+   * OpenCode gives provider.unknown to what it cannot name: mostly the
+   * program that runs a model exiting or stalling. Through 1.5.3 it was
+   * not retried: that agent stood in the error state for 54 hours, though
+   * the same start worked at the next try.
+   */
+  const UNKNOWN = "provider.unknown"
+  const UNNAMED =
+    "Agent team:a: its turn failed for a reason OpenCode could not name " +
+    "(provider.unknown)"
+  const at = (ms: number) => new Date(ms).toISOString()
+
+  test("a failure OpenCode cannot name (provider.unknown) is retried; the owner is told once, in an alert that closes when a turn works", async () => {
+    await fail(UNKNOWN)
+    expect(await agent()).toMatchObject({
+      status: "error",
+      error: {
+        type: UNKNOWN,
+        retries: 0,
+        next_retry: "2026-10-28T12:01:00.000Z",
+        retryable: true,
+      },
+    })
+    const [alert] = await alerts()
+    expect(alert.title).toBe(UNNAMED)
+    expect(alert.body).toBe(
+      "Often the program that runs the model exited or stalled: a login " +
+        "that is missing, a network failure, a run that ended with an " +
+        "error. The error's text is in the agent's session. Autocode " +
+        "retries the turn, waiting twice as long each time, at most an " +
+        "hour; when the model has a substitute in Model Fallback and " +
+        "agent.fallback_unknown is on, the agent goes on with it after " +
+        "agent.fallback_after such turns in a row. This alert closes when " +
+        "a turn of the agent works.",
+    )
+    t.clock.advance(MIN)
+    const [prompt] = await tick()
+    expect(prompt).toStartWith("[autocode] retry 1\n\n")
+    expect(prompt).toContain("Your last turn failed: provider.unknown")
+    await started()
+    await ended("succeeded")
+    expect(await alerts()).toEqual([])
+    expect((await agent()).error).toBeUndefined()
+    expect((await kinds("agent.recovered"))[0].data).toEqual({
+      error: UNKNOWN,
+      retries: 1,
+    })
+  })
+
+  test("its waits double: an interval, then twice the wait each time, at most an hour apart; one alert all the while", async () => {
+    await fail(UNKNOWN)
+    let n = 0
+    for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      expect((await agent()).error, `wait ${minutes}`).toMatchObject({
+        retries: n,
+        next_retry: at(t.clock.now() + minutes * MIN),
+      })
+      // not a second before its time
+      t.clock.advance(minutes * MIN - SEC)
+      expect(await tick()).toEqual([])
+      t.clock.advance(SEC)
+      const [prompt] = await tick()
+      n += 1
+      expect(prompt).toStartWith(`[autocode] retry ${n}\n\n`)
+      await started()
+      await fail(UNKNOWN)
+    }
+    expect((await alerts()).map((i: any) => i.title)).toEqual([UNNAMED])
+    // another failure's retries come an interval apart, as ever
+    await ended("succeeded")
+    await fail("provider.internal")
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail("provider.internal")
+    expect((await agent()).error).toMatchObject({
+      retries: 1,
+      next_retry: at(t.clock.now() + MIN),
+    })
+  })
+
+  test("an interval longer than an hour is the wait itself; agent.retry_attempts holds, and the owner is told when the retries ran out", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_interval": "2h", "agent.retry_attempts": 2 },
+    })
+    await fail(UNKNOWN)
+    for (const n of [1, 2]) {
+      expect((await agent()).error.next_retry).toBe(
+        at(t.clock.now() + 120 * MIN),
+      )
+      t.clock.advance(120 * MIN)
+      expect((await tick())[0]).toStartWith(`[autocode] retry ${n} of 2\n\n`)
+      await started()
+      await fail(UNKNOWN)
+    }
+    expect(await agent()).toMatchObject({
+      error: { retries: 2, next_retry: null, retryable: true },
+    })
+    t.clock.advance(600 * MIN)
+    expect(await tick()).toEqual([])
+    expect((await alerts()).map((i: any) => i.title).sort()).toEqual([
+      UNNAMED,
+      "Agent team:a: its turns still fail after 2 retries (provider.unknown)",
+    ])
+  })
+
+  test("the alert about a failure without a name comes once in an error state: closed by hand, it does not come back with the next retry", async () => {
+    await fail(UNKNOWN)
+    const [alert] = await alerts()
+    const closed = await owner("POST", `/v1/inbox/${alert.id}/close`)
+    expect(closed.status).toBeLessThan(300)
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail(UNKNOWN)
+    expect(await alerts()).toEqual([])
+    // after the agent worked, a new failure is told again
+    await owner("POST", "/v1/agents/team:a/retry")
+    expect((await tick()).length).toBe(1)
+    await started()
+    await ended("succeeded")
+    await fail(UNKNOWN)
+    expect((await alerts()).map((i: any) => i.title)).toEqual([UNNAMED])
+  })
+
+  test("at the start, an agent that an earlier version left in the error state with provider.unknown gets its retries, and the old alert closes", async () => {
+    await t.stop()
+    const dir = mkdtempSync(join(tmpdir(), "autocode-unknown-"))
+    try {
+      t = await testServer({ dataDir: dir })
+      await hello(t, HOST)
+      await registered(t, HOST, "ses_a", "team:a")
+      await registered(t, HOST, "ses_b", "team:b")
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await fail(UNKNOWN)
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_b",
+          outcome: "failed",
+          error: "provider.invalid-request",
+        },
+      ])
+      // as 1.5.3 left them: no retry planned, and the alert it opened
+      const db = t.server.db
+      db.query("UPDATE agents SET retry_at = NULL").run()
+      db.query(
+        "UPDATE inbox SET title = 'Agent team:a: its turn failed " +
+          "(provider.unknown); not retried' WHERE agent_id = 'team:a'",
+      ).run()
+      const clock = t.clock
+      await t.stop()
+      t = await testServer({ dataDir: dir, clock })
+      await hello(t, HOST)
+      expect(await agent()).toMatchObject({
+        status: "error",
+        error: {
+          type: UNKNOWN,
+          retries: 0,
+          next_retry: "2026-10-28T12:01:00.000Z",
+          retryable: true,
+        },
+      })
+      // what the old alert said no longer holds
+      expect(await alerts()).toEqual([])
+      // a failure that is still not retried stays as it was
+      const other = (await owner("GET", "/v1/agents/team:b")).body.agent
+      expect(other.error).toMatchObject({
+        type: "provider.invalid-request",
+        next_retry: null,
+        retryable: false,
+      })
+      t.clock.advance(MIN)
+      const prompts = await tick()
+      expect(prompts.length).toBe(1)
+      expect(prompts[0]).toStartWith("[autocode] retry 1\n\n")
+    } finally {
+      await t.stop()
+      rmSync(dir, { recursive: true, force: true })
+      // afterEach stops it again: a fresh one to stop
+      t = await testServer()
+    }
   })
 
   test("the owner's retry: one now, also when not retried or after the retries ran out; only in the error state", async () => {

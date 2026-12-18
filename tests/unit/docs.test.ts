@@ -1376,3 +1376,29 @@ test("the reference's snippet for a project has the guide loaded as the session 
       "it first sets Autocode up.",
   )
 })
+
+// 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error persist,
+// switch to another model (add setting for that)"): a failure OpenCode
+// cannot name is retried, and counts for the model fallback.
+test("the reference and the agents' guide say that a failure OpenCode cannot name is retried", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "Two error types fail the same way again",
+    "**A failure that OpenCode cannot name is retried.**",
+    "waits twice as long each time",
+    "while `agent.fallback_unknown` is `on`, the default",
+    "The error's text is in the agent's session, not in the alert.",
+    "A failure that OpenCode cannot name (`provider.unknown`) counts " +
+      "since 1.5.4, unless `agent.fallback_unknown` is `off`.",
+    "| `agent.fallback_unknown` | `on` |",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("Three error types fail the same way again")
+  // the agents' guide: a refused request is retried since 1.5.1, and so
+  // is this one; a bad request is not
+  const guide = flat("autocode.consumer.agent.md")
+  expect(guide).toContain(
+    "Errors that would fail again (a bad request) are not retried",
+  )
+  expect(guide).not.toContain("(authentication, a bad request)")
+})

@@ -1233,12 +1233,11 @@ Your last turn failed: provider.internal (...). Continue where you left off.
   says so.
 - **To stop the retries of one agent,** pause it: `autocode pause AGENT`.
 
-**Errors that are not retried.** Three error types fail the same way again, so Autocode sends no retry, and an Inbox
+**Errors that are not retried.** Two error types fail the same way again, so Autocode sends no retry, and an Inbox
 alert says so:
 
 - `provider.invalid-request`
 - `provider.unsupported-operation`
-- `provider.unknown`
 
 The names are OpenCode's. Fix the cause, for example the model's name. Then press **Retry** on the Agents tab, or
 run `autocode retry AGENT`. Both also work after the retries ran out.
@@ -1260,6 +1259,26 @@ with its own "403 Forbidden" page for a while.
   fallback off for that agent (`agent.fallback off`) until you have.
 - **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.1 or later.
+
+**A failure that OpenCode cannot name is retried.** OpenCode calls a failure that it cannot put elsewhere
+`provider.unknown`. Mostly the program that runs the model exited or stalled: a login that is missing, a network
+failure, a run that ended with an error.
+
+- **Autocode retries it, and waits twice as long each time:** first after `agent.retry_interval`, then after 2, 4,
+  8, 16 and 32 minutes with the default, then every hour. So a failure that does not pass puts about thirty
+  prompts a day in the session, not one every minute. `agent.retry_attempts` holds as for any failure. An
+  `agent.retry_interval` of more than an hour is the wait itself.
+- **If it persists, the agent goes on with its model's substitute.** Such a failure counts for the model fallback
+  (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) while `agent.fallback_unknown` is `on`, the
+  default. Set it `off` for an agent that is only to be retried. A model without a row in the table has no
+  substitute: give it one with `autocode fallback set MODEL SUBSTITUTE`.
+- **You are told once.** One Inbox alert says that the turn failed for a reason OpenCode could not name. The
+  error's text is in the agent's session, not in the alert. The alert closes when a turn of the agent works, and
+  one that you close does not come back while the agent stays in that error.
+- **A failure that is about one session only** (a provider's safeguard that flagged a message) has this type
+  too. After three in a row the agent moves, and its model is marked down until a turn works on it.
+- **Through 1.5.3 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
+  that such a version left there is retried by itself once the server runs 1.5.4 or later.
 
 These alerts close by themselves once a turn of the agent succeeds again.
 
@@ -1379,8 +1398,9 @@ models' names, not which ones you trust.
 **When an agent moves.**
 
 1. A turn fails by the provider's doing: an error that Autocode retries. A refused request (`provider.auth`: HTTP
-   401 or 403) counts since 1.5.1. An invalid request and a blocked reply do not count: another model does not
-   mend those.
+   401 or 403) counts since 1.5.1. A failure that OpenCode cannot name (`provider.unknown`) counts since 1.5.4,
+   unless `agent.fallback_unknown` is `off`. An invalid request and a blocked reply do not count: another model
+   does not mend those.
 2. After `agent.fallback_after` such failures in a row (3), and when the agent's model has a row, the plugin of the
    agent's machine sets the substitute in place of the next retry prompt.
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
@@ -2627,6 +2647,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 |---|---|---|
 | `agent.fallback` | `on` | when the agent's model keeps failing: `on`, it goes on with the model's substitute; `off`, it stays and is retried (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
 | `agent.fallback_after` | `3` | failed turns in a row on a model before the agent goes on with its substitute |
+| `agent.fallback_unknown` | `on` | a turn that failed for a reason OpenCode could not name (`provider.unknown`): `on`, it counts as the model failing; `off`, it is only retried |
 | `agent.fallback_return` | `30m` | the agent's own model is tried again this long after the agent left it (at most 8 hours). `0`: only once the model is marked up |
 
 Durations look like `90s`, `5m`, `3h`, `7d` or `1h30m`.

@@ -729,7 +729,6 @@ autocode settings set agent.compact_at \
     </p>
     <ul>
       <li><code>provider.invalid-request</code>: an invalid request;</li>
-      <li><code>provider.unknown</code>: an unknown model;</li>
       <li>
         <code>provider.unsupported-operation</code>: something the model does
         not support.
@@ -748,6 +747,17 @@ autocode settings set agent.compact_at \
         You are told at once all the same: an alert says that the provider
         refused the request and that Autocode retries it. If it does not
         pass, set the key right in OpenCode on the agent's machine.
+      </li>
+      <li>
+        A failure that OpenCode cannot name (<code>provider.unknown</code>)
+        is retried. Mostly the program that runs the model exited or
+        stalled: a login that is missing, a network failure, a run that
+        ended with an error. Autocode retries it, waiting twice as long each
+        time, at most an hour. If it persists and the model has a substitute,
+        the agent goes on with it, as for a model that keeps failing;
+        <code>agent.fallback_unknown</code> <code>off</code> leaves the agent
+        on its model. You get one alert; the error's text is in the agent's
+        session.
       </li>
       <li>
         A reply that the provider's content filter blocked
@@ -2728,6 +2738,15 @@ autocode settings --agent kaggle:lead</pre
           <td>
             failed turns in a row on a model before the agent goes on with its
             substitute
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.fallback_unknown</code></td>
+          <td>on</td>
+          <td>
+            a turn that failed for a reason OpenCode could not name
+            (<code>provider.unknown</code>): it counts as the model failing
+            (<code>on</code>), or is only retried (<code>off</code>)
           </td>
         </tr>
         <tr>

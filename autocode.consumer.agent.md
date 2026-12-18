@@ -115,8 +115,8 @@ another), up to `agent.retry_attempts` times (no limit unless set):
 `[autocode] retry 2`, then "Your last turn failed: provider.internal
 (...). Continue where you left off.", then whatever waited. Pick up
 the work where it stopped. A turn that succeeds ends the error state.
-Errors that would fail again (authentication, a bad request) are not
-retried; the owner is told.
+Errors that would fail again (a bad request) are not retried; the
+owner is told.
 
 A reply the provider's content filter blocked is retried once:
 `[autocode] retry 1 (blocked reply)` asks you to write it again in

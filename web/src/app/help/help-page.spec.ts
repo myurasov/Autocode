@@ -737,6 +737,7 @@ describe('HelpPage', () => {
       ['agent.effort_return', '10m'],
       ['agent.fallback', 'on'],
       ['agent.fallback_after', '3'],
+      ['agent.fallback_unknown', 'on'],
       ['agent.fallback_return', '30m'],
     ]);
     // the model fallback, where failed turns are explained, and its
@@ -752,6 +753,9 @@ describe('HelpPage', () => {
       'An agent goes back to its own model between turns',
     ])
       expect(section(page, 'retries'), part).toContain(part);
+    // 1.5.4: it is not among the failures that are not retried (the page
+    // called it "an unknown model")
+    expect(section(page, 'retries')).not.toContain('an unknown model');
     // the table on the Settings tab, and an agent that is away on Agents
     for (const part of [
       "Model Fallback: which model takes a model's place when it keeps " +
@@ -1779,8 +1783,15 @@ describe('HelpPage', () => {
       'retries ran out',
       'autocode retry AGENT',
       'provider.invalid-request',
-      'provider.unknown',
       'provider.unsupported-operation',
+      // 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error
+      // persist, switch to another model (add setting for that)"): a
+      // failure OpenCode cannot name is retried, and counts
+      'A failure that OpenCode cannot name (provider.unknown) is retried',
+      'waiting twice as long each time, at most an hour',
+      'If it persists and the model has a substitute, the agent goes on ' +
+        'with it',
+      'agent.fallback_unknown',
       // 1.5.1 (the owner, 2026-12-13: an agent "seems to error out with
       // 403 and no recovery attempts"): a refused request is retried
       'A refused request (provider.auth: HTTP 401 or 403) is retried like ' +

@@ -9,6 +9,9 @@
  * retried (agent.filter_recovery), then the owner is told. 1.5.1 (the owner,
  * 2026-12-13: an agent "seems to error out with 403 and no recovery
  * attempts"): a refused request is retried too, and the owner is told at once.
+ * 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error persist,
+ * switch to another model"): so is a failure OpenCode cannot name, with
+ * waits that double.
  */
 import type { Database } from "bun:sqlite"
 import {
@@ -25,12 +28,14 @@ import type { SettingsStore } from "./settings-store.ts"
  * OpenCode's error types that fail again the same way: not retried. Not
  * provider.auth since 1.5.1: OpenCode gives that type to every HTTP 401
  * and 403, a key that is wrong and a refusal that passes alike (seen: a
- * gateway's own "403 Forbidden" page the day after its outage).
+ * gateway's own "403 Forbidden" page the day after its outage). Not
+ * provider.unknown since 1.5.4: OpenCode gives that type to what it cannot
+ * name, mostly the program that runs a model exiting or stalling, which
+ * passes (seen: an agent stood in the error state for 54 hours after one).
  */
 export const NOT_RETRIED = new Set([
   "provider.invalid-request",
   "provider.content-filter",
-  "provider.unknown",
   "provider.unsupported-operation",
 ])
 
@@ -41,6 +46,14 @@ export const FILTER = "provider.content-filter"
 
 // A refused request (HTTP 401 or 403): retried, and the owner is told.
 export const REFUSED = "provider.auth"
+
+// A failure OpenCode cannot name: retried with waits that double, and the
+// owner is told (1.5.4).
+export const UNKNOWN = "provider.unknown"
+
+// The longest wait between two of its retries (a longer
+// agent.retry_interval is the wait itself).
+const UNKNOWN_WAIT_MAX = 60 * 60_000
 
 /*
  * A turn that could not start because OpenCode has no way to run the
@@ -203,11 +216,26 @@ export class Retries {
       .run(...(Object.values(fields) as any[]), agent)
   }
 
-  // The next retry an interval from now, when one may still come.
+  /*
+   * How long after a failed turn its retry comes: agent.retry_interval.
+   * For a failure OpenCode cannot name (1.5.4) the wait doubles with each
+   * retry that failed, at most an hour: one that does not pass (a login
+   * that is missing) is not asked about every minute without end.
+   */
+  private wait(agent: string, row: any): number {
+    const interval = this.interval(agent)
+    if (row.error !== UNKNOWN) return interval
+    const most = Math.max(interval, UNKNOWN_WAIT_MAX)
+    // 2 ** 30 intervals is past any most; the count has no end
+    const times = 2 ** Math.min(Math.max(row.retries ?? 0, 0), 30)
+    return Math.min(interval * times, most)
+  }
+
+  // The next retry a wait from now, when one may still come.
   private plan(agent: string, row: any) {
     const max = this.attempts(agent)
     if (!retryable(row.error) || (max && row.retries >= max)) return false
-    this.set(agent, { retry_at: this.now() + this.interval(agent) })
+    this.set(agent, { retry_at: this.now() + this.wait(agent, row) })
     return true
   }
 
@@ -625,9 +653,17 @@ export class Retries {
       try {
         this.tellRefused(agent, row.error_since ?? now)
       } catch {}
+    // 1.5.4: so is a failure OpenCode cannot name; whether it counts as
+    // the provider failing is the owner's to say (agent.fallback_unknown)
+    if (type === UNKNOWN)
+      try {
+        this.tellUnknown(agent, row.error_since ?? now)
+      } catch {}
+    const counts =
+      type !== UNKNOWN || this.values(agent)["agent.fallback_unknown"] !== "off"
     // 1.5.0: the provider keeps failing, and the agent's model has a
     // substitute: the agent goes on with it, in place of a retry
-    if (error && type !== NO_ROUTE) {
+    if (error && type !== NO_ROUTE && counts) {
       let taken = false
       try {
         taken = this.onProviderFailed(agent, failed, type)
@@ -670,6 +706,37 @@ export class Retries {
   }
 
   /*
+   * A failure OpenCode cannot name (1.5.4): one alert for the agent in an
+   * error state, as for a refused request. The plugin sends the error's
+   * type only, so the alert says where its text is.
+   */
+  private tellUnknown(agent: string, since: number) {
+    const told = this.db
+      .query(
+        "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+          "AND created_at >= ? AND title LIKE " +
+          "'%: its turn failed for a reason OpenCode could not name (%'",
+      )
+      .get(agent, since)
+    if (told) return
+    this.inbox.open("alert", {
+      agent,
+      title:
+        `Agent ${agent}: its turn failed for a reason OpenCode could not ` +
+        `name (${UNKNOWN})`,
+      body:
+        "Often the program that runs the model exited or stalled: a login " +
+        "that is missing, a network failure, a run that ended with an " +
+        "error. The error's text is in the agent's session. Autocode " +
+        "retries the turn, waiting twice as long each time, at most an " +
+        "hour; when the model has a substitute in Model Fallback and " +
+        "agent.fallback_unknown is on, the agent goes on with it after " +
+        "agent.fallback_after such turns in a row. This alert closes when " +
+        "a turn of the agent works.",
+    })
+  }
+
+  /*
    * At the server's start (1.5.1): an agent that an earlier version left
    * in the error state after a refused request, which it did not retry
    * (no retry planned, its retries not run out), gets its retries: the
@@ -679,26 +746,31 @@ export class Retries {
    * home): the retry comes with that answer. The alert that said "not
    * retried" closes: it no longer holds. One whose retry runs right now
    * is planned too, which changes nothing: the end of that turn plans
-   * anew or clears the error.
+   * anew or clears the error. 1.5.4: the same for one left after a
+   * failure OpenCode cannot name, which is retried since then.
    */
   revive() {
-    for (const r of this.db
-      .query(
-        "SELECT id FROM agents WHERE error = ? AND retry_at IS NULL " +
-          "AND COALESCE(fallback_step, 0) NOT IN (2, 4)",
-      )
-      .all(REFUSED) as { id: string }[]) {
-      if (!this.plan(r.id, this.row(r.id))) continue
-      for (const old of this.db
+    for (const [type, since] of [
+      [REFUSED, "1.5.1"],
+      [UNKNOWN, "1.5.4"],
+    ] as const)
+      for (const r of this.db
         .query(
-          "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
-            "AND closed_at IS NULL AND title LIKE ?",
+          "SELECT id FROM agents WHERE error = ? AND retry_at IS NULL " +
+            "AND COALESCE(fallback_step, 0) NOT IN (2, 4)",
         )
-        .all(r.id, `%: its turn failed (${REFUSED}); not retried`) as {
-        id: string
-      }[])
-        this.inbox.closeAlert(old.id, "it is retried since 1.5.1")
-    }
+        .all(type) as { id: string }[]) {
+        if (!this.plan(r.id, this.row(r.id))) continue
+        for (const old of this.db
+          .query(
+            "SELECT id FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+              "AND closed_at IS NULL AND title LIKE ?",
+          )
+          .all(r.id, `%: its turn failed (${type}); not retried`) as {
+          id: string
+        }[])
+          this.inbox.closeAlert(old.id, `it is retried since ${since}`)
+      }
   }
 
   // The usual retries go on for an agent in the error state (its move to

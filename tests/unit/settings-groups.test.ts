@@ -41,6 +41,8 @@ const NAMES = [
   // 1.5.0 (the owner, 2026-12-12): the model fallback
   "agent.fallback",
   "agent.fallback_after",
+  // 1.5.4 (the owner, 2026-12-18): a failure OpenCode cannot name counts
+  "agent.fallback_unknown",
   "agent.fallback_return",
   "server.timezone",
   "server.listen",
@@ -57,7 +59,7 @@ describe("the settings' names and groups", () => {
       expect(key.startsWith(`${def.scope}.`), key).toBe(true)
     expect(
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
-    ).toBe(22)
+    ).toBe(23)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -102,8 +104,18 @@ describe("the settings' names and groups", () => {
     expect(of("Model Fallback")).toEqual([
       "agent.fallback",
       "agent.fallback_after",
+      "agent.fallback_unknown",
       "agent.fallback_return",
     ])
+    // 1.5.4 (the owner, 2026-12-18: "if the error persist, switch to
+    // another model (add setting for that)"): on by default
+    expect(SETTINGS["agent.fallback_unknown"]).toMatchObject({
+      kind: "enum",
+      scope: "agent",
+      default: "on",
+      values: ["on", "off"],
+    })
+    expect(() => normalizeSetting("agent.fallback_unknown", "yes")).toThrow()
     // on by default (an empty table changes nothing), after three failed
     // turns in a row, home again after half an hour (0: never by itself)
     expect(SETTINGS["agent.fallback"]).toMatchObject({
@@ -226,6 +238,7 @@ describe("a name from before 1.3.0", () => {
       "server.active_threshold",
       "agent.fallback",
       "agent.fallback_after",
+      "agent.fallback_unknown",
       "agent.fallback_return",
       "agent.effort_return",
     ]
