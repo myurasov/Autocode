@@ -382,6 +382,26 @@ describe("autocode_me", () => {
         "next at 2026-10-28 05:01 PDT (in 1m). Your wakes and messages " +
         "come with it.",
     )
+    // 1.5.4: a failure OpenCode cannot name is retried after waits that
+    // double (the review before 1.5.4: the status said "every 1m")
+    const unknown = await runMe(
+      { action: "status" },
+      failing({
+        type: "provider.unknown",
+        since,
+        at,
+        retries: 3,
+        next_retry: "2026-10-28T12:06:00.000Z",
+        retryable: true,
+      }),
+    )
+    expect(unknown).toContain(
+      "Status error: your last turn failed (provider.unknown) at " +
+        "2026-10-28 04:58 PDT, failing since 2026-10-28 04:50 PDT. " +
+        "Autocode sends a retry prompt after waits that double, from 1m " +
+        "to at most an hour (3 sent, no limit); the next at 2026-10-28 " +
+        "05:06 PDT (in 6m). Your wakes and messages come with it.",
+    )
     const auth = await runMe(
       { action: "status" },
       failing({

@@ -739,6 +739,57 @@ describe("limits and alerts", () => {
     })
   })
 
+  /*
+   * The review before 1.5.4: the wait was counted from all the retries
+   * of the error state, whatever failed. After half an hour of another
+   * failure's retries, one failure without a name waited a full hour at
+   * once; so did one after the owner's Retry.
+   */
+  test("the waits count such failures in a row: after another failure's retries, and after the owner's Retry, they start with one interval", async () => {
+    await fail("provider.internal")
+    for (let n = 1; n <= 8; n++) {
+      t.clock.advance(MIN)
+      expect((await tick())[0]).toStartWith(`[autocode] retry ${n}\n\n`)
+      await started()
+      await fail(n < 8 ? "provider.internal" : UNKNOWN)
+    }
+    // the first one without a name, after eight retries: one interval
+    expect((await agent()).error).toMatchObject({
+      type: UNKNOWN,
+      retries: 8,
+      next_retry: at(t.clock.now() + MIN),
+    })
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail(UNKNOWN)
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + 2 * MIN))
+    // another failure in between: an interval, and the waits start over
+    t.clock.advance(2 * MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail("provider.internal")
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + MIN))
+    t.clock.advance(MIN)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail(UNKNOWN)
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + MIN))
+    // twice more: 2 and 4 minutes; then the owner's Retry, which fails
+    for (const minutes of [1, 2]) {
+      t.clock.advance(minutes * MIN)
+      expect((await tick()).length).toBe(1)
+      await started()
+      await fail(UNKNOWN)
+    }
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + 4 * MIN))
+    expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
+    expect((await tick()).length).toBe(1)
+    await started()
+    await fail(UNKNOWN)
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + MIN))
+  })
+
   test("an interval longer than an hour is the wait itself; agent.retry_attempts holds, and the owner is told when the retries ran out", async () => {
     await owner("PATCH", "/v1/settings", {
       server: { "agent.retry_interval": "2h", "agent.retry_attempts": 2 },
@@ -834,6 +885,11 @@ describe("limits and alerts", () => {
       const prompts = await tick()
       expect(prompts.length).toBe(1)
       expect(prompts[0]).toStartWith("[autocode] retry 1\n\n")
+      // it fails again: twice the wait, and the alert of 1.5.4
+      await started()
+      await fail(UNKNOWN)
+      expect((await agent()).error.next_retry).toBe(at(t.clock.now() + 2 * MIN))
+      expect((await alerts()).map((i: any) => i.title)).toEqual([UNNAMED])
     } finally {
       await t.stop()
       rmSync(dir, { recursive: true, force: true })

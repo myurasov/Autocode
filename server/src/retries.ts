@@ -226,9 +226,31 @@ export class Retries {
     const interval = this.interval(agent)
     if (row.error !== UNKNOWN) return interval
     const most = Math.max(interval, UNKNOWN_WAIT_MAX)
+    const run = this.unnamed.get(agent)
+    const n = run && run.model === (row.model ?? null) ? run.n : 1
     // 2 ** 30 intervals is past any most; the count has no end
-    const times = 2 ** Math.min(Math.max(row.retries ?? 0, 0), 30)
-    return Math.min(interval * times, most)
+    return Math.min(interval * 2 ** Math.min(n - 1, 30), most)
+  }
+
+  /*
+   * An agent's failures without a name in a row on its model: what their
+   * waits double by. Not the retries of the error state (the review
+   * before 1.5.4: after half an hour of another failure's retries, one
+   * such failure waited a full hour at once). Another failure, a turn
+   * that works, the owner's Retry and another model start it over. Kept
+   * in memory: after a restart of the server the waits start over too.
+   */
+  private readonly unnamed = new Map<
+    string,
+    { model: string | null; n: number }
+  >()
+
+  // One more such failure of an agent on the model its row has.
+  private unnamedOne(agent: string, row: any) {
+    const model = row?.model ?? null
+    const run = this.unnamed.get(agent)
+    const n = run && run.model === model ? run.n + 1 : 1
+    this.unnamed.set(agent, { model, n })
   }
 
   // The next retry a wait from now, when one may still come.
@@ -540,6 +562,7 @@ export class Retries {
       try {
         this.onWorked(agent, row)
       } catch {}
+      this.unnamed.delete(agent)
       if (!row.error) {
         if (row.filter_step || row.model_step)
           this.set(agent, { filter_step: 0, model_step: 0 })
@@ -571,6 +594,8 @@ export class Retries {
     if (outcome !== "failed") return
     const type = error || "failed"
     const first = !row.error
+    if (type === UNKNOWN) this.unnamedOne(agent, row)
+    else this.unnamed.delete(agent)
     /*
      * 1.5.0: a move to the model's substitute that fell due and did not go
      * out yet (the agent was paused, its machine was away, or its session
@@ -760,6 +785,8 @@ export class Retries {
             "AND COALESCE(fallback_step, 0) NOT IN (2, 4)",
         )
         .all(type) as { id: string }[]) {
+        // the failure that left it there is the first of its row
+        if (type === UNKNOWN) this.unnamedOne(r.id, this.row(r.id))
         if (!this.plan(r.id, this.row(r.id))) continue
         for (const old of this.db
           .query(
@@ -818,6 +845,8 @@ export class Retries {
       )
     const max = this.attempts(agent)
     const stopped = !retryable(row.error) || (max && row.retries >= max)
+    // the waits of a failure without a name start over
+    this.unnamed.delete(agent)
     this.set(agent, {
       retry_at: this.now(),
       ...(stopped ? { retries: 0 } : {}),
@@ -927,6 +956,7 @@ export class Retries {
 
   // An agent moved to another session: its old session's error goes.
   clear(agent: string) {
+    this.unnamed.delete(agent)
     this.set(agent, {
       error: null,
       error_since: null,

@@ -1277,6 +1277,59 @@ describe("a failure OpenCode cannot name (1.5.4)", () => {
     expect((await agent()).model).toBe(HOME)
   })
 
+  // The review before 1.5.4: the states such a failure may meet.
+  test("while the model is marked down: with the setting on the agent moves at its first such failure; with it off it is retried on its own model", async () => {
+    expect((await set({ model: HOME, down: true })).status).toBe(200)
+    expect((await row()).down).toMatchObject({ by: "owner" })
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_unknown": "off" } },
+    })
+    await fails("team:a", UNKNOWN)
+    expect(types(await sent())).toEqual([])
+    await retriedAfter(1)
+    await succeeds()
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_unknown": null } },
+    })
+    await fails("team:a", UNKNOWN)
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    expect(ask[0].payload).toMatchObject({ model: SUB })
+  })
+
+  test("on a chain, the waits start over on each substitute: its first such failure there is retried an interval later", async () => {
+    expect((await set({ model: SUB, substitute: "far/opus" })).status).toBe(200)
+    await fails("team:a", UNKNOWN)
+    await retriedAfter(1)
+    await fails("team:a", UNKNOWN)
+    await retriedAfter(2)
+    await fails("team:a", UNKNOWN)
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    await ack(t, HOST, ask[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    // retried at once on the substitute
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    // it fails there the same way: one interval, not eight
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      step("team:a", { model: SUB, effort: "xhigh" }),
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: UNKNOWN,
+      },
+    ])
+    expect((await agent()).model).toBe(SUB)
+    expect(await retriedAfter(1)).toContain(`Your last turn failed: ${UNKNOWN}`)
+  })
+
   test("a model without a row: the failures are retried, and nothing is asked of the plugin", async () => {
     await joins("team:b", { model: "solo/model" })
     for (const minutes of [1, 2, 4]) {

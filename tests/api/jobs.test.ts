@@ -961,6 +961,24 @@ describe("review of 0f", () => {
     expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
   })
 
+  // 1.5.4: so is a failure OpenCode cannot name; through 1.5.3 it ended
+  // the run at once. The run's time limit still ends it.
+  test("a run whose turn failed for a reason OpenCode could not name goes on: it is retried", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "failed",
+        error: "provider.unknown",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
+  })
+
   // Phase 2 (the owner, 2026-11-09): a run takes the same steps before it
   // fails: a retry, a compaction and a retry; then it fails.
   test("a run whose replies are blocked: a retry, a compaction, a retry; then it fails", async () => {

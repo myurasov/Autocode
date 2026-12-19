@@ -289,9 +289,15 @@ function errorLine(a: any, me: any, c: Clock): string {
       `${when(e.next_retry, c)}, then retries; save what you need to files.`
     )
   const max = Number(ownSetting(me, "retry_attempts")) || 0
+  const interval = ownSetting(me, "retry_interval") ?? "1m"
+  // 1.5.4: a failure OpenCode cannot name is retried after waits that
+  // double
+  const pace =
+    e.type === "provider.unknown"
+      ? `after waits that double, from ${interval} to at most an hour`
+      : `every ${interval}`
   return (
-    `${head} Autocode sends a retry prompt every ` +
-    `${ownSetting(me, "retry_interval") ?? "1m"} (${e.retries} sent, ` +
+    `${head} Autocode sends a retry prompt ${pace} (${e.retries} sent, ` +
     `${max ? `at most ${max}` : "no limit"}); the next at ` +
     `${when(e.next_retry, c)}. Your wakes and messages come with it.`
   )

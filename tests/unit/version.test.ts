@@ -76,8 +76,13 @@ describe("the version", () => {
     // 1.5.3 (the owner, 2026-12-15: "2 yes" to a description that has an
     // agent load the whole guide once, then "now"): the guide is loaded
     // once
-    expect(RELEASE).toBe("1.5.3")
-    expect(versionOf(RELEASE, "155")).toBe("1.5.3-build155")
+    // 1.5.4 (the owner, 2026-12-18, of an agent that stood in the error
+    // state after the program that runs its model exited: "lets do
+    // retries and if the error persist, switch to another model (add
+    // setting for that)"; then "yes now"): a failure OpenCode cannot name
+    // is retried
+    expect(RELEASE).toBe("1.5.4")
+    expect(versionOf(RELEASE, "156")).toBe("1.5.4-build156")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

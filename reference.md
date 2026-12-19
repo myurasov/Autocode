@@ -185,12 +185,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.5.3-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.5.4-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.5.3/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.5.3-build1` runs the release `v1.5.3`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.5.4/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.5.4-build1` runs the release `v1.5.4`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +244,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.5.3-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.5.4-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +348,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.5.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.5.4-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1265,9 +1265,11 @@ with its own "403 Forbidden" page for a while.
 failure, a run that ended with an error.
 
 - **Autocode retries it, and waits twice as long each time:** first after `agent.retry_interval`, then after 2, 4,
-  8, 16 and 32 minutes with the default, then every hour. So a failure that does not pass puts about thirty
-  prompts a day in the session, not one every minute. `agent.retry_attempts` holds as for any failure. An
+  8, 16 and 32 minutes with the default, then every hour. So a failure that does not pass puts about 25 prompts a
+  day in the session, not one every minute. `agent.retry_attempts` holds as for any failure. An
   `agent.retry_interval` of more than an hour is the wait itself.
+- **The waits count such failures in a row.** Another kind of failure, a turn that works, your Retry, a move to a
+  substitute and a restart of the server each start them over at one interval.
 - **If it persists, the agent goes on with its model's substitute.** Such a failure counts for the model fallback
   (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) while `agent.fallback_unknown` is `on`, the
   default. Set it `off` for an agent that is only to be retried. A model without a row in the table has no
@@ -1275,8 +1277,10 @@ failure, a run that ended with an error.
 - **You are told once.** One Inbox alert says that the turn failed for a reason OpenCode could not name. The
   error's text is in the agent's session, not in the alert. The alert closes when a turn of the agent works, and
   one that you close does not come back while the agent stays in that error.
-- **A failure that is about one session only** (a provider's safeguard that flagged a message) has this type
-  too. After three in a row the agent moves, and its model is marked down until a turn works on it.
+- **A failure that is about one session or one machine only** has this type too: a provider's safeguard that
+  flagged a message, a login that is missing on one machine. After three in a row the agent moves, and its model
+  is marked down for the whole server until a turn works on it. For a machine whose login is missing, log in
+  there, or turn `agent.fallback_unknown` `off` for its agents until you have.
 - **Through 1.5.3 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.4 or later.
 

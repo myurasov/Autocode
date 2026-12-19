@@ -115,6 +115,8 @@ another), up to `agent.retry_attempts` times (no limit unless set):
 `[autocode] retry 2`, then "Your last turn failed: provider.internal
 (...). Continue where you left off.", then whatever waited. Pick up
 the work where it stopped. A turn that succeeds ends the error state.
+After a failure OpenCode cannot name (`provider.unknown`) the waits
+between retries double, at most an hour.
 Errors that would fail again (a bad request) are not retried; the
 owner is told.
 
