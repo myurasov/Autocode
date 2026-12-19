@@ -169,6 +169,11 @@
                   breakAfter="."
                 ></code>
                 <span class="retry-state">{{ retryText(a) }}</span>
+                <!-- What OpenCode said of the failed turn (1.6.0): three
+                     lines at most, the whole text in the tooltip. -->
+                @if (e.message; as said) {
+                  <span class="error-message" [title]="said">{{ said }}</span>
+                }
               </span>
             }
           </td>

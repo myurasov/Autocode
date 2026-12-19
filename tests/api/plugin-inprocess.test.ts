@@ -1207,6 +1207,80 @@ describe("the plugin in-process, tier 0b", () => {
     const failed = await agentOf("inproc:turns")
     expect(failed.last_outcome).toBe("failed")
     expect(failed.error.type).toBe("rate_limit")
+    // 1.6.0: with what OpenCode said of it
+    expect(failed.error.message).toBe("slow down")
+  })
+
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
+   * sent with its type"): the plugin sends a failed turn's message with
+   * its type, one line, masked and cut; none when OpenCode gave none.
+   */
+  test("a failed turn's report has the error's text: one line, a key masked, at most 500 characters; none when OpenCode gave none", async () => {
+    const dir = join(root, "work-160-text")
+    const sessions: Session[] = [{ id: "ses_text", directory: dir }]
+    const fake = await connected(() => startPlugin(dir, sessions))
+    await tool(fake, "autocode_me").execute(
+      { action: "register", id: "inproc:text" },
+      { sessionID: "ses_text" },
+    )
+    const event = (type: string, data = {}) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: "ses_text", ...data },
+    })
+    const fails = async (error: unknown) => {
+      fake.emit(event("session.execution.started"))
+      fake.emit(event("session.execution.failed", { error }))
+    }
+    const text = async () =>
+      (
+        await call(t.url, t.admin, "GET", "/v1/history?kind=turn.ended")
+      ).body.history.filter((h: any) => h.agent === "inproc:text")
+    await fails({
+      type: "provider.auth",
+      message:
+        "Provider request failed with HTTP 401\n" +
+        "  Authorization: Bearer abc.def-123456 was refused",
+    })
+    await until(async () => (await text()).length === 1, {
+      what: "the failed turn's end",
+    })
+    expect((await text())[0].data).toEqual({
+      outcome: "failed",
+      error: "provider.auth",
+      message:
+        "Provider request failed with HTTP 401 Authorization: Bearer " +
+        "[masked] was refused",
+    })
+    expect((await agentOf("inproc:text")).error.message).toBe(
+      "Provider request failed with HTTP 401 Authorization: Bearer " +
+        "[masked] was refused",
+    )
+    await fails({ type: "provider.internal", message: "word ".repeat(300) })
+    await until(async () => (await text()).length === 2, {
+      what: "the second failed turn's end",
+    })
+    const long = (await text())[0].data.message
+    expect(long.length).toBe(500)
+    expect(long.endsWith("…")).toBe(true)
+    // no message, and one that is no text: the type alone, as before
+    await fails({ type: "provider.timeout" })
+    await until(async () => (await text()).length === 3, {
+      what: "the third failed turn's end",
+    })
+    expect((await text())[0].data).toEqual({
+      outcome: "failed",
+      error: "provider.timeout",
+    })
+    await fails({ type: "provider.timeout", message: { nested: "x" } })
+    await until(async () => (await text()).length === 4, {
+      what: "the fourth failed turn's end",
+    })
+    expect((await text())[0].data).toEqual({
+      outcome: "failed",
+      error: "provider.timeout",
+    })
   })
 
   /*

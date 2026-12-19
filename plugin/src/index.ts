@@ -5,6 +5,7 @@
  */
 
 import {
+  errorText,
   parseDuration,
   readTokenFile,
   writeServiceRecord,
@@ -167,6 +168,20 @@ const TURN_EVENTS = {
   "session.execution.failed": "failed",
   "session.execution.interrupted": "interrupted",
 } as const
+
+/*
+ * What a failed turn's report says of OpenCode's message (1.6.0; the owner,
+ * 2026-12-19: "implement 2,3,6"): its text as one line, what looks like a
+ * key masked, at most 500 characters; nothing for a turn that did not
+ * fail, and when OpenCode gave no text.
+ */
+function failureText(
+  outcome: string,
+  message: unknown,
+): { error_message?: string } {
+  const text = outcome === "failed" ? errorText(message) : undefined
+  return text ? { error_message: text } : {}
+}
 
 // A compaction runs (true) or has ended: its totals are its own (usage.ts).
 const COMPACTION_EVENTS = {
@@ -1810,6 +1825,9 @@ export default {
                       outcome,
                       at,
                       ...(data.error?.type ? { error: data.error.type } : {}),
+                      // 1.6.0: with what OpenCode said of it (one line,
+                      // masked, cut): the owner reads it in the alert
+                      ...failureText(outcome, data.error?.message),
                       ...(reply ? { reply } : {}),
                       ...(background ? { background } : {}),
                     },

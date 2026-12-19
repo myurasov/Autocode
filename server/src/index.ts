@@ -768,10 +768,18 @@ export async function startServer(
       interrupted,
     })
   }
-  hosts.onTurnEnded = (agent, outcome, error, reply, background, empty) => {
+  hosts.onTurnEnded = (
+    agent,
+    outcome,
+    error,
+    reply,
+    background,
+    empty,
+    message,
+  ) => {
     // an empty turn (1.4.2: nothing started it, the model was not asked)
     // is no recovery, and has no reply of its own for a run
-    if (!empty) retries.turnEnded(agent, outcome, error)
+    if (!empty) retries.turnEnded(agent, outcome, error, message)
     costs.uncut(agent)
     costs.turnEnded(agent, outcome)
     /*
@@ -1395,8 +1403,9 @@ export async function startServer(
       handler: ({ caller, url }) => {
         const match = url.searchParams.get("match")
         const owner = caller!.kind !== "session"
+        // an error's text is the owner's to read (1.6.0)
         const list: any[] = agents
-          .list(match, owner ? "owner" : "discover")
+          .list(match, owner ? "owner" : "discover", caller!.kind === "admin")
           .map((x) => (owner ? { ...x, registered: true } : x))
         const gone = url.searchParams.get("unregistered")
         if (!owner || !(gone === "1" || gone === "true"))
@@ -1421,8 +1430,12 @@ export async function startServer(
       method: "GET",
       path: "/v1/agents/:id",
       access: ["admin", "consumer"],
-      summary: "one agent",
-      handler: ({ params }) => ({ agent: agents.get(params.id!) }),
+      summary:
+        "one agent (the owner's read has the text of its error, " +
+        "error.message)",
+      handler: ({ params, caller }) => ({
+        agent: agents.get(params.id!, caller?.kind === "admin"),
+      }),
     },
     {
       method: "PATCH",
@@ -1819,18 +1832,22 @@ export async function startServer(
       summary:
         "history, newest first (agent, match: an agent pattern, kind or a " +
         "prefix like wake.*, since, until, before: an entry ID, limit)",
-      handler: ({ url }) => {
+      handler: ({ url, caller }) => {
         const q = url.searchParams
         return {
-          history: history.list({
-            agent: q.get("agent") ?? undefined,
-            match: q.get("match") ?? undefined,
-            kind: q.get("kind") ?? undefined,
-            since: q.get("since") ?? undefined,
-            until: q.get("until") ?? undefined,
-            before: q.get("before") ?? undefined,
-            limit: q.get("limit") ?? undefined,
-          }),
+          history: history.list(
+            {
+              agent: q.get("agent") ?? undefined,
+              match: q.get("match") ?? undefined,
+              kind: q.get("kind") ?? undefined,
+              since: q.get("since") ?? undefined,
+              until: q.get("until") ?? undefined,
+              before: q.get("before") ?? undefined,
+              limit: q.get("limit") ?? undefined,
+            },
+            // a failed turn's text is the owner's to read (1.6.0)
+            caller?.kind === "admin",
+          ),
         }
       },
     },

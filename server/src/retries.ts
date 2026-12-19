@@ -104,6 +104,9 @@ export interface ErrorView {
   retryable: boolean
   // a blocked reply's next step: retry, compact (then a retry), or null
   recovery: "retry" | "compact" | null
+  // what OpenCode said of the last failed turn (1.6.0): the owner's views
+  // only; absent when the plugin sent none
+  message?: string
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -123,8 +126,12 @@ function recoveryOf(row: any): "retry" | "compact" | null {
   return row.filter_step === 1 || row.filter_step === 3 ? "retry" : null
 }
 
-// An agent row's error state, for its views; undefined when there is none.
-export function errorView(row: any): ErrorView | undefined {
+/*
+ * An agent row's error state, for its views; undefined when there is none.
+ * `text`: with what OpenCode said (the owner's views; an agent's own have
+ * the type alone: Autocode gives no provider's text to an agent).
+ */
+export function errorView(row: any, text = true): ErrorView | undefined {
   if (!row?.error) return undefined
   const recovery = recoveryOf(row)
   return {
@@ -135,8 +142,20 @@ export function errorView(row: any): ErrorView | undefined {
     next_retry: row.retry_at == null ? null : iso(row.retry_at),
     retryable: retryable(row.error) || recovery !== null,
     recovery,
+    ...(text && row.error_message ? { message: row.error_message } : {}),
   }
 }
+
+/*
+ * How an alert's body gives a failed turn's text (1.6.0): a code block of
+ * its own, since the body is shown as markdown and a provider's text must
+ * not become a link or a picture on the owner's page. Nothing when the
+ * plugin sent none.
+ */
+export const said = (message: unknown): string =>
+  typeof message === "string" && message
+    ? `OpenCode said:\n\n    ${message}\n\n`
+    : ""
 
 // What a retry prompt says, for Delivery.
 export interface RetryNote {
@@ -548,8 +567,14 @@ export class Retries {
     return this.row(agent)?.error ?? null
   }
 
-  // A turn of an agent's session ended: succeeded, failed or interrupted.
-  turnEnded(agent: string, outcome: string, error: string | null) {
+  // A turn of an agent's session ended: succeeded, failed or interrupted
+  // (`message`: a failed turn's text, masked; 1.6.0).
+  turnEnded(
+    agent: string,
+    outcome: string,
+    error: string | null,
+    message?: string,
+  ) {
     const row = this.row(agent)
     if (!row) return
     const now = this.now()
@@ -570,6 +595,7 @@ export class Retries {
       }
       this.set(agent, {
         error: null,
+        error_message: null,
         error_since: null,
         error_at: null,
         retries: 0,
@@ -607,16 +633,23 @@ export class Retries {
      */
     const stale =
       row.fallback_step === 1 ? { fallback_step: 0, fallback_to: null } : {}
+    // 1.6.0: what OpenCode said of this failure (none: the one before
+    // it is not this one's)
+    const text = message || null
     this.set(agent, {
       error: type,
+      error_message: text,
       error_since: row.error_since ?? now,
       error_at: now,
       retry_at: null,
       ...stale,
     })
     if (first)
-      this.history.record("agent.error", { agent, data: { error: type } })
-    const failed = { ...row, error: type, ...stale }
+      this.history.record("agent.error", {
+        agent,
+        data: { error: type, ...(text ? { message: text } : {}) },
+      })
+    const failed = { ...row, error: type, error_message: text, ...stale }
     // 1.4.0: a turn that could not start as the session's model is set:
     // once in a failure, a look at what the model offers now, at once (an
     // older plugin does not know it: the usual retries, until it is new)
@@ -648,6 +681,7 @@ export class Retries {
           `Agent ${agent}: its replies were blocked ${blocks} times ` +
           `(${FILTER}); not retried`,
         body:
+          said(text) +
           (blocks > 2
             ? "A retry and a compaction did not help. "
             : "A retry did not help. ") +
@@ -666,6 +700,7 @@ export class Retries {
           agent,
           title: `Agent ${agent}: its turn failed (${type}); not retried`,
           body:
+            said(text) +
             "This error comes back the same way when retried. Fix its " +
             "cause, then retry from the Agents page or with `autocode " +
             `retry ${agent}\`.`,
@@ -676,13 +711,13 @@ export class Retries {
     // failing; a key that is wrong needs the owner's hand: he is told
     if (type === REFUSED)
       try {
-        this.tellRefused(agent, row.error_since ?? now)
+        this.tellRefused(agent, row.error_since ?? now, text)
       } catch {}
     // 1.5.4: so is a failure OpenCode cannot name; whether it counts as
     // the provider failing is the owner's to say (agent.fallback_unknown)
     if (type === UNKNOWN)
       try {
-        this.tellUnknown(agent, row.error_since ?? now)
+        this.tellUnknown(agent, row.error_since ?? now, text)
       } catch {}
     const counts =
       type !== UNKNOWN || this.values(agent)["agent.fallback_unknown"] !== "off"
@@ -707,7 +742,7 @@ export class Retries {
    * what Autocode does next: that may be a retry, a move to a substitute,
    * or nothing more once the retries ran out.
    */
-  private tellRefused(agent: string, since: number) {
+  private tellRefused(agent: string, since: number, text: string | null) {
     const told = this.db
       .query(
         "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
@@ -720,6 +755,7 @@ export class Retries {
       agent,
       title: `Agent ${agent}: its provider refused the request (${REFUSED})`,
       body:
+        said(text) +
         "HTTP 401 or 403: a key that is wrong, expired or without access " +
         "to the model, or a refusal of the provider's that passes. " +
         "Autocode retries the turn; when the model has a substitute in " +
@@ -732,10 +768,10 @@ export class Retries {
 
   /*
    * A failure OpenCode cannot name (1.5.4): one alert for the agent in an
-   * error state, as for a refused request. The plugin sends the error's
-   * type only, so the alert says where its text is.
+   * error state, as for a refused request. It gives the error's text
+   * (1.6.0), or says where it is when the plugin sent none.
    */
-  private tellUnknown(agent: string, since: number) {
+  private tellUnknown(agent: string, since: number, text: string | null) {
     const told = this.db
       .query(
         "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
@@ -750,9 +786,11 @@ export class Retries {
         `Agent ${agent}: its turn failed for a reason OpenCode could not ` +
         `name (${UNKNOWN})`,
       body:
+        said(text) +
         "Often the program that runs the model exited or stalled: a login " +
         "that is missing, a network failure, a run that ended with an " +
-        "error. The error's text is in the agent's session. Autocode " +
+        `error. ${text ? "" : "The error's text is in the agent's session. "}` +
+        "Autocode " +
         "retries the turn, waiting twice as long each time, at most an " +
         "hour; when the model has a substitute in Model Fallback and " +
         "agent.fallback_unknown is on, the agent goes on with it after " +
@@ -826,6 +864,8 @@ export class Retries {
         `Agent ${agent}: its turns still fail after ${row.retries} ` +
         `retries (${type})`,
       body:
+        // of the last failed turn, as the agent's row has it
+        said(this.row(agent)?.error_message) +
         "Autocode stopped retrying. Retry from the Agents page or with " +
         `\`autocode retry ${agent}\`; agent.retry_attempts sets how many ` +
         "retries come (0: no limit).",
@@ -959,6 +999,7 @@ export class Retries {
     this.unnamed.delete(agent)
     this.set(agent, {
       error: null,
+      error_message: null,
       error_since: null,
       error_at: null,
       retries: 0,

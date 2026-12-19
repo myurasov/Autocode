@@ -1309,6 +1309,39 @@ describe('AgentsPage', () => {
       expect(other.querySelector('.error-detail')).toBeNull();
     });
 
+    // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's
+    // text sent with its type").
+    it('shows what OpenCode said of the failed turn under the error type, the whole text in its tooltip; nothing without a text', async () => {
+      signedIn();
+      fixture = TestBed.createComponent(AgentsPage);
+      const said =
+        'Claude Code process exited with code 1. stderr: Your ' +
+        'organization requires remote managed settings to load <b>x</b>';
+      load([
+        { ...failing(), error: error(40_000, { message: said }) },
+        { ...failing(), id: 'kaggle:plain' },
+      ]);
+      await settle(fixture);
+      const detail = el(fixture).querySelector(
+        'tr[data-agent="kaggle:failing"] td.status .error-detail',
+      )!;
+      const message = detail.querySelector('.error-message')!;
+      // as text: nothing in it is markup
+      expect(text(message)).toBe(said);
+      expect(message.querySelector('b')).toBeNull();
+      expect(message.getAttribute('title')).toBe(said);
+      // after the type and the retries
+      expect([...detail.children].map((c) => c.classList[0])).toEqual([
+        'error-type',
+        'retry-state',
+        'error-message',
+      ]);
+      const plain = el(fixture).querySelector(
+        'tr[data-agent="kaggle:plain"] td.status .error-detail',
+      )!;
+      expect(plain.querySelector('.error-message')).toBeNull();
+    });
+
     it('says how the retries go: in how long, now, not retried, or ran out', () => {
       const now = Date.parse('2026-10-28T12:00:00.000Z');
       const at = (ms: number) => new Date(now + ms).toISOString();

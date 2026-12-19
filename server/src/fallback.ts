@@ -33,6 +33,7 @@ import {
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
+import { said } from "./retries.ts"
 import type { SettingsStore } from "./settings-store.ts"
 
 // The most rows the table holds.
@@ -321,7 +322,13 @@ export class Fallbacks {
   private markDown(
     row: Row,
     by: "autocode" | "owner",
-    more: { agent?: string; error?: string; count?: number } = {},
+    // `message`: what OpenCode said of the agent's last failed turn (1.6.0)
+    more: {
+      agent?: string
+      error?: string
+      count?: number
+      message?: string | null
+    } = {},
   ) {
     if (row.down_since != null && (by === "autocode" || row.down_by === by))
       return
@@ -338,6 +345,8 @@ export class Fallbacks {
             ? `The turns of ${more.agent} failed ${n} times in a row on ` +
               `${row.model}. `
             : `A turn of ${more.agent} failed on ${row.model}. `) +
+          // its text is a block of its own: the sentence ends before it
+          (more.message ? said(more.message) : "") +
           "Each agent on it moves when a turn of its own fails, and goes " +
           "back between turns once the model is up again: an agent tries " +
           "its own model after agent.fallback_return (0: never by " +
@@ -647,6 +656,7 @@ export class Fallbacks {
         agent,
         error: asked.error,
         count: n,
+        message: row.error_message,
       })
     try {
       this.onTell(

@@ -1208,9 +1208,25 @@ Autocode keeps agents going when a model's provider fails or OpenCode restarts. 
 A turn fails when the provider is down, times out or limits the agent. The agent is then in `error`, and its wakes
 and messages wait.
 
-Where to see it: the Agents tab; `autocode agents AGENT --json`, under `error` (the plain table shows only the
-status); and `autocode_me action=status` for the agent itself. They show the error type, when it began, how many
-retries were sent and when the next is due.
+Where to see it: the Agents tab; `autocode agents`, which lists each agent in `error` under its table;
+`autocode agents AGENT --json`, under `error`; and `autocode_me action=status` for the agent itself. They show the
+error type, when it began, how many retries were sent and when the next is due.
+
+**What OpenCode said.** Since 1.6.0 the plugin sends the error's message with its type, and you see it with the
+type:
+
+- **Where:** under the type on the Agents tab (the whole text in its tooltip), in the line of `autocode agents`,
+  as `error.message` in the API, as `message` in History (`agent.error`, `turn.ended`), and at the start of the
+  alerts about failed turns ("OpenCode said:").
+- **It is the text of the last failed turn,** as one line of at most 500 characters. What looks like a key is
+  replaced with `[masked]`: what follows `Bearer`, the value of a name such as `api_key` or `token`, words that
+  start like a known key (`sk-`, `nvapi-`, `ghp_`), a JSON Web Token, and long runs of letters and digits. The
+  masks are best effort: check a text before you pass it on.
+- **Agents do not get it from Autocode.** It is a provider's text, so Autocode types none of it into a session.
+  The retry prompt names the type alone, and an agent's own status has no `message`. It is given to the admin
+  token only: the machines' token reads the same views and History without it.
+- **It needs the plugin of 1.6.0 on the agent's machine.** With an older plugin there is the type alone, as
+  before, and the text is in the agent's session.
 
 **Retries.** Every `agent.retry_interval` (1 minute) Autocode types a retry prompt. It carries the messages that waited,
 and the wakes without a check. A wake with a check waits until a turn has succeeded: its check runs then.
@@ -1274,9 +1290,10 @@ failure, a run that ended with an error.
   (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) while `agent.fallback_unknown` is `on`, the
   default. Set it `off` for an agent that is only to be retried. A model without a row in the table has no
   substitute: give it one with `autocode fallback set MODEL SUBSTITUTE`.
-- **You are told once.** One Inbox alert says that the turn failed for a reason OpenCode could not name. The
-  error's text is in the agent's session, not in the alert. The alert closes when a turn of the agent works, and
-  one that you close does not come back while the agent stays in that error.
+- **You are told once.** One Inbox alert says that the turn failed for a reason OpenCode could not name, and
+  gives the error's text (with a plugin older than 1.6.0 the text is in the agent's session only). The alert
+  closes when a turn of the agent works, and one that you close does not come back while the agent stays in that
+  error.
 - **A failure that is about one session or one machine only** has this type too: a provider's safeguard that
   flagged a message, a login that is missing on one machine. After three in a row the agent moves, and its model
   is marked down for the whole server until a turn works on it. For a machine whose login is missing, log in
@@ -2034,7 +2051,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | **Look** | |
 | `autocode info` | the server's ID and version, and the oldest OpenCode it works with |
 | `autocode hosts` | hosts: ID, machine, folder, online, OpenCode process, shell values, OpenCode version, plugin version, last seen |
-| `autocode agents [PATTERN]` | agents: ID, status, machine, spend today, context as a share of the threshold, last activity, description |
+| `autocode agents [PATTERN]` | agents: ID, status, machine, spend today, context as a share of the threshold, last activity, description; under the table, each agent in `error` with the error's type, since when, and what OpenCode said |
 | `autocode costs [--match PATTERN] [--days N]` | every agent's spend today and in total, cap and what is left, context and threshold, its shares by kind (`WRITE`, `READ`, `IN`, `OUT`) and its Subagents' dollars, with a totals row. Unregistered agents too. `--days N` makes the totals and the shares cover the last N days |
 | `autocode costs AGENT [--days N]` | one agent's spend, cap and context; its spend by kind, its Subagents' part and its reload; its spend by what started the turn; and each day with its kinds, its Subagents' part and its cache warming. `--days N`: the split and the causes over the last N days, not all time (see [Where the Money Goes](#where-the-money-goes)) |
 | `autocode costs account AGENT` | count what the agent's session spent before it was first registered. For an agent that registered before v1.1.0-rc3; a later registration does it by itself (see [Spend and the Daily Cap](#spend-and-the-daily-cap)) |
@@ -2140,8 +2157,8 @@ by one kind, or by a group such as `wake.*`.
 | `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |
-| `agent.error`, `agent.recovered` | a turn failed and the agent went into `error`; a turn succeeded again |
-| `turn.ended` | a turn ended: succeeded, failed or interrupted; `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran |
+| `agent.error`, `agent.recovered` | a turn failed and the agent went into `error` (`error`: its type; `message`: what OpenCode said, for the admin token); a turn succeeded again |
+| `turn.ended` | a turn ended: succeeded, failed or interrupted (a failed one with `error` and, for the admin token, `message`); `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran |
 | `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself, or went on by itself; `resume: not typed` when the resume prompt had been sent and the plugin did not type it, because the session ran a turn already |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
@@ -2340,7 +2357,8 @@ and Graph tabs are days in the server's zone.
 - **Last Active** is when the agent's session last started or ended a turn, ran a step or called Autocode. A
   working agent is active now.
 - **Status details.** A paused agent's tooltip says who paused it. An agent in `error` shows its error and one of
-  `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`.
+  `retry 3 in 40s`, `retrying now`, `not retried` or `retries ran out`; under them, what OpenCode said of the
+  failed turn (three lines at most, the whole text in its tooltip).
 - **In a row:** click the description to edit it; click the model to set it; **Pause**, **Resume**, **Retry**,
   **New Token**, **Unregister**, **Settings**.
 - **Settings** in a row opens, under it, the agent settings as that agent gets them, and where each value comes

@@ -1185,9 +1185,8 @@ describe("store", () => {
     expect(schemaVersion(old)).toBe(38)
     expect(Object.keys(before[0])).not.toContain("lost_effort")
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 39))
     expect(schemaVersion(db)).toBe(39)
-    expect(MIGRATIONS.length).toBe(39)
     // the agent from before: nothing lost, nothing asked
     expect(db.query("SELECT * FROM agents").all()).toEqual(
       before.map((row) => ({
@@ -1200,6 +1199,48 @@ describe("store", () => {
         lost_tries: 0,
         lost_instruction: null,
       })),
+    )
+    db.close()
+  })
+
+  /*
+   * 40 (1.6.0; the owner, 2026-12-19: "implement 2,3,6"): the text of an
+   * agent's last failed turn.
+   */
+  test("migration 40 adds the text of an agent's error; a database from before upgrades", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 39))
+    const fill = (table: string) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const values = must.map((c) => (c.type === "TEXT" ? "'x'" : "100"))
+      old.run(
+        `INSERT INTO ${table} (${must.map((c) => c.name).join(", ")}) ` +
+          `VALUES (${values.join(", ")})`,
+      )
+    }
+    fill("hosts")
+    fill("sessions")
+    fill("agents")
+    old.run("UPDATE agents SET error = 'provider.internal', error_at = 5")
+    const before = old.query("SELECT * FROM agents").all() as any[]
+    expect(before.length).toBe(1)
+    expect(schemaVersion(old)).toBe(39)
+    expect(Object.keys(before[0])).not.toContain("error_message")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(40)
+    expect(MIGRATIONS.length).toBe(40)
+    // the agent from before: its error as it was, with no text
+    expect(db.query("SELECT * FROM agents").all()).toEqual(
+      before.map((row) => ({ ...row, error_message: null })),
     )
     db.close()
   })

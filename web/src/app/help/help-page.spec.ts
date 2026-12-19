@@ -1784,6 +1784,13 @@ describe('HelpPage', () => {
       'autocode retry AGENT',
       'provider.invalid-request',
       'provider.unsupported-operation',
+      // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): the error's
+      // text, for the owner alone
+      "What OpenCode said of the failed turn is shown under the error's " +
+        'type on the Agents tab',
+      'what looks like a key is replaced with [masked]',
+      'Autocode gives this text to you alone',
+      "You get one alert, which gives the error's text",
       // 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error
       // persist, switch to another model (add setting for that)"): a
       // failure OpenCode cannot name is retried, and counts

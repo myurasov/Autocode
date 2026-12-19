@@ -78,7 +78,8 @@ Look
   hosts                      the OpenCode folders that have connected:
                              online or not, OpenCode's and the plugin's
                              version
-  agents [PATTERN]           agents: status, spend today, context
+  agents [PATTERN]           agents: status, spend today, context; and
+                             the errors of those whose turns failed
   costs [--match PATTERN] [--days N]
                              every agent's spend, daily cap and context,
                              its shares by kind (cache writes, cache

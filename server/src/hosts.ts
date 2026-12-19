@@ -9,6 +9,7 @@ import type { Database } from "bun:sqlite"
 import {
   AutocodeError,
   checkId,
+  errorText,
   MIN_OPENCODE,
   opencodeTooOld,
   opencodeTooOldText,
@@ -106,7 +107,8 @@ export class Hosts {
   // `reply`: the turn's last text (tier 0f: a run's result); `background`:
   // how many of its Subagents still work (OpenCode 2.3 runs them in the
   // background; a run does not end while any does); `empty`: a turn that
-  // nothing started and in which the model was not asked (1.4.2)
+  // nothing started and in which the model was not asked (1.4.2);
+  // `message`: a failed turn's text, masked (1.6.0)
   onTurnEnded: (
     agent: string,
     outcome: string,
@@ -114,6 +116,7 @@ export class Hosts {
     reply: string | null,
     background: number,
     empty: boolean,
+    message?: string,
   ) => void = () => {}
   // The host's sessions that are runs of jobs now (tier 0f).
   runsOf: (host: string) => string[] = () => []
@@ -909,6 +912,8 @@ export class Hosts {
     at?: unknown,
     reply: string | null = null,
     background = 0,
+    // a failed turn's text as OpenCode gave it, masked (1.6.0)
+    message?: string,
   ) {
     if (!this.fresh(session, at, "ended")) return
     const empty = this.emptyTurn(session, outcome)
@@ -948,12 +953,14 @@ export class Hosts {
         data: {
           outcome,
           ...(error ? { error } : {}),
+          // what OpenCode said of it (the owner's to read: History.list)
+          ...(message ? { message } : {}),
           // its Subagents that still work in the background
           ...(background ? { background } : {}),
           ...(empty ? { empty: true } : {}),
         },
       })
-      this.onTurnEnded(agent, outcome, error, reply, background, empty)
+      this.onTurnEnded(agent, outcome, error, reply, background, empty, message)
     }
   }
 
@@ -1128,6 +1135,10 @@ export class Hosts {
           typeof event.outcome === "string" ? event.outcome.slice(0, 40) : ""
         const error =
           typeof event.error === "string" ? event.error.slice(0, 500) : null
+        // 1.6.0: a failed turn's text, masked once more (the report may
+        // come from a plugin that is not ours)
+        const message =
+          outcome === "failed" ? errorText(event.error_message) : undefined
         const reply =
           typeof event.reply === "string" ? event.reply.slice(0, 32_000) : null
         const background =
@@ -1144,6 +1155,7 @@ export class Hosts {
           event.at,
           reply,
           background,
+          message,
         )
       } else if (event.type === "cost" && typeof event.session === "string") {
         this.active(event.session)

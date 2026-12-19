@@ -42,6 +42,9 @@ export interface AgentError {
   // a blocked reply's next step (Phase 2): a retry, a compaction (then a
   // retry), or none
   recovery?: 'retry' | 'compact' | null;
+  // what OpenCode said of the last failed turn (1.6.0): one line, keys
+  // masked, at most 500 characters; absent when the plugin sent none
+  message?: string;
 }
 
 // A model that OpenCode has on an agent's machine (the model form).

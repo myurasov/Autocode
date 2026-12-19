@@ -1387,7 +1387,9 @@ test("the reference and the agents' guide say that a failure OpenCode cannot nam
     "**A failure that OpenCode cannot name is retried.**",
     "waits twice as long each time",
     "while `agent.fallback_unknown` is `on`, the default",
-    "The error's text is in the agent's session, not in the alert.",
+    // 1.6.0: the alert gives the error's text
+    "and gives the error's text (with a plugin older than 1.6.0 the text " +
+      "is in the agent's session only)",
     "A failure that OpenCode cannot name (`provider.unknown`) counts " +
       "since 1.5.4, unless `agent.fallback_unknown` is `off`.",
     "| `agent.fallback_unknown` | `on` |",
@@ -1401,4 +1403,30 @@ test("the reference and the agents' guide say that a failure OpenCode cannot nam
     "Errors that would fail again (a bad request) are not retried",
   )
   expect(guide).not.toContain("(authentication, a bad request)")
+})
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
+ * sent with its type").
+ */
+test("the reference says where the error's text is shown, that it is masked, and that agents do not get it", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**What OpenCode said.** Since 1.6.0 the plugin sends the error's " +
+      "message with its type",
+    "as `error.message` in the API, as `message` in History " +
+      "(`agent.error`, `turn.ended`)",
+    'at the start of the alerts about failed turns ("OpenCode said:")',
+    "What looks like a key is replaced with `[masked]`",
+    "The masks are best effort",
+    "**Agents do not get it from Autocode.**",
+    "It is given to the admin token only",
+    "**It needs the plugin of 1.6.0 on the agent's machine.**",
+    "under the table, each agent in `error` with the error's type, since " +
+      "when, and what OpenCode said",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain(
+    "The error's text is in the agent's session, not in the alert.",
+  )
 })

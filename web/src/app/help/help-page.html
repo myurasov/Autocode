@@ -724,6 +724,16 @@ autocode settings set agent.compact_at \
       </li>
     </ul>
     <p>
+      What OpenCode said of the failed turn is shown under the error's type
+      on the Agents tab (the whole text in its tooltip), in
+      <code>autocode agents</code>, in History, and at the start of the
+      alerts about failed turns. It is one line of at most 500 characters,
+      and what looks like a key is replaced with <code>[masked]</code>.
+      Autocode gives this text to you alone: the retry prompt names the
+      error's type only, and an agent's own status does not have it. It
+      needs the Autocode plugin of 1.6.0 on the agent's machine.
+    </p>
+    <p>
       Some failures come back the same way, so Autocode does not retry them
       and puts an alert in your Inbox:
     </p>
@@ -756,8 +766,7 @@ autocode settings set agent.compact_at \
         time, at most an hour. If it persists and the model has a substitute,
         the agent goes on with it, as for a model that keeps failing;
         <code>agent.fallback_unknown</code> <code>off</code> leaves the agent
-        on its model. You get one alert; the error's text is in the agent's
-        session.
+        on its model. You get one alert, which gives the error's text.
       </li>
       <li>
         A reply that the provider's content filter blocked
@@ -3133,7 +3142,9 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           <td><code>autocode agents [PATTERN]</code></td>
           <td>
             the agents with status, machine, spend today, context and last
-            activity (<code>kaggle:*</code>, <code>a,b</code>)
+            activity (<code>kaggle:*</code>, <code>a,b</code>); under the
+            table, each agent whose turn failed, with the error and what
+            OpenCode said of it
           </td>
         </tr>
         <tr>

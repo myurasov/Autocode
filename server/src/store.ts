@@ -1064,6 +1064,16 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN lost_tries INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE agents ADD COLUMN lost_instruction TEXT;
   `,
+  /*
+   * 40 (1.6.0; the owner, 2026-12-19: "implement 2,3,6", of "The error's
+   * text sent with its type").
+   * - agents.error_message: what OpenCode said of the agent's last failed
+   *   turn, as the plugin sent it (one line, masked, at most 500
+   *   characters); NULL when it sent none, and when the error state ends.
+   */
+  `
+  ALTER TABLE agents ADD COLUMN error_message TEXT;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

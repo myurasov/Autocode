@@ -38,6 +38,7 @@ const TELL =
 const SELECT = `
   SELECT a.id, a.description, a.session_id, a.registered_at, a.last_active,
          a.paused, a.error, a.error_since, a.error_at, a.retries, a.retry_at,
+         a.error_message,
          a.filter_step, a.filter_compacting,
          a.model,
          COALESCE(a.model_name, (SELECT n.name FROM model_names n
@@ -127,7 +128,9 @@ export class Agents {
     ).toISOString()
   }
 
-  ownerView(row: any): AgentView {
+  // `text`: with the text of its error (the owner's; an agent's own view
+  // of itself has the type alone, 1.6.0)
+  ownerView(row: any, text = true): AgentView {
     const status = this.status(row)
     return {
       id: row.id,
@@ -156,7 +159,7 @@ export class Agents {
       // for (1.1.0-rc7)
       answered_model: row.answered_model ?? null,
       requested_model: row.requested_model ?? null,
-      ...(row.error ? { error: errorView(row) } : {}),
+      ...(row.error ? { error: errorView(row, text) } : {}),
       // 1.5.0: away from its home model, on a substitute (fallback.ts)
       ...(row.home_model
         ? {
@@ -205,7 +208,7 @@ export class Agents {
       ? {
           registered: true,
           session,
-          agent: { ...this.ownerView(row), busy: !!row.busy },
+          agent: { ...this.ownerView(row, false), busy: !!row.busy },
         }
       : { registered: false, session }
   }
@@ -229,6 +232,8 @@ export class Agents {
       )
     let session = caller.session
     let force = false
+    // the owner's answer has an error's text; an agent's own has not
+    const mine = caller.kind === "admin"
     if (caller.kind === "admin") {
       session = checkId(body.session, "session ID")
       force = body.force === true
@@ -255,7 +260,7 @@ export class Agents {
 
     const holder = this.byId(id)
     if (holder?.session_id === session)
-      return { status: 200, agent: this.ownerView(holder) }
+      return { status: 200, agent: this.ownerView(holder, mine) }
     const other = this.bySession(session)
     if (other) {
       this.history.record("agent.refused", {
@@ -298,6 +303,7 @@ export class Agents {
       this.db
         .query(
           "UPDATE agents SET session_id = ?, last_active = ?, error = NULL, " +
+            "error_message = NULL, " +
             "error_since = NULL, error_at = NULL, retries = 0, " +
             "retry_at = NULL, context_tokens = NULL, context_limit = NULL, " +
             "compact_wanted = 0, compact_notified = 0, compacting = 0, " +
@@ -341,7 +347,7 @@ export class Agents {
         this.notice(holder.host_id, holder.session_id, null)
       this.notice(fields.host, session, id)
       this.bound(id, session, fields.host)
-      return { status: 200, agent: this.ownerView(this.byId(id)) }
+      return { status: 200, agent: this.ownerView(this.byId(id), mine) }
     }
     const now = this.now()
     this.db
@@ -358,7 +364,7 @@ export class Agents {
     })
     this.notice(fields.host, session, id)
     this.bound(id, session, fields.host)
-    return { status: 201, agent: this.ownerView(this.byId(id)) }
+    return { status: 201, agent: this.ownerView(this.byId(id), mine) }
   }
 
   private bound(agent: string, session: string, host: string | null) {
@@ -411,7 +417,7 @@ export class Agents {
     )
     const row = this.byId(renamed)
     if (!row.deleted_at) this.notice(row.host_id, row.session_id, renamed)
-    return this.ownerView(row)
+    return this.ownerView(row, by === "owner")
   }
 
   unregister(id: string, by: "self" | "owner" | "expired") {
@@ -447,18 +453,27 @@ export class Agents {
     return this.unregister(row.id, "self")
   }
 
-  list(match: string | null, view: "owner" | "discover"): AgentView[] {
+  // `text`: the owner's view with an error's text (the owner's own read;
+  // the machines' token gets that view without it)
+  list(
+    match: string | null,
+    view: "owner" | "discover",
+    text = true,
+  ): AgentView[] {
     const pattern = match ? parsePattern(match) : null
     const rows = this.db.query(`${SELECT} ORDER BY a.id`).all() as any[]
     return rows
       .filter((r) => !pattern || matchesPattern(pattern, r.id))
-      .map((r) => (view === "owner" ? this.ownerView(r) : this.discoverView(r)))
+      .map((r) =>
+        view === "owner" ? this.ownerView(r, text) : this.discoverView(r),
+      )
   }
 
-  get(id: string): AgentView {
+  // `text`: with its error's text (the owner's read)
+  get(id: string, text = true): AgentView {
     const row = this.byId(checkId(id, "agent ID"))
     if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
-    return this.ownerView(row)
+    return this.ownerView(row, text)
   }
 
   patch(id: string, body: any): AgentView {

@@ -341,6 +341,54 @@ describe("an agent whose model keeps failing", () => {
     expect((await alerts()).length).toBe(1)
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
+   * sent with its type"): the alert of a model that is down says what
+   * OpenCode said of the turn that failed last, as a block of its own.
+   */
+  test("the alert of a model that is down gives the text of the agent's last failed turn", async () => {
+    const failsWith = (message: string) =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_a" },
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome: "failed",
+          error: INTERNAL,
+          error_message: message,
+        },
+      ])
+    await failsWith("upstream connect error 1")
+    await retried()
+    await failsWith("upstream connect error 2")
+    await retried()
+    await failsWith("503 from the gateway: no healthy upstream")
+    const out = await sent()
+    expect(types(out)).toEqual(["model"])
+    await ack(t, HOST, out[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    // the plugin's answer is taken at the next tick
+    expect(types(await sent())).toEqual(["inject"])
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down (${INTERNAL}): its agents go on with ${SUB}`,
+    ])
+    const item = (await owner("GET", "/v1/inbox")).body.items[0]
+    expect(item.body).toBe(
+      `The turns of team:a failed 3 times in a row on ${HOME}. OpenCode ` +
+        "said:\n\n    503 from the gateway: no healthy upstream\n\n" +
+        "Each agent " +
+        "on it moves when a turn of its own fails, and goes back between " +
+        "turns once the model is up again: an agent tries its own model " +
+        "after agent.fallback_return (0: never by itself), and a turn " +
+        "that works on it marks it up. This alert closes then. To end it " +
+        "by hand: Mark Up in Model Fallback on the Settings tab, or " +
+        `\`autocode fallback up ${HOME}\`.`,
+    )
+  })
+
   test("another agent on a model that is down moves at its first failure; no second alert", async () => {
     await joins("team:b")
     await away("team:a")

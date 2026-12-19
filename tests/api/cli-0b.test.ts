@@ -843,6 +843,69 @@ describe("costs", () => {
     ).toBe(1)
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
+   * sent with its type"): under the table, each agent in the error state
+   * with the error's type, since when, and what OpenCode said.
+   */
+  test("agents: under the table, a line for each agent in the error state: the type, since when, and the error's text", async () => {
+    const before = await cli(["agents"], asAdmin())
+    expect(before.stdout).not.toContain("In the error state")
+    await report(t, "m:1", [
+      {
+        type: "turn.ended",
+        session: "ses_2",
+        outcome: "failed",
+        error: "provider.internal",
+        error_message: "upstream connect error\nor a reset",
+      },
+      // one without a text: the type and the time alone
+      { type: "turn.ended", session: "ses_1", outcome: "failed" },
+    ])
+    const res = await cli(["agents"], asAdmin())
+    expect(res.code).toBe(0)
+    const tail = res.stdout.slice(res.stdout.indexOf("\n\nIn the error"))
+    // a time to the minute with its zone, as the CLI prints one
+    const time = "\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d \\S+"
+    expect(tail).toMatch(
+      new RegExp(
+        "^\n\nIn the error state:\n" +
+          `kaggle:lead: failed since ${time}\n` +
+          `kaggle:worker: provider.internal since ${time}: ` +
+          "upstream connect error or a reset\n$",
+      ),
+    )
+    // a pattern's list has its own
+    const one = await cli(["agents", "kaggle:w*"], asAdmin())
+    expect(one.stdout).toContain("kaggle:worker: provider.internal since")
+    expect(one.stdout).not.toContain("kaggle:lead: failed")
+    // --json is the API's answer, with error.message
+    const json = JSON.parse((await cli(["agents", "--json"], asAdmin())).stdout)
+    expect(json.find((x: any) => x.id === "kaggle:worker").error.message).toBe(
+      "upstream connect error or a reset",
+    )
+    // the machines' token: the lines without the text (Autocode gives a
+    // provider's text to the owner alone)
+    const short = await cli(["agents"], {
+      AUTOCODE_URL: t.url,
+      AUTOCODE_TOKEN: t.consumer,
+    })
+    expect(short.stdout).toMatch(
+      /kaggle:worker: provider\.internal since [^:]+:\d\d \S+\n/,
+    )
+    expect(short.stdout).not.toContain("upstream connect error")
+    for (const session of ["ses_1", "ses_2"]) {
+      t.clock.advance(11_000)
+      await report(t, "m:1", [
+        { type: "turn.started", session },
+        { type: "turn.ended", session, outcome: "succeeded" },
+      ])
+    }
+    expect((await cli(["agents"], asAdmin())).stdout).not.toContain(
+      "In the error state",
+    )
+  })
+
   test("agents shows each agent's spend today and its context's share of the threshold", async () => {
     const res = await cli(["agents"], asAdmin())
     expect(res.stdout).toMatch(

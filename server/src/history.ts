@@ -15,6 +15,9 @@ export interface HistoryFields {
   data?: Record<string, unknown>
 }
 
+// The kinds whose data may hold a failed turn's text (`message`).
+const ERROR_KINDS = new Set(["agent.error", "turn.ended"])
+
 export interface HistoryEntry {
   id: number
   at: string
@@ -70,7 +73,13 @@ export class History {
       )
   }
 
-  list(filter: HistoryFilter): HistoryEntry[] {
+  /*
+   * `texts`: with what OpenCode said of a failed turn (`message` in
+   * agent.error and turn.ended, 1.6.0): the owner's read. Without it the
+   * entries are the same but for that text, which Autocode gives to no
+   * agent.
+   */
+  list(filter: HistoryFilter, texts = true): HistoryEntry[] {
     const where: string[] = []
     const args: (string | number)[] = []
     if (filter.agent) {
@@ -136,11 +145,13 @@ export class History {
       }
     }
     return rows.map((r) => {
+      const data = JSON.parse(r.data)
+      if (!texts && ERROR_KINDS.has(r.kind)) delete data.message
       const entry: HistoryEntry = {
         id: r.id,
         at: new Date(r.at).toISOString(),
         kind: r.kind,
-        data: JSON.parse(r.data),
+        data,
       }
       if (r.agent) entry.agent = r.agent
       if (r.host) entry.host = r.host

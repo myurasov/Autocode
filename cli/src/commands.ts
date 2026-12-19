@@ -87,6 +87,20 @@ export async function info(args: Parsed): Promise<number> {
   return 0
 }
 
+/*
+ * Under the owner's table of agents (1.6.0): a line for each one in the
+ * error state, with the error's type, since when, and what OpenCode said
+ * of the last failed turn when the plugin sent it.
+ */
+function errorLines(agents: any[]): string {
+  const failing = agents.filter((a) => a.error)
+  if (!failing.length) return ""
+  const line = (a: any) =>
+    `${a.id}: ${a.error.type} since ${local(a.error.since)}` +
+    (a.error.message ? `: ${a.error.message}` : "")
+  return `\n\nIn the error state:\n${failing.map(line).join("\n")}`
+}
+
 export async function agents(args: Parsed): Promise<number> {
   const [sub, ...rest] = args.words
   const c = connect(args)
@@ -160,7 +174,7 @@ export async function agents(args: Parsed): Promise<number> {
             "LAST ACTIVE",
             "DESCRIPTION",
           ],
-        )
+        ) + errorLines(res.agents)
       : table(
           res.agents.map((a: any) => [
             a.id,
