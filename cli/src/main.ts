@@ -49,6 +49,7 @@ import {
   wake,
   wakes,
 } from "./tier0b.ts"
+import { windows } from "./windows.ts"
 
 const USAGE = `usage: autocode <command> [flags]
 
@@ -180,6 +181,10 @@ Settings and History
                              same model through another provider, else the
                              nearest of its line. On a terminal it asks
                              before it writes; elsewhere --yes writes them
+  windows                    the models' windows as Autocode learned them
+                             from what the models refused, and the cap
+                             each puts on agent.compact_at
+  windows clear MODEL        forget what was learned of a model's window
   history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME]
       [--limit N]            what happened, newest first: 100 entries, or
                              N (up to 1000)
@@ -401,6 +406,8 @@ async function main(argv: string[]): Promise<number> {
       return model(args)
     case "fallback":
       return fallback(args)
+    case "windows":
+      return windows(args)
     case "locks":
       return locks(args)
     case "job":

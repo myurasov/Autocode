@@ -72,6 +72,7 @@ import { TurnWork } from "./turn-work.ts"
 import { WakeStats } from "./wake-stats.ts"
 import { notRegistered, Wakes } from "./wakes.ts"
 import { type WebFiles, webHandler } from "./web.ts"
+import { Windows } from "./windows.ts"
 
 export interface Clock {
   now(): number
@@ -450,6 +451,12 @@ export async function startServer(
   retries.onProviderFailed = (agent, row, error) =>
     fallbacks.failed(agent, row, error, fallbacks.count(agent, row))
   retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
+  // 1.6.0: a model's window is learned from what it refused, and caps
+  // the compaction thresholds on it (windows.ts)
+  const windows = new Windows(db, history, inbox, now)
+  costs.windows = windows
+  retries.onOverflow = (agent, row, text, counts) =>
+    windows.refused(agent, row.model, row.context_tokens, text, counts)
   costs.onModelOutside = (agent) => fallbacks.changedOutside(agent)
   delivery.fallbacks = fallbacks
   /*
@@ -1808,6 +1815,27 @@ export async function startServer(
       handler: async ({ body }) => {
         fallbacks.change(await body())
         return { fallbacks: fallbacks.list() }
+      },
+    },
+    {
+      method: "GET",
+      path: "/v1/windows",
+      access: ["admin", "consumer"],
+      summary:
+        "the models' windows as they were learned from what the models " +
+        "refused: each model's window, the cap it puts on agent.compact_at, " +
+        "how it was learned, a refusal that is only remembered, the " +
+        "largest context the model took, and its agents",
+      handler: () => ({ windows: windows.list() }),
+    },
+    {
+      method: "POST",
+      path: "/v1/windows",
+      access: ["admin"],
+      summary: "forget what was learned of a model's window (model, clear)",
+      handler: async ({ body }) => {
+        windows.change(await body())
+        return { windows: windows.list() }
       },
     },
     {

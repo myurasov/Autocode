@@ -1,0 +1,64 @@
+<!--
+  The Settings section for the models' learned windows (1.6.0): each model
+  whose window Autocode learned from a refusal, with the cap on
+  agent.compact_at, how it was learned, the largest context the model took
+  and its agents, and Forget. The whole section shows only when there is a
+  row. Its heading folds and opens it (section.ts).
+-->
+
+@if (rows().length) {
+  <section class="model-windows">
+    <app-settings-section name="windows" heading="Model Windows">
+      <p class="muted">
+        A model's window as Autocode learned it when the model refused a
+        context that was too long: from the refusal's own words, or from two
+        refusals at about the same size. No agent's compaction threshold on a
+        model is above 90% of its learned window, whatever
+        <code title="agent.compact_at">compact_at</code> says; a lower
+        threshold stays. Forget one that is wrong: it is learned anew at the
+        next refusal.
+      </p>
+      @if (error()) {
+        <p class="errmsg" role="alert">{{ error() }}</p>
+      } @else if (notice()) {
+        <p class="notice" role="status">{{ notice() }}</p>
+      }
+      <table class="windows">
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th class="num">Window</th>
+            <th class="num">Compacted At</th>
+            <th>Learned</th>
+            <th class="num">Took</th>
+            <th class="num">Agents</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (w of rows(); track w.model) {
+            <tr [attr.data-model]="w.model">
+              <td><code>{{ w.model }}</code></td>
+              <td class="num">{{ tokens(w.window) }}</td>
+              <td class="num">{{ tokens(w.cap) }}</td>
+              <td>{{ learnedText(w) }}</td>
+              <td class="num">{{ tokens(w.held) }}</td>
+              <td class="num">{{ w.agents }}</td>
+              <td class="actions">
+                <button
+                  type="button"
+                  class="small"
+                  [disabled]="busy()"
+                  [attr.aria-label]="'Forget ' + w.model"
+                  (click)="forget(w)"
+                >
+                  Forget
+                </button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </app-settings-section>
+  </section>
+}

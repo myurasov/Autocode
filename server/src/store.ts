@@ -1074,10 +1074,27 @@ export const MIGRATIONS: string[] = [
    *   too long for its model ("A context that is too long: compact, then
    *   retry"): the steps of its recovery are the blocked reply's
    *   (filter_step, filter_compacting, filter_instruction).
+   * - model_windows: a model's window as it was learned from what the
+   *   model refused (windows.ts). held_tokens: the largest context it is
+   *   known to have taken; refused_tokens, refused_at, refused_agent: a
+   *   refusal that is remembered and has taught nothing yet (the context
+   *   its session held); window, learned_by (text, twice), learned_at:
+   *   the learned window; alert: the owner's alert about it.
    */
   `
   ALTER TABLE agents ADD COLUMN error_message TEXT;
   ALTER TABLE agents ADD COLUMN overflow INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE model_windows (
+    model TEXT PRIMARY KEY,
+    held_tokens INTEGER NOT NULL DEFAULT 0,
+    refused_tokens INTEGER,
+    refused_at INTEGER,
+    refused_agent TEXT,
+    window INTEGER,
+    learned_by TEXT,
+    learned_at INTEGER,
+    alert TEXT
+  );
   `,
 ]
 

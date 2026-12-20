@@ -1744,6 +1744,31 @@ the model holds 1,000,000. So Autocode does not believe every answer:
 - **What this cannot catch:** a wrong window that no session on the model has outgrown, said at two turn starts
   ten minutes apart. To be independent of the window, set the threshold in tokens (`500000`).
 
+**The window as a model's refusals show it.** A threshold above the model's real window never compacts: the
+session grows until the provider refuses it. [A Context That Is Too Long](#a-context-that-is-too-long) then mends
+it, but with a compaction that gives the agent no notice to save its work, and it would happen again each time.
+The window that OpenCode lists cannot settle this (one model listed 400,000 tokens and took 920,800). So since
+1.6.0 Autocode learns a model's window from the refusals themselves, and caps the thresholds by it:
+
+- **Learned at once when the refusal states the maximum** ("maximum context length is 400000 tokens"), less the
+  output that it says was asked for.
+- **Else learned when two refusals agree.** A refusal without a number may have been one very large input, so
+  one alone is only remembered. A second one on the same model, in another error state, whose session held about
+  as much (within a fifth), teaches the window: the larger of the two. Not when the model is known to have
+  taken much more than that: then both were single inputs.
+- **The cap is 90% of the learned window.** No agent's `agent.compact_at` on that model is above it, whatever
+  the setting says. A lower threshold stays, and `off` stays off. The Agents tab and `autocode_me status` show
+  the number that holds, and the compaction notice says that it is the model's learned window.
+- **You are told once,** in an Inbox alert: "Model M takes N tokens at most: its agents are compacted at C from
+  now on". It says how the window was learned.
+- **To see what was learned:** `autocode windows`, or **Model Windows** on the Settings tab, which shows only
+  when there is something. Each row has the window, the cap, how it was learned, the largest context the model
+  took, and its agents.
+- **To forget one that is wrong:** `autocode windows clear MODEL`, or **Forget** in that section. All that
+  Autocode knew of the model goes, and it is learned anew at the next refusal. A learned window is also forgotten
+  by itself when a session on the model holds more than it.
+- **It needs the plugin of 1.6.0 on the agents' machines,** which sends the error's text.
+
 **By model.** A provider may charge more per step above some context size for one model only. So the value may
 carry thresholds for models after its default:
 
@@ -2098,6 +2123,8 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode fallback rm MODEL` | remove a model's row |
 | `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand; the model needs a row |
 | `autocode fallback defaults [--yes]` | propose a row for each model that an agent runs on and that has none, from the models OpenCode offers on the agents' machines; `--yes` writes them |
+| `autocode windows` | the models' windows as Autocode learned them from refusals: the window, the cap it puts on `agent.compact_at`, how it was learned, the largest context the model took, its agents |
+| `autocode windows clear MODEL` | forget what was learned of a model's window |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
@@ -2196,6 +2223,7 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
 | `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with) |
+| `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten (`model`, `window`, `by`: `owner` or `held`) |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
 | `wake.due`, `wake.fired` | a wake fell due; somebody fired a wake |

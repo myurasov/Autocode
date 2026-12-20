@@ -100,7 +100,13 @@ export function contextTitle(k: CostNumbers): string {
   const at =
     k.compact_at === null
       ? 'no compaction threshold (agent.compact_at off)'
-      : `compacted past ${tokens(k.compact_at)} (agent.compact_at)`;
+      : `compacted past ${tokens(k.compact_at)} ` +
+        // 1.6.0: the cap of the model's learned window
+        (k.compact_capped && k.learned_window
+          ? `(90% of the ${tokens(k.learned_window)} tokens that the ` +
+            'model takes, as Autocode learned from a refusal; ' +
+            'agent.compact_at allows more)'
+          : '(agent.compact_at)');
   const window = k.context_limit
     ? `the model's window ${tokens(k.context_limit)}`
     : "the model's window is not known";

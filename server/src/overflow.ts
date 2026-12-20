@@ -34,3 +34,45 @@ export function contextTooLong(text: unknown): boolean {
     typeof text === "string" && TOO_LONG.some((pattern) => pattern.test(text))
   )
 }
+
+// A number as a text writes it: 400000, 400,000.
+const count = (digits: string | undefined) =>
+  Number((digits ?? "").replace(/[,_]/g, ""))
+const N = "(\\d[\\d,_]*)"
+
+/*
+ * The window that a refusal states (1.6.0, "A model's window, learned from
+ * what it refused"): the maximum it names, less the output it says was
+ * asked for; null when it names none, or one that is no window (below
+ * 1,000, above 100,000,000, or nothing left of it).
+ */
+export function statedWindow(text: unknown): number | null {
+  if (typeof text !== "string") return null
+  let max: number | null = null
+  let asked = 0
+  const context = new RegExp(`maximum context length is ${N}`, "i").exec(text)
+  const prompt = new RegExp(
+    `prompt is too long:\\s*${N}\\s*tokens?\\s*>\\s*${N}`,
+    "i",
+  ).exec(text)
+  const limit = new RegExp(
+    `exceed\\w*\\s+context limit:\\s*${N}\\s*\\+\\s*${N}\\s*>\\s*${N}`,
+    "i",
+  ).exec(text)
+  const allowed = new RegExp(
+    `exceeds the maximum number of tokens allowed\\s*\\(${N}\\)`,
+    "i",
+  ).exec(text)
+  if (context) {
+    max = count(context[1])
+    const output = new RegExp(`requested ${N} output tokens`, "i").exec(text)
+    if (output) asked = count(output[1])
+  } else if (prompt) max = count(prompt[2])
+  else if (limit) {
+    asked = count(limit[2])
+    max = count(limit[3])
+  } else if (allowed) max = count(allowed[1])
+  if (max === null || !(max >= 1000) || max > 100_000_000) return null
+  const window = max - asked
+  return window > 0 ? window : null
+}

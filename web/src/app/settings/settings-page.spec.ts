@@ -113,6 +113,8 @@ describe('SettingsPage', () => {
     http.expectOne('/v1/links').flush({ links });
     // the model fallback's table (1.5.0)
     http.expectOne('/v1/fallbacks').flush({ fallbacks });
+    // the models' learned windows (1.6.0): none, so no section
+    http.expectOne('/v1/windows').flush({ windows: [] });
     await settle(fixture);
     http
       .expectOne((r) => r.url === '/v1/agents')
@@ -393,6 +395,7 @@ describe('SettingsPage', () => {
         { status: 403, statusText: 'Forbidden' },
       );
     http.expectOne('/v1/fallbacks').flush({ fallbacks: [] });
+    http.expectOne('/v1/windows').flush({ windows: [] });
     await settle(fixture);
     http.expectOne((r) => r.url === '/v1/agents').flush({ agents: [] });
     http.expectOne((r) => r.url === '/v1/jobs').flush({ jobs: [] });

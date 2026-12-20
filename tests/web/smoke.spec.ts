@@ -822,6 +822,112 @@ test("Agents: an agent that the model fallback has on a substitute says its own 
   )
 })
 
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The same work would
+ * stop a compaction threshold from being set above a model's real
+ * window."). With nothing learned the Settings tab has no Model Windows
+ * section. A refusal that states the maximum teaches the model's window:
+ * the section shows it with its cap, before Model Fallback; the Agents
+ * tab says what OpenCode said and that the session is compacted; Forget
+ * forgets the window.
+ */
+test("Settings: Model Windows shows a model's window as it was learned from a refusal, and Forget forgets it", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const agent = "smoke:window"
+  const session = "ses_smoke_window"
+  const MODEL = "web-gw/window-9"
+  const events = (list: unknown[]) =>
+    api.post("/v1/hosts/smoke:host:1/events", {
+      headers: bearer(consumer),
+      data: { instance: "i1", events: list },
+    })
+  try {
+    await signIn(page, admin)
+    await page.getByRole("link", { name: "Settings" }).click()
+    const section = page.locator("section.model-windows")
+    await expect(page.locator("section.model-fallback")).toHaveCount(1)
+    await expect(section).toHaveCount(0)
+
+    const issued = await api.post(
+      `/v1/hosts/smoke:host:1/sessions/${session}/token`,
+      { headers: bearer(consumer), data: {} },
+    )
+    expect(issued.ok(), await issued.text()).toBe(true)
+    const registered = await api.post("/v1/agents", {
+      headers: bearer((await issued.json()).token),
+      data: { id: agent, description: "its model refuses a context" },
+    })
+    expect([200, 201], await registered.text()).toContain(registered.status())
+    // a turn on the model that the provider refuses, with the maximum in
+    // its words (no step: this agent leaves no spend behind)
+    const sent = await events([
+      { type: "turn.started", session, model: MODEL },
+      {
+        type: "turn.ended",
+        session,
+        outcome: "failed",
+        error: "provider.invalid-request",
+        error_message:
+          "This model's maximum context length is 400000 tokens. " +
+          "However, your messages resulted in 412345 tokens.",
+      },
+    ])
+    expect(sent.ok(), await sent.text()).toBe(true)
+
+    await page.reload()
+    await expect(section.locator("h2.fold-heading > button")).toHaveText(
+      "Model Windows",
+    )
+    // it stands before the model fallback's table
+    expect(
+      await section.evaluate(
+        (e) => e.parentElement?.nextElementSibling?.tagName,
+      ),
+    ).toBe("APP-MODEL-FALLBACK")
+    const row = section.locator(`tr[data-model="${MODEL}"]`)
+    await expect(row.locator("td")).toHaveText([
+      MODEL,
+      "400,000",
+      "360,000",
+      /^from a refusal's text, \d\d-[A-Z][a-z]{2}-\d\d /,
+      "0",
+      "1",
+      "Forget",
+    ])
+    // what OpenCode said stands under the error's type (1.6.0), and the
+    // recovery is the compaction of a context that is too long
+    await openTab(page, "Agents")
+    await expect(
+      page.locator(
+        `table.agents tr[data-agent="${agent}"] td.status .retry-state`,
+      ),
+    ).toHaveText("too long: compacting")
+    await expect(
+      page.locator(
+        `table.agents tr[data-agent="${agent}"] td.status .error-message`,
+      ),
+    ).toHaveText(/^This model's maximum context length is 400000 tokens\./)
+
+    await page.getByRole("link", { name: "Settings" }).click()
+    page.once("dialog", (dialog) => dialog.accept())
+    await row.getByRole("button", { name: `Forget ${MODEL}` }).click()
+    await expect(section).toHaveCount(0)
+    const left = await (
+      await api.get("/v1/windows", { headers: bearer(admin) })
+    ).json()
+    expect(left.windows).toEqual([])
+  } finally {
+    await api.post("/v1/windows", {
+      headers: bearer(admin),
+      data: { model: MODEL, clear: true },
+    })
+    await api.delete(`/v1/agents/${agent}`, { headers: bearer(admin) })
+    await api.dispose()
+  }
+})
+
 // The owner, 2026-12-12, after the mock of the Settings tab: "rename agents
 // own values to Per-Agent Overrides", "rename rules to Agent Rules", "omit
 // server. and agent. prefixes in setting valuye on settings page in web ui".

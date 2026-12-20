@@ -12,6 +12,7 @@ import { IdParts } from '../breaks';
 import { AgentValues } from './agent-values';
 import { LinkedServers } from './linked-servers';
 import { ModelFallback } from './model-fallback';
+import { ModelWindows } from './model-windows';
 import { Rules } from './rules';
 import { SettingsSection } from './section';
 import { SettingsMessage } from './settings-message';
@@ -35,6 +36,7 @@ import { ValueInput } from './value-input';
     Rules,
     AgentValues,
     ModelFallback,
+    ModelWindows,
     LinkedServers,
   ],
   providers: [SettingsState],

@@ -4,7 +4,13 @@
  * folded to their first 200 characters.
  */
 
-import { dayText, folded, localTime, versionText } from './format';
+import {
+  contextTitle,
+  dayText,
+  folded,
+  localTime,
+  versionText,
+} from './format';
 
 describe('localTime', () => {
   it("shows a time in the viewer's zone, with the zone's name", () => {
@@ -64,5 +70,42 @@ describe('folded', () => {
     expect(folded(two)).toBe(two);
     expect(folded(`${'y'.repeat(199)} more`)).toBe(`${'y'.repeat(199)}…`);
     expect(folded(`a\nb${'c'.repeat(220)}`)).toBe(`a\nb${'c'.repeat(197)}…`);
+  });
+});
+
+// 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): a threshold that is
+// the cap of the model's learned window says so.
+describe('contextTitle', () => {
+  const cost = {
+    today_usd: 0,
+    total_usd: 0,
+    daily_usd: 'off' as const,
+    left_usd: null,
+    context: 80_000,
+    context_limit: 1_000_000,
+    compact_at: 500_000,
+    context_share: 16,
+  };
+
+  it("says the tokens now, the threshold and the model's window", () => {
+    expect(contextTitle(cost)).toBe(
+      '80,000 tokens now; compacted past 500,000 (agent.compact_at); the ' +
+        "model's window 1,000,000",
+    );
+  });
+
+  it('says when the threshold is the cap of the window that Autocode learned', () => {
+    expect(
+      contextTitle({
+        ...cost,
+        compact_at: 360_000,
+        compact_capped: true,
+        learned_window: 400_000,
+      }),
+    ).toBe(
+      '80,000 tokens now; compacted past 360,000 (90% of the 400,000 ' +
+        'tokens that the model takes, as Autocode learned from a refusal; ' +
+        "agent.compact_at allows more); the model's window 1,000,000",
+    );
   });
 });

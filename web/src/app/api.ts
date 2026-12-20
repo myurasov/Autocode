@@ -210,7 +210,28 @@ export interface CostNumbers {
   context: number | null;
   context_limit: number | null;
   compact_at: number | null;
+  // 1.6.0: compact_at is the cap of the model's window as Autocode
+  // learned it from a refusal (this many tokens), not the setting's own
+  compact_capped?: boolean;
+  learned_window?: number;
   context_share: number | null;
+}
+
+/*
+ * A model's window as Autocode learned it from what the model refused
+ * (1.6.0), or a refusal that is remembered and has taught nothing yet.
+ */
+export interface ModelWindow {
+  model: string;
+  // the learned window in tokens, and the cap it puts on agent.compact_at
+  window: number | null;
+  cap: number | null;
+  by: 'text' | 'twice' | null;
+  learned_at: string | null;
+  refused: { context: number; at: string; agent: string | null } | null;
+  // the largest context the model is known to have taken
+  held: number;
+  agents: number;
 }
 
 // One agent on the Costs page: registered, or gone with its spend kept.
@@ -964,6 +985,25 @@ export class Api {
   }
 
   // The links to other servers (1.2.0).
+  // The models' windows as they were learned from refusals (1.6.0).
+  async windows(): Promise<ModelWindow[]> {
+    return (
+      await this.call(this.http.get<{ windows: ModelWindow[] }>('/v1/windows'))
+    ).windows;
+  }
+
+  // Forgets what was learned of a model; the answer is the list after it.
+  async clearWindow(model: string): Promise<ModelWindow[]> {
+    return (
+      await this.call(
+        this.http.post<{ windows: ModelWindow[] }>('/v1/windows', {
+          model,
+          clear: true,
+        }),
+      )
+    ).windows;
+  }
+
   async links(): Promise<ServerLink[]> {
     return (
       await this.call(this.http.get<{ links: ServerLink[] }>('/v1/links'))

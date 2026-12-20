@@ -208,6 +208,19 @@ export class Retries {
     false
   onWorked: (agent: string, row: any) => void = () => {}
 
+  /*
+   * 1.6.0: a turn was refused because its context is too long for the
+   * model (windows.ts learns the model's window from it). `row`: the
+   * agent's, before; `text`: what OpenCode said; `counts`: the first
+   * such failure of its error state.
+   */
+  onOverflow: (
+    agent: string,
+    row: any,
+    text: string | null,
+    counts: boolean,
+  ) => void = () => {}
+
   // 1.5.2: the look changed an agent's effort from `was` to `effort`
   // (effort-back.ts remembers it, to set it back). Returns the effort
   // that is to be set back, or null when none is.
@@ -756,6 +769,10 @@ export class Retries {
      * fallback: the provider answered, and a substitute would be sent
      * the same context.
      */
+    if (long)
+      try {
+        this.onOverflow(agent, row, text, !row.overflow)
+      } catch {}
     if (long && this.overflowMode(agent) !== "off") {
       if (this.planOverflow(agent, failed)) return
       // a compaction was done in this error state: it did not help

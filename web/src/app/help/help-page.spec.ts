@@ -780,6 +780,9 @@ describe('HelpPage', () => {
       'autocode fallback down MODEL',
       'autocode fallback up MODEL',
       'autocode fallback defaults [--yes]',
+      // 1.6.0: the models' learned windows
+      'autocode windows',
+      'autocode windows clear MODEL',
     ])
       expect(section(page, 'commands'), command).toContain(command);
     expect(section(page, 'retries')).toContain(
@@ -1693,6 +1696,15 @@ describe('HelpPage', () => {
       'OpenCode replaces the older part of the session with a summary',
       "half of the model's window, but at most 500,000 tokens",
       'autocode settings set agent.compact_at 90% --agent kaggle:lead',
+      // 1.6.0 (the owner, 2026-12-19): a model's window learned from
+      // what it refused caps the thresholds
+      "A threshold above a model's real window never compacts.",
+      'at once from a refusal that states the maximum, else from two ' +
+        'refusals at about the same size',
+      "no agent's threshold on that model is above 90% of it",
+      'Model Windows on the Settings tab and autocode windows show what ' +
+        'was learned',
+      'autocode windows clear MODEL, forgets it',
       // the notices, explained here once (they were under What an Agent
       // Sees): before it, a stable state
       '[autocode] compaction next',

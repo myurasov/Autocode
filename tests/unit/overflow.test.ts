@@ -4,7 +4,7 @@
  * gave the failure.
  */
 import { expect, test } from "bun:test"
-import { contextTooLong } from "@autocode/server/overflow"
+import { contextTooLong, statedWindow } from "@autocode/server/overflow"
 
 test("texts that say the context is too long, as providers and gateways write it", () => {
   for (const text of [
@@ -56,4 +56,60 @@ test("texts that say something else: a rate limit, a refused key, a request that
     expect(contextTooLong(text), text).toBe(false)
   for (const none of [undefined, null, 42, {}])
     expect(contextTooLong(none)).toBe(false)
+})
+
+/*
+ * The window that a refusal states (1.6.0, "A model's window, learned from
+ * what it refused"): the maximum, less the output it says was asked for.
+ */
+test("the maximum that a refusal states, less the output that was asked for", () => {
+  const cases: [string, number | null][] = [
+    [
+      "This model's maximum context length is 400000 tokens. However, your " +
+        "messages resulted in 412345 tokens.",
+      400_000,
+    ],
+    [
+      "litellm.ContextWindowExceededError: This model's maximum context " +
+        "length is 32768 tokens. However, you requested 21662 output " +
+        "tokens and your prompt contains at least 11107 input tokens",
+      11_106,
+    ],
+    ["prompt is too long: 205000 tokens > 200000 maximum", 200_000],
+    [
+      "input length and `max_tokens` exceed context limit: 190000 + 21333 " +
+        "> 200000, decrease input length or `max_tokens` and try again",
+      178_667,
+    ],
+    [
+      "The input token count (1234567) exceeds the maximum number of " +
+        "tokens allowed (1048576).",
+      1_048_576,
+    ],
+    [
+      "This endpoint's maximum context length is 200,000 tokens. However, " +
+        "you requested about 250000 tokens",
+      200_000,
+    ],
+    // no number, or none that is a window
+    [
+      "context_length_exceeded: Your input exceeds the context window of " +
+        "this model. Please adjust your input and try again.",
+      null,
+    ],
+    ["Input is too long for requested model.", null],
+    ["maximum context length is 12 tokens", null],
+    ["maximum context length is 999999999999 tokens", null],
+    // the output asked for is as much as the maximum: nothing is left
+    [
+      "maximum context length is 32768 tokens. However, you requested " +
+        "32768 output tokens",
+      null,
+    ],
+    ["Rate limit reached: limit 30000, used 29500", null],
+  ]
+  for (const [text, window] of cases)
+    expect(statedWindow(text), text).toBe(window)
+  for (const none of [undefined, null, 42, {}])
+    expect(statedWindow(none)).toBeNull()
 })

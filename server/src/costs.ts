@@ -25,6 +25,7 @@ import {
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
 import type { SettingsStore } from "./settings-store.ts"
+import { LEARNED_SHARE, type Windows } from "./windows.ts"
 
 const MAX_STEP_USD = 1000
 const MAX_COMPACT = 500_000
@@ -78,6 +79,9 @@ export interface CompactDue {
   context: number
   limit: number
   notified: boolean
+  // 1.6.0: the threshold is the cap of the model's learned window (this
+  // many tokens), not the setting's own
+  learned?: number
 }
 
 // How long the resume prompt waits for OpenCode's own resume of a cut turn.
@@ -131,6 +135,10 @@ export interface CostView {
   context: number | null
   context_limit: number | null
   compact_at: number | null
+  // 1.6.0: compact_at is the cap of the model's learned window, which
+  // has this many tokens (absent: the setting's own threshold holds)
+  compact_capped?: true
+  learned_window?: number
   context_share: number | null
 }
 
@@ -415,7 +423,8 @@ export class Costs {
     const cap = this.cap(agent)
     const context: number | null = row?.context_tokens ?? null
     const window: number | null = row?.context_limit ?? null
-    const threshold = this.threshold(agent, window)
+    const limit = this.limitOf(agent, window)
+    const threshold = limit.at
     const runs = this.runsSpend(agent)
     return {
       today_usd: today,
@@ -428,6 +437,10 @@ export class Costs {
       context,
       context_limit: window,
       compact_at: threshold,
+      // 1.6.0: the threshold is the cap of the model's learned window
+      ...(limit.learned
+        ? { compact_capped: true as const, learned_window: limit.learned }
+        : {}),
       context_share:
         context === null || threshold === null || threshold <= 0
           ? null
@@ -449,6 +462,38 @@ export class Costs {
    * agent that held more was due for a compaction it was not to have).
    */
   threshold(agent: string, window: number | null): number | null {
+    return this.limitOf(agent, window).at
+  }
+
+  /*
+   * The threshold that holds for an agent (`at`; null: none), and the
+   * learned window of its model when that caps it (`learned`; 1.6.0, "A
+   * model's window, learned from what it refused": no threshold on a
+   * model is above a share of the window it was learned to have,
+   * whatever the setting says; a lower one stays, and off stays off).
+   */
+  private limitOf(
+    agent: string,
+    window: number | null,
+  ): { at: number | null; learned?: number } {
+    const model = (
+      this.db.query("SELECT model FROM agents WHERE id = ?").get(agent) as {
+        model: string | null
+      } | null
+    )?.model
+    const at = this.setThreshold(agent, window, model)
+    const learned = at === null ? null : this.windows?.capOf(model)
+    return learned && at !== null && at > learned.cap
+      ? { at: learned.cap, learned: learned.window }
+      : { at }
+  }
+
+  // agent.compact_at in tokens, as the setting alone says it.
+  private setThreshold(
+    agent: string,
+    window: number | null,
+    model: string | null | undefined,
+  ): number | null {
     const all = this.values(agent)["agent.compact_at"]
     if (all === undefined || all === null) return null
     /*
@@ -457,14 +502,7 @@ export class Costs {
      */
     const setting =
       typeof all === "string" && all.includes(",")
-        ? compactFor(
-            all,
-            (
-              this.db
-                .query("SELECT model FROM agents WHERE id = ?")
-                .get(agent) as { model: string | null } | null
-            )?.model,
-          )
+        ? compactFor(all, model)
         : all
     if (setting === "off") return null
     if (typeof setting === "number") return setting
@@ -579,6 +617,9 @@ export class Costs {
         .run(context, window, window, other ? 1 : 0, context, agent)
       // what the agent holds was measured on this model now
       if (model) this.keep(agent, "measured", null)
+      // 1.6.0: the model takes that much (a learned window that is
+      // smaller is forgotten)
+      if (model) this.windows?.held(model, context, agent)
     }
     // the agent's model: its own session's last step (a Subagent's step,
     // with no context of the agent's, may run another model)
@@ -644,6 +685,11 @@ export class Costs {
   // An agent's model became another in OpenCode itself (1.5.0: the model
   // fallback forgets the home it remembered).
   onModelOutside: (agent: string) => void = () => {}
+
+  // 1.6.0: the models' windows as they were learned from refusals
+  // (windows.ts): they cap the thresholds, and each step says what its
+  // model took.
+  windows?: Windows
 
   /*
    * What a step, or a turn's start, says of a model: its name by its ID
@@ -1056,7 +1102,8 @@ export class Costs {
     if (row.compact_wanted)
       return { context: row.context_tokens ?? 0, limit: 0, notified: true }
     const context = row.context_tokens
-    const limit = this.threshold(agent, row.context_limit ?? null)
+    const holds = this.limitOf(agent, row.context_limit ?? null)
+    const limit = holds.at
     if (context === null || context === undefined || limit === null) {
       this.forgetNotice(agent, row)
       return null
@@ -1067,7 +1114,12 @@ export class Costs {
       this.forgetNotice(agent, row)
       return null
     }
-    return { context, limit, notified: !!row.compact_notified }
+    return {
+      context,
+      limit,
+      notified: !!row.compact_notified,
+      ...(holds.learned ? { learned: holds.learned } : {}),
+    }
   }
 
   private forgetNotice(agent: string, row: any) {
@@ -1088,7 +1140,13 @@ export class Costs {
       header: "compaction next",
       text:
         `Your session's context is ${n(due.context)} tokens, past its ` +
-        `compaction threshold of ${n(due.limit)} (agent.compact_at). ` +
+        `compaction threshold of ${n(due.limit)} ` +
+        // 1.6.0: which threshold that is, when the setting allows more
+        (due.learned
+          ? `(${LEARNED_SHARE * 100}% of the ${n(due.learned)} tokens ` +
+            "that your model takes, as Autocode learned from a refusal; " +
+            "agent.compact_at allows more). "
+          : "(agent.compact_at). ") +
         "When this " +
         "turn ends, Autocode compacts this session: a summary replaces the " +
         "conversation so far. Before you end this turn, bring your work to a " +

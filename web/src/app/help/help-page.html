@@ -688,6 +688,17 @@
 autocode settings set agent.compact_at \
   '50% max 500000, */gpt-6.2-*=250000' --agent kaggle:lead</pre
     >
+    <p>
+      A threshold above a model's real window never compacts. Autocode
+      learns that window when the model refuses a context that is too long:
+      at once from a refusal that states the maximum, else from two
+      refusals at about the same size. From then on no agent's threshold on
+      that model is above 90% of it, whatever
+      <code>agent.compact_at</code> says, and an alert tells you. Model
+      Windows on the Settings tab and <code>autocode windows</code> show
+      what was learned; Forget, or
+      <code>autocode windows clear MODEL</code>, forgets it.
+    </p>
 
     <h3 id="retries">
       <span class="n">{{ sec.retries.n }}</span> {{ sec.retries.label }}
@@ -3264,6 +3275,17 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             none, from the models OpenCode offers on the agents' machines;
             <code>--yes</code> writes them
           </td>
+        </tr>
+        <tr>
+          <td><code>autocode windows</code></td>
+          <td>
+            the models' windows as Autocode learned them from refusals, and
+            the cap each puts on <code>agent.compact_at</code>
+          </td>
+        </tr>
+        <tr>
+          <td><code>autocode windows clear MODEL</code></td>
+          <td>forget what was learned of a model's window</td>
         </tr>
         <tr>
           <td><code>autocode inbox [--all] [--match PATTERN]</code></td>

@@ -1207,7 +1207,7 @@ describe("store", () => {
    * 40 (1.6.0; the owner, 2026-12-19: "implement 2,3,6"): the text of an
    * agent's last failed turn.
    */
-  test("migration 40 adds the text of an agent's error and whether it is a context too long; a database from before upgrades", () => {
+  test("migration 40 adds the text of an agent's error, whether it is a context too long, and the models' learned windows; a database from before upgrades", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 39))
     const fill = (table: string) => {
@@ -1243,6 +1243,22 @@ describe("store", () => {
     expect(db.query("SELECT * FROM agents").all()).toEqual(
       before.map((row) => ({ ...row, error_message: null, overflow: 0 })),
     )
+    // no model's window is learned yet; one is kept as it is written
+    expect(db.query("SELECT * FROM model_windows").all()).toEqual([])
+    db.run("INSERT INTO model_windows (model) VALUES ('gw/big')")
+    expect(db.query("SELECT * FROM model_windows").all()).toEqual([
+      {
+        model: "gw/big",
+        held_tokens: 0,
+        refused_tokens: null,
+        refused_at: null,
+        refused_agent: null,
+        window: null,
+        learned_by: null,
+        learned_at: null,
+        alert: null,
+      },
+    ])
     db.close()
   })
 

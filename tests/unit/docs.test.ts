@@ -1465,3 +1465,29 @@ test("the reference and the agents' guide say that a context that is too long is
   ])
     expect(guide, part).toContain(part)
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The same work would
+ * stop a compaction threshold from being set above a model's real
+ * window.").
+ */
+test("the reference says how a model's window is learned from refusals, what the cap does, and how it is forgotten", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**The window as a model's refusals show it.**",
+    "**Learned at once when the refusal states the maximum**",
+    "**Else learned when two refusals agree.**",
+    "**The cap is 90% of the learned window.**",
+    "A lower threshold stays, and `off` stays off.",
+    '"Model M takes N tokens at most: its agents are compacted at C from ' +
+      'now on"',
+    "`autocode windows`, or **Model Windows** on the Settings tab",
+    "`autocode windows clear MODEL`, or **Forget** in that section",
+    "A learned window is also forgotten by itself when a session on the " +
+      "model holds more than it.",
+    "| `autocode windows` | ",
+    "| `autocode windows clear MODEL` | ",
+    "| `window.learned`, `window.refused`, `window.forgotten` | ",
+  ])
+    expect(ref, part).toContain(part)
+})
