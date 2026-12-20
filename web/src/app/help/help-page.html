@@ -1557,7 +1557,8 @@ autocode job set daily-report --host HOST --model MODEL \
     <p>Agents and jobs:</p>
     <ul>
       <li>
-        <code>autocode_me action=jobs</code> lists the jobs, and
+        <code>autocode_me action=jobs</code> lists the jobs, each with how
+        many runs it may have at a time and how many are running, and
         <code>autocode_me action=run job=daily-report text=...</code> starts
         one with text added to its prompt. The result comes back to that agent
         as a notice,

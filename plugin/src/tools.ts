@@ -545,9 +545,8 @@ export async function runMe(
             `${j.name}${j.description ? `: ${j.description}` : ""}` +
             // 1.6.2: how many runs it may have at a time, and how many
             // work now (a server older than that says neither)
-            (typeof j.max_runs === "number"
-              ? ` (runs at a time: ${j.max_runs}; ` +
-                `running now: ${j.running ?? 0})`
+            (typeof j.max_runs === "number" && typeof j.running === "number"
+              ? ` (runs at a time: ${j.max_runs}; running now: ${j.running})`
               : ""),
         ),
       ].join("\n")

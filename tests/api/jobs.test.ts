@@ -96,7 +96,7 @@ beforeEach(async () => {
 afterEach(() => t.stop())
 
 describe("jobs", () => {
-  test("the owner sets, lists and deletes a job; agents see names and descriptions", async () => {
+  test("the owner sets, lists and deletes a job; agents see each job's name, description, run limit and running count", async () => {
     const set = await owner("PUT", "/v1/jobs/mail", JOB)
     expect(set.status).toBe(201)
     expect(set.body.job).toMatchObject({
@@ -1362,6 +1362,21 @@ describe("several runs of one job at a time (1.6.0)", () => {
     // sees it (while two still work)
     await owner("PUT", "/v1/jobs/mail", JOB)
     expect((await seen())[0]).toMatchObject({ max_runs: 1, running: 2 })
+    // a run reads the list too (it is an agent), and counts itself; one
+    // that ends is no longer counted (the review before 1.6.2)
+    await sent()
+    await sent()
+    const one = await token("ses_run1")
+    expect((await as(one, "GET", "/v1/jobs")).body.jobs[0]).toEqual({
+      name: "mail",
+      description: "Summarizes the day's mail",
+      max_runs: 1,
+      running: 2,
+    })
+    expect(
+      (await as(one, "POST", "/v1/me/finish", { result: "ok" })).status,
+    ).toBe(200)
+    expect((await seen())[0]).toMatchObject({ max_runs: 1, running: 1 })
   })
 
   test("up to max_runs runs work at once, each with its own ID, session and prompt; past that an asked-for run is refused and a scheduled one skipped", async () => {

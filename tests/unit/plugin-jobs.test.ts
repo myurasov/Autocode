@@ -299,6 +299,9 @@ describe("autocode_me jobs, run and finish", () => {
             },
             { name: "mail", description: "", max_runs: 1, running: 0 },
             { name: "old", description: "From an older server" },
+            // (the review before 1.6.2) numbers that are none print none
+            { name: "odd", description: "", max_runs: "3", running: 1 },
+            { name: "half", description: "", max_runs: 2 },
           ],
         },
       },
@@ -308,7 +311,9 @@ describe("autocode_me jobs, run and finish", () => {
       "Jobs you can run (autocode_me action=run job=NAME text=...):\n" +
         "build: Builds a lane (runs at a time: 3; running now: 2)\n" +
         "mail (runs at a time: 1; running now: 0)\n" +
-        "old: From an older server",
+        "old: From an older server\n" +
+        "odd\n" +
+        "half",
     )
     expect(
       await runMe({ action: "run", job: "mail", text: "urgent" } as any, c),
