@@ -546,6 +546,28 @@ describe("costs and compaction", () => {
   }, 240_000)
 
   test("past agent.compact_at, the session is told first, then compacted after that turn, before the next wake", async () => {
+    /*
+     * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"): the
+     * test above made the fake model take twice the window that is listed
+     * for it. That window stays out now, also after the smaller steps that
+     * followed (through 1.6.0 the next step that fitted it said it again,
+     * as the wrong "400,000" came back after every compaction). The owner
+     * forgets what the model took, and the list is believed again: the
+     * share below is a share of it.
+     */
+    const before = await agent()
+    expect(before.cost.context_limit).toBeNull()
+    const cleared = await admin("POST", "/v1/windows", {
+      model: before.model,
+      clear: true,
+    })
+    expect(cleared.forgotten.window).toBeNull()
+    expect(cleared.forgotten.held).toBeGreaterThan(300_000)
+    const said = (
+      await admin("GET", `/v1/history?kind=window.disbelieved&agent=${enc(id)}`)
+    ).history
+    expect(said.length).toBeGreaterThanOrEqual(1)
+    expect(said[0].data.model).toBe(before.model)
     await admin("PATCH", "/v1/settings", {
       agents: { [id]: { "agent.compact_at": "10%" } },
     })
