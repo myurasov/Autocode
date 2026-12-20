@@ -130,7 +130,8 @@ describe("jobs across machines", () => {
       await callTool(starter.oc, starter.session, "autocode_me", {
         action: "jobs",
       }),
-    ).toContain(`${job}: Says a word`)
+      // 1.6.2: with how many runs it may have at a time, and how many work
+    ).toContain(`${job}: Says a word (runs at a time: 1; running now: 0)`)
     const started = await callTool(starter.oc, starter.session, "autocode_me", {
       action: "run",
       job,

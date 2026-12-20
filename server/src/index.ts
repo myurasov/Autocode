@@ -1607,7 +1607,9 @@ export async function startServer(
       method: "GET",
       path: "/v1/jobs",
       access: ["admin", "session"],
-      summary: "every job (an agent sees names and descriptions)",
+      summary:
+        "every job (an agent sees each job's name, description, max_runs " +
+        "and running)",
       handler: ({ caller }) => ({
         jobs: caller?.kind === "admin" ? jobs.list() : jobs.listForAgents(),
       }),

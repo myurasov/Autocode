@@ -541,7 +541,14 @@ export async function runMe(
       return [
         "Jobs you can run (autocode_me action=run job=NAME text=...):",
         ...res.jobs.map(
-          (j: any) => `${j.name}${j.description ? `: ${j.description}` : ""}`,
+          (j: any) =>
+            `${j.name}${j.description ? `: ${j.description}` : ""}` +
+            // 1.6.2: how many runs it may have at a time, and how many
+            // work now (a server older than that says neither)
+            (typeof j.max_runs === "number"
+              ? ` (runs at a time: ${j.max_runs}; ` +
+                `running now: ${j.running ?? 0})`
+              : ""),
         ),
       ].join("\n")
     }

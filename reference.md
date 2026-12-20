@@ -1923,6 +1923,9 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
   let the runs take a lock (`autocode_lock`) around what they share.
 - **A lower `--max-runs` ends nothing.** When more runs are running than the job now allows, they go on, and no
   new one starts until fewer are.
+- **An agent reads both numbers** since 1.6.2: `autocode_me action=jobs` lists each job with how many runs it may
+  have at a time and how many are running, like `build: Builds a lane (runs at a time: 3; running now: 2)`. An
+  agent sees nothing else of a job but its name and description.
 - `autocode job list` and the Jobs tab say how many of such a job's runs are running: `2 of 3 running`.
 - **A job with one run at a time starts at most one run a minute.** A second start in the minute of an earlier run
   is refused (`job_busy`), or skipped for the schedule, also after that run has ended. A job with several runs

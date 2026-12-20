@@ -284,6 +284,32 @@ describe("autocode_me jobs, run and finish", () => {
       "Jobs you can run (autocode_me action=run job=NAME text=...):\n" +
         "mail: Summarizes mail",
     )
+    // 1.6.2 (the owner, 2026-12-19: "yes"): each job with how many runs it
+    // may have at a time and how many work now; a server older than that
+    // says neither, and the line is as before
+    const now = call(
+      {
+        "GET /v1/jobs": {
+          jobs: [
+            {
+              name: "build",
+              description: "Builds a lane",
+              max_runs: 3,
+              running: 2,
+            },
+            { name: "mail", description: "", max_runs: 1, running: 0 },
+            { name: "old", description: "From an older server" },
+          ],
+        },
+      },
+      [],
+    )
+    expect(await runMe({ action: "jobs" }, now)).toBe(
+      "Jobs you can run (autocode_me action=run job=NAME text=...):\n" +
+        "build: Builds a lane (runs at a time: 3; running now: 2)\n" +
+        "mail (runs at a time: 1; running now: 0)\n" +
+        "old: From an older server",
+    )
     expect(
       await runMe({ action: "run", job: "mail", text: "urgent" } as any, c),
     ).toBe(

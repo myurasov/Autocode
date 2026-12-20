@@ -417,13 +417,24 @@ export class Jobs {
     ).map((r) => this.view(r))
   }
 
-  // What agents see of the jobs: names and descriptions.
+  /*
+   * What agents see of the jobs: names and descriptions, and since 1.6.2
+   * (the owner, 2026-12-19: "yes", to an agent's job list with its run
+   * limit and running count) how many runs each may have at a time and
+   * how many work now. An agent that raises a job's max_runs when work
+   * waits could not read them back. The rest of a job is the owner's.
+   */
   listForAgents() {
     return (
       this.db
-        .query("SELECT name, description FROM jobs ORDER BY name")
+        .query("SELECT name, description, max_runs FROM jobs ORDER BY name")
         .all() as any[]
-    ).map((r) => ({ name: r.name, description: r.description }))
+    ).map((r) => ({
+      name: r.name,
+      description: r.description,
+      max_runs: r.max_runs ?? 1,
+      running: this.active(r.name).length,
+    }))
   }
 
   remove(nameInput: unknown, why?: string) {

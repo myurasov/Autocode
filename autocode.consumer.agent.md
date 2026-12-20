@@ -509,7 +509,8 @@ submission, a refresh of shared data.
 A job is a task for fresh sessions: a machine and folder, a model, a
 prompt and a schedule. Each run is a fresh session, an agent of its own.
 
-- `autocode_me action=jobs` lists the ones you can run;
+- `autocode_me action=jobs` lists the ones you can run, each with how
+  many runs it may have at a time and how many work now;
   `action=run job=NAME text=...` starts one (your text is added to its
   prompt, marked as yours). Its result comes to you as a notice:
   `[autocode] result of run NAME:... ($1.02)`, with what the run cost

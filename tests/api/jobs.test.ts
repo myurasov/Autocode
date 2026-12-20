@@ -113,9 +113,16 @@ describe("jobs", () => {
       next: null,
     })
     expect((await owner("GET", "/v1/jobs")).body.jobs.length).toBe(1)
+    // an agent sees its name and description, and since 1.6.2 how many
+    // runs it may have at a time and how many work now; nothing else
     const seen = (await as(lead, "GET", "/v1/jobs")).body.jobs
     expect(seen).toEqual([
-      { name: "mail", description: "Summarizes the day's mail" },
+      {
+        name: "mail",
+        description: "Summarizes the day's mail",
+        max_runs: 1,
+        running: 0,
+      },
     ])
     expect((await owner("DELETE", "/v1/jobs/mail")).status).toBe(200)
     expect((await owner("GET", "/v1/jobs")).body.jobs).toEqual([])
@@ -1324,6 +1331,37 @@ describe("several runs of one job at a time (1.6.0)", () => {
     // set again without it: one at a time
     await owner("PUT", "/v1/jobs/mail", JOB)
     expect(await job()).toMatchObject({ max_runs: 1 })
+  })
+
+  /*
+   * 1.6.2 (the owner, 2026-12-19: "yes", to "Shall I build the Kaggle
+   * manager's ask: an agent's own job list with its run limit and running
+   * count?"): an agent that raises a job's max_runs when work waits could
+   * not read the numbers back, and kept them by hand.
+   */
+  test("1.6.2: an agent's job list says how many runs each job may have at a time and how many work now", async () => {
+    const seen = async () => (await as(lead, "GET", "/v1/jobs")).body.jobs
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 3 })
+    await owner("PUT", "/v1/jobs/other", { ...JOB, description: "" })
+    expect(await seen()).toEqual([
+      {
+        name: "mail",
+        description: "Summarizes the day's mail",
+        max_runs: 3,
+        running: 0,
+      },
+      { name: "other", description: "", max_runs: 1, running: 0 },
+    ])
+    expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(201)
+    expect((await as(lead, "POST", "/v1/jobs/mail/run")).status).toBe(201)
+    expect((await seen()).map((j: any) => [j.name, j.running])).toEqual([
+      ["mail", 2],
+      ["other", 0],
+    ])
+    // set again without the field: one at a time again, and the agent
+    // sees it (while two still work)
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    expect((await seen())[0]).toMatchObject({ max_runs: 1, running: 2 })
   })
 
   test("up to max_runs runs work at once, each with its own ID, session and prompt; past that an asked-for run is refused and a scheduled one skipped", async () => {
