@@ -5,6 +5,7 @@
  * read and changed from a terminal, and a model marked down or up by hand.
  */
 
+import { toollessWarning } from "@autocode/shared"
 import { CliError, type Parsed } from "./args.ts"
 import { local, table as table_ } from "./commands.ts"
 import { type Connection, connect } from "./connect.ts"
@@ -14,8 +15,11 @@ const USE =
   "fallback [set MODEL SUBSTITUTE [--shift N] [--effort EFFORT] | " +
   "rm MODEL | down MODEL | up MODEL | defaults [--yes]]"
 
+// 1.6.0: the effort that every agent gets on the substitute.
+const USE_ALWAYS = "fallback set MODEL SUBSTITUTE --always EFFORT"
+
 function usage(): never {
-  throw new CliError(`usage: autocode ${USE}`, 2)
+  throw new CliError(`usage: autocode ${USE}\n       autocode ${USE_ALWAYS}`, 2)
 }
 
 function print(args: Parsed, data: unknown, text: () => string) {
@@ -48,6 +52,8 @@ const WHY: Record<Proposal["why"], string> = {
     "what could take its place already leads back to it through the " +
     "table: a loop",
   unasked: "its agents' machines did not answer",
+  toolless:
+    "what could take its place is on a provider without Autocode's tools",
 }
 
 // Why a row is proposed, and what it does not help against.
@@ -210,25 +216,38 @@ export async function fallback(args: Parsed): Promise<number> {
           "No model has a substitute. Set one: autocode fallback set " +
           "MODEL SUBSTITUTE [--shift N] [--effort EFFORT]"
         )
-      return table_(
-        rows.map((r) => [
-          r.model,
-          r.substitute,
-          signed(r.shift),
-          r.effort ?? "(default)",
-          r.down ? `down since ${local(r.down.since)} (${r.down.by})` : "up",
-          String(r.agents),
-          String(r.away),
-        ]),
-        [
-          "MODEL",
-          "SUBSTITUTE",
-          "SHIFT",
-          "NO EFFORT",
-          "STATE",
-          "AGENTS",
-          "AWAY",
-        ],
+      // 1.6.0: a substitute on a provider without Autocode's tools is
+      // marked, and warned of under the table, each once
+      const warned = [
+        ...new Set(
+          rows.filter((r) => r.toolless).map((r) => r.substitute as string),
+        ),
+      ]
+      return (
+        table_(
+          rows.map((r) => [
+            r.model,
+            r.substitute + (r.toolless ? " (no Autocode tools)" : ""),
+            // 1.6.0: a row that names the effort for every agent
+            r.always ? `=${r.always}` : signed(r.shift),
+            r.always ? "—" : (r.effort ?? "(default)"),
+            r.down ? `down since ${local(r.down.since)} (${r.down.by})` : "up",
+            String(r.agents),
+            String(r.away),
+          ]),
+          [
+            "MODEL",
+            "SUBSTITUTE",
+            "SHIFT",
+            "NO EFFORT",
+            "STATE",
+            "AGENTS",
+            "AWAY",
+          ],
+        ) +
+        (warned.length
+          ? `\n\n${warned.map((m) => `Warning: ${toollessWarning(m)}`).join("\n")}`
+          : "")
       )
     })
     return 0
@@ -246,19 +265,31 @@ export async function fallback(args: Parsed): Promise<number> {
       shift = Number(args.flags.shift)
     }
     const effort = args.flags.effort || null
+    // 1.6.0: the effort every agent gets there, in place of the other two
+    const always = args.flags.always || null
+    if (always && (args.flags.shift !== undefined || effort))
+      throw new CliError(
+        "--always takes the place of --shift and --effort: give it alone",
+        2,
+      )
     const res = await c.call("POST", "/v1/fallbacks", {
       model,
       substitute,
       shift,
       effort,
+      ...(always ? { always } : {}),
     })
     print(
       args,
       res,
       () =>
-        `${model}: its substitute is ${substitute}, with ` +
-        shiftWords(shift) +
-        (effort ? `; an agent without an effort gets ${effort}` : ""),
+        `${model}: its substitute is ${substitute}, ` +
+        (always
+          ? `always with the effort ${always}`
+          : `with ${shiftWords(shift)}` +
+            (effort ? `; an agent without an effort gets ${effort}` : "")) +
+        // the server's warning: a provider without Autocode's tools
+        (res.warning ? `\nWarning: ${res.warning}` : ""),
     )
     return 0
   }

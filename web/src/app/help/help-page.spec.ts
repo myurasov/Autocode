@@ -776,6 +776,8 @@ describe('HelpPage', () => {
     );
     for (const command of [
       'autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]',
+      // 1.6.0: an effort by its name, for every agent
+      'autocode fallback set MODEL SUBSTITUTE --always EFFORT',
       'autocode fallback rm MODEL',
       'autocode fallback down MODEL',
       'autocode fallback up MODEL',
@@ -785,6 +787,15 @@ describe('HelpPage', () => {
       'autocode windows clear MODEL',
     ])
       expect(section(page, 'commands'), command).toContain(command);
+    // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): the effort by
+    // its name, and the warning for a provider without Autocode's tools
+    for (const part of [
+      'or with --always EFFORT to name the effort that every agent gets ' +
+        'there',
+      "A substitute on a provider where a session has none of Autocode's " +
+        'tools (cursor) is set with a warning, and the table marks it',
+    ])
+      expect(section(page, 'retries'), part).toContain(part);
     expect(section(page, 'retries')).toContain(
       'autocode fallback defaults proposes a row for each model that your ' +
         'agents run on and that has none: the same model through another ' +

@@ -235,6 +235,8 @@ describe('ModelFallback', () => {
       ['0', 'same'],
       ['-1', '−1'],
       ['-2', '−2'],
+      // 1.6.0: an effort by its name, for every agent
+      ['always', 'always…'],
     ]);
     expect(field(page, 'shift').value).toBe('0');
     // what OpenCode offers is not known: the ladder's efforts
@@ -321,6 +323,114 @@ describe('ModelFallback', () => {
     expect(field(page, 'substitute').value).toBe(GW);
     expect(cells(page).length).toBe(3);
     expect(button(page, 'Add')!.disabled).toBe(false);
+  });
+
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "let a row name
+   * the effort on the substitute, for providers whose efforts have their
+   * own names").
+   */
+  it('Effort "always…" opens a field for the effort\'s name: the row is sent with always alone; the table says "always E"; Edit brings it back', async () => {
+    const page = await open([]);
+    expect(page.querySelector('#fallback-always')).toBeNull();
+    type(field(page, 'model'), GW);
+    type(field(page, 'substitute'), DIRECT);
+    choose(field(page, 'shift'), 'always');
+    await settle(fixture);
+    // an effort for agents without one has no place beside it
+    expect(page.querySelector('#fallback-effort')).toBeNull();
+    expect(text(page.querySelector('label[for="fallback-always"]'))).toBe(
+      'Every agent gets the effort',
+    );
+    // no name yet, or one with a space: nothing to send
+    expect(button(page, 'Add')!.disabled).toBe(true);
+    type(field(page, 'always'), 'think hi');
+    await settle(fixture);
+    expect(button(page, 'Add')!.disabled).toBe(true);
+    type(field(page, 'always'), ' think-hi ');
+    await settle(fixture);
+    button(page, 'Add')!.click();
+    await settle(fixture);
+    const req = sent();
+    expect(req.request.body).toEqual({
+      model: GW,
+      substitute: DIRECT,
+      always: 'think-hi',
+    });
+    req.flush({ fallbacks: [row({ always: 'think-hi' })] });
+    await settle(fixture);
+    expect(cells(page)).toEqual([[GW, DIRECT, 'always think-hi', 'Up', '0']]);
+    expect(tr(page, GW).querySelector('td.shift')!.getAttribute('title')).toBe(
+      'Every agent that goes on with the substitute gets the effort ' +
+        'think-hi, whatever effort it had.',
+    );
+    // the form is empty again, with the shift's own field back
+    expect(field(page, 'shift').value).toBe('0');
+    expect(page.querySelector('#fallback-always')).toBeNull();
+    expect(page.querySelector('#fallback-effort')).not.toBeNull();
+    button(tr(page, GW), 'Edit')!.click();
+    await settle(fixture);
+    http.expectOne((r) => r.url === '/v1/agents').flush({ agents: [] });
+    await settle(fixture);
+    expect(field(page, 'shift').value).toBe('always');
+    expect(field(page, 'always').value).toBe('think-hi');
+    // back to a shift: the name goes with it
+    choose(field(page, 'shift'), '1');
+    await settle(fixture);
+    button(page, 'Save')!.click();
+    await settle(fixture);
+    const again = sent();
+    expect(again.request.body).toEqual({
+      model: GW,
+      substitute: DIRECT,
+      shift: 1,
+      effort: null,
+    });
+    again.flush({ fallbacks: [row({ shift: 1 })] });
+    await settle(fixture);
+    expect(cells(page)[0]![2]).toBe('+1');
+  });
+
+  /*
+   * 1.6.0 (the same order: "warn when a row's substitute is on a provider
+   * where Autocode's tools are absent, as on Cursor").
+   */
+  it("a substitute on a provider without Autocode's tools: the server's warning shows after the save, and the row says so", async () => {
+    const WARNING =
+      'cursor/gpt-9 is on the provider cursor, where a session has none ' +
+      "of Autocode's tools.";
+    const page = await open([]);
+    type(field(page, 'model'), GW);
+    type(field(page, 'substitute'), 'cursor/gpt-9');
+    await settle(fixture);
+    button(page, 'Add')!.click();
+    await settle(fixture);
+    const marked = row({ substitute: 'cursor/gpt-9', toolless: true });
+    sent().flush({ fallbacks: [marked], warning: WARNING });
+    await settle(fixture);
+    expect(text(page.querySelector('p.notice'))).toBe(
+      `${GW} has the substitute cursor/gpt-9.`,
+    );
+    expect(text(page.querySelector('p.warning[role="alert"]'))).toBe(WARNING);
+    const mark = tr(page, GW).querySelector('.toolless')!;
+    expect(text(mark)).toBe('no Autocode tools');
+    expect(mark.getAttribute('title')).toBe(
+      "A session on this model's provider has none of Autocode's tools: " +
+        'an agent that goes on with it still gets prompts, but cannot ' +
+        'answer a message, set a wake, take a lock or ask for an approval.',
+    );
+    // a change that the server does not warn of takes the warning away;
+    // the row stays marked for as long as it stands
+    button(tr(page, GW), 'Mark Down')!.click();
+    await settle(fixture);
+    sent().flush({
+      fallbacks: [{ ...marked, down: { since: SINCE, by: 'owner' } }],
+    });
+    await settle(fixture);
+    expect(page.querySelector('p.warning')).toBeNull();
+    expect(tr(page, GW).querySelector('.toolless')).not.toBeNull();
+    // a row without the mark has none
+    expect((await open()).querySelector('.toolless')).toBeNull();
   });
 
   it("Edit: the row's values in the form with the model fixed; Save sends them; Cancel leaves the row as it is", async () => {

@@ -825,7 +825,12 @@ autocode settings set agent.compact_at \
         model's place:
         <code>autocode fallback set MODEL SUBSTITUTE</code>, with
         <code>--shift N</code> to move the effort up or down by one or two
-        steps. After <code>agent.fallback_after</code> failed turns in a row
+        steps, or with <code>--always EFFORT</code> to name the effort that
+        every agent gets there. A substitute on a provider where a session
+        has none of Autocode's tools (<code>cursor</code>) is set with a
+        warning, and the table marks it: an agent there still gets prompts,
+        but cannot answer a message, set a wake or take a lock. After
+        <code>agent.fallback_after</code> failed turns in a row
         (3) the agent goes on with the substitute, and the failed turn is
         retried at once. The model is then marked down: every other agent on
         it moves at its first failed turn, and your Inbox gets one alert for
@@ -3255,6 +3260,16 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             set a row. MODEL and SUBSTITUTE are provider/model;
             <code>--shift</code> moves the effort -2, -1, 0, +1 or +2 steps;
             <code>--effort</code> is what an agent without an effort gets
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <code>autocode fallback set MODEL SUBSTITUTE --always EFFORT</code>
+          </td>
+          <td>
+            set a row whose substitute runs with that effort for every
+            agent, whatever effort it had: for efforts with names of their
+            own; not with <code>--shift</code> or <code>--effort</code>
           </td>
         </tr>
         <tr>

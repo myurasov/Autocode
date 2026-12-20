@@ -1810,11 +1810,13 @@ export async function startServer(
       access: ["admin"],
       summary:
         "set a row of the model fallback's table (model, substitute, " +
-        "shift, effort), remove it (remove), or mark its model down or " +
-        "up (down)",
+        "shift, effort; or always: the effort every agent gets there), " +
+        "remove it (remove), or mark its model down or up (down); the " +
+        "answer has a warning for a substitute on a provider without " +
+        "Autocode's tools",
       handler: async ({ body }) => {
-        fallbacks.change(await body())
-        return { fallbacks: fallbacks.list() }
+        const done = fallbacks.change(await body())
+        return { fallbacks: fallbacks.list(), ...done }
       },
     },
     {

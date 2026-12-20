@@ -19,7 +19,8 @@
       move at their first failed turn. An agent goes back to its own model
       and effort between turns, once the model works again. Effort moves the
       agent's effort by that many steps along none, minimal, low, medium,
-      high, xhigh, max.
+      high, xhigh, max; "always…" names the effort that every agent gets on
+      the substitute, for efforts with names of their own.
     </p>
     @if (loadError()) {
       <p class="errmsg" role="alert">{{ loadError() }}</p>
@@ -28,6 +29,10 @@
       <p class="errmsg" role="alert">{{ error() }}</p>
     } @else if (notice()) {
       <p class="notice" role="status">{{ notice() }}</p>
+    }
+    <!-- What the server warned of as it set the row (1.6.0). -->
+    @if (warning()) {
+      <p class="warning" role="alert">{{ warning() }}</p>
     }
     @if (rows(); as list) {
       @if (list.length) {
@@ -49,11 +54,27 @@
                 [class.editing]="draft().editing === r.model"
               >
                 <td class="model"><app-model [model]="r.model" /></td>
-                <td class="model"><app-model [model]="r.substitute" /></td>
+                <td class="model">
+                  <app-model [model]="r.substitute" />
+                  <!-- its provider has none of Autocode's tools (1.6.0) -->
+                  @if (r.toolless) {
+                    <span
+                      class="toolless"
+                      title="A session on this model's provider has none of Autocode's tools: an agent that goes on with it still gets prompts, but cannot answer a message, set a wake, take a lock or ask for an approval."
+                      >no Autocode tools</span
+                    >
+                  }
+                </td>
                 <td class="shift" [attr.title]="shiftTitle(r)">
-                  {{ shiftText(r.shift) }}
-                  @if (r.effort) {
-                    <span class="muted">without an effort: {{ r.effort }}</span>
+                  @if (r.always) {
+                    always {{ r.always }}
+                  } @else {
+                    {{ shiftText(r.shift) }}
+                    @if (r.effort) {
+                      <span class="muted"
+                        >without an effort: {{ r.effort }}</span
+                      >
+                    }
                   }
                 </td>
                 <td class="state" [class.down]="r.down">
@@ -158,24 +179,52 @@
                 {{ shiftText(+s) }}
               </option>
             }
-          </select>
-        </div>
-        <div>
-          <label for="fallback-effort">An agent without an effort gets</label>
-          <select
-            id="fallback-effort"
-            (change)="set('effort', $any($event.target).value)"
-          >
-            <option value="" [selected]="!draft().effort">
-              the substitute's default
+            <!-- an effort by its name, for every agent (1.6.0) -->
+            <option [value]="ALWAYS" [selected]="draft().shift === ALWAYS">
+              always…
             </option>
-            @for (e of efforts(); track e) {
-              <option [value]="e" [selected]="e === draft().effort">
-                {{ e }}
-              </option>
-            }
           </select>
         </div>
+        @if (draft().shift === ALWAYS) {
+          <div>
+            <label for="fallback-always">Every agent gets the effort</label>
+            <input
+              id="fallback-always"
+              data-draft
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              list="fallback-efforts"
+              placeholder="the effort's name"
+              [value]="draft().always"
+              (input)="set('always', $any($event.target).value)"
+            />
+            <datalist id="fallback-efforts">
+              @for (e of efforts(); track e) {
+                <option [value]="e"></option>
+              }
+            </datalist>
+          </div>
+        } @else {
+          <div>
+            <label for="fallback-effort"
+              >An agent without an effort gets</label
+            >
+            <select
+              id="fallback-effort"
+              (change)="set('effort', $any($event.target).value)"
+            >
+              <option value="" [selected]="!draft().effort">
+                the substitute's default
+              </option>
+              @for (e of efforts(); track e) {
+                <option [value]="e" [selected]="e === draft().effort">
+                  {{ e }}
+                </option>
+              }
+            </select>
+          </div>
+        }
         <div class="go">
           <button
             type="button"

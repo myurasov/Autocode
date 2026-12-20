@@ -1422,6 +1422,14 @@ autocode fallback                                    # the table, with each mode
   max. It stops at the ends, and the substitute then runs with the nearest effort that it offers.
 - **`--effort`** is what an agent that runs without an effort gets on the substitute. Without it: the substitute's
   default.
+- **`--always EFFORT`** names the effort that EVERY agent gets on the substitute, whatever effort it had. Use it
+  where efforts have names of their own, which a shift along the ladder cannot reach. It takes the place of
+  `--shift` and `--effort`. If the substitute does not offer that effort, the agent gets the nearest one it
+  offers, or its default. The agent goes back to its own effort when it goes home.
+- **A substitute on a provider without Autocode's tools gets a warning.** On the `cursor` provider a session has
+  that provider's own tools only: an agent that goes on with such a model still gets Autocode's prompts, but
+  cannot answer a message, write to you, set a wake, take a lock or ask for an approval. The row is set all the
+  same, and the table marks it (`no Autocode tools`). Do not use such a model for an agent.
 - **Chains are fine:** A to B, and B to C. An agent on B whose B fails too goes on to C. A row that would lead a
   model back to itself is refused.
 - An empty table is the default: nothing changes for anybody.
@@ -1437,6 +1445,7 @@ that OpenCode offers on their machines, and proposes a row for each model that h
   (`[1m]`) are lines of their own. You decide whether an Opus agent may run on something else.
 - **Another provider comes first.** A substitute of the model's own provider is proposed only where no other
   provider has one, and the proposal says that it is no help while that provider is down.
+- **Never a model on a provider without Autocode's tools** (`cursor`).
 - A substitute must be offered on every machine where the model's agents run, and must not be deprecated. The
   command asks one agent a machine, of the machines that answer. A folder with an OpenCode config of its own may
   offer other models: a move that its OpenCode cannot make is refused, and you get an alert.
@@ -2120,6 +2129,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode model AGENT [MODEL] [--effort EFFORT]` | set an agent's model, its effort, or both, in its OpenCode session; with neither, print them as they are. `MODEL` is `provider/model`; `--effort ""` is none. It answers once the agent's machine has set it: see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode fallback` | the model fallback's table: which model takes a model's place when it keeps failing, and each model's state (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
 | `autocode fallback set MODEL SUBSTITUTE [--shift N] [--effort EFFORT]` | set a row. `--shift`: the effort moves -2, -1, 0, +1 or +2 steps; `--effort`: what an agent without an effort gets |
+| `autocode fallback set MODEL SUBSTITUTE --always EFFORT` | set a row whose substitute runs with that effort for every agent, whatever effort it had; not with `--shift` or `--effort` |
 | `autocode fallback rm MODEL` | remove a model's row |
 | `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand; the model needs a row |
 | `autocode fallback defaults [--yes]` | propose a row for each model that an agent runs on and that has none, from the models OpenCode offers on the agents' machines; `--yes` writes them |

@@ -171,6 +171,10 @@ Settings and History
                              --shift: the effort moves -2, -1, 0, +1 or +2
                              steps; --effort: what an agent without an
                              effort gets)
+  fallback set MODEL SUBSTITUTE --always EFFORT
+                             set a row whose substitute runs with that
+                             effort for every agent, whatever it had (for
+                             efforts with names of their own)
   fallback rm MODEL          remove a model's row
   fallback down MODEL        mark a model down by hand (it needs a row): its
                              agents move at their first failed turn

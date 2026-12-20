@@ -123,16 +123,31 @@ export interface Fallback {
   substitute: string;
   shift: number;
   effort: string | null;
+  // 1.6.0: the effort that every agent gets on the substitute, in place
+  // of a shift (absent: none)
+  always?: string;
+  // 1.6.0: the substitute is on a provider where a session has none of
+  // Autocode's tools
+  toolless?: boolean;
   down: { since: string; by: string } | null;
   agents: number;
   away: number;
 }
 
-// A change of the table: a row set, a row removed, or a model marked.
+// A change of the table: a row set (with a shift, or with the effort that
+// every agent gets), a row removed, or a model marked.
 export type FallbackChange =
   | { model: string; substitute: string; shift: number; effort: string | null }
+  | { model: string; substitute: string; always: string }
   | { model: string; remove: true }
   | { model: string; down: boolean };
+
+// The table after a change, and what the server warns of (1.6.0: a
+// substitute on a provider without Autocode's tools).
+export interface FallbackChanged {
+  fallbacks: Fallback[];
+  warning?: string;
+}
 
 /*
  * A period's spend by kind (1.1.0-rc7): the dollars these numbers know of
@@ -976,15 +991,12 @@ export class Api {
   }
 
   // One change of the table; the answer is the table after it.
-  async changeFallback(change: FallbackChange): Promise<Fallback[]> {
-    return (
-      await this.call(
-        this.http.post<{ fallbacks: Fallback[] }>('/v1/fallbacks', change),
-      )
-    ).fallbacks;
+  async changeFallback(change: FallbackChange): Promise<FallbackChanged> {
+    return await this.call(
+      this.http.post<FallbackChanged>('/v1/fallbacks', change),
+    );
   }
 
-  // The links to other servers (1.2.0).
   // The models' windows as they were learned from refusals (1.6.0).
   async windows(): Promise<ModelWindow[]> {
     return (
@@ -1004,6 +1016,7 @@ export class Api {
     ).windows;
   }
 
+  // The links to other servers (1.2.0).
   async links(): Promise<ServerLink[]> {
     return (
       await this.call(this.http.get<{ links: ServerLink[] }>('/v1/links'))

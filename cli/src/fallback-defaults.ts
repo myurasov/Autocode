@@ -17,6 +17,8 @@
  * cloud, no region and no maker is part of the model's line.
  */
 
+import { toolless } from "@autocode/shared"
+
 // A model as OpenCode's list of a machine has it.
 export interface Offered {
   // provider/model
@@ -35,7 +37,17 @@ export interface Proposal {
    * model's agents), loop (it would lead back to the model through the
    * table), unasked (none of its agents' machines answered).
    */
-  why: "same" | "line" | "none" | "deprecated" | "partial" | "loop" | "unasked"
+  why:
+    | "same"
+    | "line"
+    | "none"
+    | "deprecated"
+    | "partial"
+    | "loop"
+    | "unasked"
+    // 1.6.0: all that could take its place is on a provider without
+    // Autocode's tools
+    | "toolless"
   // the substitute comes through the model's own provider: no help while
   // that provider is down
   same_provider?: boolean
@@ -153,7 +165,14 @@ export function propose(input: {
       out.push({ model, substitute: null, why: "none" })
       continue
     }
-    const live = related.filter(
+    // 1.6.0: a model on a provider where a session has none of
+    // Autocode's tools is no substitute for an agent
+    const usable = related.filter((o) => !toolless(o.id))
+    if (!usable.length) {
+      out.push({ model, substitute: null, why: "toolless" })
+      continue
+    }
+    const live = usable.filter(
       (o) =>
         !lists.flat().some((x) => x.id === o.id && x.status === "deprecated"),
     )

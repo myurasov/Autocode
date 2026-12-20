@@ -259,6 +259,26 @@ describe("the proposal", () => {
     ])
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "warn when a
+   * row's substitute is on a provider where Autocode's tools are absent,
+   * as on Cursor"): such a model is never proposed.
+   */
+  test("what is offered on a provider without Autocode's tools is no candidate: with nothing else it says why; with another provider's, that one is taken", () => {
+    expect(one("openai/gpt-9", m("openai/gpt-9"), m("cursor/gpt-9"))).toEqual([
+      { model: "openai/gpt-9", substitute: null, why: "toolless" },
+    ])
+    expect(
+      one("openai/gpt-9", m("openai/gpt-9"), m("cursor/gpt-9"), m("gw/gpt-9")),
+    ).toMatchObject([
+      { model: "openai/gpt-9", substitute: "gw/gpt-9", why: "same" },
+    ])
+    // a nearer version there does not win over a farther one elsewhere
+    expect(one("openai/gpt-9", m("cursor/gpt-9"), m("gw/gpt-8"))).toMatchObject(
+      [{ substitute: "gw/gpt-8", why: "line" }],
+    )
+  })
+
   test("rows that exist are kept: their models get no proposal; no proposal closes a loop with them", () => {
     // a has a row already; b would go to a, which goes to b: c is taken
     expect(

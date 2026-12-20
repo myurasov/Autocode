@@ -762,6 +762,55 @@ test("Settings: Model Fallback adds a row, refuses a loop in the server's words,
     expect(asked).toBe(`Remove the substitute of ${GW}?`)
     await expect(section.locator("table.fallback")).toHaveCount(0)
     expect(await table()).toEqual([])
+
+    /*
+     * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", the model
+     * fallback's refinements): Effort "always…" opens a field for the
+     * effort's name, which every agent gets on the substitute; and a
+     * substitute on a provider without Autocode's tools is set with the
+     * server's warning, and its row says so.
+     */
+    const TOOLLESS = "cursor/opus-9"
+    await model.fill(GW)
+    await substitute.fill(TOOLLESS)
+    await shift.selectOption("always")
+    await expect(effort).toHaveCount(0)
+    const always = section.getByLabel("Every agent gets the effort")
+    await expect(add).toBeDisabled()
+    await always.fill("think-hi")
+    await add.click()
+    await expect(section.locator("p.notice")).toHaveText(
+      `${GW} has the substitute ${TOOLLESS}.`,
+    )
+    await expect(section.locator("p.warning")).toHaveText(
+      `${TOOLLESS} is on the provider cursor, where a session has none ` +
+        "of Autocode's tools: an agent that goes on with it still gets " +
+        "Autocode's prompts, but cannot answer a message, write to you, " +
+        "set a wake, take a lock or ask for an approval.",
+    )
+    await expect(row.locator("td.shift")).toHaveText("always think-hi")
+    await expect(row.locator("td.model .toolless")).toHaveText(
+      "no Autocode tools",
+    )
+    // the mark is in the warning color, under the model
+    const warnColor = await page.evaluate(() => {
+      const probe = document.createElement("span")
+      probe.style.color = "var(--warn)"
+      document.body.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    })
+    await expect(row.locator("td.model .toolless")).toHaveCSS(
+      "color",
+      warnColor,
+    )
+    await expect(section.locator("p.warning")).toHaveCSS("color", warnColor)
+    expect(await table()).toMatchObject([
+      { model: GW, substitute: TOOLLESS, always: "think-hi", toolless: true },
+    ])
+    await expect(shift).toHaveValue("0")
+    await expect(effort).toHaveCount(1)
   } finally {
     // nothing is left for the tests after this one
     await api.post("/v1/fallbacks", {

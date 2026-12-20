@@ -30,6 +30,8 @@ import {
   parseDuration,
   resolveSettings,
   shiftEffort,
+  toolless,
+  toollessWarning,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
@@ -53,6 +55,11 @@ export interface FallbackView {
   shift: number
   // what an agent without an effort gets; null: the substitute's default
   effort: string | null
+  // 1.6.0: the effort that EVERY agent gets on the substitute, in place
+  // of a shift (absent: none)
+  always?: string
+  // 1.6.0: the substitute is on a provider without Autocode's tools
+  toolless?: true
   down: { since: string; by: string } | null
   // the agents that run on the model, and those that are away from it
   agents: number
@@ -64,6 +71,7 @@ interface Row {
   substitute: string
   shift: number
   effort: string | null
+  always: string | null
   down_since: number | null
   down_by: string | null
   down_error: string | null
@@ -186,6 +194,8 @@ export class Fallbacks {
       substitute: r.substitute,
       shift: r.shift,
       effort: r.effort,
+      ...(r.always ? { always: r.always } : {}),
+      ...(toolless(r.substitute) ? { toolless: true as const } : {}),
       down:
         r.down_since == null
           ? null
@@ -197,10 +207,12 @@ export class Fallbacks {
 
   /*
    * The owner's change of the table: a row set (`model`, `substitute`,
-   * `shift`, `effort`), removed (`remove: true`), or its model marked down
-   * or up (`down: true`, `down: false`).
+   * `shift`, `effort`, or `always` in their place), removed (`remove:
+   * true`), or its model marked down or up (`down: true`, `down: false`).
+   * `warning`: what the owner is told of the row he set (1.6.0: a
+   * substitute on a provider without Autocode's tools).
    */
-  change(body: any): void {
+  change(body: any): { warning?: string } {
     if (!body || typeof body !== "object" || Array.isArray(body))
       throw new AutocodeError("bad_request", "the body must be an object")
     onlyFields(body, [
@@ -208,6 +220,7 @@ export class Fallbacks {
       "substitute",
       "shift",
       "effort",
+      "always",
       "remove",
       "down",
     ])
@@ -230,13 +243,13 @@ export class Fallbacks {
         this.history.record("fallback.changed", {
           data: { model, removed: true },
         })
-        return
+        return {}
       }
       if (typeof body.down !== "boolean")
         throw new AutocodeError("bad_request", "down is true or false")
       if (body.down) this.markDown(row, "owner")
       else this.markUp(row, "owner")
-      return
+      return {}
     }
     if (!isModel(body.substitute))
       throw new AutocodeError(
@@ -264,6 +277,28 @@ export class Fallbacks {
           "the effort is a name of at most 100 characters, like high",
         )
       else effort = body.effort
+    /*
+     * 1.6.0: `always`, the effort that every agent gets on the substitute
+     * (for efforts with names of their own, which a shift along the
+     * ladder cannot reach). It takes the place of shift and effort.
+     */
+    let always: string | null = null
+    if (body.always !== undefined && body.always !== null && body.always !== "")
+      if (
+        typeof body.always !== "string" ||
+        body.always.length > 100 ||
+        /\s/.test(body.always)
+      )
+        throw new AutocodeError(
+          "bad_request",
+          "always is an effort's name of at most 100 characters, like high",
+        )
+      else always = body.always
+    if (always && (shift !== 0 || effort))
+      throw new AutocodeError(
+        "bad_request",
+        "always takes the place of shift and effort: give it alone",
+      )
     // a chain may be long; it may not come back to where it began
     const chain = [model, substitute]
     for (let next = this.get(substitute); next; ) {
@@ -293,15 +328,18 @@ export class Fallbacks {
     }
     this.db
       .query(
-        "INSERT INTO fallbacks (model, substitute, shift, effort, " +
-          "updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (model) DO UPDATE " +
-          "SET substitute = excluded.substitute, shift = excluded.shift, " +
-          "effort = excluded.effort, updated_at = excluded.updated_at",
+        "INSERT INTO fallbacks (model, substitute, shift, effort, always, " +
+          "updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (model) DO " +
+          "UPDATE SET substitute = excluded.substitute, " +
+          "shift = excluded.shift, effort = excluded.effort, " +
+          "always = excluded.always, updated_at = excluded.updated_at",
       )
-      .run(model, substitute, shift, effort, this.now())
+      .run(model, substitute, shift, effort, always, this.now())
     this.history.record("fallback.changed", {
-      data: { model, substitute, shift, effort },
+      data: { model, substitute, shift, effort, ...(always ? { always } : {}) },
     })
+    // 1.6.0: set all the same, and said: an agent there cannot act
+    return toolless(substitute) ? { warning: toollessWarning(substitute) } : {}
   }
 
   private closeAlert(row: Row, why: string) {
@@ -395,6 +433,8 @@ export class Fallbacks {
 
   // The effort an agent gets on a row's substitute.
   private effortOn(row: Row, had: string | null): string | null {
+    // 1.6.0: the row names it, for every agent
+    if (row.always) return row.always
     if (!had || had === NO_EFFORT) return row.effort
     return shiftEffort(had, row.shift)
   }

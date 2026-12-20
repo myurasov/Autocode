@@ -115,6 +115,8 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   // the row is sent
   "settings/model-fallback.html #fallback-model": "draft",
   "settings/model-fallback.html #fallback-substitute": "draft",
+  // 1.6.0: the effort that every agent gets there, typed by its name
+  "settings/model-fallback.html #fallback-always": "draft",
   "settings/rules.html #rule-match": "around",
   "settings/value-input.ts #label()": "around",
   "sign-in/sign-in.html #token": "draft",

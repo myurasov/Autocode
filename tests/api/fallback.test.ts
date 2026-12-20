@@ -1391,3 +1391,164 @@ describe("a failure OpenCode cannot name (1.5.4)", () => {
     expect(await kinds("model.down")).toEqual([])
   })
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "let a row name the
+ * effort on the substitute, for providers whose efforts have their own
+ * names"). `always` is a row's third way: every agent that goes on with
+ * the substitute gets that effort, whatever it had.
+ */
+describe("a row that names the effort on the substitute (1.6.0)", () => {
+  test("always: the row says it, in its view and in History; set again without it, it has none", async () => {
+    const res = await set({ model: HOME, substitute: SUB, always: "think-hi" })
+    expect(res.status).toBe(200)
+    expect(await table()).toEqual([
+      {
+        model: HOME,
+        substitute: SUB,
+        shift: 0,
+        effort: null,
+        always: "think-hi",
+        down: null,
+        agents: 1,
+        away: 0,
+      },
+    ])
+    expect((await kinds("fallback.changed")).at(-1)?.[1]).toEqual({
+      model: HOME,
+      substitute: SUB,
+      shift: 0,
+      effort: null,
+      always: "think-hi",
+    })
+    // a shift of 0 and no effort may be said beside it
+    expect(
+      (
+        await set({
+          model: HOME,
+          substitute: SUB,
+          always: "think-hi",
+          shift: 0,
+          effort: null,
+        })
+      ).status,
+    ).toBe(200)
+    // set again without it: a row as ever
+    expect((await set({ model: HOME, substitute: SUB, shift: 1 })).status).toBe(
+      200,
+    )
+    const plain = await row()
+    expect(plain).toMatchObject({ shift: 1, effort: null })
+    expect("always" in plain).toBe(false)
+    // none said as null or "" is none
+    for (const none of [null, ""]) {
+      await set({ model: HOME, substitute: SUB, always: none })
+      expect("always" in (await row())).toBe(false)
+    }
+  })
+
+  test("it takes the place of a shift and of an effort for agents without one: both together are refused; so is a name with a space, or too long", async () => {
+    const refused = async (body: unknown) => {
+      const res = await set(body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+      return res.body.error.message as string
+    }
+    const base = { model: HOME, substitute: SUB, always: "think-hi" }
+    expect(await refused({ ...base, shift: 1 })).toBe(
+      "always takes the place of shift and effort: give it alone",
+    )
+    expect(await refused({ ...base, effort: "low" })).toBe(
+      "always takes the place of shift and effort: give it alone",
+    )
+    expect(await refused({ ...base, always: "think hi" })).toContain(
+      "always is an effort's name",
+    )
+    expect(await refused({ ...base, always: "x".repeat(101) })).toContain(
+      "always is an effort's name",
+    )
+    expect(await refused({ ...base, always: 5 })).toContain(
+      "always is an effort's name",
+    )
+    // the row of before stands
+    expect(await row()).toMatchObject({ shift: 1 })
+  })
+
+  test("every agent that goes on with the substitute is asked to run with it: one with an effort, one with none; home is the effort it had", async () => {
+    await set({ model: HOME, substitute: SUB, always: "think-hi" })
+    // a second agent on the model, which runs without an effort
+    await joins("team:b", { effort: undefined })
+    const ask = await failsToSwitch()
+    expect(ask.payload).toEqual({
+      session: "ses_a",
+      model: SUB,
+      // not the agent's high moved along the ladder
+      effort: "think-hi",
+      nearest: true,
+      fallback: true,
+    })
+    await ack(t, HOST, ask.id, {
+      changed: true,
+      model: SUB,
+      effort: "think-hi",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: SUB, effort: "think-hi" })
+    expect(await agent()).toMatchObject({
+      model: SUB,
+      effort: "think-hi",
+      home_model: HOME,
+      home_effort: "high",
+    })
+    // the agent without an effort, on the model that is down now: at
+    // its first failure, with the same effort
+    await fails("team:b")
+    const second = (await sent()).filter((i) => i.type === "model")
+    expect(second.map((i) => i.payload)).toEqual([
+      {
+        session: "ses_b",
+        model: SUB,
+        effort: "think-hi",
+        nearest: true,
+        fallback: true,
+      },
+    ])
+  })
+})
+
+/*
+ * 1.6.0 (the same order: "warn when a row's substitute is on a provider
+ * where Autocode's tools are absent, as on Cursor"). Found 2026-12-18: on
+ * that provider a session has the provider's own tools only. A warning,
+ * not a refusal.
+ */
+describe("a substitute on a provider without Autocode's tools (1.6.0)", () => {
+  const WARNING =
+    "cursor/gpt-9 is on the provider cursor, where a session has none of " +
+    "Autocode's tools: an agent that goes on with it still gets Autocode's " +
+    "prompts, but cannot answer a message, write to you, set a wake, take " +
+    "a lock or ask for an approval."
+
+  test("the row is set, and the answer warns; the row says so for as long as it stands", async () => {
+    const res = await set({ model: "gw/gpt-9", substitute: "cursor/gpt-9" })
+    expect(res.status).toBe(200)
+    expect(res.body.warning).toBe(WARNING)
+    expect(await row("gw/gpt-9")).toMatchObject({
+      substitute: "cursor/gpt-9",
+      toolless: true,
+    })
+    // a row whose substitute has the tools: no warning, no mark
+    const fine = await set({ model: "gw/other", substitute: SUB })
+    expect("warning" in fine.body).toBe(false)
+    expect("toolless" in (await row("gw/other"))).toBe(false)
+    expect("toolless" in (await row())).toBe(false)
+    // the model itself on such a provider is the owner's own choice
+    const from = await set({ model: "cursor/gpt-8", substitute: SUB })
+    expect(from.status).toBe(200)
+    expect("warning" in from.body).toBe(false)
+    // a mark or a removal does not warn again
+    const down = await set({ model: "gw/gpt-9", down: true })
+    expect("warning" in down.body).toBe(false)
+  })
+})

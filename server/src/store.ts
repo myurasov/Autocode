@@ -1080,10 +1080,14 @@ export const MIGRATIONS: string[] = [
    *   refusal that is remembered and has taught nothing yet (the context
    *   its session held); window, learned_by (text, twice), learned_at:
    *   the learned window; alert: the owner's alert about it.
+   * - fallbacks.always: the effort that every agent gets on a row's
+   *   substitute, in place of the shift ("let a row name the effort on
+   *   the substitute, for providers whose efforts have their own names").
    */
   `
   ALTER TABLE agents ADD COLUMN error_message TEXT;
   ALTER TABLE agents ADD COLUMN overflow INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE fallbacks ADD COLUMN always TEXT;
   CREATE TABLE model_windows (
     model TEXT PRIMARY KEY,
     held_tokens INTEGER NOT NULL DEFAULT 0,

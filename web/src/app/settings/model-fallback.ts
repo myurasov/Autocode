@@ -23,6 +23,9 @@ export const REFRESH_MS = 10_000;
 const LADDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 // The shifts as the form offers them, highest first.
 const SHIFTS = ['2', '1', '0', '-1', '-2'];
+// The form's other choice in place of a shift (1.6.0): an effort by its
+// name, which every agent gets on the substitute.
+export const ALWAYS = 'always';
 
 // A shift as the table writes it: same, +1, −2 (a minus sign, as wide as
 // the plus).
@@ -36,8 +39,10 @@ interface Draft {
   editing: string | null;
   model: string;
   substitute: string;
+  // a shift, or ALWAYS: then `always` is the effort's name
   shift: string;
   effort: string;
+  always: string;
 }
 
 const EMPTY: Draft = {
@@ -46,6 +51,7 @@ const EMPTY: Draft = {
   substitute: '',
   shift: '0',
   effort: '',
+  always: '',
 };
 
 @Component({
@@ -58,6 +64,7 @@ export class ModelFallback {
 
   protected readonly shifts = SHIFTS;
   protected readonly shiftText = shiftText;
+  protected readonly ALWAYS = ALWAYS;
 
   // The table; null until it was read.
   protected readonly rows = signal<Fallback[] | null>(null);
@@ -65,6 +72,9 @@ export class ModelFallback {
   protected readonly loadError = signal('');
   protected readonly error = signal('');
   protected readonly notice = signal('');
+  // What the server warned of at the last change (1.6.0: a substitute on
+  // a provider without Autocode's tools).
+  protected readonly warning = signal('');
   protected readonly busy = signal(false);
   protected readonly draft = signal<Draft>(EMPTY);
 
@@ -103,10 +113,12 @@ export class ModelFallback {
     return d.effort && !list.includes(d.effort) ? [...list, d.effort] : list;
   });
 
-  // Both models are typed: there is a row to send.
+  // Both models are typed: there is a row to send. With "always…", the
+  // effort's name too: one word.
   protected readonly ready = computed(() => {
     const d = this.draft();
-    return !!d.model.trim() && !!d.substitute.trim();
+    const named = d.shift !== ALWAYS || /^\S+$/.test(d.always.trim());
+    return !!d.model.trim() && !!d.substitute.trim() && named;
   });
 
   private inFlight = 0;
@@ -139,6 +151,11 @@ export class ModelFallback {
 
   // What a row's short Effort stands for.
   protected shiftTitle(row: Fallback): string {
+    if (row.always)
+      return (
+        'Every agent that goes on with the substitute gets the effort ' +
+        `${row.always}, whatever effort it had.`
+      );
     const steps = Math.abs(row.shift) === 1 ? 'one step' : 'two steps';
     const moved = !row.shift
       ? "The agent's effort as it is."
@@ -162,7 +179,7 @@ export class ModelFallback {
   }
 
   protected set(
-    field: 'model' | 'substitute' | 'shift' | 'effort',
+    field: 'model' | 'substitute' | 'shift' | 'effort' | 'always',
     value: string,
   ) {
     this.draft.update((d) => ({ ...d, [field]: value }));
@@ -173,8 +190,9 @@ export class ModelFallback {
       editing: row.model,
       model: row.model,
       substitute: row.substitute,
-      shift: String(row.shift),
+      shift: row.always ? ALWAYS : String(row.shift),
       effort: row.effort ?? '',
+      always: row.always ?? '',
     });
     void this.offer();
   }
@@ -190,7 +208,14 @@ export class ModelFallback {
     const model = d.model.trim();
     const substitute = d.substitute.trim();
     const sent = await this.send(
-      { model, substitute, shift: Number(d.shift), effort: d.effort || null },
+      d.shift === ALWAYS
+        ? { model, substitute, always: d.always.trim() }
+        : {
+            model,
+            substitute,
+            shift: Number(d.shift),
+            effort: d.effort || null,
+          },
       `${model} has the substitute ${substitute}.`,
     );
     if (sent) this.draft.set(EMPTY);
@@ -231,12 +256,14 @@ export class ModelFallback {
     this.busy.set(true);
     this.error.set('');
     this.notice.set('');
+    this.warning.set('');
     try {
-      const rows = await this.api.changeFallback(change);
+      const changed = await this.api.changeFallback(change);
       this.version++;
-      this.rows.set(rows);
+      this.rows.set(changed.fallbacks);
       this.loadError.set('');
       this.notice.set(done);
+      this.warning.set(changed.warning ?? '');
       return true;
     } catch (err) {
       this.error.set(errorText(err));

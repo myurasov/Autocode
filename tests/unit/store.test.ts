@@ -1229,7 +1229,10 @@ describe("store", () => {
     fill("hosts")
     fill("sessions")
     fill("agents")
+    fill("fallbacks")
     old.run("UPDATE agents SET error = 'provider.internal', error_at = 5")
+    const rows = old.query("SELECT * FROM fallbacks").all() as any[]
+    expect(rows.length).toBe(1)
     const before = old.query("SELECT * FROM agents").all() as any[]
     expect(before.length).toBe(1)
     expect(schemaVersion(old)).toBe(39)
@@ -1242,6 +1245,11 @@ describe("store", () => {
     // not one of a context that is too long
     expect(db.query("SELECT * FROM agents").all()).toEqual(
       before.map((row) => ({ ...row, error_message: null, overflow: 0 })),
+    )
+    // a row of the model fallback's table from before names no effort
+    // for every agent
+    expect(db.query("SELECT * FROM fallbacks").all()).toEqual(
+      rows.map((row) => ({ ...row, always: null })),
     )
     // no model's window is learned yet; one is kept as it is written
     expect(db.query("SELECT * FROM model_windows").all()).toEqual([])

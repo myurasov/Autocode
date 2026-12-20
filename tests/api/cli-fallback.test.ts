@@ -163,4 +163,92 @@ describe("autocode fallback", () => {
       )
     }
   })
+
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "let a row name
+   * the effort on the substitute, for providers whose efforts have their
+   * own names").
+   */
+  test("set --always names the effort that every agent gets on the substitute; the table's SHIFT says =EFFORT; not with --shift or --effort", async () => {
+    let out = await cli([
+      "fallback",
+      "set",
+      "plan/astra",
+      "gw/astra",
+      "--always",
+      "think-hi",
+    ])
+    expect(out.code).toBe(0)
+    expect(out.stdout.trim()).toBe(
+      "plan/astra: its substitute is gw/astra, always with the effort " +
+        "think-hi",
+    )
+    expect(
+      (await table()).find((r: any) => r.model === "plan/astra"),
+    ).toMatchObject({ always: "think-hi", shift: 0, effort: null })
+    out = await cli(["fallback"])
+    expect(lines(out.stdout)).toContain(
+      "plan/astra | gw/astra | =think-hi | — | up | 0 | 0",
+    )
+    for (const more of [
+      ["--shift", "1"],
+      ["--effort", "low"],
+    ]) {
+      out = await cli([
+        "fallback",
+        "set",
+        "plan/astra",
+        "gw/astra",
+        "--always",
+        "think-hi",
+        ...more,
+      ])
+      expect(out.code, more.join(" ")).toBe(2)
+      expect(out.stderr, more.join(" ")).toContain(
+        "--always takes the place of --shift and --effort",
+      )
+    }
+    // a wrong use names this form too
+    out = await cli(["fallback", "nope"])
+    expect(out.stderr).toContain(
+      "autocode fallback set MODEL SUBSTITUTE --always EFFORT",
+    )
+  })
+
+  /*
+   * 1.6.0 (the same order: "warn when a row's substitute is on a provider
+   * where Autocode's tools are absent, as on Cursor").
+   */
+  test("a substitute on a provider without Autocode's tools: set says the warning; the table marks the row and says it under itself", async () => {
+    const WARNING =
+      "Warning: cursor/gpt-9 is on the provider cursor, where a session " +
+      "has none of Autocode's tools: an agent that goes on with it still " +
+      "gets Autocode's prompts, but cannot answer a message, write to " +
+      "you, set a wake, take a lock or ask for an approval."
+    let out = await cli(["fallback", "set", "plan/gpt-9", "cursor/gpt-9"])
+    expect(out.code).toBe(0)
+    expect(out.stdout.trim().split("\n")).toEqual([
+      "plan/gpt-9: its substitute is cursor/gpt-9, with the same effort",
+      WARNING,
+    ])
+    // a second row with the same substitute: the warning stands once
+    await cli(["fallback", "set", "plan/gpt-8", "cursor/gpt-9"])
+    out = await cli(["fallback"])
+    const text = lines(out.stdout)
+    expect(text).toContain(
+      "plan/gpt-9 | cursor/gpt-9 (no Autocode tools) | 0 | (default) | up " +
+        "| 0 | 0",
+    )
+    expect(text.slice(-2)).toEqual(["", WARNING])
+    expect(text.filter((l) => l.startsWith("Warning:")).length).toBe(1)
+    // --json: the server's own answer, with its warning
+    out = await cli(["fallback", "set", "plan/gpt-9", "cursor/gpt-9", "--json"])
+    expect(JSON.parse(out.stdout).warning).toBe(
+      WARNING.slice("Warning: ".length),
+    )
+    for (const model of ["plan/gpt-9", "plan/gpt-8"])
+      await cli(["fallback", "rm", model])
+    // a table without such a row has no warning
+    expect((await cli(["fallback"])).stdout).not.toContain("Warning:")
+  })
 })

@@ -1491,3 +1491,27 @@ test("the reference says how a model's window is learned from refusals, what the
   ])
     expect(ref, part).toContain(part)
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of the model
+ * fallback's refinements: "let a row name the effort on the substitute"
+ * and "warn when a row's substitute is on a provider where Autocode's
+ * tools are absent, as on Cursor").
+ */
+test("the reference says how a row names the substitute's effort, and what a provider without Autocode's tools means", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**`--always EFFORT`** names the effort that EVERY agent gets on the " +
+      "substitute, whatever effort it had.",
+    "It takes the place of `--shift` and `--effort`.",
+    "**A substitute on a provider without Autocode's tools gets a " +
+      "warning.**",
+    "On the `cursor` provider a session has that provider's own tools " +
+      "only",
+    "The row is set all the same, and the table marks it (`no Autocode " +
+      "tools`).",
+    "**Never a model on a provider without Autocode's tools** (`cursor`).",
+    "| `autocode fallback set MODEL SUBSTITUTE --always EFFORT` | ",
+  ])
+    expect(ref, part).toContain(part)
+})
