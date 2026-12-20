@@ -734,6 +734,8 @@ describe('HelpPage', () => {
       ['agent.retry_interval', '1m'],
       ['agent.retry_attempts', '0'],
       ['agent.filter_recovery', 'retry compact'],
+      // 1.6.0 (the owner, 2026-12-19): a context that is too long
+      ['agent.overflow_recovery', 'compact'],
       ['agent.effort_return', '10m'],
       ['agent.fallback', 'on'],
       ['agent.fallback_after', '3'],
@@ -1791,6 +1793,11 @@ describe('HelpPage', () => {
       'what looks like a key is replaced with [masked]',
       'Autocode gives this text to you alone',
       "You get one alert, which gives the error's text",
+      // 1.6.0: a context that is too long is compacted and retried
+      'A context that is too long for the model.',
+      'It compacts the session at once, with no notice, and retries once',
+      'Set agent.overflow_recovery to off to turn this off',
+      'too long: compacting',
       // 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error
       // persist, switch to another model (add setting for that)"): a
       // failure OpenCode cannot name is retried, and counts

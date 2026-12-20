@@ -120,6 +120,14 @@ between retries double, at most an hour.
 Errors that would fail again (a bad request) are not retried; the
 owner is told.
 
+A context that is too long for your model is not such an error:
+Autocode compacts your session at once (no notice: there is no turn to
+give you one in), then retries once: `[autocode] retry 1 (context too
+long, compacted)`. Your work so far is then in the summary and your
+files. If one input was very large (a file, a command's output), read
+it in parts. If it fails the same way again, Autocode stops and tells
+the owner.
+
 A reply the provider's content filter blocked is retried once:
 `[autocode] retry 1 (blocked reply)` asks you to write it again in
 other, shorter words, with long text in a file and only its path in the

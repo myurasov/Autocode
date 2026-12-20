@@ -268,6 +268,15 @@ function errorLine(a: any, me: any, c: Clock): string {
   const head =
     `Status error: your last turn failed (${e.type}) ` + `at ${at}${since}.`
   const wait = "your wakes and messages wait until a turn succeeds."
+  // 1.6.0: a context that is too long for its model: the compaction,
+  // then the one retry after it (the server's own word for it: none of
+  // the provider's text reaches an agent)
+  if (e.overflow && (e.recovery === "compact" || e.recovery === "retry"))
+    return (
+      `${head} This session's context was too long for its model: ` +
+      "Autocode compacts the session, then retries once. Your wakes and " +
+      "messages come with that retry."
+    )
   if (!e.retryable)
     return `${head} It is not retried (the owner is told); ${wait}`
   if (!e.next_retry)

@@ -36,6 +36,8 @@ const NAMES = [
   "agent.retry_interval",
   "agent.retry_attempts",
   "agent.filter_recovery",
+  // 1.6.0 (the owner, 2026-12-19): a context that is too long
+  "agent.overflow_recovery",
   // 1.5.2 (the owner, 2026-12-13): the effort's way back
   "agent.effort_return",
   // 1.5.0 (the owner, 2026-12-12): the model fallback
@@ -59,7 +61,8 @@ describe("the settings' names and groups", () => {
       expect(key.startsWith(`${def.scope}.`), key).toBe(true)
     expect(
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
-    ).toBe(23)
+      // 24 since 1.6.0: agent.overflow_recovery
+    ).toBe(24)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -99,8 +102,18 @@ describe("the settings' names and groups", () => {
       "agent.retry_interval",
       "agent.retry_attempts",
       "agent.filter_recovery",
+      "agent.overflow_recovery",
       "agent.effort_return",
     ])
+    // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): a compaction
+    // and a retry by default
+    expect(SETTINGS["agent.overflow_recovery"]).toMatchObject({
+      kind: "enum",
+      scope: "agent",
+      default: "compact",
+      values: ["compact", "off"],
+    })
+    expect(() => normalizeSetting("agent.overflow_recovery", "retry")).toThrow()
     expect(of("Model Fallback")).toEqual([
       "agent.fallback",
       "agent.fallback_after",
@@ -241,6 +254,7 @@ describe("a name from before 1.3.0", () => {
       "agent.fallback_unknown",
       "agent.fallback_return",
       "agent.effort_return",
+      "agent.overflow_recovery",
     ]
     for (const name of NAMES) {
       const old = name.slice(name.indexOf(".") + 1)

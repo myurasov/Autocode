@@ -630,7 +630,8 @@ export class Delivery {
       .query(
         `SELECT a.id, a.paused, a.last_injection_at, a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
-                a.filter_step, a.filter_compacting, a.model_step,
+                a.filter_step, a.filter_compacting, a.overflow,
+                a.model_step,
                 a.fallback_step, a.fallback_to, a.lost_instruction,
                 a.compacting, s.busy, s.inject_pending_at, s.turn_started_at,
                 s.deleted_at, s.directory, s.host_id, h.online,
@@ -763,7 +764,8 @@ export class Delivery {
         return
       }
       // Phase 2: a blocked reply's compaction, in place of a retry prompt (no
-      // notice: that turn could be blocked too); the retry follows its turn
+      // notice: that turn could be blocked too); the retry follows its turn.
+      // 1.6.0: so is the compaction of a context that is too long
       if (this.retries.compactDue(row)) {
         const id = this.hosts.enqueue(row.host_id, "compact", {
           session: row.session_id,

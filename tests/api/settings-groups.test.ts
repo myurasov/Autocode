@@ -30,8 +30,14 @@ describe("the settings' names over the API", () => {
     const view = (await owner("GET", "/v1/settings")).body
     const names = Object.keys(view.schema)
     // 27 since 1.5.0: the model fallback's three; 28 since 1.5.2: the
-    // effort's way back; 29 since 1.5.4: agent.fallback_unknown
-    expect(names.length).toBe(29)
+    // effort's way back; 29 since 1.5.4: agent.fallback_unknown; 30
+    // since 1.6.0: agent.overflow_recovery
+    expect(names.length).toBe(30)
+    expect(view.schema["agent.overflow_recovery"]).toMatchObject({
+      scope: "agent",
+      topic: "Retries",
+      default: "compact",
+    })
     expect(view.schema["agent.fallback_unknown"]).toMatchObject({
       scope: "agent",
       topic: "Model Fallback",

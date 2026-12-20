@@ -460,6 +460,33 @@ describe("autocode_me", () => {
       "Blocked again: Autocode compacts this session at 2026-10-28 05:01 " +
         "PDT (in 1m), then retries; save what you need to files.",
     )
+    // 1.6.0: a context that is too long for its model: the compaction,
+    // then the retry after it
+    const tooLong = (recovery: string) =>
+      runMe(
+        { action: "status" },
+        failing({
+          type: "provider.invalid-request",
+          since: at,
+          at,
+          retries: 0,
+          next_retry: recovery === "compact" ? at : null,
+          retryable: true,
+          recovery,
+          overflow: true,
+        }),
+      )
+    for (const step of ["compact", "retry"]) {
+      const text = await tooLong(step)
+      expect(text, step).toContain(
+        "Status error: your last turn failed (provider.invalid-request) at " +
+          "2026-10-28 04:58 PDT. This session's context was too long for " +
+          "its model: Autocode compacts the session, then retries once. " +
+          "Your wakes and messages come with that retry.",
+      )
+      expect(text, step).not.toContain("Blocked again")
+      expect(text, step).not.toContain("content filter")
+    }
   })
 
   test("help: the whole guide, one topic, or the topics there are", async () => {

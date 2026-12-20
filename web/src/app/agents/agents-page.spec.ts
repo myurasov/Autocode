@@ -1394,6 +1394,43 @@ describe('AgentsPage', () => {
           recovery: null,
         }),
       ).toBe('not retried');
+      // 1.6.0: a context that is too long for its model: the compaction
+      // at once, then one retry (the owner, 2026-12-19)
+      const long = {
+        type: 'provider.invalid-request',
+        retries: 0,
+        overflow: true,
+      };
+      expect(
+        state('error', { ...long, next_retry: at(0), recovery: 'compact' }),
+      ).toBe('too long: compacting');
+      expect(
+        state('error', {
+          ...long,
+          next_retry: at(40_000),
+          recovery: 'compact',
+        }),
+      ).toBe('too long: compaction in 40s, then a retry');
+      // the compaction runs: its retry follows
+      expect(
+        state('working', { ...long, next_retry: null, recovery: 'retry' }),
+      ).toBe('too long: compacting');
+      expect(
+        state('error', { ...long, next_retry: at(0), recovery: 'retry' }),
+      ).toBe('too long: retrying now');
+      expect(
+        state('error', { ...long, next_retry: at(40_000), recovery: 'retry' }),
+      ).toBe('too long: retry 1 in 40s');
+      // it did not help
+      expect(
+        state('error', {
+          ...long,
+          retries: 1,
+          next_retry: null,
+          retryable: false,
+          recovery: null,
+        }),
+      ).toBe('not retried');
     });
 
     it('admin retries it now: the result shows in the toolbar and the list reloads; only an agent in error has Retry', async () => {

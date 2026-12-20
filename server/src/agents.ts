@@ -38,7 +38,7 @@ const TELL =
 const SELECT = `
   SELECT a.id, a.description, a.session_id, a.registered_at, a.last_active,
          a.paused, a.error, a.error_since, a.error_at, a.retries, a.retry_at,
-         a.error_message,
+         a.error_message, a.overflow,
          a.filter_step, a.filter_compacting,
          a.model,
          COALESCE(a.model_name, (SELECT n.name FROM model_names n
@@ -303,7 +303,7 @@ export class Agents {
       this.db
         .query(
           "UPDATE agents SET session_id = ?, last_active = ?, error = NULL, " +
-            "error_message = NULL, " +
+            "error_message = NULL, overflow = 0, " +
             "error_since = NULL, error_at = NULL, retries = 0, " +
             "retry_at = NULL, context_tokens = NULL, context_limit = NULL, " +
             "compact_wanted = 0, compact_notified = 0, compacting = 0, " +

@@ -1252,7 +1252,8 @@ Your last turn failed: provider.internal (...). Continue where you left off.
 **Errors that are not retried.** Two error types fail the same way again, so Autocode sends no retry, and an Inbox
 alert says so:
 
-- `provider.invalid-request`
+- `provider.invalid-request` (but a context that is too long is compacted and retried: see
+  [A Context That Is Too Long](#a-context-that-is-too-long))
 - `provider.unsupported-operation`
 
 The names are OpenCode's. Fix the cause, for example the model's name. Then press **Retry** on the Agents tab, or
@@ -1324,6 +1325,35 @@ With `retry`: step 1, then the alert. With `off`: no retry, as for the errors th
 - A run of a job takes the same steps before it fails.
 - The Agents tab says the next step: `blocked: retry 1 in 40s`, or `blocked: compaction in 40s, then a retry`.
   `autocode_me action=status` says the same in a sentence.
+
+### A Context That Is Too Long
+
+A request whose context is larger than the model's window is refused. OpenCode calls that `provider.invalid-request`,
+as it calls any request that is wrong, and such an error is not retried. Autocode tells this one apart by its text
+("context_length_exceeded", "maximum context length", "prompt is too long" and the like), because a compaction
+mends it:
+
+1. **The session is compacted at once,** without the usual notice and without a retry prompt first: the session
+   can take no turn, and a retry would be refused the same way.
+2. **Then one retry:** `[autocode] retry 1 (context too long, compacted)`. It says that the session was compacted,
+   and to read a very large input in parts.
+3. **If that fails the same way, or the compaction failed:** no more retries, and an Inbox alert. One input may be
+   larger than the window by itself, or the model could not take the conversation even to summarise it. Give the
+   agent a model with a larger window (click its model on the Agents tab, or `autocode model AGENT MODEL`) or a
+   new session, then press **Retry**.
+
+- **`agent.overflow_recovery`** is `compact` by default. With `off` the failure is handled by its type: not
+  retried, and an alert at once. It can differ per agent or pattern.
+- **It needs the plugin of 1.6.0 on the agent's machine,** which sends the error's text.
+- A turn that succeeds starts the steps over, and so does your Retry. `agent.retry_attempts` still limits the
+  retries. A run of a job takes the same steps before it fails.
+- **It does not count for the model fallback:** the provider answered, and a substitute would be sent the same
+  context.
+- The Agents tab says the step: `too long: compacting`, then `too long: retrying now`. `autocode_me
+  action=status` says the same in a sentence.
+- **Thresholds come first.** `agent.compact_at` compacts a session before it reaches its model's window, with a
+  notice that lets the agent save its work. This recovery is for the session that got there all the same: a
+  threshold above the model's real window, one very large input, or a move to a model with a smaller window.
 
 ### An Effort That Is No Longer Offered
 
@@ -2162,8 +2192,8 @@ by one kind, or by a group such as `wake.*`.
 | `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself, or went on by itself; `resume: not typed` when the resume prompt had been sent and the plugin did not type it, because the session ran a turn already |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
-| `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started |
-| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
+| `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started. With `overflow: true`: the same two steps of a compaction for a context that is too long |
+| `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
 | `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with) |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
@@ -2661,6 +2691,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 | `agent.retry_interval` | `1m` | the wait after a failed turn before a retry prompt, and between retries |
 | `agent.retry_attempts` | `0` | the most retries in a row before Autocode stops and tells you. 0: no limit |
 | `agent.filter_recovery` | `retry compact` | after a blocked reply: `retry compact`, `retry` or `off` (see [A Blocked Reply](#a-blocked-reply)) |
+| `agent.overflow_recovery` | `compact` | after a turn that failed because the context is too long for the model: `compact` (a compaction at once, then a retry) or `off` (see [A Context That Is Too Long](#a-context-that-is-too-long)) |
 | `agent.effort_return` | `10m` | how long after an agent lost its effort Autocode first tries to set it back; then after twice the wait each time, at most 8 hours apart. 0: never by itself (see [An Effort That Is No Longer Offered](#an-effort-that-is-no-longer-offered)) |
 
 **Model Fallback**

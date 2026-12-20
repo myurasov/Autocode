@@ -778,6 +778,16 @@ autocode settings set agent.compact_at \
         <code>retry</code> (the first step only) or <code>off</code>.
       </li>
       <li>
+        A context that is too long for the model. The provider refuses the
+        request, and OpenCode calls that an invalid request; Autocode knows
+        it by the error's text. It compacts the session at once, with no
+        notice, and retries once. If that fails the same way, or the
+        compaction fails, you get an alert: give the agent a model with a
+        larger window or a new session, then click Retry. Set
+        <code>agent.overflow_recovery</code> to <code>off</code> to turn
+        this off. The Agents tab says "too long: compacting" meanwhile.
+      </li>
+      <li>
         An effort that is no longer offered. OpenCode's list of models can
         change under a session: when its model loses the effort that the
         session is set to, every turn fails before it reaches the model
@@ -2716,6 +2726,15 @@ autocode settings --agent kaggle:lead</pre
             a reply the content filter blocked: a retry, then a compaction and
             a retry (<code>retry compact</code>), one retry
             (<code>retry</code>), or none (<code>off</code>)
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.overflow_recovery</code></td>
+          <td>compact</td>
+          <td>
+            a turn that failed because the context is too long for the
+            model: a compaction at once, then a retry
+            (<code>compact</code>), or none (<code>off</code>)
           </td>
         </tr>
         <tr>

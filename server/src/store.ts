@@ -1070,9 +1070,14 @@ export const MIGRATIONS: string[] = [
    * - agents.error_message: what OpenCode said of the agent's last failed
    *   turn, as the plugin sent it (one line, masked, at most 500
    *   characters); NULL when it sent none, and when the error state ends.
+   * - agents.overflow: 1 when that text says the session's context was
+   *   too long for its model ("A context that is too long: compact, then
+   *   retry"): the steps of its recovery are the blocked reply's
+   *   (filter_step, filter_compacting, filter_instruction).
    */
   `
   ALTER TABLE agents ADD COLUMN error_message TEXT;
+  ALTER TABLE agents ADD COLUMN overflow INTEGER NOT NULL DEFAULT 0;
   `,
 ]
 

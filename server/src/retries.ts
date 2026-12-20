@@ -22,6 +22,7 @@ import {
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
+import { contextTooLong } from "./overflow.ts"
 import type { SettingsStore } from "./settings-store.ts"
 
 /*
@@ -107,9 +108,25 @@ export interface ErrorView {
   // what OpenCode said of the last failed turn (1.6.0): the owner's views
   // only; absent when the plugin sent none
   message?: string
+  // that text says the session's context was too long for its model
+  // (1.6.0): `recovery` is then its compaction, or the retry after it
+  overflow?: true
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
+
+/*
+ * Whether an agent row's error is recovered from by steps of its own: a
+ * blocked reply, or a context that is too long for its model (1.6.0).
+ */
+const recovers = (row: any): boolean =>
+  !!row && (row.error === FILTER || !!row.overflow)
+
+// What is left to do when a compaction did not mend a context too long.
+const larger = (agent: string) =>
+  "Give the agent a model with a larger window (click its model on the " +
+  `Agents tab, or \`autocode model ${agent} MODEL\`) or a new session, ` +
+  `then retry from the Agents page or with \`autocode retry ${agent}\`.`
 
 /*
  * A blocked reply's next step for an agent row (null: none comes). Its
@@ -119,7 +136,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
  * (its retry follows).
  */
 function recoveryOf(row: any): "retry" | "compact" | null {
-  if (row?.error !== FILTER) return null
+  if (!recovers(row)) return null
   if (row.filter_compacting) return "retry"
   if (row.retry_at == null) return null
   if (row.filter_step === 2) return "compact"
@@ -143,6 +160,7 @@ export function errorView(row: any, text = true): ErrorView | undefined {
     retryable: retryable(row.error) || recovery !== null,
     recovery,
     ...(text && row.error_message ? { message: row.error_message } : {}),
+    ...(row.overflow ? { overflow: true as const } : {}),
   }
 }
 
@@ -314,13 +332,38 @@ export class Retries {
     return true
   }
 
+  // agent.overflow_recovery for an agent: compact or off.
+  private overflowMode(agent: string): string {
+    return String(this.values(agent)["agent.overflow_recovery"] ?? "compact")
+  }
+
   /*
-   * A blocked reply's compaction is due (step 2, its time come): the
-   * delivery sends it in place of a retry prompt.
+   * 1.6.0: a context that is too long for its model. No retry prompt
+   * first (it would be refused the same way): the compaction is planned
+   * at once (step 2), and its retry follows (step 3). Not when a
+   * compaction was done in this error state already, and not when the
+   * retries ran out (agent.retry_attempts).
+   */
+  private planOverflow(agent: string, row: any): boolean {
+    const max = this.attempts(agent)
+    if (max && row.retries >= max) return false
+    if ((row.filter_step ?? 0) >= 3) return false
+    this.set(agent, { filter_step: 2, retry_at: this.now() })
+    this.history.record("recovery.compact", {
+      agent,
+      data: { error: row.error, step: 2, overflow: true },
+    })
+    return true
+  }
+
+  /*
+   * A recovery's compaction is due (step 2, its time come): the delivery
+   * sends it in place of a retry prompt. A blocked reply's, or that of a
+   * context that is too long.
    */
   compactDue(row: any): boolean {
     return (
-      row?.error === FILTER &&
+      recovers(row) &&
       row.filter_step === 2 &&
       !row.filter_compacting &&
       row.retry_at != null &&
@@ -330,6 +373,7 @@ export class Retries {
 
   // Its compaction went out: the retry comes once its turn ends.
   compactSent(agent: string, instruction: string) {
+    const row = this.row(agent)
     this.set(agent, {
       filter_compacting: 1,
       retry_at: null,
@@ -337,7 +381,10 @@ export class Retries {
     })
     this.history.record("recovery.compacted", {
       agent,
-      data: { error: FILTER },
+      data: {
+        error: row?.error ?? FILTER,
+        ...(row?.overflow ? { overflow: true } : {}),
+      },
     })
   }
 
@@ -350,8 +397,31 @@ export class Retries {
   // The compaction failed (or never reached the session): the owner is told.
   compactFailed(agent: string, why: string) {
     const row = this.row(agent)
-    if (!row || row.error !== FILTER) return
+    if (!recovers(row)) return
     this.set(agent, { filter_compacting: 0, retry_at: null, filter_step: 4 })
+    // 1.6.0: the compaction of a context that is too long
+    if (row.overflow) {
+      try {
+        this.onGivenUp(
+          agent,
+          "its context is too long and its compaction failed",
+        )
+      } catch {}
+      this.history.record("recovery.failed", {
+        agent,
+        data: { error: row.error, why, overflow: true },
+      })
+      this.inbox.open("alert", {
+        agent,
+        title:
+          `Agent ${agent}: its context is too long (${row.error}) and ` +
+          "its compaction failed; not retried",
+        body:
+          said(row.error_message) +
+          `The compaction said: ${why}. ${larger(agent)}`,
+      })
+      return
+    }
     try {
       this.onGivenUp(agent, `its reply was blocked and its compaction failed`)
     } catch {}
@@ -578,8 +648,15 @@ export class Retries {
     const row = this.row(agent)
     if (!row) return
     const now = this.now()
-    // a blocked reply's compaction ended (its own turn): the retry now
-    if (row.filter_compacting && row.error === FILTER) {
+    // a recovery's compaction ended (its own turn): the retry now
+    if (row.filter_compacting && recovers(row)) {
+      // 1.6.0: the compaction of a context that is too long, whose own
+      // turn failed (OpenCode asks the model for the summary, and that
+      // request may be refused too): the retry would fail the same way
+      if (row.overflow && outcome === "failed") {
+        this.compactFailed(agent, `its own turn failed (${error || "failed"})`)
+        return
+      }
       this.set(agent, { filter_compacting: 0, filter_step: 3, retry_at: now })
       return
     }
@@ -596,6 +673,7 @@ export class Retries {
       this.set(agent, {
         error: null,
         error_message: null,
+        overflow: 0,
         error_since: null,
         error_at: null,
         retries: 0,
@@ -636,9 +714,12 @@ export class Retries {
     // 1.6.0: what OpenCode said of this failure (none: the one before
     // it is not this one's)
     const text = message || null
+    // 1.6.0: and whether it says that the context was too long
+    const long = contextTooLong(text)
     this.set(agent, {
       error: type,
       error_message: text,
+      overflow: long ? 1 : 0,
       error_since: row.error_since ?? now,
       error_at: now,
       retry_at: null,
@@ -649,7 +730,13 @@ export class Retries {
         agent,
         data: { error: type, ...(text ? { message: text } : {}) },
       })
-    const failed = { ...row, error: type, error_message: text, ...stale }
+    const failed = {
+      ...row,
+      error: type,
+      error_message: text,
+      overflow: long ? 1 : 0,
+      ...stale,
+    }
     // 1.4.0: a turn that could not start as the session's model is set:
     // once in a failure, a look at what the model offers now, at once (an
     // older plugin does not know it: the usual retries, until it is new)
@@ -661,6 +748,43 @@ export class Retries {
     ) {
       this.set(agent, { model_step: 1, retry_at: now })
       return
+    }
+    /*
+     * 1.6.0: a context that is too long for its model, whatever the type
+     * (OpenCode calls it a bad request, which is not retried): a
+     * compaction at once, then a retry. It does not count for the model
+     * fallback: the provider answered, and a substitute would be sent
+     * the same context.
+     */
+    if (long && this.overflowMode(agent) !== "off") {
+      if (this.planOverflow(agent, failed)) return
+      // a compaction was done in this error state: it did not help
+      if ((row.filter_step ?? 0) >= 3) {
+        this.set(agent, { retry_at: null })
+        try {
+          this.onGivenUp(
+            agent,
+            "its context is still too long after a compaction",
+          )
+        } catch {}
+        this.history.record("recovery.stopped", {
+          agent,
+          data: { error: type, overflow: true },
+        })
+        this.inbox.open("alert", {
+          agent,
+          title:
+            `Agent ${agent}: its context is still too long after a ` +
+            `compaction (${type}); not retried`,
+          body:
+            said(text) +
+            "A compaction did not help: one input may be larger than the " +
+            "model's window by itself (a file, a command's output). Look " +
+            `at its session. ${larger(agent)}`,
+        })
+        return
+      }
+      // the retries ran out before it: the type's own handling
     }
     // Phase 2: a blocked reply, recovered from by its steps
     if (type === FILTER && this.planRecovery(agent, failed)) return
@@ -956,6 +1080,25 @@ export class Retries {
         ].join(" "),
       }
     }
+    // 1.6.0: the retry after the compaction of a context that was too
+    // long (Autocode's own words: none of the provider's text)
+    if (row.overflow && row.filter_step >= 3)
+      return {
+        n,
+        of,
+        header: `${count} (context too long, compacted)`,
+        text: [
+          "Your last turn failed because this session's context was too " +
+            `long for its model (${when}).`,
+          "Autocode compacted this session: your work so far is in its " +
+            "summary and your files.",
+          "Continue where you left off.",
+          "If one input was very large (a file, a command's output), read " +
+            "it in parts.",
+          "If it fails the same way again, Autocode stops retrying and " +
+            "tells the owner.",
+        ].join(" "),
+      }
     return {
       n,
       of,
@@ -1000,6 +1143,7 @@ export class Retries {
     this.set(agent, {
       error: null,
       error_message: null,
+      overflow: 0,
       error_since: null,
       error_at: null,
       retries: 0,

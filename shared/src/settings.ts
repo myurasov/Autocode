@@ -228,6 +228,22 @@ export const SETTINGS: Record<string, SettingDef> = {
       "compaction and a retry (retry compact), one retry (retry), or none " +
       "(off)",
   },
+  // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "A context that
+  // is too long: compact, then retry"): a turn that failed because the
+  // session's context is too long for its model is answered by a
+  // compaction and a retry (compact), or handled by its type as before
+  // (off).
+  "agent.overflow_recovery": {
+    kind: "enum",
+    scope: "agent",
+    topic: "Retries",
+    default: "compact",
+    values: ["compact", "off"],
+    help:
+      "a turn that failed because the session's context is too long for " +
+      "its model: a compaction at once, then a retry (compact), or none " +
+      "(off)",
+  },
   // 1.5.2 (the owner, 2026-12-13: an alert that an agent's effort was no
   // longer offered, hours after the model offered it again; "yes" to
   // setting it back): an effort that an agent lost is set back between

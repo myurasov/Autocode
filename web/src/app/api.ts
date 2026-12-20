@@ -45,6 +45,9 @@ export interface AgentError {
   // what OpenCode said of the last failed turn (1.6.0): one line, keys
   // masked, at most 500 characters; absent when the plugin sent none
   message?: string;
+  // that text says the session's context was too long for its model
+  // (1.6.0): `recovery` is then its compaction, or the retry after it
+  overflow?: boolean;
 }
 
 // A model that OpenCode has on an agent's machine (the model form).

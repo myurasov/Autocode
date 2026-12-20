@@ -1207,7 +1207,7 @@ describe("store", () => {
    * 40 (1.6.0; the owner, 2026-12-19: "implement 2,3,6"): the text of an
    * agent's last failed turn.
    */
-  test("migration 40 adds the text of an agent's error; a database from before upgrades", () => {
+  test("migration 40 adds the text of an agent's error and whether it is a context too long; a database from before upgrades", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 39))
     const fill = (table: string) => {
@@ -1238,9 +1238,10 @@ describe("store", () => {
     const db = openStore(path)
     expect(schemaVersion(db)).toBe(40)
     expect(MIGRATIONS.length).toBe(40)
-    // the agent from before: its error as it was, with no text
+    // the agent from before: its error as it was, with no text, and
+    // not one of a context that is too long
     expect(db.query("SELECT * FROM agents").all()).toEqual(
-      before.map((row) => ({ ...row, error_message: null })),
+      before.map((row) => ({ ...row, error_message: null, overflow: 0 })),
     )
     db.close()
   })

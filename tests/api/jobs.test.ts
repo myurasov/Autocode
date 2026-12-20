@@ -1020,6 +1020,47 @@ describe("review of 0f", () => {
     })
   })
 
+  // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): a run whose
+  // context is too long for its model is compacted and retried once;
+  // then it fails. Through 1.5.4 it failed at the first such turn.
+  test("a run whose context is too long: a compaction at once, a retry; then it fails", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    const tooLong = async () => {
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "failed",
+          error: "provider.invalid-request",
+          error_message: "prompt is too long: 205000 tokens > 200000",
+        },
+      ])
+    }
+    await tooLong()
+    expect((await runs("mail"))[0].state).toBe("running")
+    // no interval to wait for: a retry would be refused the same way
+    expect((await sent()).map((i) => i.type)).toContain("compact")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "compaction" },
+    ])
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_run1", outcome: "succeeded" },
+    ])
+    const retry = (await sent()).find((i) => i.type === "inject")
+    expect(retry.payload.text).toStartWith(
+      "[autocode] retry 1 (context too long, compacted)",
+    )
+    expect((await runs("mail"))[0].state).toBe("running")
+    await tooLong()
+    expect((await runs("mail"))[0]).toMatchObject({
+      state: "failed",
+      reason: "its context is still too long after a compaction",
+    })
+  })
+
   test("a run's cost counts all its days (a run across midnight)", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 1 })
     await owner("POST", "/v1/jobs/mail/run")

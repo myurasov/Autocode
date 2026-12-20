@@ -93,19 +93,24 @@ function waitText(ms: number): string {
 export function retryState(agent: Agent, now: number): string {
   const error = agent.error;
   if (!error) return '';
+  // Phase 2: a blocked reply's steps say so; 1.6.0: so do those of a
+  // context that is too long for its model
+  const why = error.overflow ? 'too long' : 'blocked';
   if (error.next_retry) {
     const wait = Date.parse(error.next_retry) - now;
-    // Phase 2: a blocked reply's steps say so
     if (error.recovery === 'compact')
       return wait > 0
-        ? `blocked: compaction in ${waitText(wait)}, then a retry`
-        : 'blocked: compacting';
+        ? `${why}: compaction in ${waitText(wait)}, then a retry`
+        : `${why}: compacting`;
     const retry =
       wait > 0
         ? `retry ${error.retries + 1} in ${waitText(wait)}`
         : 'retrying now';
-    return error.recovery === 'retry' ? `blocked: ${retry}` : retry;
+    return error.recovery === 'retry' ? `${why}: ${retry}` : retry;
   }
+  // the compaction of a context that is too long runs: its retry follows
+  if (error.overflow && error.recovery === 'retry')
+    return 'too long: compacting';
   if (agent.status === 'working') return 'retrying now';
   return error.retryable ? 'retries ran out' : 'not retried';
 }

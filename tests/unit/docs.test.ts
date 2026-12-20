@@ -1430,3 +1430,38 @@ test("the reference says where the error's text is shown, that it is masked, and
     "The error's text is in the agent's session, not in the alert.",
   )
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "A context that is
+ * too long: compact, then retry").
+ */
+test("the reference and the agents' guide say that a context that is too long is compacted and retried once", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "### A Context That Is Too Long",
+    "Autocode tells this one apart by its text",
+    "1. **The session is compacted at once,** without the usual notice " +
+      "and without a retry prompt first",
+    "2. **Then one retry:** `[autocode] retry 1 (context too long, " +
+      "compacted)`.",
+    "3. **If that fails the same way, or the compaction failed:** no more " +
+      "retries, and an Inbox alert.",
+    "**`agent.overflow_recovery`** is `compact` by default.",
+    "**It needs the plugin of 1.6.0 on the agent's machine,**",
+    "**It does not count for the model fallback:**",
+    "`too long: compacting`, then `too long: retrying now`",
+    "| `agent.overflow_recovery` | `compact` |",
+    "`provider.invalid-request` (but a context that is too long is " +
+      "compacted and retried",
+    "With `overflow: true`: the same two steps of a compaction for a " +
+      "context that is too long",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "A context that is too long for your model is not such an error",
+    "`[autocode] retry 1 (context too long, compacted)`",
+    "read it in parts",
+  ])
+    expect(guide, part).toContain(part)
+})
