@@ -382,6 +382,10 @@ export interface Job {
   // a run's cap in dollars, or off
   run_usd: number | 'off';
   delete_session: boolean;
+  // the most runs of it that work at the same time (absent: 1), and how
+  // many do now (1.6.0)
+  max_runs?: number;
+  running?: number;
   // the agent that set it (the owner, 2026-11-09), else null: the owner's
   created_by?: string | null;
   last_run: { id: string; state: string; started: string } | null;
@@ -404,6 +408,8 @@ export interface JobInput {
   timeout?: string;
   run_usd?: number | 'off';
   delete_session?: boolean;
+  // 1.6.0: left out, the job has one run at a time
+  max_runs?: number;
 }
 
 // A run of a job, newest first.

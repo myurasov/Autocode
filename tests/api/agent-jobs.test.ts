@@ -358,3 +358,39 @@ describe("an agent sets a job", () => {
     expect(res.status).toBe(403)
   })
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs of the
+ * same job in parallel?"): an agent's job may say how many of its runs
+ * work at a time, and the owner's approval says it.
+ */
+describe("an agent's job with several runs at a time (1.6.0)", () => {
+  test("max_runs is part of what the owner approves, and of the job that is set; a job without it has one run at a time, and the approval does not mention it", async () => {
+    const res = await as(lead, "POST", "/v1/me/jobs", { ...DEF, max_runs: 3 })
+    expect(res.status).toBe(202)
+    const item = await approvalOf()
+    expect(item.text).toContain("- runs at a time: 3")
+    await owner("POST", `/v1/asks/${item.id}/answer`, { text: "approve" })
+    expect(await job("team:lead:digest")).toMatchObject({ max_runs: 3 })
+    // what is no number of runs is refused before anything is asked
+    const bad = await as(lead, "POST", "/v1/me/jobs", {
+      ...DEF,
+      name: "other",
+      max_runs: 0,
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.message).toBe(
+      "max_runs is a whole number from 1 to 20",
+    )
+    // without it: one at a time, and nothing said of it
+    const plain = await as(lead, "POST", "/v1/me/jobs", {
+      ...DEF,
+      name: "plain",
+    })
+    expect(plain.status).toBe(202)
+    const asked = (await owner("GET", "/v1/inbox")).body.items.find(
+      (i: any) => i.kind === "approval" && i.title.includes("plain"),
+    )
+    expect(asked.text).not.toContain("runs at a time")
+  })
+})

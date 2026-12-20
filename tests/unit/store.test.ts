@@ -1230,6 +1230,7 @@ describe("store", () => {
     fill("sessions")
     fill("agents")
     fill("fallbacks")
+    fill("jobs")
     old.run("UPDATE agents SET error = 'provider.internal', error_at = 5")
     const rows = old.query("SELECT * FROM fallbacks").all() as any[]
     expect(rows.length).toBe(1)
@@ -1251,6 +1252,10 @@ describe("store", () => {
     expect(db.query("SELECT * FROM fallbacks").all()).toEqual(
       rows.map((row) => ({ ...row, always: null })),
     )
+    // a job from before has one run at a time, as every job had
+    expect(db.query("SELECT max_runs FROM jobs").all()).toEqual([
+      { max_runs: 1 },
+    ])
     // no model's window is learned yet; one is kept as it is written
     expect(db.query("SELECT * FROM model_windows").all()).toEqual([])
     db.run("INSERT INTO model_windows (model) VALUES ('gw/big')")

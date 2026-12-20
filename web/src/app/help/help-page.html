@@ -1503,8 +1503,13 @@ autocode job set daily-report --host HOST --model MODEL \
         <code>daily-report:2026-11-08T17:00</code>.
       </li>
       <li>
-        A job has one run at a time: a scheduled one while another works is
-        skipped, and one asked for is refused.
+        A job has one run at a time, unless it says more:
+        <code>--max-runs N</code>, or Runs at a Time on the Jobs tab, up to
+        20; at that limit a scheduled one is skipped, and one asked for is
+        refused. A further run of the same
+        minute has <code>.2</code>, <code>.3</code> at the end of its ID.
+        Runs of one job work in the job's folder at the same time: its
+        prompt has to say which files are a run's own.
       </li>
       <li>
         A run ends when its agent calls
@@ -3412,7 +3417,8 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           <td>
             <code
               >autocode job set NAME --host H --model M --prompt P --trigger
-              T [--to TO] [--timeout 1h] [--run-usd 2] [--keep-session]</code
+              T [--to TO] [--timeout 1h] [--run-usd 2] [--max-runs N]
+              [--keep-session]</code
             >
           </td>
           <td>

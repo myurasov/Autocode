@@ -1841,7 +1841,8 @@ conversation.
 
 A job is a saved task for a fresh agent: a prompt, a model, a host and a trigger. Each run of it is a new session on
 that host. For as long as the run lasts, the session is an agent, registered under the run's ID: the job's name and
-its start minute in UTC, like `daily-report:2026-11-08T17:00`.
+its start minute in UTC, like `daily-report:2026-11-08T17:00`. A further run of the job that starts in the same
+minute has `.2`, `.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.
 
 ### Define a Job
 
@@ -1866,9 +1867,11 @@ yours from the ID column of `autocode hosts`.
 | `--agent OPENCODE_AGENT` | the OpenCode agent that the run's session uses. Not an Autocode agent's ID | OpenCode's default |
 | `--timeout DURATION` | the run's time limit, from 1m to 7d | `1h` |
 | `--run-usd DOLLARS` | the run's cost cap in dollars | no cap |
+| `--max-runs N` | how many of the job's runs may work at the same time, from 1 to 20 | `1` |
 | `--keep-session` | keep the session of a run that succeeded | it is removed |
 
-The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**.
+The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**. `--max-runs` is **Runs at a Time** in its
+form.
 
 ### Start Runs
 
@@ -1881,8 +1884,20 @@ The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**.
 - **By an ask:** an ask routed to `job:<name>` starts a run. The run answers the ask with
   `autocode_message action=answer`, then finishes.
 
-A job has one run at a time. A scheduled run that falls due while one is running is recorded as `skipped`. A run
-that somebody asks for meanwhile is refused (`job_busy`), with the ID of the running run and who started it.
+A job has one run at a time, unless it says more with `--max-runs` (up to 20). A scheduled run that falls due while
+as many are running as the job allows is recorded as `skipped`. A run that somebody asks for meanwhile is refused
+(`job_busy`), with the IDs of the running runs and who started each.
+
+- **Each run is its own:** its session, its agent, its time limit, its `--run-usd` cap and its result. An agent
+  that starts three runs gets three results.
+- **Several runs of one job share its folder.** Autocode keeps their sessions apart, not their files. So say in the
+  job's prompt which files are a run's own, for example by the run's ID, which the prompt's last line names; or
+  let the runs take a lock (`autocode_lock`) around what they share.
+- **A lower `--max-runs` ends nothing.** When more runs are running than the job now allows, they go on, and no
+  new one starts until fewer are.
+- `autocode job list` and the Jobs tab say how many of such a job's runs are running: `2 of 3 running`.
+- Through 1.5.4 every job had one run at a time, and a second run in the same minute as an earlier one was refused
+  even after that one had ended.
 
 A run whose host is offline waits for it, up to its time limit. An unloaded folder is loaded again as described in
 [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders).
@@ -1974,7 +1989,7 @@ autocode_me  action=job_delete  job=digest
 ```
 
 `job_set` takes `job`, `model`, `prompt`, `trigger` and `run_usd`, all required. Optional: `host`, `to`, `timeout`,
-`variant`, `opencode_agent`, `keep_session`, `description`.
+`variant`, `opencode_agent`, `keep_session`, `max_runs`, `description`.
 
 - **Its name** becomes `<agent>:<name>`, like `kaggle:lead:digest`. So your settings rules for that ID pattern apply
   to its runs. `run` finds it by either name.
@@ -2318,7 +2333,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model). The list of an agent's models: it did not answer in 10 seconds |
 | `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or it could not read OpenCode's list there (no model listed, no such session, no answer from OpenCode in time). The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
-| `job_busy` | the job has a run that is running now. The reason names it |
+| `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more). The reason names them |
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |

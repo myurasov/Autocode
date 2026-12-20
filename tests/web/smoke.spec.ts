@@ -5437,6 +5437,72 @@ test("Jobs: a job's row opens its prompt and its runs; Run asks for the text and
   }
 })
 
+/*
+ * 1.6.0 (the owner, 2026-12-19, of a second job that was to be defined only
+ * so that two runs could work at once: "cant we just allow multiple runs of
+ * the same job in parallel?"): Runs at a Time in the job's form; a job with
+ * more than one says under its Last Run how many of its runs work; a run
+ * past that is refused with the runs that work (the fixture's host has no
+ * plugin, so the runs stay starting).
+ */
+test("Jobs: Runs at a Time lets a job have several runs at once; its row says how many work; a run past that is refused", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const name = `smoke-pool-${Date.now()}`
+  try {
+    await setJob(api, name)
+    await signIn(page, admin)
+    await openTab(page, "Jobs")
+    const row = page.locator(`table.jobs tr[data-job="${name}"]`)
+    const places = row.locator("td.last .places")
+    // one at a time, as every job without it: the row says nothing of it
+    await expect(places).toHaveCount(0)
+    await row.getByRole("button", { name: "Edit", exact: true }).click()
+    const form = page.locator("details.panel")
+    const most = page.getByLabel("Runs at a Time", { exact: true })
+    await expect(most).toHaveValue("1")
+    await most.fill("2")
+    await form.getByRole("button", { name: "Set Job", exact: true }).click()
+    await expect(form.locator(".notice")).toHaveText(`Set job ${name}.`)
+    await expect(places).toHaveText("0 of 2 running")
+    // under the last run's cell, in the muted color
+    await expect(places).toHaveCSS("display", "block")
+    for (const n of [1, 2]) {
+      page.once("dialog", (dialog) => void dialog.accept(""))
+      await row.getByRole("button", { name: "Run", exact: true }).click()
+      await expect(places).toHaveText(`${n} of 2 running`)
+    }
+    await expect(page.locator(".toolbar .errmsg")).toHaveCount(0)
+    // the third is refused, with the runs that work and the limit
+    page.once("dialog", (dialog) => void dialog.accept(""))
+    await row.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(page.locator(".toolbar .errmsg")).toHaveText(
+      new RegExp(
+        `^job ${name} has 2 runs at work, its most \\(max_runs 2\\): `,
+      ),
+    )
+    const res = await api.get(`/v1/runs?job=${name}`, {
+      headers: bearer(admin),
+    })
+    const ids: string[] = (await res.json()).runs.map((r: any) => r.id)
+    expect(ids.length).toBe(2)
+    // each has an ID of its own: a second one of a minute has .2 at its end
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids)
+      expect(id).toMatch(
+        new RegExp(`^${name}:\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d(\\.2)?$`),
+      )
+    const job = (
+      await (await api.get("/v1/jobs", { headers: bearer(admin) })).json()
+    ).jobs.find((j: any) => j.name === name)
+    expect(job).toMatchObject({ max_runs: 2, running: 2 })
+  } finally {
+    await deleteJob(api, name)
+    await api.dispose()
+  }
+})
+
 // Edit fills the Set a Job form with the job; Set Job replaces it. Delete
 // asks first, then the job is gone.
 test("Jobs: Edit fills the form; Delete asks first", async ({ page }) => {

@@ -42,6 +42,8 @@ export interface MeInput {
   variant?: string
   opencode_agent?: string
   keep_session?: boolean
+  // 1.6.0: several runs of one job at a time
+  max_runs?: number
   result?: string
   id?: string
   description?: string
@@ -71,7 +73,8 @@ export const ME_TOOL = {
     "text: start a run; its result comes to you), finish (result: a run of " +
     "a job ends with it), job_set (job, model, prompt, trigger, run_usd; " +
     "optional host, to, timeout, variant, opencode_agent, keep_session, " +
-    "description: set a job of your own, <your ID>:<job>; the owner may " +
+    "max_runs, description: set a job of your own, <your ID>:<job>; the " +
+    "owner may " +
     "approve it first; its runs' cost counts for you), job_delete (job: " +
     "one of yours), rename (id: a new ID for you; everything of yours " +
     "comes along), model (agent, model, effort, token_file: the owner's " +
@@ -144,6 +147,12 @@ export const ME_TOOL = {
       keep_session: {
         type: "boolean",
         description: "job_set: keep each run's session (default: removed)",
+      },
+      max_runs: {
+        type: "number",
+        description:
+          "job_set: the most runs of it that work at the same time, 1 to 20 " +
+          "(default 1); they share its folder",
       },
       text: {
         type: "string",
@@ -573,6 +582,8 @@ export async function runMe(
       if (input.variant) body.variant = input.variant
       if (input.opencode_agent) body.agent = input.opencode_agent
       if (input.keep_session) body.delete_session = false
+      // 1.6.0: left out, the job has one run at a time
+      if (input.max_runs !== undefined) body.max_runs = input.max_runs
       if (input.description) body.description = input.description
       const res = await call("POST", "/v1/me/jobs", body)
       if (res.state === "set")

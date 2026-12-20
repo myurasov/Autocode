@@ -327,8 +327,20 @@ describe("autocode_me job_set and job_delete", () => {
       "variant",
       "opencode_agent",
       "keep_session",
+      // 1.6.0: several runs of one job at a time
+      "max_runs",
     ])
       expect(props[f], f).toBeDefined()
+    expect(props.max_runs).toEqual({
+      type: "number",
+      description:
+        "job_set: the most runs of it that work at the same time, 1 to 20 " +
+        "(default 1); they share its folder",
+    })
+    expect(ME_TOOL.description).toContain(
+      "optional host, to, timeout, variant, opencode_agent, keep_session, " +
+        "max_runs, description",
+    )
     expect(ME_TOOL.description).toContain("job_set (job, model, prompt")
     expect(ME_TOOL.description).toContain("job_delete (job")
   })
@@ -380,6 +392,30 @@ describe("autocode_me job_set and job_delete", () => {
     expect(await runMe({ action: "job_delete", job: "digest" } as any, c)).toBe(
       "Deleted the job team:lead:digest.",
     )
+    // 1.6.0: how many runs of it may work at the same time
+    await runMe(
+      {
+        action: "job_set",
+        job: "pool",
+        model: "fake/main",
+        prompt: "Build.",
+        trigger: "fire-only",
+        run_usd: 2,
+        max_runs: 3,
+      } as any,
+      c,
+    )
+    expect(calls.at(-1)).toEqual([
+      "POST /v1/me/jobs",
+      {
+        name: "pool",
+        model: "fake/main",
+        prompt: "Build.",
+        trigger: "fire-only",
+        run_usd: 2,
+        max_runs: 3,
+      },
+    ])
     const set = call({
       "POST /v1/me/jobs": { state: "set", name: "team:lead:digest" },
     })
@@ -426,6 +462,14 @@ describe("the guide's jobs part", () => {
       "`autocode_me action=status` lists your runs of today, each with " +
         "its state and its cost",
       "one run at a time",
+      // 1.6.0: unless the job says more
+      "A job has one run at a time unless it says more (`max_runs`, 1 to " +
+        "20)",
+      "At its limit, starting one is refused, with the runs that work.",
+      "A further run of the same minute has `.2`, `.3` at the end of its " +
+        "ID.",
+      "Runs of one job work in the same folder at the same time",
+      "`opencode_agent`, `keep_session`, `max_runs`, `description`",
       "autocode_me action=finish result=",
       "its last reply is the result",
       "time limit",

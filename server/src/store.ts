@@ -1092,11 +1092,15 @@ export const MIGRATIONS: string[] = [
    *   the model, with its alert (several marks may carry one alert: it
    *   closes with the last of them); one with no agent away is dropped,
    *   and its alert closed here.
+   * - jobs.max_runs (the owner, 2026-12-19: "cant we just allow multiple
+   *   runs of the same job in parallel?"): the most runs of a job that
+   *   work at the same time; 1, as it was for every job before.
    */
   `
   ALTER TABLE agents ADD COLUMN error_message TEXT;
   ALTER TABLE agents ADD COLUMN overflow INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE fallbacks ADD COLUMN always TEXT;
+  ALTER TABLE jobs ADD COLUMN max_runs INTEGER NOT NULL DEFAULT 1;
   CREATE TABLE model_windows (
     model TEXT PRIMARY KEY,
     held_tokens INTEGER NOT NULL DEFAULT 0,

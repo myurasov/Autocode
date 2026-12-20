@@ -1251,6 +1251,11 @@ table.jobs td.last .time > span,
 table.jobs td.next .when > span {
   white-space: nowrap;
 }
+/* How many of a job's runs work, of how many (1.6.0): under its last run. */
+table.jobs td.last .places {
+  font-size: 0.85em;
+  white-space: nowrap;
+}
 table.runs td.result {
   width: 30%;
   min-width: 14rem;

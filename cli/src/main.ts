@@ -147,7 +147,9 @@ Jobs
   job set NAME --host HOST --model PROVIDER/MODEL --prompt TEXT
       --trigger TRIGGER [--to TO] [--description TEXT] [--variant VARIANT]
       [--agent OPENCODE_AGENT] [--timeout DURATION] [--run-usd DOLLARS]
-      [--keep-session]       set or replace a job
+      [--max-runs N] [--keep-session]
+                             set or replace a job (--max-runs: how many of
+                             its runs may work at the same time; 1)
   job list                   the jobs, with their next and last runs
   job run NAME [--text TEXT]
                              start a run now

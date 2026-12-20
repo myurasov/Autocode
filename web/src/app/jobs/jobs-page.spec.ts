@@ -909,6 +909,8 @@ describe('JobsPage', () => {
       'To',
       'Time Limit',
       'Run Cap',
+      // 1.6.0: several runs of one job at a time
+      'Runs at a Time',
       'Delete Session',
     ]);
     // Online hosts only, by machine and folder.
@@ -921,6 +923,7 @@ describe('JobsPage', () => {
     expect(value(page, '#job-to')).toBe('owner');
     expect(value(page, '#job-timeout')).toBe('1h');
     expect(value(page, '#job-run-usd')).toBe('off');
+    expect(value(page, '#job-max-runs')).toBe('1');
     const keep = panel.querySelector('#job-delete') as HTMLInputElement;
     expect(keep.checked).toBe(true);
     const set = () => button(panel, 'Set Job')!;
@@ -1040,6 +1043,73 @@ describe('JobsPage', () => {
       run_usd: 2,
       delete_session: true,
     });
+  });
+
+  /*
+   * 1.6.0 (the owner, 2026-12-19, of a second job that was to be defined
+   * only so that two runs could work at once: "cant we just allow
+   * multiple runs of the same job in parallel?").
+   */
+  it('Runs at a Time: a job with more than one says how many of its runs work; Edit shows it and Set Job sends it; one at a time is not sent; what is no number goes to the server as typed', async () => {
+    const list = jobs();
+    list[1] = { ...list[1]!, max_runs: 3, running: 2 };
+    const page = await open(list);
+    // only the job that may have several says so, under its last run
+    expect(
+      text(job(page, 'team:nightly').querySelector('td.last .places')),
+    ).toBe('2 of 3 running');
+    expect(job(page, 'mail').querySelector('td.last .places')).toBeNull();
+    button(job(page, 'team:nightly'), 'Edit')!.click();
+    await settle(fixture);
+    const panel = form(page);
+    expect(text(panel.querySelector('label[for="job-max-runs"]'))).toBe(
+      'Runs at a Time',
+    );
+    expect(value(page, '#job-max-runs')).toBe('3');
+    type(panel.querySelector('#job-max-runs'), ' 5 ');
+    await settle(fixture);
+    button(panel, 'Set Job')!.click();
+    const put = http.expectOne('/v1/jobs/team%3Anightly');
+    expect(put.request.body).toMatchObject({ max_runs: 5 });
+    put.flush({ job: { ...list[1]!, max_runs: 5 } });
+    await settle(fixture);
+    load(list);
+    await settle(fixture);
+    // it keeps what was typed after a Set, as Time Limit and Run Cap do
+    expect(value(page, '#job-max-runs')).toBe(' 5 ');
+    // one at a time, also left empty: the field is not sent
+    for (const typed of ['1', '']) {
+      button(job(page, 'team:nightly'), 'Edit')!.click();
+      await settle(fixture);
+      type(panel.querySelector('#job-max-runs'), typed);
+      await settle(fixture);
+      button(panel, 'Set Job')!.click();
+      const one = http.expectOne('/v1/jobs/team%3Anightly');
+      expect('max_runs' in one.request.body, typed).toBe(false);
+      one.flush({ job: list[1] });
+      await settle(fixture);
+      load(list);
+      await settle(fixture);
+    }
+    // what is no number: the server says what it takes
+    button(job(page, 'team:nightly'), 'Edit')!.click();
+    await settle(fixture);
+    type(panel.querySelector('#job-max-runs'), 'many');
+    await settle(fixture);
+    button(panel, 'Set Job')!.click();
+    const bad = http.expectOne('/v1/jobs/team%3Anightly');
+    expect(bad.request.body).toMatchObject({ max_runs: 'many' });
+    apiError(
+      bad,
+      400,
+      'bad_request',
+      'max_runs is a whole number from 1 to 20',
+    );
+    await settle(fixture);
+    expect(text(panel.querySelector('.errmsg'))).toBe(
+      'max_runs is a whole number from 1 to 20',
+    );
+    expect(value(page, '#job-max-runs')).toBe('many');
   });
 
   it("Delete asks first, then deletes the job; its runs' history stays", async () => {

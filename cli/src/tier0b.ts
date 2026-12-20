@@ -459,7 +459,8 @@ export async function job(args: Parsed): Promise<number> {
         "job set NAME --host HOST --model PROVIDER/MODEL --prompt TEXT " +
           "--trigger TRIGGER [--to TO] [--description TEXT] " +
           "[--variant VARIANT] [--agent OPENCODE_AGENT] " +
-          "[--timeout DURATION] [--run-usd DOLLARS] [--keep-session]",
+          "[--timeout DURATION] [--run-usd DOLLARS] [--max-runs N] " +
+          "[--keep-session]",
       )
     const res = await c.call("PUT", `/v1/jobs/${enc(name)}`, {
       host: f.host,
@@ -472,6 +473,9 @@ export async function job(args: Parsed): Promise<number> {
       ...(f.agent ? { agent: f.agent } : {}),
       ...(f.timeout ? { timeout: f.timeout } : {}),
       ...(f["run-usd"] ? { run_usd: Number(f["run-usd"]) } : {}),
+      // 1.6.0: how many runs of it may work at the same time (what is
+      // no number is sent as none, and the server says what it takes)
+      ...(f["max-runs"] ? { max_runs: Number(f["max-runs"]) } : {}),
       ...(args.switches.has("keep-session") ? { delete_session: false } : {}),
     })
     const j = res.job
@@ -480,7 +484,8 @@ export async function job(args: Parsed): Promise<number> {
       j,
       () =>
         `job ${j.name} set: ${j.trigger} on ${j.host}` +
-        (j.next ? `; next ${local(j.next)}` : ""),
+        (j.next ? `; next ${local(j.next)}` : "") +
+        (j.max_runs > 1 ? `; up to ${j.max_runs} runs at a time` : ""),
     )
     return 0
   }
@@ -495,9 +500,18 @@ export async function job(args: Parsed): Promise<number> {
               j.model,
               j.trigger,
               local(j.next),
-              j.last_run
-                ? `${j.last_run.state} ${local(j.last_run.started)}`
-                : "",
+              // a job with several runs at a time (1.6.0) says how many
+              // of them work now, of how many
+              [
+                j.last_run
+                  ? `${j.last_run.state} ${local(j.last_run.started)}`
+                  : "",
+                j.max_runs > 1
+                  ? `${j.running ?? 0} of ${j.max_runs} running`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
               // an agent's job names it (the owner, 2026-11-09)
               j.created_by ?? "owner",
             ]),

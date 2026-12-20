@@ -1545,3 +1545,29 @@ test("the reference says that Autocode marks a model down on one machine, and th
   // what it said through 1.5.4
   expect(ref).not.toContain("is marked down for the whole server")
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19, of a second job that was to be defined
+ * only so that two runs could work at once: "cant we just allow multiple
+ * runs of the same job in parallel?"). Through 1.5.4 the reference said
+ * that a job has one run at a time.
+ */
+test("the reference says how a job has several runs at the same time, what their IDs are, and that they share its folder", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "| `--max-runs N` | how many of the job's runs may work at the same " +
+      "time, from 1 to 20 | `1` |",
+    "A job has one run at a time, unless it says more with `--max-runs`",
+    "A scheduled run that falls due while as many are running as the job " +
+      "allows is recorded as `skipped`.",
+    "A further run of the job that starts in the same minute has `.2`, " +
+      "`.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.",
+    "**Several runs of one job share its folder.**",
+    "| `job_busy` | as many of the job's runs are running as it allows " +
+      "(`--max-runs`; one unless the job says more). The reason names them |",
+    "`variant`, `opencode_agent`, `keep_session`, `max_runs`, " +
+      "`description`.",
+    "Runs at a Time",
+  ])
+    expect(ref, part).toContain(part)
+})

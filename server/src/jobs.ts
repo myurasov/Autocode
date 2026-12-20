@@ -6,8 +6,11 @@
  * starts on the trigger, by the owner, by an agent, or for an ask routed to
  * job:<name>; the plugin spawns a fresh session in the folder, the server
  * registers it under the run's ID (`<job>:<start, to the minute>`) and
- * prompts it. One run at a time: a scheduled one while another works is
- * skipped, one asked for is refused. A run ends with finish, or idle after
+ * prompts it. One run at a time, or up to the job's max_runs (1.6.0; the
+ * owner, 2026-12-19: "cant we just allow multiple runs of the same job in
+ * parallel?"): at that limit a scheduled one is skipped, one asked for is
+ * refused. A further run of the same minute has `.2`, `.3` at its ID's
+ * end. A run ends with finish, or idle after
  * a turn with its last reply as the result; the result goes to its
  * destination as a message (the inbox for the owner); then the agent is
  * unregistered and, with delete_session, its session removed once its last
@@ -37,6 +40,8 @@ import type { History } from "./history.ts"
 const MAX_PROMPT = 32_000
 const MAX_RESULT = 32_000
 const DEFAULT_TIMEOUT = 3_600_000
+// The most runs of a job that may work at the same time (max_runs).
+const MAX_RUNS = 20
 // How long a spawn sent to an online host may go unanswered.
 const SPAWN_GRACE = 120_000
 // How a run was started (`how`); an agent's ID is in `started_by`.
@@ -92,6 +97,9 @@ export interface JobDef {
   timeout: number
   runUsd: number | null
   deleteSession: boolean
+  // the most runs that work at the same time (1.6.0); a definition kept
+  // from before (an approval that waits) has none: 1
+  maxRuns?: number
 }
 
 export class Jobs {
@@ -116,7 +124,8 @@ export class Jobs {
     const last = this.db
       .query(
         "SELECT id, state, started_at FROM runs WHERE job = ? " +
-          "AND state != 'skipped' ORDER BY started_at DESC LIMIT 1",
+          "AND state != 'skipped' ORDER BY started_at DESC, rowid DESC " +
+          "LIMIT 1",
       )
       .get(row.name) as any
     return {
@@ -137,6 +146,10 @@ export class Jobs {
       timeout: formatDuration(row.timeout_ms),
       run_usd: row.run_usd ?? "off",
       delete_session: !!row.delete_session,
+      // the most runs of it that work at the same time, and how many do
+      // now (1.6.0)
+      max_runs: row.max_runs ?? 1,
+      running: this.active(row.name).length,
       // the agent that set it (the owner, 2026-11-09), else the owner's
       created_by: row.created_by ?? null,
       last_run: last
@@ -215,6 +228,7 @@ export class Jobs {
       "timeout",
       "run_usd",
       "delete_session",
+      "max_runs",
     ])
     const host = checkId(body.host, "host ID")
     if (!this.db.query("SELECT 1 FROM hosts WHERE id = ?").get(host))
@@ -300,6 +314,16 @@ export class Jobs {
         )
     }
     const deleteSession = body.delete_session !== false
+    // 1.6.0: how many runs of it may work at the same time
+    let maxRuns = 1
+    if (body.max_runs !== undefined) {
+      maxRuns = body.max_runs
+      if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > MAX_RUNS)
+        throw new AutocodeError(
+          "bad_request",
+          `max_runs is a whole number from 1 to ${MAX_RUNS}`,
+        )
+    }
     return {
       name,
       description,
@@ -313,6 +337,7 @@ export class Jobs {
       timeout,
       runUsd,
       deleteSession,
+      maxRuns,
     }
   }
 
@@ -332,6 +357,7 @@ export class Jobs {
       runUsd,
       deleteSession,
     } = def
+    const maxRuns = def.maxRuns ?? 1
     const now = this.d.now()
     // an every's runs keep to the time it was set (no drift from late ticks)
     const next = nextRun(trigger, now, { tz: this.d.tz(), anchor: now })
@@ -340,8 +366,9 @@ export class Jobs {
       .query(
         `INSERT INTO jobs (name, description, host_id, model, variant, agent,
            prompt, trigger, next_at, dest, timeout_ms, run_usd,
-           delete_session, created_at, updated_at, anchor_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           delete_session, created_at, updated_at, anchor_at, created_by,
+           max_runs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (name) DO UPDATE SET description = excluded.description,
            host_id = excluded.host_id, model = excluded.model,
            variant = excluded.variant, agent = excluded.agent,
@@ -349,7 +376,8 @@ export class Jobs {
            next_at = excluded.next_at, dest = excluded.dest,
            timeout_ms = excluded.timeout_ms, run_usd = excluded.run_usd,
            delete_session = excluded.delete_session,
-           updated_at = excluded.updated_at, anchor_at = excluded.anchor_at`,
+           updated_at = excluded.updated_at, anchor_at = excluded.anchor_at,
+           max_runs = excluded.max_runs`,
       )
       .run(
         name,
@@ -370,6 +398,7 @@ export class Jobs {
         now,
         // the creator stays when the owner changes an agent's job
         createdBy ?? before?.created_by ?? null,
+        maxRuns,
       )
     this.d.history.record("job.set", {
       data: {
@@ -429,6 +458,8 @@ export class Jobs {
       `- results to: ${def.to}`,
       `- time limit: ${formatDuration(def.timeout)}`,
       `- session: ${def.deleteSession ? "removed after the run" : "kept"}`,
+      // 1.6.0: said when it is more than the one of every job before
+      ...((def.maxRuns ?? 1) > 1 ? [`- runs at a time: ${def.maxRuns}`] : []),
       ...(def.description ? [`- description: ${def.description}`] : []),
     ]
   }
@@ -445,31 +476,45 @@ export class Jobs {
     return (
       (job
         ? this.db
-            .query("SELECT * FROM runs WHERE job = ? ORDER BY started_at DESC")
+            // (rowid: the runs of one moment, newest first too; 1.6.0)
+            .query(
+              "SELECT * FROM runs WHERE job = ? " +
+                "ORDER BY started_at DESC, rowid DESC",
+            )
             .all(job)
         : this.db
-            .query("SELECT * FROM runs ORDER BY started_at DESC LIMIT 500")
+            .query(
+              "SELECT * FROM runs ORDER BY started_at DESC, rowid DESC " +
+                "LIMIT 500",
+            )
             .all()) as any[]
     ).map((r) => this.runView(r))
   }
 
-  private active(job: string): any {
+  // A job's runs that work now, oldest first.
+  private active(job: string): any[] {
     return this.db
       .query(
-        "SELECT * FROM runs WHERE job = ? AND state IN ('starting', 'running')",
+        "SELECT * FROM runs WHERE job = ? " +
+          "AND state IN ('starting', 'running') ORDER BY started_at, rowid",
       )
-      .get(job)
+      .all(job) as any[]
   }
 
-  // Whether a job can take a run now (an ask routed to it, tier 0d).
+  // Whether a job can take a run now (an ask routed to it, tier 0d): it
+  // has a free place, of its max_runs.
   idle(job: string): boolean {
-    return !!this.row(job) && !this.active(job)
+    const row = this.row(job)
+    return !!row && this.active(job).length < (row.max_runs ?? 1)
   }
 
   /*
    * Starts a run: by the owner, an agent (its ID in `by`), the schedule, or
-   * an ask (its ID in `ask`). Refused while another runs (or one started
-   * this minute), except a scheduled one, which is recorded as skipped.
+   * an ask (its ID in `ask`). Refused while as many of the job's runs work
+   * as it allows (max_runs; 1 unless the job says more), except a
+   * scheduled one, which is recorded as skipped. A run's ID is its job and
+   * its start to the minute; a further one of the same minute has `.2`,
+   * `.3` at its end (through 1.5.4 it was refused, or skipped).
    */
   start(
     nameInput: unknown,
@@ -486,8 +531,9 @@ export class Jobs {
         ? null
         : String(text).slice(0, 4000)
     const now = this.d.now()
-    const id = `${name}:${new Date(now).toISOString().slice(0, 16)}`
+    const minute = `${name}:${new Date(now).toISOString().slice(0, 16)}`
     const busy = this.active(name)
+    const most = job.max_runs ?? 1
     const skip = (reason: string) => {
       this.db
         .query(
@@ -495,26 +541,36 @@ export class Jobs {
              reason, started_at, ended_at)
            VALUES (?, ?, 'schedule', 'schedule', 'skipped', ?, ?, ?)`,
         )
-        .run(`${id}:skipped`, name, reason, now, now)
+        .run(`${minute}:skipped`, name, reason, now, now)
       this.d.history.record("run.skipped", { data: { job: name, reason } })
       return undefined
     }
-    if (busy) {
-      if (how === "schedule") return skip(`${busy.id} still works`)
+    if (busy.length >= most) {
+      // one run at a time, as ever: its words as they were
+      const one = busy.length === 1 && most === 1
+      if (how === "schedule")
+        return skip(
+          one
+            ? `${busy[0].id} still works`
+            : `${busy.length} runs still work: ` +
+                busy.map((r) => r.id).join(", "),
+        )
       throw new AutocodeError(
         "job_busy",
-        `job ${name} is running: ${busy.id}, started by ${this.starter(busy)}`,
+        one
+          ? `job ${name} is running: ${busy[0].id}, started by ` +
+              this.starter(busy[0])
+          : `job ${name} has ${busy.length} runs at work, its most ` +
+              `(max_runs ${most}): ` +
+              busy
+                .map((r) => `${r.id}, started by ${this.starter(r)}`)
+                .join("; "),
         409,
       )
     }
-    if (this.runRow(id)) {
-      if (how === "schedule") return skip(`${id} was started this minute`)
-      throw new AutocodeError(
-        "job_busy",
-        `a run ${id} was started this minute; try again in a minute`,
-        409,
-      )
-    }
+    // the first run of a minute has the minute alone; then .2, .3
+    let id = minute
+    for (let n = 2; this.runRow(id); n++) id = `${minute}.${n}`
     this.db
       .query(
         `INSERT INTO runs (id, job, started_by, how, extra, state,

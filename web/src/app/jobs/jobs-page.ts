@@ -76,6 +76,17 @@ function capOf(text: string): number | 'off' {
   return Number.isFinite(usd) ? usd : (cap as unknown as number);
 }
 
+/*
+ * Runs at a Time as typed (1.6.0): a number, or nothing for the one of
+ * every job. Not a number: as typed, for the server to say what it takes.
+ */
+function runsOf(text: string): number {
+  const typed = text.trim();
+  if (!typed) return 1;
+  const n = Number(typed);
+  return Number.isFinite(n) ? n : (typed as unknown as number);
+}
+
 // Who started a run, when not an agent: the owner, a schedule or an ask.
 const STARTERS = ['owner', 'schedule', 'ask'];
 
@@ -228,6 +239,7 @@ export class JobsPage {
     to: signal('owner'),
     timeout: signal('1h'),
     runUsd: signal('off'),
+    maxRuns: signal('1'),
     deleteSession: signal(true),
   };
   protected readonly setting = signal(false);
@@ -486,6 +498,7 @@ export class JobsPage {
     f.to.set(job.to);
     f.timeout.set(job.timeout);
     f.runUsd.set(String(job.run_usd));
+    f.maxRuns.set(String(job.max_runs ?? 1));
     f.deleteSession.set(job.delete_session);
     f.open.set(true);
     this.set.set('');
@@ -519,6 +532,9 @@ export class JobsPage {
       run_usd: capOf(f.runUsd()),
       delete_session: f.deleteSession(),
     };
+    // one at a time is what a job has without it (1.6.0)
+    const most = runsOf(f.maxRuns());
+    if (most !== 1) job.max_runs = most;
     for (const [key, field] of [
       ['description', f.description],
       ['variant', f.variant],

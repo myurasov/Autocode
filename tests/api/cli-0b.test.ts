@@ -529,6 +529,53 @@ describe("owner commands", () => {
     expect((await cli(["job", "delete", "keeper"], asAdmin())).code).toBe(0)
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs of
+   * the same job in parallel?").
+   */
+  test("job set --max-runs: the job has it; job list says how many of its runs work, of how many; what is no number is refused", async () => {
+    const def = [
+      "--host",
+      "m:1",
+      "--model",
+      "fake/main",
+      "--prompt",
+      "Build.",
+      "--trigger",
+      "fire-only",
+    ]
+    const set = await cli(
+      ["job", "set", "pool", ...def, "--max-runs", "3"],
+      asAdmin(),
+    )
+    expect(set.code, set.stderr).toBe(0)
+    expect(set.stdout.trim()).toBe(
+      "job pool set: fire-only on m:1; up to 3 runs at a time",
+    )
+    const jobs = JSON.parse(
+      (await cli(["job", "list", "--json"], asAdmin())).stdout,
+    )
+    expect(jobs.find((j: any) => j.name === "pool")).toMatchObject({
+      max_runs: 3,
+      running: 0,
+    })
+    const list = await cli(["job", "list"], asAdmin())
+    expect(list.stdout).toMatch(/^pool\s.*\s0 of 3 running\s+owner$/m)
+    const bad = await cli(
+      ["job", "set", "pool", ...def, "--max-runs", "many"],
+      asAdmin(),
+    )
+    expect(bad.code).toBe(1)
+    expect(bad.stderr).toContain("max_runs is a whole number from 1 to 20")
+    // set again without it: one at a time, and the list says nothing
+    const one = await cli(["job", "set", "pool", ...def], asAdmin())
+    expect(one.stdout.trim()).toBe("job pool set: fire-only on m:1")
+    expect((await cli(["job", "list"], asAdmin())).stdout).not.toContain(
+      "running",
+    )
+    expect((await cli(["job", "delete", "pool"], asAdmin())).code).toBe(0)
+  })
+
   test("job set, list, run, runs and delete", async () => {
     const set = await cli(
       [

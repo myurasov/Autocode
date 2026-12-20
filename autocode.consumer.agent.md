@@ -516,7 +516,11 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   when it ended. A plus after the figure, `($1.02+)`, says that the run
   ended inside its last step (it called `finish`): that step is counted
   when it ends, and your status has the whole. A job has one run at a
-  time: starting one while it runs is refused, with the running run's ID.
+  time unless it says more (`max_runs`, 1 to 20). At its limit, starting
+  one is refused, with the runs that work. A further run of the same
+  minute has `.2`, `.3` at the end of its ID. Runs of one job work in the
+  same folder at the same time: say in your text which files are that
+  run's own.
 - A run you start costs you: each of its steps counts toward your spend
   and your daily cap (the runs it starts too). Start runs only when you
   need their result. `autocode_me action=status` lists your runs of
@@ -527,7 +531,8 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
   model=... prompt=... trigger=... run_usd=...` (optional `host`, your own
   folder by default; `to`, you by default; `timeout`, `variant`,
-  `opencode_agent`, `keep_session`, `description`). Its name becomes
+  `opencode_agent`, `keep_session`, `max_runs`, `description`). Its name
+  becomes
   `<your ID>:NAME` (`action=run job=NAME` finds it by either name).
   `run_usd`, the most a run may spend, is required.
   Unless the owner lets you set jobs at once (`agent.job_mode`), the owner

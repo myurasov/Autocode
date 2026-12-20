@@ -162,6 +162,20 @@
           (input)="form.runUsd.set($any($event.target).value)"
         />
       </div>
+      <!-- How many of the job's runs may work at the same time (1.6.0). -->
+      <div>
+        <label for="job-max-runs">Runs at a Time</label>
+        <input
+          id="job-max-runs"
+          type="text"
+          spellcheck="false"
+          inputmode="numeric"
+          placeholder="1 to 20"
+          title="How many of this job's runs may work at the same time. They share the job's folder."
+          [value]="form.maxRuns()"
+          (input)="form.maxRuns.set($any($event.target).value)"
+        />
+      </div>
     </div>
     <label class="check" for="job-delete">
       <input
@@ -277,6 +291,13 @@
             >&ngsp;<span class="time" [appTime]="last.started"></span>
           } @else {
             <span class="muted">—</span>
+          }
+          <!-- A job that may have several runs at a time says how many
+               work now (1.6.0). -->
+          @if ((j.max_runs ?? 1) > 1) {
+            <div class="places muted"
+              >{{ j.running ?? 0 }} of {{ j.max_runs }} running</div
+            >
           }
         </td>
         <!-- What its runs spent today, all of them (1.4.0; the owner,

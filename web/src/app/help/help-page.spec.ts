@@ -1004,6 +1004,14 @@ describe('HelpPage', () => {
         'with its state and cost',
       'autocode_me action=finish result=',
       'one run at a time',
+      // 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs
+      // of the same job in parallel?")
+      'A job has one run at a time, unless it says more: --max-runs N, ' +
+        'or Runs at a Time on the Jobs tab, up to 20',
+      'at that limit a scheduled one is skipped, and one asked for is ' +
+        'refused',
+      'A further run of the same minute has .2, .3 at the end of its ID',
+      "Runs of one job work in the job's folder at the same time",
       // the owner, 2026-11-09 (rc2): whom a run counts for; agents' jobs
       "A run of an agent's own job counts for that agent, whoever started " +
         'it; scheduled runs too',
@@ -1075,7 +1083,8 @@ describe('HelpPage', () => {
     );
     for (const command of [
       'autocode job set NAME --host H --model M --prompt P --trigger T ' +
-        '[--to TO] [--timeout 1h] [--run-usd 2] [--keep-session]',
+        '[--to TO] [--timeout 1h] [--run-usd 2] [--max-runs N] ' +
+        '[--keep-session]',
       'autocode job list',
       'autocode job run NAME [--text T]',
       'autocode job runs [NAME]',

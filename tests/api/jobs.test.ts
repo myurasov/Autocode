@@ -1199,7 +1199,13 @@ describe("review of 0f", () => {
     ).toEqual([{ session: "ses_run1" }])
   })
 
-  test("a scheduled run refused in the same minute is recorded as skipped", async () => {
+  /*
+   * Through 1.5.4 a run in the same minute as an earlier run of its job
+   * was refused, or skipped, whatever the earlier one's state: both would
+   * have had the same ID. 1.6.0 (several runs of one job at a time): the
+   * further run of a minute has `.2` at its ID's end.
+   */
+  test("a scheduled run in the same minute as a run that ended starts, under an ID of its own", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, trigger: "every 1m" })
     t.clock.advance(MIN)
     // the owner's run at the minute the schedule is due; its spawn fails
@@ -1208,8 +1214,10 @@ describe("review of 0f", () => {
       await report(t, HOST, [{ type: "ack", id: i.id, ok: false, error: "x" }])
     await sent()
     const all = await runs("mail")
-    expect(all.map((r: any) => r.state)).toEqual(["skipped", "failed"])
-    expect(all[0].reason).toBe("mail:2026-10-28T12:01 was started this minute")
+    expect(all.map((r: any) => [r.id, r.state])).toEqual([
+      ["mail:2026-10-28T12:01.2", "starting"],
+      ["mail:2026-10-28T12:01", "failed"],
+    ])
   })
 
   test("an agent named like a starter (schedule, ask) is still refused while a run works", async () => {
@@ -1283,5 +1291,176 @@ describe("review of 0f", () => {
     expect((await runs("mail"))[0].state).toBe("starting")
     await hello(t, HOST)
     await started()
+  })
+})
+
+/*
+ * 1.6.0 (the owner, 2026-12-19, of a second job that was to be defined
+ * only so that two runs could work at once: "cant we just allow multiple
+ * runs of the same job in parallel?", and "tell autocode to implement
+ * it"). A job's `max_runs` is the most runs of it that work at the same
+ * time: 1 by default, as it was for every job through 1.5.4.
+ */
+describe("several runs of one job at a time (1.6.0)", () => {
+  const token = async (session: string) => {
+    const { sessionToken } = await import("../helpers/server.ts")
+    return sessionToken(t, HOST, session)
+  }
+  const job = async () =>
+    (await owner("GET", "/v1/jobs")).body.jobs.find(
+      (j: any) => j.name === "mail",
+    )
+
+  test("max_runs is a job's field: 1 by default, a whole number from 1 to 20; the job says it, and how many of its runs work", async () => {
+    const set = await owner("PUT", "/v1/jobs/mail", JOB)
+    expect(set.body.job).toMatchObject({ max_runs: 1, running: 0 })
+    const more = await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 3 })
+    expect(more.status).toBe(200)
+    expect(more.body.job).toMatchObject({ max_runs: 3, running: 0 })
+    expect(
+      (await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 20 })).status,
+    ).toBe(200)
+    for (const bad of [0, 21, 1.5, -1, "2", true, null]) {
+      const res = await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: bad })
+      expect(res.status, String(bad)).toBe(400)
+      expect(res.body.error, String(bad)).toMatchObject({
+        code: "bad_request",
+        message: "max_runs is a whole number from 1 to 20",
+      })
+    }
+    expect(await job()).toMatchObject({ max_runs: 20 })
+    // set again without it: one at a time
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    expect(await job()).toMatchObject({ max_runs: 1 })
+  })
+
+  test("up to max_runs runs work at once, each with its own ID, session and prompt; past that an asked-for run is refused and a scheduled one skipped", async () => {
+    await owner("PUT", "/v1/jobs/mail", {
+      ...JOB,
+      trigger: "every 10m",
+      max_runs: 2,
+    })
+    const first = await owner("POST", "/v1/jobs/mail/run")
+    expect(first.status).toBe(201)
+    expect(first.body.run.id).toBe("mail:2026-10-28T12:00")
+    // a second one in the same minute: `.2` at its end
+    const second = await as(lead, "POST", "/v1/jobs/mail/run", {
+      text: "the second",
+    })
+    expect(second.status).toBe(201)
+    expect(second.body.run.id).toBe("mail:2026-10-28T12:00.2")
+    const spawns = (await sent()).filter((i) => i.type === "spawn")
+    expect(spawns.map((i) => i.payload.run)).toEqual([
+      "mail:2026-10-28T12:00",
+      "mail:2026-10-28T12:00.2",
+    ])
+    // each is registered under its ID, and told who it is
+    const prompts = (await sent()).filter((i) => i.type === "inject")
+    expect(
+      prompts.map((i) => [
+        i.payload.session,
+        /You are the run (\S+) of job mail/.exec(i.payload.text)?.[1],
+      ]),
+    ).toEqual([
+      ["ses_run1", "mail:2026-10-28T12:00"],
+      ["ses_run2", "mail:2026-10-28T12:00.2"],
+    ])
+    expect(prompts[0].payload.text).not.toContain("the second")
+    expect(prompts[1].payload.text).toContain(
+      "Added by agent team:lead:\n> the second",
+    )
+    for (const id of ["mail:2026-10-28T12:00", "mail:2026-10-28T12:00.2"])
+      expect((await owner("GET", `/v1/agents/${id}`)).status, id).toBe(200)
+    expect(await job()).toMatchObject({ max_runs: 2, running: 2 })
+    // newest first
+    expect((await runs("mail")).map((r: any) => [r.id, r.state])).toEqual([
+      ["mail:2026-10-28T12:00.2", "running"],
+      ["mail:2026-10-28T12:00", "running"],
+    ])
+    // a third: refused, with the runs that work and the limit
+    const third = await owner("POST", "/v1/jobs/mail/run")
+    expect(third.status).toBe(409)
+    expect(third.body.error).toMatchObject({
+      code: "job_busy",
+      message:
+        "job mail has 2 runs at work, its most (max_runs 2): " +
+        "mail:2026-10-28T12:00, started by the owner; " +
+        "mail:2026-10-28T12:00.2, started by agent team:lead",
+    })
+    // the schedule's: skipped
+    t.clock.advance(10 * MIN)
+    await sent()
+    const skipped = (await runs("mail"))[0]
+    expect(skipped).toMatchObject({
+      state: "skipped",
+      reason:
+        "2 runs still work: mail:2026-10-28T12:00, mail:2026-10-28T12:00.2",
+    })
+  })
+
+  test("each run ends by itself: its result goes to its own starter, the others work on, and its place is free", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 2 })
+    await as(lead, "POST", "/v1/jobs/mail/run", { text: "one" })
+    await as(lead, "POST", "/v1/jobs/mail/run", { text: "two" })
+    await sent()
+    await sent()
+    // the second ends first
+    const fin = await as(await token("ses_run2"), "POST", "/v1/me/finish", {
+      result: "Two is done.",
+    })
+    expect(fin.status).toBe(200)
+    expect((await runs("mail")).map((r: any) => [r.id, r.state])).toEqual([
+      ["mail:2026-10-28T12:00.2", "succeeded"],
+      ["mail:2026-10-28T12:00", "running"],
+    ])
+    expect(await job()).toMatchObject({ running: 1 })
+    expect(
+      (await owner("GET", "/v1/agents/mail:2026-10-28T12:00.2")).status,
+    ).toBe(404)
+    expect(
+      (await owner("GET", "/v1/agents/mail:2026-10-28T12:00")).status,
+    ).toBe(200)
+    // a place is free: a run in the same minute takes the next ID
+    const next = await as(lead, "POST", "/v1/jobs/mail/run", { text: "three" })
+    expect(next.status).toBe(201)
+    expect(next.body.run.id).toBe("mail:2026-10-28T12:00.3")
+    await as(await token("ses_run1"), "POST", "/v1/me/finish", {
+      result: "One is done.",
+    })
+    // the starter has each run's result (newest first)
+    const mine = (await owner("GET", "/v1/messages?agent=team:lead")).body
+      .messages
+    expect(mine.map((m: any) => m.subject.replace(/ \(.*$/, ""))).toEqual([
+      "result of run mail:2026-10-28T12:00",
+      "result of run mail:2026-10-28T12:00.2",
+    ])
+    expect(
+      (await runs("mail")).map((r: any) => [r.id, r.state, r.result ?? null]),
+    ).toEqual([
+      ["mail:2026-10-28T12:00.3", "starting", null],
+      ["mail:2026-10-28T12:00.2", "succeeded", "Two is done."],
+      ["mail:2026-10-28T12:00", "succeeded", "One is done."],
+    ])
+  })
+
+  test("max_runs set lower than what works ends nothing: no run starts until fewer work", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 3 })
+    await owner("POST", "/v1/jobs/mail/run")
+    await owner("POST", "/v1/jobs/mail/run")
+    await sent()
+    await sent()
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    expect(await job()).toMatchObject({ max_runs: 1, running: 2 })
+    const no = await owner("POST", "/v1/jobs/mail/run")
+    expect(no.status).toBe(409)
+    expect(no.body.error.message).toBe(
+      "job mail has 2 runs at work, its most (max_runs 1): " +
+        "mail:2026-10-28T12:00, started by the owner; " +
+        "mail:2026-10-28T12:00.2, started by the owner",
+    )
+    await as(await token("ses_run1"), "POST", "/v1/me/finish", { result: "a" })
+    expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(409)
+    await as(await token("ses_run2"), "POST", "/v1/me/finish", { result: "b" })
+    expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(201)
   })
 })

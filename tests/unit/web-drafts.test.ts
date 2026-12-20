@@ -102,6 +102,8 @@ const KINDS: Record<string, "draft" | "filter" | "keeps" | "around"> = {
   "jobs/jobs-page.html #job-to": "keeps",
   "jobs/jobs-page.html #job-timeout": "keeps",
   "jobs/jobs-page.html #job-run-usd": "keeps",
+  // 1.6.0: how many of a job's runs may work at the same time
+  "jobs/jobs-page.html #job-max-runs": "keeps",
   "locks/locks-page.html #lock-match": "filter",
   // Messages: the recipient stays after a send
   "messages/messages-page.html #message-from": "filter",
