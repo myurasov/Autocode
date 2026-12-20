@@ -260,7 +260,7 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header h1")).toHaveText("Autocode v1.5.4-dev")
+  await expect(page.locator("header h1")).toHaveText("Autocode v1.6.0-dev")
   await expect(page.locator("header .who")).toHaveText("admin")
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
@@ -5497,6 +5497,14 @@ test("Jobs: Runs at a Time lets a job have several runs at once; its row says ho
       await (await api.get("/v1/jobs", { headers: bearer(admin) })).json()
     ).jobs.find((j: any) => j.name === name)
     expect(job).toMatchObject({ max_runs: 2, running: 2 })
+    // (the review before 1.6.0) one at a time again while both work:
+    // the row still says that two do
+    await row.getByRole("button", { name: "Edit", exact: true }).click()
+    await expect(most).toHaveValue("2")
+    await most.fill("1")
+    await form.getByRole("button", { name: "Set Job", exact: true }).click()
+    await expect(form.locator(".notice")).toHaveText(`Set job ${name}.`)
+    await expect(places).toHaveText("2 of 1 running")
   } finally {
     await deleteJob(api, name)
     await api.dispose()
@@ -5970,9 +5978,9 @@ test("layout: the header shows the favicon before the title", async ({
   const icon = title.locator("svg.logo")
   await expect(icon).toBeVisible()
   await expect(icon).toHaveAttribute("aria-hidden", "true")
-  await expect(title).toHaveText("Autocode v1.5.4-dev")
+  await expect(title).toHaveText("Autocode v1.6.0-dev")
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
-    "Autocode v1.5.4-dev",
+    "Autocode v1.6.0-dev",
   )
   // The same triangle as the favicon.
   const href = await page.locator('link[rel="icon"]').getAttribute("href")
@@ -6432,7 +6440,7 @@ test("the header shows v before the version; the title stays Autocode", async ({
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header .server")).toHaveText("v1.5.4-dev")
+  await expect(page.locator("header .server")).toHaveText("v1.6.0-dev")
   for (const tab of TABS) {
     await openTab(page, tab)
     await expect(page).toHaveTitle("Autocode")

@@ -211,14 +211,14 @@ export class Retries {
   /*
    * 1.6.0: a turn was refused because its context is too long for the
    * model (windows.ts learns the model's window from it). `row`: the
-   * agent's, before; `text`: what OpenCode said; `counts`: the first
-   * such failure of its error state.
+   * agent's, before; `text`: what OpenCode said; `since`: when the error
+   * state that this failure is part of began (null: with this failure).
    */
   onOverflow: (
     agent: string,
     row: any,
     text: string | null,
-    counts: boolean,
+    since: number | null,
   ) => void = () => {}
 
   // 1.5.2: the look changed an agent's effort from `was` to `effort`
@@ -771,7 +771,12 @@ export class Retries {
      */
     if (long)
       try {
-        this.onOverflow(agent, row, text, !row.overflow)
+        this.onOverflow(
+          agent,
+          row,
+          text,
+          row.error ? (row.error_since ?? null) : null,
+        )
       } catch {}
     if (long && this.overflowMode(agent) !== "off") {
       if (this.planOverflow(agent, failed)) return
@@ -1148,10 +1153,20 @@ export class Retries {
     })
   }
 
-  // A retry prompt that started no turn: the next one an interval later.
+  /*
+   * A retry prompt that started no turn: the next one an interval later.
+   * A recovery's compaction that started none has failed (the review
+   * before 1.6.0: nothing came after it, and the agent stood in
+   * "compacting" with no alert and no retry).
+   */
   noTurn(agent: string) {
     const row = this.row(agent)
-    if (row?.error && row.retry_at == null) this.plan(agent, row)
+    if (!row?.error || row.retry_at != null) return
+    if (row.filter_compacting && recovers(row)) {
+      this.compactFailed(agent, "it started no turn")
+      return
+    }
+    this.plan(agent, row)
   }
 
   // An agent moved to another session: its old session's error goes.

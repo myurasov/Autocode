@@ -289,6 +289,91 @@ describe("a model's window is learned from what it refused", () => {
     expect((await kinds("window.refused")).length).toBe(1)
   })
 
+  /*
+   * The review before 1.6.0. As first built, "the first such failure of
+   * its error state" was taken from the failure before: another kind of
+   * failure between two refusals of the SAME request made the second
+   * count, and one session taught a window "twice".
+   */
+  test("the review: another kind of failure between two refusals in one error state: still one refusal, and no window", async () => {
+    await works(380_000)
+    await refused()
+    expect((await tick()).map((i) => i.type)).toContain("compact")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "compaction" },
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(texts(await tick()).length).toBe(1)
+    // the retry fails in another way
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.clock.advance(2 * MIN)
+    expect(texts(await tick()).length).toBe(1)
+    // and the next one is refused as too long again: the same request
+    await refused()
+    expect((await windows())[0]).toMatchObject({
+      window: null,
+      refused: { context: 380_000 },
+    })
+    expect((await kinds("window.refused")).length).toBe(1)
+    expect(await kinds("window.learned")).toEqual([])
+    expect(await alerts()).toEqual([])
+  })
+
+  /*
+   * The review before 1.6.0. What a session holds was measured on the
+   * model of its last step. An agent that moved to a model with a smaller
+   * window (the model fallback, or the owner's change) and is refused
+   * there said nothing of what THAT model has taken: as first built, its
+   * context made the stated maximum unbelievable and was written down as
+   * taken by the new model.
+   */
+  test("the review: what an agent held on another model does not count for the model it moved to: the stated maximum is believed", async () => {
+    await works(300_000)
+    // its next turn starts on a smaller model, and is refused there
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", model: "gw/small" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: BAD,
+        error_message: "prompt is too long: 300000 tokens > 200000 maximum",
+      },
+    ])
+    expect(await windows()).toEqual([
+      {
+        model: "gw/small",
+        window: 200_000,
+        cap: 180_000,
+        by: "text",
+        learned_at: iso(),
+        refused: null,
+        // nothing is known of what it took
+        held: 0,
+        agents: 1,
+      },
+    ])
+    // and a refusal without a number there is not remembered at a
+    // context that another model's steps measured
+    expect(
+      (await owner("POST", "/v1/windows", { model: "gw/small", clear: true }))
+        .status,
+    ).toBe(200)
+    expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
+    await tick()
+    await refused()
+    expect(await windows()).toEqual([])
+    expect(await kinds("window.refused")).toEqual([])
+  })
+
   test("two refusals that differ by more than a fifth teach nothing: the second is remembered", async () => {
     await works(380_000)
     await refused()

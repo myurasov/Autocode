@@ -821,9 +821,27 @@ export class Costs {
       .run(JSON.stringify({ on, window }), agent)
   }
 
+  /*
+   * What an agent holds, when its steps on THIS model measured it: null
+   * when it moved to the model since its last step (that context is
+   * another model's), or holds nothing known.
+   */
+  contextOn(agent: string, model: string | null | undefined): number | null {
+    if (!model) return null
+    const row = this.db
+      .query(
+        "SELECT context_tokens AS n, measured FROM agents " +
+          "WHERE id = ? AND model = ?",
+      )
+      .get(agent, model) as { n: number | null; measured: string | null } | null
+    if (!row || row.n == null) return null
+    const from = parsed<{ on: string | null }>(row.measured)
+    return !from || from.on === model ? row.n : null
+  }
+
   // The largest context that a session on this model holds now, on this
   // server, the agent's own too: the model's window is no smaller.
-  private heldOn(model: string): number {
+  heldOn(model: string): number {
     if (!model) return 0
     const rows = this.db
       .query(

@@ -38,13 +38,20 @@ export function contextTooLong(text: unknown): boolean {
 // A number as a text writes it: 400000, 400,000.
 const count = (digits: string | undefined) =>
   Number((digits ?? "").replace(/[,_]/g, ""))
-const N = "(\\d[\\d,_]*)"
+/*
+ * A whole number that the text finishes (the review before 1.6.0): not
+ * one that the text's cut ended (its ellipsis follows), nor the start of
+ * one written with a fraction or in thousands (1048.576k, 200k, 1M).
+ */
+const N = "(\\d[\\d,_]*)(?![\\d,_]|…|\\.\\d|[kKmM]\\b)"
+// The least that is a window.
+const LEAST = 1000
 
 /*
  * The window that a refusal states (1.6.0, "A model's window, learned from
  * what it refused"): the maximum it names, less the output it says was
  * asked for; null when it names none, or one that is no window (below
- * 1,000, above 100,000,000, or nothing left of it).
+ * 1,000, also after the output is taken off, or above 100,000,000).
  */
 export function statedWindow(text: unknown): number | null {
   if (typeof text !== "string") return null
@@ -72,7 +79,7 @@ export function statedWindow(text: unknown): number | null {
     asked = count(limit[2])
     max = count(limit[3])
   } else if (allowed) max = count(allowed[1])
-  if (max === null || !(max >= 1000) || max > 100_000_000) return null
+  if (max === null || !(max >= LEAST) || max > 100_000_000) return null
   const window = max - asked
-  return window > 0 ? window : null
+  return window >= LEAST ? window : null
 }

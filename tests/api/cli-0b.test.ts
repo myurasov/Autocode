@@ -567,11 +567,15 @@ describe("owner commands", () => {
     )
     expect(bad.code).toBe(1)
     expect(bad.stderr).toContain("max_runs is a whole number from 1 to 20")
-    // set again without it: one at a time, and the list says nothing
+    // (the review before 1.6.0) two runs at work, then one at a time:
+    // the list still says that more than one works
+    for (const _ of [1, 2])
+      expect((await cli(["job", "run", "pool"], asAdmin())).code).toBe(0)
+    // set again without it: one at a time
     const one = await cli(["job", "set", "pool", ...def], asAdmin())
     expect(one.stdout.trim()).toBe("job pool set: fire-only on m:1")
-    expect((await cli(["job", "list"], asAdmin())).stdout).not.toContain(
-      "running",
+    expect((await cli(["job", "list"], asAdmin())).stdout).toMatch(
+      /^pool\s.*, 2 of 1 running\s+owner$/m,
     )
     expect((await cli(["job", "delete", "pool"], asAdmin())).code).toBe(0)
   })

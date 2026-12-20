@@ -160,3 +160,63 @@ test("masking comes before the cut: no half of a key at the end", () => {
   expect(out.length).toBeLessThanOrEqual(500)
   expect(out).not.toContain("abcdefghij")
 })
+
+/*
+ * The review before 1.6.0: credentials that the masks let through. A
+ * provider's or a gateway's text may echo the request's URL and headers.
+ */
+test("the review: a URL's user and password, an Authorization header of any scheme, a bare Basic credential, a cookie and a signature are masked", () => {
+  for (const [text, masked] of [
+    [
+      "connect to https://svc_user:Pr0xyPassw0rd@proxy.example.com:8443 failed",
+      `connect to https://${M}@proxy.example.com:8443 failed`,
+    ],
+    [
+      "could not reach postgres://litellm:hunter2secret@db.internal/spend",
+      `could not reach postgres://${M}@db.internal/spend`,
+    ],
+    [
+      "401 for Authorization: Token 9f8e7d6c5b4a3f2e1d0c",
+      `401 for Authorization: Token ${M}`,
+    ],
+    [
+      "sent Authorization: ApiKey Zm9vYmFyOmJhego= and got 403",
+      `sent Authorization: ApiKey ${M} and got 403`,
+    ],
+    [
+      "proxy said: Basic dXNlcjpwYXNzd29yZA== is not allowed",
+      `proxy said: Basic ${M} is not allowed`,
+    ],
+    // base64 of letters alone has capitals inside a word
+    [
+      "proxy said: Basic dXNlcjpwYXNz refused",
+      `proxy said: Basic ${M} refused`,
+    ],
+    [
+      "upstream sent Set-Cookie: session=abc123def456ghi789; Path=/",
+      `upstream sent Set-Cookie: session=${M}; Path=/`,
+    ],
+    [
+      "GET https://acct.blob.example.net/c/f?sv=2024&sig=Zx8Qw3Er5Ty7Ui9Op1As failed",
+      `GET https://acct.blob.example.net/c/f?sv=2024&sig=${M} failed`,
+    ],
+    [
+      "bad request to /v1/x?api_key%3Dabcdef0123456789abcd",
+      `bad request to /v1/x?api_key%3D${M}`,
+    ],
+    ["token hf_AbCdEfGhIjKlMnOpQrStUvWxYz012345 refused", `token ${M} refused`],
+    ["key fw_3ZkJ8sLq2Wm9XnB4Tc7Vr6Yp refused", `key ${M} refused`],
+  ] as const)
+    expect(errorText(text), text).toBe(masked)
+  // what is no credential stays
+  for (const text of [
+    "Basic authentication is required for this endpoint",
+    "Authorization: missing header",
+    "Authorization: Bearer token expired",
+    "see https://example.com/docs/errors#context for more",
+    "mailto:someone@example.com bounced",
+    "the design=modern2024 option is unknown",
+    "Cookie: none was sent",
+  ])
+    expect(errorText(text), text).toBe(text)
+})

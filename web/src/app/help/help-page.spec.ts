@@ -1010,7 +1010,11 @@ describe('HelpPage', () => {
         'or Runs at a Time on the Jobs tab, up to 20',
       'at that limit a scheduled one is skipped, and one asked for is ' +
         'refused',
-      'A further run of the same minute has .2, .3 at the end of its ID',
+      // (the review before 1.6.0: one start a minute stays for a job
+      // with one run at a time)
+      'With several at a time, a further run of the same minute has .2, ' +
+        '.3 at the end of its ID; a job with one run at a time starts at ' +
+        'most one run a minute',
       "Runs of one job work in the job's folder at the same time",
       // the owner, 2026-11-09 (rc2): whom a run counts for; agents' jobs
       "A run of an agent's own job counts for that agent, whoever started " +

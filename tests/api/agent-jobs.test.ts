@@ -393,4 +393,27 @@ describe("an agent's job with several runs at a time (1.6.0)", () => {
     )
     expect(asked.text).not.toContain("runs at a time")
   })
+
+  // The review before 1.6.0: a job set again without max_runs has one run
+  // at a time again, and the approval did not say so.
+  test("the review: changing a job that has several runs at a time says what becomes of them, also when the change names none", async () => {
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:lead": { "agent.job_mode": "allow" } },
+    })
+    const set = await as(lead, "POST", "/v1/me/jobs", { ...DEF, max_runs: 3 })
+    expect(set.status).toBe(201)
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:lead": { "agent.job_mode": "ask" } },
+    })
+    const res = await as(lead, "POST", "/v1/me/jobs", DEF)
+    expect(res.status).toBe(202)
+    const item = await approvalOf()
+    expect(item.text).toContain("- runs at a time: 1 (it has 3 now)")
+    // and one that keeps them says the number alone
+    const same = await as(lead, "POST", "/v1/me/jobs", { ...DEF, max_runs: 3 })
+    expect(same.status).toBe(202)
+    const again = await approvalOf()
+    expect(again.text).toContain("- runs at a time: 3")
+    expect(again.text).not.toContain("it has")
+  })
 })

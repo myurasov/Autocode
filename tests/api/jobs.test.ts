@@ -1199,13 +1199,7 @@ describe("review of 0f", () => {
     ).toEqual([{ session: "ses_run1" }])
   })
 
-  /*
-   * Through 1.5.4 a run in the same minute as an earlier run of its job
-   * was refused, or skipped, whatever the earlier one's state: both would
-   * have had the same ID. 1.6.0 (several runs of one job at a time): the
-   * further run of a minute has `.2` at its ID's end.
-   */
-  test("a scheduled run in the same minute as a run that ended starts, under an ID of its own", async () => {
+  test("a scheduled run refused in the same minute is recorded as skipped", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, trigger: "every 1m" })
     t.clock.advance(MIN)
     // the owner's run at the minute the schedule is due; its spawn fails
@@ -1214,10 +1208,8 @@ describe("review of 0f", () => {
       await report(t, HOST, [{ type: "ack", id: i.id, ok: false, error: "x" }])
     await sent()
     const all = await runs("mail")
-    expect(all.map((r: any) => [r.id, r.state])).toEqual([
-      ["mail:2026-10-28T12:01.2", "starting"],
-      ["mail:2026-10-28T12:01", "failed"],
-    ])
+    expect(all.map((r: any) => r.state)).toEqual(["skipped", "failed"])
+    expect(all[0].reason).toBe("mail:2026-10-28T12:01 was started this minute")
   })
 
   test("an agent named like a starter (schedule, ask) is still refused while a run works", async () => {
@@ -1443,6 +1435,92 @@ describe("several runs of one job at a time (1.6.0)", () => {
     ])
   })
 
+  /*
+   * The review before 1.6.0: a job with ONE run at a time starts one run
+   * a minute at most, as through 1.5.4 (a second run in the minute of one
+   * that ended is refused, a scheduled one skipped). That was a brake: an
+   * ask routed to a job whose session cannot start gave one failed run
+   * and one alert a minute, not one for each ask. Only a job that says
+   * more than one run at a time has runs with `.2`, `.3`.
+   */
+  test("the review: a job with one run at a time still starts one run a minute at most; with more than one, a run in the minute of one that ended starts", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    // the run ends at once: its spawn fails
+    const fail = async () => {
+      t.server.tick()
+      for (const i of await instructions(t, HOST))
+        await report(t, HOST, [
+          { type: "ack", id: i.id, ok: false, error: "x" },
+        ])
+      t.server.tick()
+    }
+    await fail()
+    expect((await runs("mail"))[0].state).toBe("failed")
+    const again = await owner("POST", "/v1/jobs/mail/run")
+    expect(again.status).toBe(409)
+    expect(again.body.error).toMatchObject({
+      code: "job_busy",
+      message:
+        "a run mail:2026-10-28T12:00 was started this minute; try again " +
+        "in a minute",
+    })
+    expect((await runs("mail")).length).toBe(1)
+    // a minute later it starts
+    t.clock.advance(MIN)
+    expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(201)
+    await fail()
+    // with two at a time: the next one of this minute starts, as .2
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 2 })
+    const more = await owner("POST", "/v1/jobs/mail/run")
+    expect(more.status).toBe(201)
+    expect(more.body.run.id).toBe("mail:2026-10-28T12:01.2")
+  })
+
+  test("the review: a job deleted while two of its runs work: both go on, and each ends with its result", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 2 })
+    await as(lead, "POST", "/v1/jobs/mail/run")
+    await as(lead, "POST", "/v1/jobs/mail/run")
+    await sent()
+    await sent()
+    expect((await owner("DELETE", "/v1/jobs/mail")).status).toBe(200)
+    await sent()
+    expect((await runs("mail")).map((r: any) => r.state)).toEqual([
+      "running",
+      "running",
+    ])
+    for (const [session, result] of [
+      ["ses_run1", "One."],
+      ["ses_run2", "Two."],
+    ] as const)
+      expect(
+        (await as(await token(session), "POST", "/v1/me/finish", { result }))
+          .status,
+      ).toBe(200)
+    expect(
+      (await runs("mail")).map((r: any) => [r.id, r.state, r.result]),
+    ).toEqual([
+      ["mail:2026-10-28T12:00.2", "succeeded", "Two."],
+      ["mail:2026-10-28T12:00", "succeeded", "One."],
+    ])
+    const mine = (await owner("GET", "/v1/messages?agent=team:lead")).body
+      .messages
+    expect(mine.length).toBe(2)
+  })
+
+  test("the review: the API's own description of the routes says max_runs, and what a start at the limit gets", async () => {
+    const api = (await call(t.url, undefined, "GET", "/openapi.json")).body
+    expect(api.paths["/v1/jobs/{name}"].put.summary).toBe(
+      "set a job {host, model, prompt, trigger, to, description, variant, " +
+        "agent, timeout, run_usd, delete_session, max_runs: how many of " +
+        "its runs may work at the same time, 1 to 20, default 1}",
+    )
+    expect(api.paths["/v1/jobs/{name}/run"].post.summary).toBe(
+      "start a run now {text: added to the prompt}; refused (409 " +
+        "job_busy) while as many of its runs work as the job allows",
+    )
+  })
+
   test("max_runs set lower than what works ends nothing: no run starts until fewer work", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 3 })
     await owner("POST", "/v1/jobs/mail/run")
@@ -1461,6 +1539,8 @@ describe("several runs of one job at a time (1.6.0)", () => {
     await as(await token("ses_run1"), "POST", "/v1/me/finish", { result: "a" })
     expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(409)
     await as(await token("ses_run2"), "POST", "/v1/me/finish", { result: "b" })
+    // (one run at a time again: one start a minute at most, as ever)
+    t.clock.advance(MIN)
     expect((await owner("POST", "/v1/jobs/mail/run")).status).toBe(201)
   })
 })

@@ -175,14 +175,31 @@ describe('ModelFallback', () => {
         text(b),
       );
     expect(buttons(DIRECT)).toEqual(['Edit', 'Mark Down', 'Remove']);
-    expect(buttons(GW)).toEqual(['Edit', 'Mark Up', 'Remove']);
+    // (the review before 1.6.0) a model that Autocode marked down on
+    // some machines can be marked down by hand too, for every machine:
+    // the reference says so, and the row had Mark Up alone
+    expect(buttons(GW)).toEqual(['Edit', 'Mark Down', 'Mark Up', 'Remove']);
+    // marked by hand: up is all there is to do
+    expect(buttons(OTHER)).toEqual(['Edit', 'Mark Up', 'Remove']);
     // each says whose it is to one who hears the page: what it shows,
     // then the row's model
     expect(
       [...tr(page, GW).querySelectorAll('td.actions button')].map((b) =>
         b.getAttribute('aria-label'),
       ),
-    ).toEqual([`Edit ${GW}`, `Mark Up ${GW}`, `Remove ${GW}`]);
+    ).toEqual([
+      `Edit ${GW}`,
+      `Mark Down ${GW}`,
+      `Mark Up ${GW}`,
+      `Remove ${GW}`,
+    ]);
+    expect(button(tr(page, GW), 'Mark Down')!.getAttribute('title')).toBe(
+      'Mark it down yourself, on every machine: your mark takes the place ' +
+        "of Autocode's, and stays until you take it away.",
+    );
+    expect(button(tr(page, DIRECT), 'Mark Down')!.getAttribute('title')).toBe(
+      null,
+    );
     // how many are down stands beside the heading
     expect(text(heading(page).querySelector('.fold-note'))).toBe(
       '2 models down',
@@ -504,6 +521,20 @@ describe('ModelFallback', () => {
 
   it('Mark Down and Mark Up send the mark by hand; Remove asks first', async () => {
     const page = await open();
+    // (the review before 1.6.0) over Autocode's marks: the same mark by
+    // hand, and Mark Up beside it sends the other
+    button(tr(page, GW), 'Mark Down')!.click();
+    await settle(fixture);
+    let over = sent();
+    expect(over.request.body).toEqual({ model: GW, down: true });
+    over.flush({ fallbacks: TABLE });
+    await settle(fixture);
+    button(tr(page, GW), 'Mark Up')!.click();
+    await settle(fixture);
+    over = sent();
+    expect(over.request.body).toEqual({ model: GW, down: false });
+    over.flush({ fallbacks: TABLE });
+    await settle(fixture);
     button(tr(page, DIRECT), 'Mark Down')!.click();
     await settle(fixture);
     let req = sent();

@@ -1842,6 +1842,158 @@ describe("a model down on one machine (1.6.0)", () => {
     expect((await row()).down).toBeNull()
   })
 
+  /*
+   * The review before 1.6.0: what it asked to be pinned, and what it
+   * found. A mark that no turn could ever take away (its agent was
+   * unregistered, or got another model from the owner; a chain's middle
+   * model, which an agent that goes home never tries again) stood with
+   * its alert until the owner's Mark Up: through 1.5.4 a turn that
+   * worked on any machine took it away.
+   */
+  test("the review: two agents of one machine that both count to three before the plugin answers: one mark, one alert", async () => {
+    for (let round = 0; round < 2; round++) {
+      await fails("team:a")
+      await fails("team:b")
+      t.clock.advance(MIN)
+      const retries = await sent()
+      expect(types(retries)).toEqual(["inject", "inject"])
+      for (const i of retries) await ack(t, HOST, i.id, { ok: true })
+    }
+    await fails("team:a")
+    await fails("team:b")
+    const asks = await sent()
+    expect(types(asks)).toEqual(["model", "model"])
+    for (const i of asks)
+      await ack(t, HOST, i.id, { changed: true, model: SUB, effort: "xhigh" })
+    await sent()
+    expect(marks()).toEqual([{ model: HOME, machine: "m" }])
+    expect((await alerts()).length).toBe(1)
+    expect((await kinds("model.down")).length).toBe(1)
+    // (the agent of the other machine is still on the model)
+    expect(await row()).toMatchObject({ agents: 1, away: 2 })
+  })
+
+  test("the review: a turn that works in another folder of the same machine takes the mark away", async () => {
+    // a second folder of the machine m, with an agent on the model
+    SESSION["team:d"] = "ses_d"
+    await hello(t, "m:2", { plugin: { version: "1.5.0-build150" } })
+    await registered(t, "m:2", "ses_d", "team:d")
+    for (const i of await instructions(t, "m:2")) await ack(t, "m:2", i.id)
+    await succeedsOn("m:2", "team:d")
+    await away("team:a")
+    expect(marks()).toEqual([{ model: HOME, machine: "m" }])
+    await succeedsOn("m:2", "team:d")
+    expect(marks()).toEqual([])
+    expect(await kinds("model.up")).toEqual([
+      ["team:d", { model: HOME, by: "autocode", machine: "m" }],
+    ])
+    expect(await alerts()).toEqual([])
+  })
+
+  test("the review: the owner's Mark Down over two machines' marks has the earliest one's time", async () => {
+    await away("team:a")
+    const first = t.clock.now()
+    await awayOn(OTHER, "team:c")
+    expect(t.clock.now()).toBeGreaterThan(first)
+    expect((await set({ model: HOME, down: true })).status).toBe(200)
+    expect((await row()).down).toEqual({
+      since: new Date(first).toISOString(),
+      by: "owner",
+    })
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+  })
+
+  test("the review: a mark that no agent of its machine is on, or away from, goes at the next tick, with its alert", async () => {
+    // team:b leaves the machine: team:a is the only one there on the model
+    expect((await owner("DELETE", "/v1/agents/team:b")).status).toBe(200)
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await away("team:a")
+    t.server.tick()
+    // away from it: the mark stays
+    expect(marks()).toEqual([{ model: HOME, machine: "m" }])
+    expect((await alerts()).length).toBe(1)
+    // the owner gives the agent another model: nobody on m is on the
+    // model or away from it, and no turn there could take the mark away
+    const change = owner("POST", "/v1/agents/team:a/model", {
+      model: "other/model",
+      effort: "high",
+    })
+    const out = await sent()
+    await ack(t, HOST, out.find((i) => i.type === "model").id, {
+      changed: true,
+      model: "other/model",
+      effort: "high",
+    })
+    expect((await change).status).toBe(200)
+    t.server.tick()
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+    expect((await kinds("model.up")).at(-1)).toEqual([
+      null,
+      { model: HOME, by: "autocode", machine: "m", unused: true },
+    ])
+    expect((await row()).down).toBeNull()
+    // the other machine's mark is its own matter
+    await awayOn(OTHER, "team:c")
+    t.server.tick()
+    expect(marks()).toEqual([{ model: HOME, machine: "n" }])
+  })
+
+  test("the review: a chain's middle mark stays while an agent of the machine is past it, and goes once that agent is home", async () => {
+    expect((await owner("DELETE", "/v1/agents/team:b")).status).toBe(200)
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await set({ model: SUB, substitute: "c/three" })
+    await away("team:a", "xhigh")
+    // the substitute fails too: on to the next, and it is marked as well
+    const ask = await failsToSwitch()
+    expect(ask.payload).toMatchObject({ model: "c/three" })
+    await ack(t, HOST, ask.id, {
+      changed: true,
+      model: "c/three",
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: "c/three", effort: "xhigh" })
+    const both = [
+      { model: SUB, machine: "m" },
+      { model: HOME, machine: "m" },
+    ]
+    const byModel = () =>
+      t.server.db
+        .query("SELECT model, machine FROM fallback_down ORDER BY model")
+        .all()
+    expect(byModel()).toEqual(both)
+    // the agent is past the middle model, away from its home: both stay
+    t.server.tick()
+    t.server.tick()
+    expect(byModel()).toEqual(both)
+    expect((await alerts()).length).toBe(2)
+    // its home is marked up, and it goes home: it never tries the middle
+    // model again, so that mark goes with it
+    await set({ model: HOME, down: false })
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ model: HOME })
+    // (still on its way: the middle mark stays until it is home)
+    expect(byModel()).toEqual([{ model: SUB, machine: "m" }])
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    t.server.tick()
+    t.server.tick()
+    expect(byModel()).toEqual([])
+    expect(await alerts()).toEqual([])
+    expect((await kinds("model.up")).at(-1)).toEqual([
+      null,
+      { model: SUB, by: "autocode", machine: "m", unused: true },
+    ])
+  })
+
   test("marks that share an alert (as after the upgrade): it closes with the last of them", async () => {
     await away("team:a")
     const alert = (
@@ -1861,5 +2013,74 @@ describe("a model down on one machine (1.6.0)", () => {
     await succeedsOn(OTHER, "team:c")
     expect(marks()).toEqual([])
     expect(await alerts()).toEqual([])
+  })
+})
+
+/*
+ * The review before 1.6.0. An agent in the error state on its substitute
+ * goes home as soon as its home is not down, and its failed turn is
+ * retried there (1.5.0). As first built, 1.6.0 kept it on the substitute
+ * when the failure was a context too long whose steps had stopped: the
+ * way home was skipped while any step of a recovery stood, also one that
+ * had ended. Home is where such an agent is mended: its own model is the
+ * one its session grew on.
+ */
+describe("away, in the error state, with a recovery that stopped (the review before 1.6.0)", () => {
+  const BAD = "provider.invalid-request"
+  const LONG =
+    "context_length_exceeded: Your input exceeds the context window of " +
+    "this model."
+
+  test("too long on the substitute, and its compaction failed: once its home is up the agent goes home, and the failed turn is retried there", async () => {
+    await away("team:a")
+    // too long for the substitute
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: BAD,
+        error_message: LONG,
+      },
+    ])
+    const compact = await sent()
+    expect(types(compact)).toEqual(["compact"])
+    await ack(t, HOST, compact[0].id, { ok: true })
+    // while the compaction runs, nothing else is asked of the session
+    expect(await asks()).toEqual([])
+    // its own turn fails: the steps stop, and the owner is told
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a", by: "compaction" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: BAD,
+        error_message: LONG,
+      },
+    ])
+    expect((await agent()).error).toMatchObject({ overflow: true })
+    // its home is still down: it stays where it is
+    expect(await asks()).toEqual([])
+    // its home is up: it goes home
+    await set({ model: HOME, down: false })
+    const back = await sent()
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ session: "ses_a", model: HOME })
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    // and the failed turn is retried there at once, as a plain retry
+    const retry = await sent()
+    expect(types(retry)).toEqual(["inject"])
+    expect(retry[0].payload.text).toContain("retry 1")
+    expect(await agent()).toMatchObject({ model: HOME })
+    expect((await agent()).home_model).toBeUndefined()
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a")
+    expect((await agent()).error).toBeUndefined()
   })
 })

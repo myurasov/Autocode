@@ -137,8 +137,41 @@ describe("a context that is too long", () => {
       next_retry: null,
     })
     // nothing else goes meanwhile
-    t.clock.advance(5 * MIN)
+    t.clock.advance(MIN)
     expect(types(await tick())).toEqual([])
+    expect(await alerts()).toEqual([])
+  })
+
+  /*
+   * The review before 1.6.0: a compaction that the plugin took and that
+   * started no turn left the agent in "too long: compacting" for good:
+   * no alert, no retry. (This test advanced five minutes and expected
+   * nothing, which pinned that dead end.) After two minutes without a
+   * turn the compaction has failed, and the owner is told.
+   */
+  test("the review: a compaction that starts no turn has failed: the owner is told, and the agent is not left compacting", async () => {
+    await tooLong()
+    expect(types(await tick())).toEqual(["compact"])
+    t.clock.advance(3 * MIN)
+    expect(types(await tick())).toEqual([])
+    expect((await agent()).error).toMatchObject({
+      overflow: true,
+      recovery: null,
+      retryable: false,
+      next_retry: null,
+    })
+    expect((await alerts()).map((i: any) => i.title)).toEqual([
+      `Agent team:a: its context is too long (${BAD}) and its compaction ` +
+        "failed; not retried",
+    ])
+    expect((await alerts())[0].body).toContain(
+      "The compaction said: it started no turn.",
+    )
+    expect(await kinds("recovery.failed")).toEqual([
+      { error: BAD, why: "it started no turn", overflow: true },
+    ])
+    // the owner's Retry starts the steps over
+    expect((await owner("POST", "/v1/agents/team:a/retry")).status).toBe(200)
   })
 
   test("then one retry as the compaction's turn ends; its prompt says what happened; a turn that works ends the error state", async () => {

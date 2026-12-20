@@ -506,8 +506,9 @@ export async function job(args: Parsed): Promise<number> {
                 j.last_run
                   ? `${j.last_run.state} ${local(j.last_run.started)}`
                   : "",
-                j.max_runs > 1
-                  ? `${j.running ?? 0} of ${j.max_runs} running`
+                // (also after it was set lower while several work)
+                j.max_runs > 1 || j.running > 1
+                  ? `${j.running ?? 0} of ${j.max_runs ?? 1} running`
                   : "",
               ]
                 .filter(Boolean)

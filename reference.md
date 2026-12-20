@@ -185,12 +185,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.5.4-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.0-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.5.4/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.5.4-build1` runs the release `v1.5.4`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.0/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.0-build1` runs the release `v1.6.0`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +244,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.5.4-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.0-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +348,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.5.4-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1219,9 +1219,10 @@ type:
   as `error.message` in the API, as `message` in History (`agent.error`, `turn.ended`), and at the start of the
   alerts about failed turns ("OpenCode said:").
 - **It is the text of the last failed turn,** as one line of at most 500 characters. What looks like a key is
-  replaced with `[masked]`: what follows `Bearer`, the value of a name such as `api_key` or `token`, words that
-  start like a known key (`sk-`, `nvapi-`, `ghp_`), a JSON Web Token, and long runs of letters and digits. The
-  masks are best effort: check a text before you pass it on.
+  replaced with `[masked]`: what follows `Bearer` or `Basic`, an `Authorization` header's credential, a URL's
+  user and password, a cookie's value, the value of a name such as `api_key`, `token` or `sig`, words that start
+  like a known key (`sk-`, `nvapi-`, `ghp_`), a JSON Web Token, and long runs of letters and digits. The masks
+  are best effort: a short secret with no name before it passes. Check a text before you pass it on.
 - **Agents do not get it from Autocode.** It is a provider's text, so Autocode types none of it into a session.
   The retry prompt names the type alone, and an agent's own status has no `message`. It is given to the admin
   token only: the machines' token reads the same views and History without it.
@@ -1339,7 +1340,8 @@ mends it:
    can take no turn, and a retry would be refused the same way.
 2. **Then one retry:** `[autocode] retry 1 (context too long, compacted)`. It says that the session was compacted,
    and to read a very large input in parts.
-3. **If that fails the same way, or the compaction failed:** no more retries, and an Inbox alert. One input may be
+3. **If that fails the same way, or the compaction failed:** no more retries, and an Inbox alert. A compaction
+   that starts no turn within two minutes has failed too. One input may be
    larger than the window by itself, or the model could not take the conversation even to summarise it. Give the
    agent a model with a larger window (click its model on the Agents tab, or `autocode model AGENT MODEL`) or a
    new session, then press **Retry**.
@@ -1475,6 +1477,10 @@ models' names, not which ones you trust.
 of the others. So agents on another machine stay on the model. They move only after `agent.fallback_after` failures
 of their own, and the model is then marked down on their machine too, with an alert of its own. A machine is told
 by its name, as the Hosts tab shows it. Through 1.5.4 the mark was for the whole server.
+
+**A mark goes by itself when it concerns nobody:** no agent on that machine is on the model, away from it, or past
+it on a chain. That happens when the agent that left the model is unregistered or gets another model from you. No
+turn on that machine could take such a mark away, so Autocode does, and closes its alert.
 
 **When it comes back.** An agent remembers its own model and effort. It goes back between turns, never in the
 middle of one:
@@ -1777,6 +1783,8 @@ The window that OpenCode lists cannot settle this (one model listed 400,000 toke
   one alone is only remembered. A second one on the same model, in another error state, whose session held about
   as much (within a fifth), teaches the window: the larger of the two. Not when the model is known to have
   taken much more than that: then both were single inputs.
+- **What a session holds counts for the model that it grew on.** An agent that moved to another model, by the
+  model fallback or by your change, says nothing of what the new model has taken until a step there.
 - **The cap is 90% of the learned window.** No agent's `agent.compact_at` on that model is above it, whatever
   the setting says. A lower threshold stays, and `off` stays off. The Agents tab and `autocode_me status` show
   the number that holds, and the compaction notice says that it is the model's learned window.
@@ -1841,8 +1849,8 @@ conversation.
 
 A job is a saved task for a fresh agent: a prompt, a model, a host and a trigger. Each run of it is a new session on
 that host. For as long as the run lasts, the session is an agent, registered under the run's ID: the job's name and
-its start minute in UTC, like `daily-report:2026-11-08T17:00`. A further run of the job that starts in the same
-minute has `.2`, `.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.
+its start minute in UTC, like `daily-report:2026-11-08T17:00`. A further run that starts in the same minute, of a
+job with several runs at a time, has `.2`, `.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.
 
 ### Define a Job
 
@@ -1896,8 +1904,10 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
 - **A lower `--max-runs` ends nothing.** When more runs are running than the job now allows, they go on, and no
   new one starts until fewer are.
 - `autocode job list` and the Jobs tab say how many of such a job's runs are running: `2 of 3 running`.
-- Through 1.5.4 every job had one run at a time, and a second run in the same minute as an earlier one was refused
-  even after that one had ended.
+- **A job with one run at a time starts at most one run a minute.** A second start in the minute of an earlier run
+  is refused (`job_busy`), or skipped for the schedule, also after that run has ended. A job with several runs
+  at a time has no such wait.
+- Through 1.5.4 every job had one run at a time.
 
 A run whose host is offline waits for it, up to its time limit. An unloaded folder is loaded again as described in
 [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders).
@@ -2259,7 +2269,7 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started. With `overflow: true`: the same two steps of a compaction for a context that is too long |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
-| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone) |
+| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone; `unused: true`: because it concerned no agent there any more) |
 | `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten (`model`, `window`, `by`: `owner` or `held`) |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
@@ -2333,7 +2343,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model). The list of an agent's models: it did not answer in 10 seconds |
 | `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or it could not read OpenCode's list there (no model listed, no such session, no answer from OpenCode in time). The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
-| `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more). The reason names them |
+| `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |

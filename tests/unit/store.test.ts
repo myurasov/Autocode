@@ -1333,6 +1333,11 @@ describe("store", () => {
       session_id: "ses_n:1",
       home_model: "gw/opus",
     })
+    // (the review before 1.6.0) away from gw/old, whose mark names
+    // nobody: it is Autocode's
+    add("hosts", { id: "n:2", machine: "n" })
+    add("sessions", { id: "ses_n:2", host_id: "n:2" })
+    add("agents", { id: "d", session_id: "ses_n:2", home_model: "gw/old" })
     for (const id of ["al_1", "al_2", "al_3"])
       add("inbox", { id, kind: "alert", title: id, created_at: 1 })
     const mark = (model: string, by: string | null, alert: string | null) =>
@@ -1346,6 +1351,7 @@ describe("store", () => {
       })
     mark("gw/opus", "autocode", "al_1")
     mark("gw/gone", "autocode", "al_2")
+    mark("gw/old", null, "al_3")
     mark("gw/hand", "owner", null)
     add("fallbacks", { model: "gw/up", substitute: "direct/x" })
     old.close()
@@ -1354,6 +1360,13 @@ describe("store", () => {
     expect(
       db.query("SELECT * FROM fallback_down ORDER BY model, machine").all(),
     ).toEqual([
+      {
+        model: "gw/old",
+        machine: "n",
+        since: 50,
+        error: "provider.internal",
+        alert: "al_3",
+      },
       {
         model: "gw/opus",
         machine: "m",
@@ -1390,6 +1403,13 @@ describe("store", () => {
         down_since: 50,
         down_by: "owner",
         down_error: "provider.internal",
+        alert: null,
+      },
+      {
+        model: "gw/old",
+        down_since: null,
+        down_by: null,
+        down_error: null,
         alert: null,
       },
       {

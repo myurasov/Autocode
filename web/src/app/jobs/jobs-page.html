@@ -293,10 +293,11 @@
             <span class="muted">—</span>
           }
           <!-- A job that may have several runs at a time says how many
-               work now (1.6.0). -->
-          @if ((j.max_runs ?? 1) > 1) {
+               work now (1.6.0); so does one that was set to fewer while
+               several still work. -->
+          @if ((j.max_runs ?? 1) > 1 || (j.running ?? 0) > 1) {
             <div class="places muted"
-              >{{ j.running ?? 0 }} of {{ j.max_runs }} running</div
+              >{{ j.running ?? 0 }} of {{ j.max_runs ?? 1 }} running</div
             >
           }
         </td>

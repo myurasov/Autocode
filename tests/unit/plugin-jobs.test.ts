@@ -466,8 +466,11 @@ describe("the guide's jobs part", () => {
       "A job has one run at a time unless it says more (`max_runs`, 1 to " +
         "20)",
       "At its limit, starting one is refused, with the runs that work.",
-      "A further run of the same minute has `.2`, `.3` at the end of its " +
-        "ID.",
+      // (the review before 1.6.0: one start a minute stays for a job
+      // with one run at a time)
+      "With several at a time, a further run of the same minute has " +
+        "`.2`, `.3` at the end of its ID; with one at a time, a second " +
+        "start in the same minute is refused.",
       "Runs of one job work in the same folder at the same time",
       "`opencode_agent`, `keep_session`, `max_runs`, `description`",
       "autocode_me action=finish result=",

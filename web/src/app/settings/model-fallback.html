@@ -112,16 +112,29 @@
                   >
                     Edit
                   </button>
-                  <button
-                    type="button"
-                    [attr.aria-label]="
-                      (r.down ? 'Mark Up ' : 'Mark Down ') + r.model
-                    "
-                    [disabled]="busy() || draft().editing !== null"
-                    (click)="mark(r, !r.down)"
-                  >
-                    {{ r.down ? 'Mark Up' : 'Mark Down' }}
-                  </button>
+                  <!-- Mark Down also over Autocode's marks: the owner's
+                       is for every machine (the review before 1.6.0) -->
+                  @if (canMarkDown(r)) {
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Mark Down ' + r.model"
+                      [attr.title]="markDownTitle(r)"
+                      [disabled]="busy() || draft().editing !== null"
+                      (click)="mark(r, true)"
+                    >
+                      Mark Down
+                    </button>
+                  }
+                  @if (r.down) {
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Mark Up ' + r.model"
+                      [disabled]="busy() || draft().editing !== null"
+                      (click)="mark(r, false)"
+                    >
+                      Mark Up
+                    </button>
+                  }
                   <button
                     type="button"
                     [attr.aria-label]="'Remove ' + r.model"

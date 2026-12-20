@@ -517,10 +517,11 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   ended inside its last step (it called `finish`): that step is counted
   when it ends, and your status has the whole. A job has one run at a
   time unless it says more (`max_runs`, 1 to 20). At its limit, starting
-  one is refused, with the runs that work. A further run of the same
-  minute has `.2`, `.3` at the end of its ID. Runs of one job work in the
-  same folder at the same time: say in your text which files are that
-  run's own.
+  one is refused, with the runs that work. With several at a time, a
+  further run of the same minute has `.2`, `.3` at the end of its ID;
+  with one at a time, a second start in the same minute is refused.
+  Runs of one job work in the same folder at the same time: say in your
+  text which files are that run's own.
 - A run you start costs you: each of its steps counts toward your spend
   and your daily cap (the runs it starts too). Start runs only when you
   need their result. `autocode_me action=status` lists your runs of

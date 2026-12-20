@@ -980,22 +980,13 @@ describe("review of 0d", () => {
     expect((await answers())[0].answer).toEqual({ fold: "v3" })
   })
 
-  /*
-   * Through 1.5.4 a job that had started a run in the same minute could
-   * start no other, whatever that run's state, and the ask was the
-   * owner's. 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple
-   * runs of the same job in parallel?"): a job takes an ask while it has
-   * a free place, of its `max_runs`; a further run of a minute has `.2`
-   * at its ID's end.
-   */
-  test("job:<name> takes an ask while it has a free place: after a run of the same minute that ended; at its limit the ask is the owner's; with max_runs 2 a second run takes it", async () => {
-    const QUICK = {
+  test("job:<name> that cannot start a run now (one started this minute): the owner's", async () => {
+    await owner("PUT", "/v1/jobs/quick", {
       host: HOST,
       model: "fake/main",
       prompt: "Answer.",
       trigger: "fire-only",
-    }
-    await owner("PUT", "/v1/jobs/quick", QUICK)
+    })
     await owner("POST", "/v1/jobs/quick/run")
     // the run ends at once (its spawn failed)
     t.server.tick()
@@ -1007,18 +998,34 @@ describe("review of 0d", () => {
     })
     const res = await as(a, "POST", "/v1/me/approvals", { text: "Go?" })
     expect(res.status).toBe(201)
-    expect(res.body.approval.routed).toMatch(
+    expect(res.body.approval.routed).toBe("owner")
+  })
+
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs of the
+   * same job in parallel?"): a job takes an ask while it has a free place,
+   * of its `max_runs`; a further run of a minute has `.2` at its ID's end.
+   */
+  test("job:<name> with two runs at a time takes a second ask while the first run works; a third is the owner's", async () => {
+    await owner("PUT", "/v1/jobs/quick", {
+      host: HOST,
+      model: "fake/main",
+      prompt: "Answer.",
+      trigger: "fire-only",
+      max_runs: 2,
+    })
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:worker": { "agent.approval_mode": "job:quick" } },
+    })
+    const routed = async (text: string) =>
+      (await as(a, "POST", "/v1/me/approvals", { text })).body.approval.routed
+    expect(await routed("Go?")).toMatch(
+      /^agent:quick:\d{4}-\d\d-\d\dT\d\d:\d\d$/,
+    )
+    expect(await routed("And?")).toMatch(
       /^agent:quick:\d{4}-\d\d-\d\dT\d\d:\d\d\.2$/,
     )
-    // that run works: the job has no free place
-    const busy = await as(a, "POST", "/v1/me/approvals", { text: "And?" })
-    expect(busy.status).toBe(201)
-    expect(busy.body.approval.routed).toBe("owner")
-    // two at a time: a second run takes the next
-    await owner("PUT", "/v1/jobs/quick", { ...QUICK, max_runs: 2 })
-    const more = await as(a, "POST", "/v1/me/approvals", { text: "More?" })
-    expect(more.body.approval.routed).toMatch(
-      /^agent:quick:\d{4}-\d\d-\d\dT\d\d:\d\d\.3$/,
-    )
+    // both places are taken
+    expect(await routed("More?")).toBe("owner")
   })
 })

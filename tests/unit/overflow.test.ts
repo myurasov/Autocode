@@ -107,6 +107,25 @@ test("the maximum that a refusal states, less the output that was asked for", ()
       null,
     ],
     ["Rate limit reached: limit 30000, used 29500", null],
+    // The review before 1.6.0: numbers that are no window.
+    // what is left after the output is below a window's least
+    [
+      "maximum context length is 32768 tokens. However, you requested " +
+        "32000 output tokens",
+      null,
+    ],
+    // a number that the text's cut ended (the 500 characters' ellipsis)
+    ["This model's maximum context length is 1310…", null],
+    ["prompt is too long: 209845 tokens > 2000…", null],
+    [
+      "input length and `max_tokens` exceed context limit: 190000 + " +
+        "21333 > 20…",
+      null,
+    ],
+    // a number written with a fraction, or in thousands
+    ["maximum context length is 1048.576k tokens", null],
+    ["maximum context length is 200k tokens", null],
+    ["maximum context length is 1M tokens", null],
   ]
   for (const [text, window] of cases)
     expect(statedWindow(text), text).toBe(window)

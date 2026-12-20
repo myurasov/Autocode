@@ -455,8 +455,16 @@ export async function startServer(
   // the compaction thresholds on it (windows.ts)
   const windows = new Windows(db, history, inbox, now)
   costs.windows = windows
-  retries.onOverflow = (agent, row, text, counts) =>
-    windows.refused(agent, row.model, row.context_tokens, text, counts)
+  // (what a session holds counts for the model whose steps measured it)
+  windows.holdsNow = (model) => costs.heldOn(model)
+  retries.onOverflow = (agent, row, text, since) =>
+    windows.refused(
+      agent,
+      row.model,
+      costs.contextOn(agent, row.model),
+      text,
+      since,
+    )
   costs.onModelOutside = (agent) => fallbacks.changedOutside(agent)
   delivery.fallbacks = fallbacks
   /*
@@ -1610,7 +1618,8 @@ export async function startServer(
       access: ["admin"],
       summary:
         "set a job {host, model, prompt, trigger, to, description, variant, " +
-        "agent, timeout, run_usd, delete_session}",
+        "agent, timeout, run_usd, delete_session, max_runs: how many of " +
+        "its runs may work at the same time, 1 to 20, default 1}",
       handler: async ({ params, body }) => {
         const res = jobs.set(params.name, await body())
         return json({ job: res.job }, res.status)
@@ -1628,7 +1637,8 @@ export async function startServer(
       path: "/v1/jobs/:name/run",
       access: ["admin", "session"],
       summary:
-        "start a run now {text: added to the prompt}; refused while one runs",
+        "start a run now {text: added to the prompt}; refused (409 " +
+        "job_busy) while as many of its runs work as the job allows",
       handler: async ({ caller, params, body }) => {
         const b = (await body()) ?? {}
         onlyFields(b, ["text"])
@@ -1747,7 +1757,7 @@ export async function startServer(
           caller!.session!,
           name,
           !!existing,
-          jobs.describeDef(def),
+          jobs.describeDef(def, existing),
           def,
         )
         return json({ state: "asked", name, approval: approval.id }, 202)

@@ -519,19 +519,68 @@ export class Fallbacks {
     })
   }
 
-  // Autocode's mark of a machine goes: a turn worked on the model there
-  // (`agent`: whose), or the machine is gone.
-  private machineUp(mark: Mark, agent?: string) {
-    this.unmark(mark, agent ? "the model works again" : "its machine is gone")
+  /*
+   * Autocode's mark of a machine goes: a turn worked on the model there
+   * (`agent`: whose); or no turn there could take it away any more: the
+   * machine is gone (`gone`), or the mark concerns no agent of it
+   * (`unused`).
+   */
+  private machineUp(mark: Mark, how: { agent: string } | "gone" | "unused") {
+    const agent = typeof how === "string" ? undefined : how.agent
+    this.unmark(
+      mark,
+      agent
+        ? "the model works again"
+        : how === "gone"
+          ? "its machine is gone"
+          : `no agent on ${mark.machine} is on the model or away from it`,
+    )
     this.history.record("model.up", {
       ...(agent ? { agent } : {}),
       data: {
         model: mark.model,
         by: "autocode",
         machine: mark.machine,
-        ...(agent ? {} : { gone: true }),
+        ...(typeof how === "string" ? { [how]: true } : {}),
       },
     })
+  }
+
+  /*
+   * Whether a mark concerns an agent of its machine: one that is on the
+   * model, away from it, or past it on a chain (away from its home, on a
+   * model that the marked one leads to: it left the marked model too).
+   * The review before 1.6.0: a mark that concerns nobody stood with its
+   * alert until the owner's Mark Up, since only a turn on that model on
+   * that machine takes a mark away, and there was none to come: the
+   * agent that left was unregistered or got another model from the
+   * owner; or the model is a chain's middle one, which an agent that
+   * goes home never tries again.
+   */
+  private concerns(mark: Mark): boolean {
+    const agents = this.db
+      .query(
+        "SELECT a.model, a.home_model FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE h.machine = ?",
+      )
+      .all(mark.machine) as {
+      model: string | null
+      home_model: string | null
+    }[]
+    if (
+      agents.some((a) => a.model === mark.model || a.home_model === mark.model)
+    )
+      return true
+    // what the marked model leads to, along its chain
+    const after = new Set<string>()
+    for (
+      let row = this.get(mark.model);
+      row && !after.has(row.substitute) && after.size <= ROWS_MAX;
+      row = this.get(row.substitute)
+    )
+      after.add(row.substitute)
+    return agents.some((a) => !!a.home_model && !!a.model && after.has(a.model))
   }
 
   // The effort an agent gets on a row's substitute.
@@ -738,8 +787,12 @@ export class Fallbacks {
         home_trial: 1,
         model_failures: 0,
         // in the error state (its substitute failed too, or a turn failed
-        // while this was out): the failed turn is retried now, at home
-        ...(row.error ? { retry_at: this.now() } : {}),
+        // while this was out): the failed turn is retried now, at home.
+        // The steps of a recovery there were the other model's: at home
+        // they may run anew.
+        ...(row.error
+          ? { retry_at: this.now(), filter_step: 0, filter_compacting: 0 }
+          : {}),
       })
       this.onModelSet(agent, model, effort, { by: "fallback", back: true })
       try {
@@ -837,7 +890,7 @@ export class Fallbacks {
     if (Object.keys(fields).length) this.set(agent, fields)
     if (!row.model) return
     const mark = this.mark(row.model, this.machine(agent))
-    if (mark) this.machineUp(mark, agent)
+    if (mark) this.machineUp(mark, { agent })
   }
 
   // An agent's failed turns in a row on its model, counted here.
@@ -940,7 +993,12 @@ export class Fallbacks {
           "(SELECT 1 FROM hosts h WHERE h.machine = d.machine)",
       )
       .all() as Mark[])
-      this.machineUp(mark)
+      this.machineUp(mark, "gone")
+    // and so does a mark that concerns no agent of its machine
+    for (const mark of this.db
+      .query("SELECT * FROM fallback_down")
+      .all() as Mark[])
+      if (!this.concerns(mark)) this.machineUp(mark, "unused")
     for (const row of this.db
       .query(
         `SELECT a.*, s.host_id, s.busy, s.deleted_at, h.online, h.machine
@@ -955,10 +1013,17 @@ export class Fallbacks {
       // it: one question about a session's model at a time)
       if (row.busy || row.deleted_at || !row.online) continue
       if (row.home_at != null && now < row.home_at) continue
-      // another recovery of its failed turn is under way
+      /*
+       * Another recovery of its failed turn is under way: its compaction
+       * runs, or its next step is due. Not one that stopped (the review
+       * before 1.6.0: an agent whose context was too long for its
+       * substitute stayed there for good; home is where it is mended).
+       */
       if (
         row.error &&
-        (row.model_step || row.filter_step || row.filter_compacting)
+        (row.model_step ||
+          row.filter_compacting ||
+          (row.filter_step && row.retry_at != null))
       )
         continue
       if (!this.capable(row.id)) continue

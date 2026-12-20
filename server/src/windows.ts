@@ -115,16 +115,13 @@ export class Windows {
       this.cache().set(model, { held: row.held_tokens, window: row.window })
   }
 
-  // The largest context that an agent on the model holds now.
-  private heldNow(model: string): number {
-    return (
-      (
-        this.db
-          .query("SELECT MAX(context_tokens) AS n FROM agents WHERE model = ?")
-          .get(model) as { n: number | null } | null
-      )?.n ?? 0
-    )
-  }
+  /*
+   * The largest context that an agent on the model holds now, as its
+   * steps ON THAT MODEL measured it (costs.ts sets this: an agent that
+   * moved to the model since its last step holds what another model
+   * took, which says nothing of this one; the review before 1.6.0).
+   */
+  holdsNow: (model: string) => number = () => 0
 
   /*
    * The learned window of a model and the cap it puts on thresholds; null
@@ -153,20 +150,25 @@ export class Windows {
 
   /*
    * A turn of an agent on a model was refused as too long. `context`:
-   * what its session held at its last step; `text`: what OpenCode said;
-   * `counts`: the first such failure of its error state (the retry after
-   * the compaction, and the owner's Retry, repeat the same request).
+   * what its session held at its last step on that model (null: not
+   * known); `text`: what OpenCode said; `since`: when the agent's error
+   * state began (null: with this failure). A refusal in the error state
+   * of the one that is remembered, by the same agent, is the same
+   * request again (the retry after the compaction, the owner's Retry, a
+   * retry after another kind of failure): it does not count. (The review
+   * before 1.6.0: it was told by the failure before, so that another
+   * kind of failure in between let one session teach a window "twice".)
    */
   refused(
     agent: string,
     model: string | null | undefined,
     context: number | null | undefined,
     text: string | null,
-    counts: boolean,
+    since: number | null,
   ) {
     if (!model) return
     const row = this.get(model)
-    const held = Math.max(row?.held_tokens ?? 0, this.heldNow(model))
+    const held = Math.max(row?.held_tokens ?? 0, this.holdsNow(model))
     // the refusal says the maximum; one below what the model is known
     // to have taken is not believed
     const stated = statedWindow(text)
@@ -174,7 +176,12 @@ export class Windows {
       this.learn(model, stated, "text", agent, held, { text })
       return
     }
-    if (!counts || context == null || context < MIN_CONTEXT) return
+    const again =
+      since !== null &&
+      row?.refused_agent === agent &&
+      row.refused_at !== null &&
+      row.refused_at >= since
+    if (again || context == null || context < MIN_CONTEXT) return
     const first = row?.refused_tokens ?? null
     if (first !== null) {
       const larger = Math.max(first, context)

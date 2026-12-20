@@ -1540,6 +1540,10 @@ test("the reference says that Autocode marks a model down on one machine, and th
     "its model is marked down on its machine until a turn works on it " +
       "there; agents on other machines are not moved",
     "by Autocode: the `machine` it is down on",
+    // the review before 1.6.0: a mark that no turn could take away
+    "**A mark goes by itself when it concerns nobody:** no agent on that " +
+      "machine is on the model, away from it, or past it on a chain.",
+    "`unused: true`",
   ])
     expect(ref, part).toContain(part)
   // what it said through 1.5.4
@@ -1560,11 +1564,17 @@ test("the reference says how a job has several runs at the same time, what their
     "A job has one run at a time, unless it says more with `--max-runs`",
     "A scheduled run that falls due while as many are running as the job " +
       "allows is recorded as `skipped`.",
-    "A further run of the job that starts in the same minute has `.2`, " +
-      "`.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.",
+    // (the review before 1.6.0: only a job with several runs at a time
+    // has such IDs; one with a single run keeps its one start a minute)
+    "A further run that starts in the same minute, of a job with several " +
+      "runs at a time, has `.2`, `.3` and so on at its end, like " +
+      "`daily-report:2026-11-08T17:00.2`.",
+    "**A job with one run at a time starts at most one run a minute.**",
     "**Several runs of one job share its folder.**",
     "| `job_busy` | as many of the job's runs are running as it allows " +
-      "(`--max-runs`; one unless the job says more). The reason names them |",
+      "(`--max-runs`; one unless the job says more), or a job with one " +
+      "run at a time started a run in this minute already. The reason " +
+      "says which |",
     "`variant`, `opencode_agent`, `keep_session`, `max_runs`, " +
       "`description`.",
     "Runs at a Time",

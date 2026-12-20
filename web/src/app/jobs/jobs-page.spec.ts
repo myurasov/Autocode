@@ -1059,6 +1059,26 @@ describe('JobsPage', () => {
       text(job(page, 'team:nightly').querySelector('td.last .places')),
     ).toBe('2 of 3 running');
     expect(job(page, 'mail').querySelector('td.last .places')).toBeNull();
+    // (the review before 1.6.0) one at a time now, and two still work:
+    // the row says so
+    const lowered = jobs();
+    lowered[0] = { ...lowered[0]!, max_runs: 1, running: 2 };
+    lowered[1] = { ...lowered[1]!, max_runs: 1, running: 1 };
+    button(page, 'Refresh')!.click();
+    await settle(fixture);
+    load(lowered);
+    await settle(fixture);
+    expect(text(job(page, 'mail').querySelector('td.last .places'))).toBe(
+      '2 of 1 running',
+    );
+    expect(
+      job(page, 'team:nightly').querySelector('td.last .places'),
+    ).toBeNull();
+    // (the jobs as they were)
+    button(page, 'Refresh')!.click();
+    await settle(fixture);
+    load(list);
+    await settle(fixture);
     button(job(page, 'team:nightly'), 'Edit')!.click();
     await settle(fixture);
     const panel = form(page);

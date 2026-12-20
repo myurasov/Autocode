@@ -19,11 +19,18 @@ const VALUE = "[^\\s\"',;&<>()\\[\\]{}]+"
 // digit, or it is long.
 const keyLike = (value: string) => /\d/.test(value) || value.length >= 16
 
-// Names whose value is a key: one that ends with one of these.
-const NAMES = "[A-Za-z0-9_-]*(?:key|token|secret|password|passwd|signature)"
+// Names whose value is a key: one that ends with one of these (sig: a
+// signed URL's).
+const NAMES = "[A-Za-z0-9_-]*(?:key|token|secret|password|passwd|signature|sig)"
+// What stands between a name and its value: = or :, also as a URL writes =.
+const IS = "(?:[:=]|%3[Dd])"
 
 // A word of a sentence rather than a credential ("Bearer token expired").
 const plain = (value: string) => value.length < 8 || /^[A-Za-z]+$/.test(value)
+
+// Base64 rather than a word: a digit, +, / or =, or a capital inside it.
+const encoded = (value: string) =>
+  /[\d+/=]/.test(value) || /[a-z][A-Z]/.test(value)
 
 /*
  * A long run of what keys are made of is one when it has letters and
@@ -38,27 +45,48 @@ const dense = (run: string) =>
 type Rule = [RegExp, (...m: string[]) => string]
 
 const RULES: Rule[] = [
-  // an Authorization header's credential, after its scheme too
+  // a URL's user and password (the review before 1.6.0: a gateway's
+  // text may echo the address it was asked at)
+  [
+    /\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@:]+:[^\s/@]+@/gi,
+    (_all, scheme) => `${scheme}${MASK}@`,
+  ],
+  // an Authorization header's credential, after its scheme too: Bearer,
+  // Basic, or any other word (Token, ApiKey)
   [
     new RegExp(
-      `\\b(authorization["']?\\s*[:=]\\s*["']?)((?:Bearer|Basic)\\s+)?` +
-        `(${VALUE})`,
+      `\\b(authorization["']?\\s*[:=]\\s*["']?)` +
+        `([A-Za-z][A-Za-z0-9_-]*\\s+)?(${VALUE})`,
       "gi",
     ),
-    (all, lead, scheme, value) =>
-      (scheme ? /^basic/i.test(scheme) || !plain(value) : keyLike(value))
-        ? `${lead}${scheme ?? ""}${MASK}`
-        : all,
+    (all, lead, scheme, value) => {
+      if (!scheme) return keyLike(value) ? `${lead}${MASK}` : all
+      // no scheme at all: the credential, then a word of the sentence
+      if (keyLike(scheme.trim())) return `${lead}${MASK} ${value}`
+      return /^basic\s/i.test(scheme) || !plain(value)
+        ? `${lead}${scheme}${MASK}`
+        : all
+    },
   ],
   // what follows Bearer, unless it is a plain word
   [
     new RegExp(`\\b(Bearer\\s+)(${VALUE})`, "gi"),
     (all, lead, value) => (plain(value) ? all : `${lead}${MASK}`),
   ],
+  // what follows Basic, when it is base64 and no word
+  [
+    /\b(Basic\s+)([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9+/=])/g,
+    (all, lead, value) => (encoded(value) ? `${lead}${MASK}` : all),
+  ],
+  // a cookie's value
+  [
+    new RegExp(`\\b((?:set-)?cookie["']?\\s*:\\s*[^=\\s;]+=)(${VALUE})`, "gi"),
+    (_all, lead) => `${lead}${MASK}`,
+  ],
   // a name that holds a key, then = or :, then its value
   [
     new RegExp(
-      `(?<![A-Za-z0-9_-])(${NAMES}["']?\\s*[:=]\\s*["']?)(${VALUE})`,
+      `(?<![A-Za-z0-9_-])(${NAMES}["']?\\s*${IS}\\s*["']?)(${VALUE})`,
       "gi",
     ),
     (all, lead, value) => (keyLike(value) ? `${lead}${MASK}` : all),
@@ -71,6 +99,7 @@ const RULES: Rule[] = [
         "gh[pous]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|" +
         "xox[a-z]-[A-Za-z0-9-]{8,}|" +
         "AIza[A-Za-z0-9_-]{16,}|" +
+        "(?:hf|fw)_[A-Za-z0-9]{16,}|" +
         "ac[acls]_[A-Za-z0-9_-]{8,}" +
         ")",
       "g",

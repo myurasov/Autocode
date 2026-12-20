@@ -187,6 +187,23 @@ export class ModelFallback {
     );
   }
 
+  /*
+   * Mark Down is there for a model that is up, and for one that Autocode
+   * marked down on some machines (the review before 1.6.0): the owner's
+   * mark is for every machine, and takes the place of Autocode's.
+   */
+  protected canMarkDown(row: Fallback): boolean {
+    return !row.down || !!row.down.machines?.length;
+  }
+
+  protected markDownTitle(row: Fallback): string | null {
+    if (!row.down?.machines?.length) return null;
+    return (
+      'Mark it down yourself, on every machine: your mark takes the place ' +
+      "of Autocode's, and stays until you take it away."
+    );
+  }
+
   protected agentsTitle(row: Fallback): string {
     const on =
       row.agents === 1

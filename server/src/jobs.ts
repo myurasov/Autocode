@@ -446,9 +446,12 @@ export class Jobs {
     ).map((r) => r.name)
   }
 
-  // A job's definition in words, for the owner's approval of an agent's.
-  describeDef(def: JobDef): string[] {
+  // A job's definition in words, for the owner's approval of an agent's
+  // (`was`: the job's row as it is now, when the approval changes one).
+  describeDef(def: JobDef, was?: any): string[] {
     const usd = (n: number) => `$${n.toFixed(2)}`
+    const most = def.maxRuns ?? 1
+    const had = was ? (was.max_runs ?? 1) : most
     return [
       `- host: ${def.host}`,
       `- model: ${def.model}${def.variant ? ` (${def.variant})` : ""}` +
@@ -458,8 +461,15 @@ export class Jobs {
       `- results to: ${def.to}`,
       `- time limit: ${formatDuration(def.timeout)}`,
       `- session: ${def.deleteSession ? "removed after the run" : "kept"}`,
-      // 1.6.0: said when it is more than the one of every job before
-      ...((def.maxRuns ?? 1) > 1 ? [`- runs at a time: ${def.maxRuns}`] : []),
+      // 1.6.0: said when it is more than the one of every job before,
+      // and when the change takes it from a job that has more (the
+      // review before 1.6.0: a job set again without it has one)
+      ...(most > 1 || had > 1
+        ? [
+            `- runs at a time: ${most}` +
+              (had !== most ? ` (it has ${had} now)` : ""),
+          ]
+        : []),
       ...(def.description ? [`- description: ${def.description}`] : []),
     ]
   }
@@ -513,8 +523,9 @@ export class Jobs {
    * an ask (its ID in `ask`). Refused while as many of the job's runs work
    * as it allows (max_runs; 1 unless the job says more), except a
    * scheduled one, which is recorded as skipped. A run's ID is its job and
-   * its start to the minute; a further one of the same minute has `.2`,
-   * `.3` at its end (through 1.5.4 it was refused, or skipped).
+   * its start to the minute. A job with one run at a time starts one run
+   * a minute at most; with several, a further run of the same minute has
+   * `.2`, `.3` at its ID's end.
    */
   start(
     nameInput: unknown,
@@ -568,7 +579,22 @@ export class Jobs {
         409,
       )
     }
-    // the first run of a minute has the minute alone; then .2, .3
+    /*
+     * A job with one run at a time starts one run a minute at most, as
+     * through 1.5.4 (the review before 1.6.0: that was a brake; an ask
+     * routed to a job whose session cannot start gave one failed run and
+     * one alert a minute, not one for each ask).
+     */
+    if (most === 1 && this.runRow(minute)) {
+      if (how === "schedule") return skip(`${minute} was started this minute`)
+      throw new AutocodeError(
+        "job_busy",
+        `a run ${minute} was started this minute; try again in a minute`,
+        409,
+      )
+    }
+    // with several at a time: the first run of a minute has the minute
+    // alone; then .2, .3
     let id = minute
     for (let n = 2; this.runRow(id); n++) id = `${minute}.${n}`
     this.db
