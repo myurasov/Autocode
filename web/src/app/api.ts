@@ -87,6 +87,8 @@ export interface Agent {
   registered_at?: string;
   // Who paused its injections: '' (nobody), 'owner', 'stop-all' or 'cap'.
   paused?: string;
+  // A turn of its session runs now, whatever the status says (1.6.1).
+  busy?: boolean;
   idle_since?: string | null;
   last_outcome?: string | null;
   // While its turns fail (also when paused or offline).

@@ -1844,10 +1844,13 @@ export async function startServer(
       method: "POST",
       path: "/v1/windows",
       access: ["admin"],
-      summary: "forget what was learned of a model's window (model, clear)",
+      summary:
+        "forget what is kept of a model's window (model, clear): the " +
+        "learned window and the largest context the model took; " +
+        "`forgotten` says what went",
       handler: async ({ body }) => {
-        windows.change(await body())
-        return { windows: windows.list() }
+        const forgotten = windows.change(await body())
+        return { windows: windows.list(), forgotten }
       },
     },
     {

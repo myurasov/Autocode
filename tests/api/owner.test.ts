@@ -79,6 +79,75 @@ describe("turn status", () => {
     expect((await status("team:a")).status).toBe("working")
   })
 
+  /*
+   * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"): the
+   * status is one word, and offline, paused and waiting come before
+   * working. A pause does not stop a turn, so a paused agent's turn that
+   * still ran read "paused" and nothing said when it had ended. The
+   * owner's view says it beside the status.
+   */
+  test("1.6.1: the owner's view says whether a turn runs, whatever the status word; agents' view of one another does not", async () => {
+    await registered(t, HOST, "ses_a", "team:a")
+    await registered(t, HOST, "ses_b", "team:b")
+    expect(await status("team:a")).toMatchObject({
+      status: "idle",
+      busy: false,
+    })
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    expect(await status("team:a")).toMatchObject({
+      status: "working",
+      busy: true,
+    })
+    // paused while its turn runs: the word is paused, and the turn goes on
+    const paused = await owner("POST", "/v1/agents/team:a/pause")
+    expect(paused.body.agent).toMatchObject({ status: "paused", busy: true })
+    // the list, for the owner and for the machines' token
+    for (const token of [t.admin, t.consumer]) {
+      const list = (await call(t.url, token, "GET", "/v1/agents")).body.agents
+      expect(list.map((a: any) => [a.id, a.status, a.busy])).toEqual([
+        ["team:a", "paused", true],
+        ["team:b", "idle", false],
+      ])
+    }
+    // the turn ends: still paused, and no turn runs
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_a", outcome: "succeeded" },
+    ])
+    expect(await status("team:a")).toMatchObject({
+      status: "paused",
+      busy: false,
+    })
+    // an agent sees of another one what it saw before: its status word
+    const { sessionToken } = await import("../helpers/server.ts")
+    const b = await sessionToken(t, HOST, "ses_b")
+    const seen = (await call(t.url, b, "GET", "/v1/agents")).body.agents
+    expect(seen.map((a: any) => Object.keys(a).sort())).toEqual([
+      ["description", "id", "last_active", "status"],
+      ["description", "id", "last_active", "status"],
+    ])
+    // its own view has had it since 1.1.0
+    const mine = async () =>
+      (await call(t.url, b, "GET", "/v1/me")).body.agent.busy
+    expect(await mine()).toBe(false)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_b" }])
+    expect(await mine()).toBe(true)
+    // a session that was deleted in OpenCode: offline, and no turn runs
+    await report(t, HOST, [{ type: "session.deleted", session: "ses_b" }])
+    expect(await status("team:b")).toMatchObject({
+      status: "offline",
+      busy: false,
+    })
+    // a host that went offline while a turn ran: what the server last heard
+    await owner("POST", "/v1/agents/team:a/resume")
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    t.clock.advance(60_000)
+    t.server.maintenance()
+    expect(await status("team:a")).toMatchObject({
+      status: "offline",
+      busy: true,
+    })
+  })
+
   test("an agent whose host is offline is offline", async () => {
     await registered(t, HOST, "ses_a", "team:a")
     t.clock.advance(60_000)

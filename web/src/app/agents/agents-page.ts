@@ -76,6 +76,15 @@ export function pausedText(agent: Agent): string {
   return 'Paused by the owner';
 }
 
+// An agent's status as its row says it (1.6.1; the owner, 2026-12-19: "ok,
+// for now impl busy, 1, 3"): a pause does not stop a turn, so a paused
+// agent whose turn still runs says so. Every other status is its word.
+export function statusText(agent: Agent): string {
+  return agent.status === 'paused' && agent.busy
+    ? 'paused (a turn runs)'
+    : agent.status;
+}
+
 // A wait as people say it: "40s", "2m 30s", "1h 5m" (rounded up to seconds).
 function waitText(ms: number): string {
   const s = Math.ceil(ms / 1000);
@@ -349,6 +358,7 @@ export class AgentsPage {
   protected readonly modelTip = modelTip;
   protected readonly shown = shown;
   protected readonly pausedText = pausedText;
+  protected readonly statusText = statusText;
   protected readonly dotClass = dotClass;
   protected readonly spendParts = spendParts;
   protected readonly contextBar = contextBar;

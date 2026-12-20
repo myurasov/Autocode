@@ -283,8 +283,9 @@
     <p>
       When several apply, the later row of the table wins, except that
       working and waiting win over error. So a paused agent may still be
-      finishing a turn. While a retry runs, the status reads working, with
-      the error type and "retrying now" still under it.
+      finishing a turn: its status then reads "paused (a turn runs)". While
+      a retry runs, the status reads working, with the error type and
+      "retrying now" still under it.
     </p>
 
     <h3 id="pause">

@@ -56,10 +56,17 @@ export async function windows(args: Parsed): Promise<number> {
   if (verb !== "clear" || !model || more.length)
     throw new CliError(`usage: autocode ${USE}`, 2)
   const res = await c.call("POST", "/v1/windows", { model, clear: true })
+  // 1.6.1: a model with nothing learned has what it took forgotten (a
+  // server older than that says nothing of what went: a window was)
+  const none = res.forgotten && res.forgotten.window === null
   console.log(
     json
       ? JSON.stringify(res, null, 2)
-      : `${model}: what was learned of its window is forgotten; its ` +
+      : none
+        ? `${model}: the largest context it took ` +
+          `(${n(res.forgotten.held)} tokens) is forgotten; a window that ` +
+          "OpenCode lists for it is believed again"
+        : `${model}: what was learned of its window is forgotten; its ` +
           "agents' thresholds are the settings' again",
   )
   return 0

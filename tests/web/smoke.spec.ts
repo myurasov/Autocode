@@ -260,7 +260,7 @@ test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", asyn
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header h1")).toHaveText("Autocode v1.6.0-dev")
+  await expect(page.locator("header h1")).toHaveText("Autocode v1.6.1-dev")
   await expect(page.locator("header .who")).toHaveText("admin")
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
@@ -1278,6 +1278,48 @@ test("admin: Pause and Resume an agent, then Stop All and Resume All", async ({
   await toolbar.getByRole("button", { name: "Resume All" }).click()
   await expect(notice).toHaveText(/^Resumed \d+ agents?\.$/)
   await expect(pause).toBeVisible()
+})
+
+/*
+ * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"): a pause does
+ * not stop a turn, and the status said "paused" while one still ran.
+ */
+test("1.6.1: a paused agent whose turn still runs says so in its status, until the turn ends", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const events = (list: unknown[]) =>
+    api.post("/v1/hosts/smoke:host:1/events", {
+      headers: bearer(consumer),
+      data: { instance: "i1", events: list },
+    })
+  const ended = {
+    type: "turn.ended",
+    session: "ses_smoke1",
+    outcome: "succeeded",
+  }
+  try {
+    const started = await events([
+      { type: "turn.started", session: "ses_smoke1", by: "user" },
+    ])
+    expect(started.status(), await started.text()).toBe(200)
+    await signIn(page, admin)
+    const agent = page.locator('table.agents tr[data-agent="smoke:agent"]')
+    const status = agent.locator("td.status")
+    await expect(status).toContainText("working")
+    await agent.getByRole("button", { name: "Pause", exact: true }).click()
+    await expect(status).toContainText("paused (a turn runs)")
+    await events([ended])
+    // the page reads the list again every ten seconds
+    await expect(status).not.toContainText("a turn runs", { timeout: 20_000 })
+    await expect(status).toContainText("paused")
+    await agent.getByRole("button", { name: "Resume", exact: true }).click()
+    await expect(status).toContainText("idle")
+  } finally {
+    await events([ended])
+    await api.post("/v1/agents/smoke:agent/resume", { headers: bearer(admin) })
+    await api.dispose()
+  }
 })
 
 test("admin: answering an inbox item closes it; Closed shows the answer", async ({
@@ -5978,9 +6020,9 @@ test("layout: the header shows the favicon before the title", async ({
   const icon = title.locator("svg.logo")
   await expect(icon).toBeVisible()
   await expect(icon).toHaveAttribute("aria-hidden", "true")
-  await expect(title).toHaveText("Autocode v1.6.0-dev")
+  await expect(title).toHaveText("Autocode v1.6.1-dev")
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
-    "Autocode v1.6.0-dev",
+    "Autocode v1.6.1-dev",
   )
   // The same triangle as the favicon.
   const href = await page.locator('link[rel="icon"]').getAttribute("href")
@@ -6440,7 +6482,7 @@ test("the header shows v before the version; the title stays Autocode", async ({
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header .server")).toHaveText("v1.6.0-dev")
+  await expect(page.locator("header .server")).toHaveText("v1.6.1-dev")
   for (const tab of TABS) {
     await openTab(page, tab)
     await expect(page).toHaveTitle("Autocode")

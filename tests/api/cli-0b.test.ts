@@ -329,6 +329,56 @@ describe("owner commands", () => {
     expect(none.stdout).toContain("no message matches")
   })
 
+  /*
+   * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"): a pause
+   * does not stop a turn, and the table said "paused" while one still ran.
+   */
+  test('1.6.1: agents: a paused agent whose turn still runs reads "paused (a turn runs)"; --json has busy', async () => {
+    // an agent of its own: the other tests count the worker's turns
+    await registered(t, "m:1", "ses_busy", "kaggle:busy")
+    try {
+      await report(t, "m:1", [{ type: "turn.started", session: "ses_busy" }])
+      expect((await cli(["pause", "kaggle:busy"], asAdmin())).stdout).toContain(
+        "kaggle:busy paused",
+      )
+      const res = await cli(["agents"], asAdmin())
+      expect(res.stdout).toMatch(/kaggle:busy\s+paused \(a turn runs\)\s/)
+      expect(res.stdout).toMatch(/kaggle:lead\s+idle\s/)
+      const busy = async () =>
+        JSON.parse((await cli(["agents", "--json"], asAdmin())).stdout)
+          .filter((x: any) => x.id !== "kaggle:worker")
+          .map((x: any) => [x.id, x.status, x.busy])
+      expect(await busy()).toEqual([
+        ["kaggle:busy", "paused", true],
+        ["kaggle:lead", "idle", false],
+      ])
+      // an agent's own table has the status word alone
+      const mine = await cli(["agents"], {
+        AUTOCODE_URL: t.url,
+        AUTOCODE_TOKEN: lead,
+      })
+      expect(mine.stdout).toMatch(/kaggle:busy\s+paused\s/)
+      expect(mine.stdout).not.toContain("a turn runs")
+      // the turn ends: the word alone
+      await report(t, "m:1", [
+        { type: "turn.ended", session: "ses_busy", outcome: "succeeded" },
+      ])
+      const after = await cli(["agents"], asAdmin())
+      expect(after.stdout).toMatch(/kaggle:busy\s+paused\s/)
+      expect(after.stdout).not.toContain("a turn runs")
+      expect(await busy()).toEqual([
+        ["kaggle:busy", "paused", false],
+        ["kaggle:lead", "idle", false],
+      ])
+    } finally {
+      // the file's tests share one server: nothing of this one stays
+      await report(t, "m:1", [
+        { type: "turn.ended", session: "ses_busy", outcome: "succeeded" },
+      ])
+      await cli(["agents", "rm", "kaggle:busy"], asAdmin())
+    }
+  })
+
   test("pause, resume, stop-all and resume-all", async () => {
     expect((await cli(["pause", "kaggle:lead"], asAdmin())).stdout).toContain(
       "kaggle:lead paused",

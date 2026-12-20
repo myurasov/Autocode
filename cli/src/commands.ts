@@ -158,7 +158,8 @@ export async function agents(args: Parsed): Promise<number> {
       ? table(
           res.agents.map((a: any) => [
             a.id,
-            a.status,
+            // 1.6.1: a pause does not stop a turn
+            a.status === "paused" && a.busy ? "paused (a turn runs)" : a.status,
             a.machine,
             a.cost ? dollars(a.cost.today_usd) : "",
             a.cost ? share(a.cost.context_share) : "",

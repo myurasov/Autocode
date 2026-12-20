@@ -86,8 +86,11 @@ describe("the version", () => {
     // the release): what a failure said, a context that is too long, a
     // model's learned window, the fallback's refinements, several runs
     // of one job at a time
-    expect(RELEASE).toBe("1.6.0")
-    expect(versionOf(RELEASE, "157")).toBe("1.6.0-build157")
+    // 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3", then
+    // "cut a release"): whether a turn runs, beside an agent's status; a
+    // listed window below what the model has taken stays out
+    expect(RELEASE).toBe("1.6.1")
+    expect(versionOf(RELEASE, "158")).toBe("1.6.1-build158")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

@@ -136,6 +136,38 @@ export class Windows {
   }
 
   /*
+   * The largest context the model is known to have taken, ever (1.6.1; the
+   * owner, 2026-12-19: "ok, for now impl busy, 1, 3"): a window that
+   * OpenCode lists below it cannot be right (costs.ts), also after a
+   * compaction has made every session on the model small again.
+   */
+  took(model: string | null | undefined): number {
+    return model ? (this.cache().get(model)?.held ?? 0) : 0
+  }
+
+  // The listed windows that what a model took has kept out, said once
+  // each while the server runs: "MODEL LISTED".
+  private readonly said = new Set<string>()
+
+  /*
+   * A window that OpenCode lists for a model was not taken, because the
+   * model has taken more than it and no session holds that much now
+   * (1.6.1, the review before it): History says it once for each model
+   * and number. Nothing else shows it: such a model has no row in the
+   * list of windows, and its agents' views say only that the window is
+   * not known.
+   */
+  disbelieve(model: string, listed: number, agent?: string) {
+    const key = `${model} ${listed}`
+    if (this.said.has(key)) return
+    this.said.add(key)
+    this.history.record("window.disbelieved", {
+      ...(agent ? { agent } : {}),
+      data: { model, listed, took: this.took(model) },
+    })
+  }
+
+  /*
    * A step on a model held so much context: the model takes that much. A
    * learned window that is smaller cannot be right: it is forgotten.
    */
@@ -282,6 +314,9 @@ export class Windows {
     if (by === "owner") {
       this.db.query("DELETE FROM model_windows WHERE model = ?").run(model)
       this.cache().delete(model)
+      // a listed window that is kept out after this is said anew
+      for (const key of this.said)
+        if (key.startsWith(`${model} `)) this.said.delete(key)
     } else
       this.put(model, {
         window: null,
@@ -335,8 +370,9 @@ export class Windows {
   }
 
   // The owner's change: `{model, clear: true}` forgets what is known of
-  // a model.
-  change(body: any): void {
+  // a model. What went: the learned window (null: none was learned) and
+  // the largest context the model took.
+  change(body: any): { model: string; window: number | null; held: number } {
     if (!body || typeof body !== "object" || Array.isArray(body))
       throw new AutocodeError("bad_request", "the body must be an object")
     onlyFields(body, ["model", "clear"])
@@ -347,13 +383,17 @@ export class Windows {
       )
     if (body.clear !== true)
       throw new AutocodeError("bad_request", "clear is true")
+    // 1.6.1: what the model took goes too, with nothing learned of it: it
+    // keeps a listed window out (costs.ts), and the model's window may
+    // have become smaller in truth
     const row = this.get(body.model)
-    if (!row || (row.window === null && row.refused_tokens === null))
+    if (!row)
       throw new AutocodeError(
         "no_window",
         `nothing is learned of ${body.model}`,
         404,
       )
     this.forget(body.model, "owner")
+    return { model: row.model, window: row.window, held: row.held_tokens }
   }
 }

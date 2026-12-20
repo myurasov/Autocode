@@ -43,6 +43,7 @@ import {
   AgentsPage,
   FILTER_DELAY_MS,
   pausedText,
+  statusText,
   REFRESH_MS,
   retryState,
 } from './agents-page';
@@ -1166,6 +1167,30 @@ describe('AgentsPage', () => {
     expect(paused('owner')).toBe('Paused by the owner');
     expect(paused('stop-all')).toBe('Paused by Stop All');
     expect(paused('cap')).toBe('Paused by its daily cost cap');
+  });
+
+  it('1.6.1: a paused agent whose turn still runs says so; every other status is its word', async () => {
+    const said = (status: string, busy?: boolean) =>
+      statusText({ ...AGENTS[0]!, status, busy });
+    expect(said('paused', true)).toBe('paused (a turn runs)');
+    expect(said('paused', false)).toBe('paused');
+    expect(said('paused')).toBe('paused');
+    expect(said('waiting', true)).toBe('waiting');
+    expect(said('working', true)).toBe('working');
+    expect(said('offline', true)).toBe('offline');
+    expect(said('idle', false)).toBe('idle');
+    // in the row
+    signedIn();
+    fixture = TestBed.createComponent(AgentsPage);
+    load([
+      { ...AGENTS[0]!, status: 'paused', paused: 'owner', busy: true },
+      { ...AGENTS[1]!, status: 'paused', paused: 'owner', busy: false },
+    ]);
+    await settle(fixture);
+    const cell = (id: string) =>
+      text(el(fixture).querySelector(`tr[data-agent="${id}"] td.status`));
+    expect(cell('kaggle:lead')).toBe('paused (a turn runs)');
+    expect(cell('kaggle:worker')).toBe('paused');
   });
 
   it('an offline agent that is paused offers Resume', async () => {

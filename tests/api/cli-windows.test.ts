@@ -161,4 +161,33 @@ describe("autocode windows", () => {
       expect(res.stderr).toContain("usage: autocode windows [clear MODEL]")
     }
   })
+
+  /*
+   * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"; the way
+   * back that the fix of the wrong window needs): a model with nothing
+   * learned has the largest context it took forgotten, and the command
+   * says that, not that a learned window went (the review before 1.6.1).
+   */
+  test("1.6.1: clear MODEL of a model with nothing learned forgets what it took, and says so", async () => {
+    await works("ses_a", "gw/held", 612_345)
+    const out = await cli(["windows", "clear", "gw/held"])
+    expect(out.code).toBe(0)
+    expect(out.stdout.trim()).toBe(
+      "gw/held: the largest context it took (612,345 tokens) is forgotten; " +
+        "a window that OpenCode lists for it is believed again",
+    )
+    const none = await cli(["windows", "clear", "gw/held"])
+    expect(none.code).toBe(1)
+    expect(none.stderr).toContain("nothing is learned of gw/held")
+    // --json: the API's answer, which says what went
+    await works("ses_a", "gw/held", 300_000)
+    const json = JSON.parse(
+      (await cli(["windows", "clear", "gw/held", "--json"])).stdout,
+    )
+    expect(json.forgotten).toEqual({
+      model: "gw/held",
+      window: null,
+      held: 300_000,
+    })
+  })
 })

@@ -102,6 +102,19 @@ An agent has one status: the first of these that applies, in this order.
 | `error` | its last turn failed. Autocode retries it, unless the error is one that is not retried |
 | `idle` | no turn runs. Autocode can type a prompt |
 
+**Whether a turn runs** is said beside the status, since 1.6.1. A pause does not stop a turn (only Stop All
+interrupts), so a paused agent's turn can still run, and the status word does not say when it has ended.
+
+- `autocode agents` and the Agents tab say "paused (a turn runs)" for a paused agent while its turn runs.
+- `autocode agents --json` and `GET /v1/agents` have `busy` for every registered agent, for you and for the
+  machines' token: `true` while a turn of its session runs, as the server last heard. Wait for `busy` to be
+  `false`; do not compare `last_active` with `idle_since`.
+- **For an `offline` agent:** one whose host is offline has what the server knew when the host went; one whose
+  session was deleted has `false`.
+- **It is also `true` from the moment Autocode hands a prompt or a compaction to the plugin,** until the turn it
+  starts is reported, or for two minutes when none starts. The status `working` has always meant the same.
+- An agent reads `busy` of itself (`autocode me --json`). Of another agent it sees the status word only.
+
 What to do about each: [An Agent Is Not Idle or Working](#an-agent-is-not-idle-or-working).
 
 A host is `online` while its plugin is connected. The server marks it `offline` when it has heard nothing from the
@@ -185,12 +198,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.0-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.1-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.0/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.0-build1` runs the release `v1.6.0`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.1/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.1-build1` runs the release `v1.6.1`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -244,7 +257,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.0-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.1-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -348,7 +361,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1761,6 +1774,12 @@ the model holds 1,000,000. So Autocode does not believe every answer:
   window, so a window below the context of this session, or of any other agent's session on the same model on
   this server, is wrong. Autocode keeps the window it knew, or counts the window as not known. What a session
   held on another model, before its model was changed, does not count.
+- **Nor a window smaller than what the model has ever taken** (1.6.1). Autocode keeps the largest context that
+  each model has taken. Before, the wrong window came back after every compaction, when the session was small
+  again: an agent's status said "of the model's 400,000" for a model that had taken 762,626 tokens. Now such a
+  window stays out, and the status says that the model's window is not known. History says it once for each
+  model and number (`window.disbelieved`): such a model is not in the list of `autocode windows`. If a model's
+  window really became smaller, forget what it took with `autocode windows clear MODEL`.
 - **One answer does not lower a model's window.** For the model the agent already has, a smaller window is taken
   only when two turn starts in a row say it, at least ten minutes apart. A larger window is taken at once, and so
   is another model's when the agent changes models.
@@ -1795,7 +1814,8 @@ The window that OpenCode lists cannot settle this (one model listed 400,000 toke
   took, and its agents.
 - **To forget one that is wrong:** `autocode windows clear MODEL`, or **Forget** in that section. All that
   Autocode knew of the model goes, and it is learned anew at the next refusal. A learned window is also forgotten
-  by itself when a session on the model holds more than it.
+  by itself when a session on the model holds more than it. Since 1.6.1 the command also works for a model with
+  nothing learned: it forgets the largest context the model took, which keeps a smaller listed window out.
 - **It needs the plugin of 1.6.0 on the agents' machines,** which sends the error's text.
 
 **By model.** A provider may charge more per step above some context size for one model only. So the value may
@@ -2152,7 +2172,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | **Look** | |
 | `autocode info` | the server's ID and version, and the oldest OpenCode it works with |
 | `autocode hosts` | hosts: ID, machine, folder, online, OpenCode process, shell values, OpenCode version, plugin version, last seen |
-| `autocode agents [PATTERN]` | agents: ID, status, machine, spend today, context as a share of the threshold, last activity, description; under the table, each agent in `error` with the error's type, since when, and what OpenCode said |
+| `autocode agents [PATTERN]` | agents: ID, status ("paused (a turn runs)" for a paused agent whose turn still runs), machine, spend today, context as a share of the threshold, last activity, description; under the table, each agent in `error` with the error's type, since when, and what OpenCode said. `--json` has `busy` for each agent: a turn runs now |
 | `autocode costs [--match PATTERN] [--days N]` | every agent's spend today and in total, cap and what is left, context and threshold, its shares by kind (`WRITE`, `READ`, `IN`, `OUT`) and its Subagents' dollars, with a totals row. Unregistered agents too. `--days N` makes the totals and the shares cover the last N days |
 | `autocode costs AGENT [--days N]` | one agent's spend, cap and context; its spend by kind, its Subagents' part and its reload; its spend by what started the turn; and each day with its kinds, its Subagents' part and its cache warming. `--days N`: the split and the causes over the last N days, not all time (see [Where the Money Goes](#where-the-money-goes)) |
 | `autocode costs account AGENT` | count what the agent's session spent before it was first registered. For an agent that registered before v1.1.0-rc3; a later registration does it by itself (see [Spend and the Daily Cap](#spend-and-the-daily-cap)) |
@@ -2171,7 +2191,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode fallback down MODEL`, `autocode fallback up MODEL` | mark a model down or up by hand; the model needs a row |
 | `autocode fallback defaults [--yes]` | propose a row for each model that an agent runs on and that has none, from the models OpenCode offers on the agents' machines; `--yes` writes them |
 | `autocode windows` | the models' windows as Autocode learned them from refusals: the window, the cap it puts on `agent.compact_at`, how it was learned, the largest context the model took, its agents |
-| `autocode windows clear MODEL` | forget what was learned of a model's window |
+| `autocode windows clear MODEL` | forget what was learned of a model's window, and the largest context it took |
 | `autocode stop-all` | pause every agent and interrupt every running turn, Subagents' too |
 | `autocode resume-all` | end the pauses that `stop-all` made. Agents that you paused yourself stay paused |
 | **Wakes** | |
@@ -2270,7 +2290,8 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
 | `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone; `unused: true`: because it concerned no agent there any more) |
-| `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten (`model`, `window`, `by`: `owner` or `held`) |
+| `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten, or by you what a model with nothing learned took (`model`, `window`: null then, `by`: `owner` or `held`) |
+| `window.disbelieved` | a window that OpenCode lists for a model was not taken, because the model has taken more (`model`, `listed`, `took`); once for each model and number while the server runs |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
 | `wake.due`, `wake.fired` | a wake fell due; somebody fired a wake |

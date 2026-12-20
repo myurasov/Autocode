@@ -10,6 +10,9 @@
  * learned window forgets it too.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   ack,
   call,
@@ -549,5 +552,145 @@ describe("forgetting a learned window", () => {
     expect((await call(t.url, agentToken, "GET", "/v1/windows")).status).toBe(
       403,
     )
+  })
+})
+
+describe("a window that OpenCode lists, and what the model has taken", () => {
+  /*
+   * 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"; 1 was the
+   * wrong figure in an agent's status: "of the model's 400,000" for a
+   * model that had taken 762,626 tokens). The window that OpenCode lists
+   * was dropped only while a session held more than it: after the
+   * compaction the session was small, and the same wrong window was taken
+   * again.
+   */
+  // a model that the agents have not had: its window is taken at its
+  // first saying
+  const LISTED = "gw/listed"
+  const listed = (context: number, limit: number, id = "team:a") =>
+    report(t, HOST, [
+      { type: "turn.started", session: SESSION[id], model: LISTED, limit },
+      {
+        type: "cost",
+        session: SESSION[id],
+        usd: 0.01,
+        context,
+        limit,
+        model: LISTED,
+        effort: "high",
+        step: `st_${++steps}`,
+      },
+      { type: "turn.ended", session: SESSION[id], outcome: "succeeded" },
+    ])
+
+  test("1.6.1: a listed window below what the model has EVER taken is not taken again after a compaction", async () => {
+    await compactAt("off")
+    // the list says 400,000, and the session holds less: taken
+    await listed(150_000, 400_000)
+    expect((await cost()).context_limit).toBe(400_000)
+    // it grows past it: the window was wrong, and is forgotten
+    await listed(762_626, 400_000)
+    expect((await cost()).context_limit).toBeNull()
+    // a compaction: the session is small again. The list still says
+    // 400,000, at the turn's start and at the step: not believed any more
+    await listed(60_000, 400_000)
+    expect((await cost()).context_limit).toBeNull()
+    await listed(70_000, 400_000)
+    t.clock.advance(11 * MIN)
+    await listed(80_000, 400_000)
+    expect((await cost()).context_limit).toBeNull()
+    // History says it once (the review before 1.6.1: nothing else shows
+    // why the window is not known): when what the model took before alone
+    // kept the window out, not while the session still held more
+    expect(await kinds("window.disbelieved")).toEqual([
+      ["team:a", { model: LISTED, listed: 400_000, took: 762_626 }],
+    ])
+    // one that the model has not outgrown is taken at once
+    await listed(90_000, 1_000_000)
+    expect((await cost()).context_limit).toBe(1_000_000)
+    // and nothing was learned: no refusal came
+    expect(await windows()).toEqual([])
+  })
+
+  test("1.6.1: what a model took is kept across a restart of the server", async () => {
+    // a data folder of the test's own
+    await t.stop()
+    const dir = mkdtempSync(join(tmpdir(), "autocode-took-"))
+    try {
+      t = await testServer({ dataDir: dir })
+      await hello(t, HOST)
+      await registered(t, HOST, "ses_a", "team:a")
+      for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+      await listed(762_626, 1_000_000)
+      await listed(60_000, 1_000_000)
+      const clock = t.clock
+      await t.stop()
+      t = await testServer({ dataDir: dir, clock })
+      await hello(t, HOST)
+      // another model's turn between, so that 400,000 is no lowering of a
+      // known window but a first saying
+      await works(50_000)
+      await listed(70_000, 400_000)
+      expect((await cost()).context_limit).toBeNull()
+    } finally {
+      await t.stop()
+      rmSync(dir, { recursive: true, force: true })
+      // the file's afterEach stops it again: a fresh one to stop
+      t = await testServer()
+    }
+  })
+
+  test("1.6.1: a step forgets a known window that is below what the model has taken (another session's too)", async () => {
+    await compactAt("off")
+    await registered(t, HOST, "ses_b", "team:b")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await listed(150_000, 400_000)
+    expect((await cost()).context_limit).toBe(400_000)
+    // another session on the model takes more, and is compacted
+    await listed(500_000, 1_000_000, "team:b")
+    await listed(40_000, 1_000_000, "team:b")
+    // team:a's next step: its 400,000 cannot be right
+    await listed(160_000, 400_000)
+    expect((await cost()).context_limit).toBeNull()
+  })
+
+  test("1.6.1: the owner clears what a model took, with nothing learned: a smaller window is believed again", async () => {
+    await compactAt("off")
+    await listed(762_626, 1_000_000)
+    await listed(60_000, 400_000)
+    // (a lower window for the same model needs two sayings; it is refuted
+    // anyway)
+    t.clock.advance(11 * MIN)
+    await listed(60_000, 400_000)
+    expect((await cost()).context_limit).toBe(1_000_000)
+    expect(await windows()).toEqual([])
+    const res = await owner("POST", "/v1/windows", {
+      model: LISTED,
+      clear: true,
+    })
+    expect(res.status).toBe(200)
+    // the answer says what went (the review: the command's text said
+    // that a learned window was forgotten)
+    expect(res.body.forgotten).toEqual({
+      model: LISTED,
+      window: null,
+      held: 762_626,
+    })
+    expect(await kinds("window.forgotten")).toEqual([
+      [null, { model: LISTED, window: null, by: "owner" }],
+    ])
+    // the model's window became smaller in truth: said twice, ten minutes
+    // apart, it is taken now
+    await listed(60_000, 400_000)
+    t.clock.advance(11 * MIN)
+    await listed(60_000, 400_000)
+    expect((await cost()).context_limit).toBe(400_000)
+    // a model of which nothing is kept: as before
+    const none = await owner("POST", "/v1/windows", {
+      model: "gw/never",
+      clear: true,
+    })
+    expect(none.status).toBe(404)
+    expect(none.body.error.code).toBe("no_window")
   })
 })

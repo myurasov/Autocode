@@ -159,7 +159,7 @@
             @if (a.registered !== false) {
               <span [class]="'dot ' + dotClass(a.status)"></span>
             }
-            {{ a.status }}
+            {{ statusText(a) }}
             @if (a.error; as e) {
               <!-- What is going on: the error type, and its retries. -->
               <span class="error-detail muted" [title]="errorTimes(e)">

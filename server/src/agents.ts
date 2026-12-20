@@ -67,6 +67,8 @@ export interface AgentView {
   directory?: string
   registered_at?: string
   paused?: string
+  // a turn of its session runs now, whatever the status says (1.6.1)
+  busy?: boolean
   idle_since?: string | null
   last_outcome?: string | null
   model?: string | null
@@ -143,6 +145,10 @@ export class Agents {
       registered_at: new Date(row.registered_at).toISOString(),
       last_active: this.lastActive(row, status),
       paused: row.paused ?? "",
+      // 1.6.1 (the owner, 2026-12-19: "ok, for now impl busy, 1, 3"): a turn
+      // of its session runs, as the server last heard. The status is one
+      // word, and offline, paused and waiting come before working
+      busy: !!row.busy,
       idle_since: row.idle_since
         ? new Date(row.idle_since).toISOString()
         : null,
@@ -200,16 +206,13 @@ export class Agents {
       .run(this.now(), session)
   }
 
-  // The agent's own view adds `busy`: a turn runs now, whatever its status
-  // (waiting or paused say more), so its idle wakes count from its end.
+  // The agent's own view has `busy` (the owner's view since 1.6.1): a turn
+  // runs now, whatever its status (waiting or paused say more), so its
+  // idle wakes count from its end.
   me(session: string) {
     const row = this.bySession(session)
     return row
-      ? {
-          registered: true,
-          session,
-          agent: { ...this.ownerView(row, false), busy: !!row.busy },
-        }
+      ? { registered: true, session, agent: this.ownerView(row, false) }
       : { registered: false, session }
   }
 

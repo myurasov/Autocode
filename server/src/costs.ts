@@ -594,10 +594,15 @@ export class Costs {
         context_limit: number | null
       } | null
       let window = said
-      // smaller than this step held, or than another session on the model
-      // holds: wrong
-      if (window !== null && window < Math.max(context, this.heldOn(model)))
+      // smaller than this step held, than another session on the model
+      // holds, or than the model has ever taken (1.6.1): wrong
+      const now = Math.max(context, this.heldOn(model))
+      const took = Math.max(now, this.windows?.took(model) ?? 0)
+      if (window !== null && window < took) {
+        // what the model took before alone says so: History has it once
+        if (window >= now) this.windows?.disbelieve(model, window, agent)
         window = null
+      }
       // the window of the model the agent has is not lowered by a step: a
       // turn's start decides that (turnModel)
       const known =
@@ -614,7 +619,7 @@ export class Costs {
             "WHEN context_limit < ? THEN NULL " +
             "ELSE context_limit END WHERE id = ?",
         )
-        .run(context, window, window, other ? 1 : 0, context, agent)
+        .run(context, window, window, other ? 1 : 0, took, agent)
       // what the agent holds was measured on this model now
       if (model) this.keep(agent, "measured", null)
       // 1.6.0: the model takes that much (a learned window that is
@@ -891,7 +896,14 @@ export class Costs {
     // move)
     const own =
       this.measured(agent)?.on === model ? (was?.context_tokens ?? 0) : 0
-    if (limit < Math.max(own, this.heldOn(model))) {
+    // what a session on the model holds now, or the largest context the
+    // model has ever taken (1.6.1; the owner, 2026-12-19: "ok, for now impl
+    // busy, 1, 3": a status said "of the model's 400,000" for a model that
+    // had taken 762,626 tokens; what sessions hold NOW let the wrong
+    // window back after every compaction)
+    const now = Math.max(own, this.heldOn(model))
+    if (limit < Math.max(now, this.windows?.took(model) ?? 0)) {
+      if (limit >= now) this.windows?.disbelieve(model, limit, agent)
       this.keep(agent, "lowered", null)
       return false
     }
