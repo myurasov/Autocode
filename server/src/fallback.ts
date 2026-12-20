@@ -18,6 +18,15 @@
  * never by itself). A turn that works on a model that Autocode marked
  * down marks it up.
  *
+ * Autocode's mark is of a model ON A MACHINE (1.6.0; the owner,
+ * 2026-12-19: "implement 2,3,6", of "a model marked down per machine"):
+ * a key that is wrong on one machine, or a login that is missing there,
+ * says nothing of the others. So an agent moves at its first failure
+ * when its own machine has the mark, a turn that works takes away the
+ * mark of its own machine, and an agent's home is down for it by its own
+ * machine's mark. The owner's mark by hand is on the model's row, for
+ * the whole server.
+ *
  * Here: the table and its checks, the marks, and an agent's steps. The
  * retries call in at a failed turn and at one that worked (retries.ts);
  * the delivery sends what is due and takes the plugin's answers
@@ -60,7 +69,9 @@ export interface FallbackView {
   always?: string
   // 1.6.0: the substitute is on a provider without Autocode's tools
   toolless?: true
-  down: { since: string; by: string } | null
+  // by the owner: for the whole server. By Autocode (1.6.0): on those
+  // machines, since the earliest of their marks
+  down: { since: string; by: string; machines?: string[] } | null
   // the agents that run on the model, and those that are away from it
   agents: number
   away: number
@@ -72,9 +83,19 @@ interface Row {
   shift: number
   effort: string | null
   always: string | null
+  // the owner's mark by hand (through 1.5.4 Autocode's was here too)
   down_since: number | null
   down_by: string | null
   down_error: string | null
+  alert: string | null
+}
+
+// Autocode's mark of a model on a machine (1.6.0).
+interface Mark {
+  model: string
+  machine: string
+  since: number
+  error: string | null
   alert: string | null
 }
 
@@ -165,6 +186,45 @@ export class Fallbacks {
     return this.db.query("SELECT * FROM agents WHERE id = ?").get(id)
   }
 
+  // The machine an agent runs on, by its name.
+  private machine(agent: string): string | null {
+    const row = this.db
+      .query(
+        "SELECT h.machine AS machine FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
+      )
+      .get(agent) as { machine: string } | null
+    return row?.machine ?? null
+  }
+
+  // Autocode's mark of a model on a machine, and all of a model's.
+  private mark(model: string, machine: string | null): Mark | null {
+    if (!machine) return null
+    return this.db
+      .query("SELECT * FROM fallback_down WHERE model = ? AND machine = ?")
+      .get(model, machine) as Mark | null
+  }
+
+  private marks(model: string): Mark[] {
+    return this.db
+      .query("SELECT * FROM fallback_down WHERE model = ? ORDER BY machine")
+      .all(model) as Mark[]
+  }
+
+  // A row's state: the owner's mark, else Autocode's on its machines.
+  private down(r: Row): FallbackView["down"] {
+    if (r.down_since != null)
+      return { since: iso(r.down_since), by: r.down_by ?? "owner" }
+    const marks = this.marks(r.model)
+    if (!marks.length) return null
+    return {
+      since: iso(Math.min(...marks.map((m) => m.since))),
+      by: "autocode",
+      machines: marks.map((m) => m.machine),
+    }
+  }
+
   private set(agent: string, fields: Record<string, unknown>) {
     const keys = Object.keys(fields)
     this.db
@@ -196,10 +256,7 @@ export class Fallbacks {
       effort: r.effort,
       ...(r.always ? { always: r.always } : {}),
       ...(toolless(r.substitute) ? { toolless: true as const } : {}),
-      down:
-        r.down_since == null
-          ? null
-          : { since: iso(r.down_since), by: r.down_by ?? "autocode" },
+      down: this.down(r),
       agents: count("model", r.model),
       away: count("home_model", r.model),
     }))
@@ -238,7 +295,8 @@ export class Fallbacks {
       if (body.remove !== undefined) {
         if (body.remove !== true)
           throw new AutocodeError("bad_request", "remove is true")
-        this.closeAlert(row, "its row was removed")
+        // its marks go with it, and their alerts
+        for (const m of this.marks(model)) this.unmark(m, "its row was removed")
         this.db.query("DELETE FROM fallbacks WHERE model = ?").run(model)
         this.history.record("fallback.changed", {
           data: { model, removed: true },
@@ -247,8 +305,8 @@ export class Fallbacks {
       }
       if (typeof body.down !== "boolean")
         throw new AutocodeError("bad_request", "down is true or false")
-      if (body.down) this.markDown(row, "owner")
-      else this.markUp(row, "owner")
+      if (body.down) this.ownerDown(row)
+      else this.ownerUp(row)
       return {}
     }
     if (!isModel(body.substitute))
@@ -342,83 +400,54 @@ export class Fallbacks {
     return toolless(substitute) ? { warning: toollessWarning(substitute) } : {}
   }
 
-  private closeAlert(row: Row, why: string) {
-    if (!row.alert) return
-    try {
-      this.inbox.closeAlert(row.alert, why)
-    } catch {}
+  /*
+   * A mark of Autocode's goes. Its alert closes with it; an alert that
+   * several marks carry (those of a mark from before 1.6.0, which was
+   * for the whole server) closes with the last of them.
+   */
+  private unmark(mark: Mark, why: string) {
     this.db
-      .query("UPDATE fallbacks SET alert = NULL WHERE model = ?")
-      .run(row.model)
+      .query("DELETE FROM fallback_down WHERE model = ? AND machine = ?")
+      .run(mark.model, mark.machine)
+    if (!mark.alert) return
+    const shared = this.db
+      .query("SELECT 1 FROM fallback_down WHERE alert = ? LIMIT 1")
+      .get(mark.alert)
+    if (shared) return
+    try {
+      this.inbox.closeAlert(mark.alert, why)
+    } catch {}
   }
 
   /*
-   * A model is down: by Autocode (an agent left it after its failures: one
-   * alert for the outage) or by the owner's hand (his mark stays until he
-   * takes it away; an alert of Autocode's for the same outage closes).
+   * The owner marks a model down by hand: for the whole server, until he
+   * takes his mark away. Autocode's marks of it go into his (their
+   * alerts close; his mark has the earliest one's time and error).
    */
-  private markDown(
-    row: Row,
-    by: "autocode" | "owner",
-    // `message`: what OpenCode said of the agent's last failed turn (1.6.0)
-    more: {
-      agent?: string
-      error?: string
-      count?: number
-      message?: string | null
-    } = {},
-  ) {
-    if (row.down_since != null && (by === "autocode" || row.down_by === by))
-      return
-    if (by === "owner") this.closeAlert(row, "marked down by the owner")
-    let alert: string | null = null
-    if (by === "autocode") {
-      const n = more.count ?? 1
-      alert = this.inbox.open("alert", {
-        title:
-          `Model ${row.model} is down (${more.error}): its agents go on ` +
-          `with ${row.substitute}`,
-        body:
-          (n > 1
-            ? `The turns of ${more.agent} failed ${n} times in a row on ` +
-              `${row.model}. `
-            : `A turn of ${more.agent} failed on ${row.model}. `) +
-          // its text is a block of its own: the sentence ends before it
-          (more.message ? said(more.message) : "") +
-          "Each agent on it moves when a turn of its own fails, and goes " +
-          "back between turns once the model is up again: an agent tries " +
-          "its own model after agent.fallback_return (0: never by " +
-          "itself), and a turn that works on it marks it up. This alert " +
-          "closes then. To end it by hand: Mark Up in Model Fallback on " +
-          `the Settings tab, or \`autocode fallback up ${row.model}\`.`,
-      })
+  private ownerDown(row: Row) {
+    if (row.down_since != null) return
+    const marks = this.marks(row.model)
+    let first: Mark | null = null
+    for (const m of marks) {
+      if (!first || m.since < first.since) first = m
+      this.unmark(m, "marked down by the owner")
     }
     this.db
       .query(
-        "UPDATE fallbacks SET down_since = ?, down_by = ?, down_error = ?, " +
-          "alert = ? WHERE model = ?",
+        "UPDATE fallbacks SET down_since = ?, down_by = 'owner', " +
+          "down_error = ?, alert = NULL WHERE model = ?",
       )
-      .run(
-        row.down_since ?? this.now(),
-        by,
-        more.error ?? row.down_error ?? null,
-        alert,
-        row.model,
-      )
+      .run(first?.since ?? this.now(), first?.error ?? null, row.model)
     this.history.record("model.down", {
-      ...(more.agent ? { agent: more.agent } : {}),
-      data: {
-        model: row.model,
-        substitute: row.substitute,
-        by,
-        ...(more.error ? { error: more.error } : {}),
-      },
+      data: { model: row.model, substitute: row.substitute, by: "owner" },
     })
   }
 
-  private markUp(row: Row, by: "autocode" | "owner", agent?: string) {
-    if (row.down_since == null) return
-    this.closeAlert(row, "the model works again")
+  // The owner marks a model up: his own mark goes, and every machine's.
+  private ownerUp(row: Row) {
+    const marks = this.marks(row.model)
+    if (row.down_since == null && !marks.length) return
+    for (const m of marks) this.unmark(m, "the model works again")
     this.db
       .query(
         "UPDATE fallbacks SET down_since = NULL, down_by = NULL, " +
@@ -426,8 +455,82 @@ export class Fallbacks {
       )
       .run(row.model)
     this.history.record("model.up", {
+      data: {
+        model: row.model,
+        by: "owner",
+        ...(marks.length ? { machines: marks.map((m) => m.machine) } : {}),
+      },
+    })
+  }
+
+  /*
+   * A model is down on a machine, by Autocode: an agent there left it
+   * after its failures. One alert for that machine's outage. Not beside
+   * the owner's mark, which holds for every machine.
+   */
+  private machineDown(
+    row: Row,
+    machine: string,
+    // `message`: what OpenCode said of the agent's last failed turn (1.6.0)
+    more: {
+      agent: string
+      error?: string
+      count?: number
+      message?: string | null
+    },
+  ) {
+    if (row.down_since != null || this.mark(row.model, machine)) return
+    const n = more.count ?? 1
+    const alert = this.inbox.open("alert", {
+      title:
+        `Model ${row.model} is down on ${machine} (${more.error}): its ` +
+        `agents there go on with ${row.substitute}`,
+      body:
+        (n > 1
+          ? `The turns of ${more.agent} failed ${n} times in a row on ` +
+            `${row.model}. `
+          : `A turn of ${more.agent} failed on ${row.model}. `) +
+        // its text is a block of its own: the sentence ends before it
+        (more.message ? said(more.message) : "") +
+        `Each agent on it on ${machine} moves when a turn of its own ` +
+        "fails, and goes back between turns once the model is up again " +
+        "there: an agent tries its own model after agent.fallback_return " +
+        "(0: never by itself), and a turn that works on it there marks " +
+        "it up. This alert closes then. Agents on other machines are not " +
+        `moved: the mark is for ${machine} alone. To end it by hand: Mark ` +
+        "Up in Model Fallback on the Settings tab, or `autocode fallback " +
+        `up ${row.model}\`.`,
+    })
+    this.db
+      .query(
+        "INSERT INTO fallback_down (model, machine, since, error, alert) " +
+          "VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(row.model, machine, this.now(), more.error ?? null, alert)
+    this.history.record("model.down", {
+      agent: more.agent,
+      data: {
+        model: row.model,
+        substitute: row.substitute,
+        by: "autocode",
+        machine,
+        ...(more.error ? { error: more.error } : {}),
+      },
+    })
+  }
+
+  // Autocode's mark of a machine goes: a turn worked on the model there
+  // (`agent`: whose), or the machine is gone.
+  private machineUp(mark: Mark, agent?: string) {
+    this.unmark(mark, agent ? "the model works again" : "its machine is gone")
+    this.history.record("model.up", {
       ...(agent ? { agent } : {}),
-      data: { model: row.model, by },
+      data: {
+        model: mark.model,
+        by: "autocode",
+        machine: mark.machine,
+        ...(agent ? {} : { gone: true }),
+      },
     })
   }
 
@@ -468,7 +571,9 @@ export class Fallbacks {
     if (values["agent.fallback"] !== "on") return false
     const f = this.get(row.model)
     if (!f) return false
-    const down = f.down_since != null
+    // down: by the owner's hand, or by Autocode on the agent's machine
+    const down =
+      f.down_since != null || !!this.mark(f.model, this.machine(agent))
     if (!down && failures < (Number(values["agent.fallback_after"]) || 3))
       return false
     const asked: Asked = {
@@ -676,23 +781,28 @@ export class Fallbacks {
       error: asked.error,
     })
     const left = this.get(asked.from)
+    const machine = this.machine(agent)
+    // the error it went down with: on this machine, or by the owner's
+    // mark (which keeps the error of a mark of Autocode's that it took)
+    const downError = this.mark(asked.from, machine)?.error ?? left?.down_error
     const n = asked.count ?? 1
     const reason = asked.down
-      ? left?.down_error
-        ? `${asked.from} is down (${left.down_error})`
+      ? downError
+        ? `${asked.from} is down (${downError})`
         : `${asked.from} is marked down`
       : n > 1
         ? `your turns failed ${n} times in a row on ${asked.from} ` +
           `(${asked.error})`
         : `your turn failed on ${asked.from} (${asked.error})`
     /*
-     * It left after its own failures: the model is down for the others.
-     * Not when a turn of its own worked on it while the plugin was asked
-     * (the review before 1.5.0): the model works, the agent has a home
-     * that is not down, and goes back at the next tick.
+     * It left after its own failures: the model is down for the others
+     * of its machine (1.6.0: not for those of other machines). Not when
+     * a turn of its own worked on it while the plugin was asked (the
+     * review before 1.5.0): the model works, the agent has a home that
+     * is not down, and goes back at the next tick.
      */
-    if (left && !asked.down && row.error)
-      this.markDown(left, "autocode", {
+    if (left && machine && !asked.down && row.error)
+      this.machineDown(left, machine, {
         agent,
         error: asked.error,
         count: n,
@@ -711,7 +821,7 @@ export class Fallbacks {
   /*
    * A turn of an agent worked (`row`: the agent's, before): its count
    * starts again; one that was home on trial has arrived; and a model that
-   * Autocode marked down is up.
+   * Autocode marked down on the agent's machine is up there.
    */
   worked(agent: string, row: any) {
     const fields: Record<string, unknown> = {}
@@ -725,8 +835,9 @@ export class Fallbacks {
       fields.home_tries = 0
     }
     if (Object.keys(fields).length) this.set(agent, fields)
-    const f = this.get(row.model)
-    if (f?.down_by === "autocode") this.markUp(f, "autocode", agent)
+    if (!row.model) return
+    const mark = this.mark(row.model, this.machine(agent))
+    if (mark) this.machineUp(mark, agent)
   }
 
   // An agent's failed turns in a row on its model, counted here.
@@ -810,9 +921,10 @@ export class Fallbacks {
    * The return, at each tick: an agent that is away and between turns (its
    * session rests, it is not paused, not in the error state, its machine
    * is connected) is set back to its home: at once when its home is not
-   * down; else, when Autocode marked it down, once agent.fallback_return
-   * has passed since it left, doubled for each time it went home and
-   * failed there. An agent in the error state on its substitute (that
+   * down; else, when Autocode marked it down on the agent's machine, once
+   * agent.fallback_return has passed since it left, doubled for each time
+   * it went home and failed there. A home that the owner marked down is
+   * not tried by itself. An agent in the error state on its substitute (that
    * failed too, and has no substitute of its own that helped) goes home
    * as soon as its home is not down, and its failed turn is retried there
    * (the review before 1.5.0: it stayed on a model that failed while its
@@ -820,9 +932,18 @@ export class Fallbacks {
    */
   tick() {
     const now = this.now()
+    // a machine that is gone (the server knows no folder of it any more)
+    // loses its marks: no turn there could take them away
+    for (const mark of this.db
+      .query(
+        "SELECT d.* FROM fallback_down d WHERE NOT EXISTS " +
+          "(SELECT 1 FROM hosts h WHERE h.machine = d.machine)",
+      )
+      .all() as Mark[])
+      this.machineUp(mark)
     for (const row of this.db
       .query(
-        `SELECT a.*, s.host_id, s.busy, s.deleted_at, h.online
+        `SELECT a.*, s.host_id, s.busy, s.deleted_at, h.online, h.machine
          FROM agents a JOIN sessions s ON s.id = a.session_id
          JOIN hosts h ON h.id = s.host_id
          WHERE a.home_model IS NOT NULL
@@ -842,11 +963,13 @@ export class Fallbacks {
         continue
       if (!this.capable(row.id)) continue
       const home = this.get(row.home_model)
-      if (home?.down_since != null) {
+      const byHand = home?.down_since != null
+      if (byHand || (home && this.mark(home.model, row.machine))) {
         // in the error state it stays where it is: its home is not known
         // to be any better
         if (row.error) continue
-        if (home.down_by !== "autocode") continue
+        // the owner's mark stays until he takes it away
+        if (byHand) continue
         let wait = 0
         try {
           wait = parseDuration(

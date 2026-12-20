@@ -750,8 +750,13 @@ describe('HelpPage', () => {
       'autocode fallback set MODEL SUBSTITUTE',
       'After agent.fallback_after failed turns in a row (3) the agent goes ' +
         'on with the substitute, and the failed turn is retried at once',
-      'The model is then marked down: every other agent on it moves at its ' +
-        'first failed turn, and your Inbox gets one alert for the outage',
+      // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "a model
+      // marked down per machine"): Autocode's mark is for one machine
+      "The model is then marked down on that agent's machine: every " +
+        'other agent on it there moves at its first failed turn, and your ' +
+        "Inbox gets one alert for that machine's outage",
+      'Agents on other machines stay on the model; a mark by your hand ' +
+        'holds on every machine',
       'An agent goes back to its own model between turns',
     ])
       expect(section(page, 'retries'), part).toContain(part);

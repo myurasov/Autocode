@@ -112,6 +112,34 @@ describe("autocode fallback", () => {
     expect(JSON.parse(out.stdout)).toEqual({ fallbacks: await table() })
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "a model marked
+   * down per machine"): Autocode's mark is of a model on a machine.
+   */
+  test("a model that Autocode marked down: STATE says on which machines", async () => {
+    for (const [machine, since] of [
+      ["spark", 2_000],
+      ["mac", 1_000],
+    ] as const)
+      t.server.db.run(
+        "INSERT INTO fallback_down (model, machine, since, error) " +
+          "VALUES ('gw/opus', ?, ?, 'provider.internal')",
+        [machine, since],
+      )
+    try {
+      const out = await cli(["fallback"])
+      expect(out.code).toBe(0)
+      expect(lines(out.stdout)[3]).toMatch(
+        /^gw\/opus \| direct\/opus \| 0 \| \(default\) \| down on mac, spark since \d{4}-\d\d-\d\d \d\d:\d\d \S+ \(autocode\) \| 0 \| 0$/,
+      )
+      // `up` takes every machine's mark away
+      expect((await cli(["fallback", "up", "gw/opus"])).code).toBe(0)
+      expect((await table())[2].down).toBeNull()
+    } finally {
+      t.server.db.run("DELETE FROM fallback_down")
+    }
+  })
+
   test("down and up mark a model by hand; rm removes its row", async () => {
     let out = await cli(["fallback", "down", "gw/opus"])
     expect(out.code).toBe(0)

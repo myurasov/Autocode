@@ -832,9 +832,12 @@ autocode settings set agent.compact_at \
         but cannot answer a message, set a wake or take a lock. After
         <code>agent.fallback_after</code> failed turns in a row
         (3) the agent goes on with the substitute, and the failed turn is
-        retried at once. The model is then marked down: every other agent on
-        it moves at its first failed turn, and your Inbox gets one alert for
-        the outage. An agent goes back to its own model between turns: when
+        retried at once. The model is then marked down on that agent's
+        machine: every other agent on it there moves at its first failed
+        turn, and your Inbox gets one alert for that machine's outage.
+        Agents on other machines stay on the model; a mark by your hand
+        holds on every machine. An agent goes back to its own model between
+        turns: when
         the model is marked up, or once
         <code>agent.fallback_return</code> (30 minutes) has passed; its next
         turn is the test. <code>autocode fallback</code> shows the table and
@@ -2408,7 +2411,8 @@ autocode job set daily-report --host HOST --model MODEL \
         is how many steps the agent's effort moves on the substitute; choose
         also what an agent without an effort gets. Then click Add. Edit,
         Mark Down or Mark Up, and Remove are in each row. State says whether
-        a model is down, since when, and who marked it: Autocode, or you.
+        a model is down, since when, and who marked it: Autocode, on the
+        machines that it names, or you, for every machine.
         Agents says how many agents run on the model, and how many are away
         from it. The heading says how many models are down, also while the
         part is folded.

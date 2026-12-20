@@ -1270,6 +1270,159 @@ describe("store", () => {
     db.close()
   })
 
+  /*
+   * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "a model marked
+   * down per machine"): Autocode's mark of a model was for the whole
+   * server, on the model's row; it is of a model on a machine now.
+   */
+  test("migration 40 moves a mark of Autocode's to the machines of the agents that are away from the model, with its alert; one with nobody away is dropped and its alert closed; the owner's mark stays", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 39))
+    // a row with what the table demands, and what the test says
+    const add = (table: string, values: Record<string, unknown>) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const all: Record<string, unknown> = {
+        ...Object.fromEntries(
+          must.map((c) => [c.name, c.type === "TEXT" ? "x" : 100]),
+        ),
+        ...values,
+      }
+      const names = Object.keys(all)
+      old
+        .query(
+          `INSERT INTO ${table} (${names.join(", ")}) ` +
+            `VALUES (${names.map(() => "?").join(", ")})`,
+        )
+        .run(...(Object.values(all) as any[]))
+    }
+    // two folders of the machine m, one of n; an agent in each
+    for (const [host, machine] of [
+      ["m:1", "m"],
+      ["m:2", "m"],
+      ["n:1", "n"],
+    ]) {
+      add("hosts", { id: host, machine })
+      add("sessions", { id: `ses_${host}`, host_id: host })
+    }
+    // away from gw/opus: two agents on m, one on n; from gw/gone: nobody
+    add("agents", {
+      id: "a",
+      session_id: "ses_m:1",
+      home_model: "gw/opus",
+    })
+    add("agents", {
+      id: "b",
+      session_id: "ses_m:2",
+      home_model: "gw/opus",
+    })
+    add("agents", {
+      id: "c",
+      session_id: "ses_n:1",
+      home_model: "gw/opus",
+    })
+    for (const id of ["al_1", "al_2", "al_3"])
+      add("inbox", { id, kind: "alert", title: id, created_at: 1 })
+    const mark = (model: string, by: string | null, alert: string | null) =>
+      add("fallbacks", {
+        model,
+        substitute: "direct/x",
+        down_since: 50,
+        down_by: by,
+        down_error: "provider.internal",
+        alert,
+      })
+    mark("gw/opus", "autocode", "al_1")
+    mark("gw/gone", "autocode", "al_2")
+    mark("gw/hand", "owner", null)
+    add("fallbacks", { model: "gw/up", substitute: "direct/x" })
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(40)
+    expect(
+      db.query("SELECT * FROM fallback_down ORDER BY model, machine").all(),
+    ).toEqual([
+      {
+        model: "gw/opus",
+        machine: "m",
+        since: 50,
+        error: "provider.internal",
+        alert: "al_1",
+      },
+      {
+        model: "gw/opus",
+        machine: "n",
+        since: 50,
+        error: "provider.internal",
+        alert: "al_1",
+      },
+    ])
+    // the rows: only the owner's mark is left on them
+    expect(
+      db
+        .query(
+          "SELECT model, down_since, down_by, down_error, alert " +
+            "FROM fallbacks ORDER BY model",
+        )
+        .all(),
+    ).toEqual([
+      {
+        model: "gw/gone",
+        down_since: null,
+        down_by: null,
+        down_error: null,
+        alert: null,
+      },
+      {
+        model: "gw/hand",
+        down_since: 50,
+        down_by: "owner",
+        down_error: "provider.internal",
+        alert: null,
+      },
+      {
+        model: "gw/opus",
+        down_since: null,
+        down_by: null,
+        down_error: null,
+        alert: null,
+      },
+      {
+        model: "gw/up",
+        down_since: null,
+        down_by: null,
+        down_error: null,
+        alert: null,
+      },
+    ])
+    // the alert of the mark that went is closed; the others are open
+    const closed = db
+      .query("SELECT id, closed_at FROM inbox ORDER BY id")
+      .all() as { id: string; closed_at: number | null }[]
+    expect(closed.map((r) => [r.id, r.closed_at === null])).toEqual([
+      ["al_1", true],
+      ["al_2", false],
+      ["al_3", true],
+    ])
+    // closed now, in milliseconds
+    expect(Math.abs(closed[1]!.closed_at! - Date.now())).toBeLessThan(60_000)
+    // one mark for a model on a machine
+    expect(() =>
+      db.run(
+        "INSERT INTO fallback_down (model, machine, since) " +
+          "VALUES ('gw/opus', 'm', 1)",
+      ),
+    ).toThrow()
+    db.close()
+  })
+
   test("who wrote to whom, as the Graph tab asks it, is read from that index alone: no message's text is read, and nothing is sorted", () => {
     const plan = (db: ReturnType<typeof openStore>) =>
       (

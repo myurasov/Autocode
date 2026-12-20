@@ -1270,10 +1270,11 @@ with its own "403 Forbidden" page for a while.
   An alert that you close does not come back while the agent stays in that error.
 - **With no limit on the retries, a wrong key is retried every minute** until you set it right or pause the agent.
   Each retry is refused at once and costs nothing, but it puts a short prompt in the session.
-- **A key that is wrong on one machine only.** A model is marked down for the whole server. When another machine's
-  agent works on the model, the model is up again, and the agent with the wrong key goes back to it and fails
-  there again: three failed turns and a move to the substitute, each time. Set the key right, or turn the
-  fallback off for that agent (`agent.fallback off`) until you have.
+- **A key that is wrong on one machine only** moves the agents of that machine alone: Autocode marks a model down
+  on the machine where it failed, and agents on other machines stay on it. An agent that moved tries its own model
+  again after `agent.fallback_return`, and is back on the substitute at its first failure. Set the key right on
+  that machine. (Through 1.5.4 the mark was for the whole server: a turn that worked on another machine sent the
+  agent with the wrong key home, where it failed three more times.)
 - **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.1 or later.
 
@@ -1297,8 +1298,9 @@ failure, a run that ended with an error.
   error.
 - **A failure that is about one session or one machine only** has this type too: a provider's safeguard that
   flagged a message, a login that is missing on one machine. After three in a row the agent moves, and its model
-  is marked down for the whole server until a turn works on it. For a machine whose login is missing, log in
-  there, or turn `agent.fallback_unknown` `off` for its agents until you have.
+  is marked down on its machine until a turn works on it there; agents on other machines are not moved. For a
+  machine whose login is missing, log in there, or turn `agent.fallback_unknown` `off` for its agents until you
+  have.
 - **Through 1.5.3 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.4 or later.
 
@@ -1465,17 +1467,23 @@ models' names, not which ones you trust.
    agent's machine sets the substitute in place of the next retry prompt.
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
    why.
-4. The model is **marked down**. Every other agent on it then moves at its first failed turn. You get one alert in
-   the Inbox for the outage. It closes when the model works again, when you mark the model yourself, and when you
-   remove its row.
+4. The model is **marked down on the agent's machine**. Every other agent on it there then moves at its first
+   failed turn. You get one alert in the Inbox for that machine's outage. It closes when the model works again
+   there, when you mark the model yourself, and when you remove its row.
+
+**The mark is for one machine.** A key that is wrong on one machine, or a login that is missing there, says nothing
+of the others. So agents on another machine stay on the model. They move only after `agent.fallback_after` failures
+of their own, and the model is then marked down on their machine too, with an alert of its own. A machine is told
+by its name, as the Hosts tab shows it. Through 1.5.4 the mark was for the whole server.
 
 **When it comes back.** An agent remembers its own model and effort. It goes back between turns, never in the
 middle of one:
 
-- at once when its model is marked up;
+- at once when its model is not marked down for it: neither by you, nor by Autocode on its machine;
 - else once `agent.fallback_return` (30 minutes; at most 8 hours) has passed since it left. Its next turn is the
-  test. If the turn works, the model is marked up and the other agents follow. If it fails, the agent is back on
-  the substitute at that first failure, and waits twice as long before it tries again (at most 8 hours).
+  test. If the turn works, the model is marked up on that machine and the other agents there follow. If it fails,
+  the agent is back on the substitute at that first failure, and waits twice as long before it tries again (at
+  most 8 hours).
 - **When the substitute fails too** and has no substitute of its own, the agent is retried there as ever. Once its
   own model is up, it goes home and the failed turn is retried there at once.
 - Nothing is typed into the agent's session while its model is being set: a prompt that waits comes after it.
@@ -1485,11 +1493,15 @@ down yourself; **Mark Up**, or `autocode fallback up MODEL`, marks it up. Both n
 
 - A mark by hand stays until you take it away: while a model is marked down by hand, its agents do not try it
   again by themselves, whatever `agent.fallback_return` says.
+- **Your mark is for the whole server,** on every machine. Mark Down takes the place of the marks that Autocode
+  made, and closes their alerts. Mark Up also takes away every mark that Autocode made on a machine.
 - **When you set an agent's model yourself,** that model is the agent's own from then on: in Autocode (see
   [Changing an Agent's Model](#changing-an-agents-model)) or in OpenCode's own model list. A change of the effort
   alone leaves an agent that is away its own model to go back to.
 
-**What you see.** The table says each model's state, how many agents run on it and how many are away from it. The
+**What you see.** The table says each model's state, how many agents run on it and how many are away from it. A
+model that Autocode marked down says on which machines: `down on M1, M2 since TIME (autocode)` in `autocode
+fallback`, "Down on M1, M2 since TIME, marked by Autocode" on the Settings tab. Your own mark names no machine. The
 Agents tab says under an agent's model which model it is away from, and `autocode agents AGENT --json` has
 `home_model`, `home_effort` and `away_since`. History has `agent.model` with `by: fallback`, and `model.down` and
 `model.up`.
@@ -2232,7 +2244,7 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started. With `overflow: true`: the same two steps of a compaction for a context that is too long |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
-| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with) |
+| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone) |
 | `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten (`model`, `window`, `by`: `owner` or `held`) |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |

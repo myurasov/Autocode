@@ -166,6 +166,27 @@ export class ModelFallback {
     );
   }
 
+  /*
+   * Where a model is down (1.6.0): Autocode's mark is of a model on a
+   * machine, the owner's is for the whole server and names none.
+   */
+  protected where(row: Fallback): string {
+    const machines = row.down?.machines ?? [];
+    return machines.length ? ` on ${machines.join(', ')}` : '';
+  }
+
+  // What a mark on machines means; nothing for the owner's, or none.
+  protected stateTitle(row: Fallback): string | null {
+    const machines = row.down?.machines ?? [];
+    if (!machines.length) return null;
+    return (
+      `Autocode marked the model down on ${machines.join(', ')} only: an ` +
+      'agent there moves at its first failed turn. Agents on other ' +
+      'machines stay on it. A turn that works on it on one of them marks ' +
+      'it up there; Mark Up marks it up on all.'
+    );
+  }
+
   protected agentsTitle(row: Fallback): string {
     const on =
       row.agents === 1

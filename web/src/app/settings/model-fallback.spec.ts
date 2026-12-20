@@ -46,7 +46,12 @@ const row = (change: Record<string, unknown>) => ({
 
 const TABLE = [
   row({ model: DIRECT, substitute: OTHER, shift: 1, effort: 'low', agents: 3 }),
-  row({ down: { since: SINCE, by: 'autocode' }, agents: 1, away: 5 }),
+  // 1.6.0: Autocode's mark is of a model on a machine
+  row({
+    down: { since: SINCE, by: 'autocode', machines: ['mac', 'spark'] },
+    agents: 1,
+    away: 5,
+  }),
   row({
     model: OTHER,
     substitute: 'anthropic/claude-sonnet-5-5',
@@ -110,7 +115,7 @@ describe('ModelFallback', () => {
         GW,
         DIRECT,
         'same',
-        `Down since ${since}, marked by Autocode`,
+        `Down on mac, spark since ${since}, marked by Autocode`,
         '1, 5 away',
       ],
       [
@@ -121,6 +126,20 @@ describe('ModelFallback', () => {
         '2',
       ],
     ]);
+    // 1.6.0: what a mark on machines means; the owner's mark has no
+    // machines, and says nothing more
+    expect(tr(page, GW).querySelector('td.state')!.getAttribute('title')).toBe(
+      'Autocode marked the model down on mac, spark only: an agent there ' +
+        'moves at its first failed turn. Agents on other machines stay on ' +
+        'it. A turn that works on it on one of them marks it up there; ' +
+        'Mark Up marks it up on all.',
+    );
+    expect(
+      tr(page, OTHER).querySelector('td.state')!.getAttribute('title'),
+    ).toBeNull();
+    expect(
+      tr(page, DIRECT).querySelector('td.state')!.getAttribute('title'),
+    ).toBeNull();
     // a model as every table shows one: its provider in grey
     const model = tr(page, GW).querySelector('td.model app-model')!;
     expect(text(model.querySelector('.provider'))).toBe('gateway/');

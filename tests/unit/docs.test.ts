@@ -1515,3 +1515,33 @@ test("the reference says how a row names the substitute's effort, and what a pro
   ])
     expect(ref, part).toContain(part)
 })
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of the model
+ * fallback's refinements: "a model marked down per machine"). Through
+ * 1.5.4 the reference said that a model is marked down for the whole
+ * server, and what that did to an agent whose key is wrong on one
+ * machine only.
+ */
+test("the reference says that Autocode marks a model down on one machine, and that the owner's mark holds on all", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "The model is **marked down on the agent's machine**. Every other " +
+      "agent on it there then moves at its first failed turn.",
+    "**The mark is for one machine.** A key that is wrong on one machine, " +
+      "or a login that is missing there, says nothing of the others",
+    "- at once when its model is not marked down for it: neither by you, " +
+      "nor by Autocode on its machine;",
+    "**Your mark is for the whole server,** on every machine.",
+    "Mark Up also takes away every mark that Autocode made on a machine.",
+    "`down on M1, M2 since TIME (autocode)`",
+    "**A key that is wrong on one machine only** moves the agents of that " +
+      "machine alone",
+    "its model is marked down on its machine until a turn works on it " +
+      "there; agents on other machines are not moved",
+    "by Autocode: the `machine` it is down on",
+  ])
+    expect(ref, part).toContain(part)
+  // what it said through 1.5.4
+  expect(ref).not.toContain("is marked down for the whole server")
+})

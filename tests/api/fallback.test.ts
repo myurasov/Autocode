@@ -306,28 +306,41 @@ describe("an agent whose model keeps failing", () => {
       ],
     ])
     expect(await row()).toMatchObject({
-      down: { since: new Date(t.clock.now()).toISOString(), by: "autocode" },
+      // 1.6.0: on the machine of the agent that left it
+      down: {
+        since: new Date(t.clock.now()).toISOString(),
+        by: "autocode",
+        machines: ["m"],
+      },
       agents: 0,
       away: 1,
     })
     expect(await kinds("model.down")).toEqual([
       [
         "team:a",
-        { model: HOME, substitute: SUB, by: "autocode", error: INTERNAL },
+        {
+          model: HOME,
+          substitute: SUB,
+          by: "autocode",
+          machine: "m",
+          error: INTERNAL,
+        },
       ],
     ])
     expect(await alerts()).toEqual([
-      `Model ${HOME} is down (${INTERNAL}): its agents go on with ${SUB}`,
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
     ])
     const item = (await owner("GET", "/v1/inbox")).body.items[0]
     expect(item.body).toBe(
       `The turns of team:a failed 3 times in a row on ${HOME}. Each agent ` +
-        "on it moves when a turn of its own fails, and goes back between " +
-        "turns once the model is up again: an agent tries its own model " +
-        "after agent.fallback_return (0: never by itself), and a turn " +
-        "that works on it marks it up. This alert closes then. To end it " +
-        "by hand: Mark Up in Model Fallback on the Settings tab, or " +
-        `\`autocode fallback up ${HOME}\`.`,
+        "on it on m moves when a turn of its own fails, and goes back " +
+        "between turns once the model is up again there: an agent tries " +
+        "its own model after agent.fallback_return (0: never by itself), " +
+        "and a turn that works on it there marks it up. This alert " +
+        "closes then. Agents on other machines are not moved: the mark " +
+        "is for m alone. To end it by hand: Mark Up in Model Fallback on " +
+        `the Settings tab, or \`autocode fallback up ${HOME}\`.`,
     )
     // the retry's turn works on the substitute: the agent is well, and
     // away; its home is still down
@@ -373,19 +386,21 @@ describe("an agent whose model keeps failing", () => {
     // the plugin's answer is taken at the next tick
     expect(types(await sent())).toEqual(["inject"])
     expect(await alerts()).toEqual([
-      `Model ${HOME} is down (${INTERNAL}): its agents go on with ${SUB}`,
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
     ])
     const item = (await owner("GET", "/v1/inbox")).body.items[0]
     expect(item.body).toBe(
       `The turns of team:a failed 3 times in a row on ${HOME}. OpenCode ` +
         "said:\n\n    503 from the gateway: no healthy upstream\n\n" +
         "Each agent " +
-        "on it moves when a turn of its own fails, and goes back between " +
-        "turns once the model is up again: an agent tries its own model " +
-        "after agent.fallback_return (0: never by itself), and a turn " +
-        "that works on it marks it up. This alert closes then. To end it " +
-        "by hand: Mark Up in Model Fallback on the Settings tab, or " +
-        `\`autocode fallback up ${HOME}\`.`,
+        "on it on m moves when a turn of its own fails, and goes back " +
+        "between turns once the model is up again there: an agent tries " +
+        "its own model after agent.fallback_return (0: never by itself), " +
+        "and a turn that works on it there marks it up. This alert " +
+        "closes then. Agents on other machines are not moved: the mark " +
+        "is for m alone. To end it by hand: Mark Up in Model Fallback on " +
+        `the Settings tab, or \`autocode fallback up ${HOME}\`.`,
     )
   })
 
@@ -669,7 +684,7 @@ describe("the return", () => {
     await succeeds()
     expect((await row()).down).toBeNull()
     expect(await kinds("model.up")).toEqual([
-      ["team:a", { model: HOME, by: "autocode" }],
+      ["team:a", { model: HOME, by: "autocode", machine: "m" }],
     ])
     expect(await alerts()).toEqual([])
   })
@@ -732,8 +747,9 @@ describe("the return", () => {
     // up by the owner's hand, long before agent.fallback_return
     expect((await set({ model: HOME, down: false })).status).toBe(200)
     expect((await row()).down).toBeNull()
+    // (1.6.0: his Mark Up took the machine's mark away)
     expect(await kinds("model.up")).toEqual([
-      [null, { model: HOME, by: "owner" }],
+      [null, { model: HOME, by: "owner", machines: ["m"] }],
     ])
     expect(await alerts()).toEqual([])
     const back = await sent()
@@ -1121,7 +1137,8 @@ describe("a refused request (1.5.1)", () => {
     expect(now.error).toBeUndefined()
     // the model's alert stays; the agent's own closed as it worked again
     expect(await alerts()).toEqual([
-      `Model ${HOME} is down (${INTERNAL}): its agents go on with ${SUB}`,
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
     ])
   })
 
@@ -1148,10 +1165,17 @@ describe("a refused request (1.5.1)", () => {
     await succeeds("team:a", { model: SUB, effort: "xhigh" })
     expect((await kinds("model.down")).at(-1)).toEqual([
       "team:a",
-      { model: HOME, substitute: SUB, by: "autocode", error: AUTH },
+      {
+        model: HOME,
+        substitute: SUB,
+        by: "autocode",
+        machine: "m",
+        error: AUTH,
+      },
     ])
     expect(await alerts()).toEqual([
-      `Model ${HOME} is down (${AUTH}): its agents go on with ${SUB}`,
+      `Model ${HOME} is down on m (${AUTH}): its agents there go on with ` +
+        SUB,
     ])
   })
 
@@ -1286,11 +1310,18 @@ describe("a failure OpenCode cannot name (1.5.4)", () => {
     expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
     expect((await kinds("model.down")).at(-1)).toEqual([
       "team:a",
-      { model: HOME, substitute: SUB, by: "autocode", error: UNKNOWN },
+      {
+        model: HOME,
+        substitute: SUB,
+        by: "autocode",
+        machine: "m",
+        error: UNKNOWN,
+      },
     ])
     // the agent's own alert closed as it worked again; the model's stays
     expect(await alerts()).toEqual([
-      `Model ${HOME} is down (${UNKNOWN}): its agents go on with ${SUB}`,
+      `Model ${HOME} is down on m (${UNKNOWN}): its agents there go on ` +
+        `with ${SUB}`,
     ])
   })
 
@@ -1550,5 +1581,285 @@ describe("a substitute on a provider without Autocode's tools (1.6.0)", () => {
     // a mark or a removal does not warn again
     const down = await set({ model: "gw/gpt-9", down: true })
     expect("warning" in down.body).toBe(false)
+  })
+})
+
+/*
+ * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", to a list whose sixth
+ * item had "a model marked down per machine"). Through 1.5.4 Autocode's
+ * mark held for the whole server: a key that was wrong on one machine
+ * moved the agents of every machine at their first failure, and a turn
+ * that worked on another machine marked the model up, so that the agent
+ * with the wrong key went home and failed there again. Now Autocode's
+ * mark is of a model ON A MACHINE; the owner's mark by hand stays for the
+ * whole server.
+ */
+describe("a model down on one machine (1.6.0)", () => {
+  // a second machine, n, with an agent of its own on the same model
+  const OTHER = "n:1"
+  const sentTo = async (host: string) => {
+    t.server.tick()
+    return instructions(t, host)
+  }
+  const failsOn = (host: string, id: string) =>
+    report(t, host, [
+      { type: "turn.started", session: SESSION[id] },
+      {
+        type: "turn.ended",
+        session: SESSION[id],
+        outcome: "failed",
+        error: INTERNAL,
+      },
+    ])
+  const succeedsOn = (
+    host: string,
+    id: string,
+    more: Record<string, unknown> = {},
+  ) =>
+    report(t, host, [
+      { type: "turn.started", session: SESSION[id] },
+      step(id, more),
+      { type: "turn.ended", session: SESSION[id], outcome: "succeeded" },
+    ])
+  const retriedOn = async (host: string) => {
+    t.clock.advance(MIN)
+    const out = await sentTo(host)
+    expect(types(out)).toEqual(["inject"])
+    await ack(t, host, out[0].id, { ok: true })
+  }
+  // An agent of the other machine leaves the model after its own three
+  // failures, and works on the substitute.
+  async function awayOn(host: string, id: string) {
+    await failsOn(host, id)
+    expect(types(await sentTo(host))).toEqual([])
+    await retriedOn(host)
+    await failsOn(host, id)
+    await retriedOn(host)
+    await failsOn(host, id)
+    const ask = await sentTo(host)
+    expect(types(ask)).toEqual(["model"])
+    await ack(t, host, ask[0].id, { changed: true, model: SUB, effort: "max" })
+    const retry = await sentTo(host)
+    expect(types(retry)).toEqual(["inject"])
+    await ack(t, host, retry[0].id, { ok: true })
+    await succeedsOn(host, id, { model: SUB, effort: "max" })
+  }
+  const marks = () =>
+    t.server.db
+      .query("SELECT model, machine FROM fallback_down ORDER BY machine")
+      .all()
+
+  beforeEach(async () => {
+    SESSION["team:c"] = "ses_c"
+    await hello(t, OTHER, { plugin: { version: "1.5.0-build150" } })
+    await registered(t, OTHER, "ses_c", "team:c")
+    for (const i of await instructions(t, OTHER)) await ack(t, OTHER, i.id)
+    await succeedsOn(OTHER, "team:c")
+    await joins("team:b")
+  })
+
+  test("the mark is for the machine of the agent that left: an agent on another machine is retried on its own model, and leaves after its own failures; each machine has its alert", async () => {
+    await away("team:a")
+    const first = t.clock.now()
+    expect((await row()).down).toEqual({
+      since: new Date(first).toISOString(),
+      by: "autocode",
+      machines: ["m"],
+    })
+    expect(marks()).toEqual([{ model: HOME, machine: "m" }])
+    // an agent of the same machine moves at its first failure
+    await fails("team:b")
+    expect(types(await sent())).toEqual(["model"])
+    // one on the other machine does not: its failure is retried there,
+    // and it takes three of its own
+    await awayOn(OTHER, "team:c")
+    expect((await agent("team:c")).home_model).toBe(HOME)
+    expect((await row()).down).toEqual({
+      // the earliest of the two
+      since: new Date(first).toISOString(),
+      by: "autocode",
+      machines: ["m", "n"],
+    })
+    expect(marks()).toEqual([
+      { model: HOME, machine: "m" },
+      { model: HOME, machine: "n" },
+    ])
+    expect((await alerts()).sort()).toEqual([
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+      `Model ${HOME} is down on n (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+    ])
+    expect(await kinds("model.down")).toEqual([
+      [
+        "team:a",
+        {
+          model: HOME,
+          substitute: SUB,
+          by: "autocode",
+          machine: "m",
+          error: INTERNAL,
+        },
+      ],
+      [
+        "team:c",
+        {
+          model: HOME,
+          substitute: SUB,
+          by: "autocode",
+          machine: "n",
+          error: INTERNAL,
+        },
+      ],
+    ])
+  })
+
+  test("a turn that works on the model on another machine leaves the mark; one on the marked machine takes it away, and closes that machine's alert alone", async () => {
+    await away("team:a")
+    await awayOn(OTHER, "team:c")
+    const second = (
+      t.server.db
+        .query("SELECT since FROM fallback_down WHERE machine = 'n'")
+        .get() as { since: number }
+    ).since
+    // team:b works on the model, on m
+    await succeeds("team:b")
+    expect((await row()).down).toEqual({
+      since: new Date(second).toISOString(),
+      by: "autocode",
+      machines: ["n"],
+    })
+    expect(await kinds("model.up")).toEqual([
+      ["team:b", { model: HOME, by: "autocode", machine: "m" }],
+    ])
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down on n (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+    ])
+    // the return is by the agent's own machine: team:a goes home at
+    // once, team:c stays until agent.fallback_return has passed
+    t.server.tick()
+    const back = await instructions(t, HOST)
+    expect(types(back)).toEqual(["model"])
+    expect(back[0].payload).toMatchObject({ session: "ses_a", model: HOME })
+    expect(types(await instructions(t, OTHER))).toEqual([])
+    // and a turn of team:a at home, on m, does not mark n up
+    await ack(t, HOST, back[0].id, {
+      changed: true,
+      model: HOME,
+      effort: "high",
+    })
+    await succeeds("team:a")
+    expect((await row()).down).toMatchObject({ machines: ["n"] })
+  })
+
+  test("the owner's Mark Up takes away every machine's mark, and the agents of each go home", async () => {
+    await away("team:a")
+    await awayOn(OTHER, "team:c")
+    expect((await set({ model: HOME, down: false })).status).toBe(200)
+    expect((await row()).down).toBeNull()
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+    expect(await kinds("model.up")).toEqual([
+      [null, { model: HOME, by: "owner", machines: ["m", "n"] }],
+    ])
+    // marked up with nothing down: nothing happens
+    expect((await set({ model: HOME, down: false })).status).toBe(200)
+    expect((await kinds("model.up")).length).toBe(1)
+    t.server.tick()
+    for (const [host, session] of [
+      [HOST, "ses_a"],
+      [OTHER, "ses_c"],
+    ] as const) {
+      const back = await instructions(t, host)
+      expect(types(back)).toEqual(["model"])
+      expect(back[0].payload).toMatchObject({ session, model: HOME })
+    }
+  })
+
+  test("the owner's Mark Down holds for every machine, and takes Autocode's marks into it: their alerts close, and no mark of Autocode's is made beside it", async () => {
+    await away("team:a")
+    const since = t.clock.now()
+    t.clock.advance(5 * MIN)
+    expect((await set({ model: HOME, down: true })).status).toBe(200)
+    // for the whole server, since the time of the mark it took
+    expect((await row()).down).toEqual({
+      since: new Date(since).toISOString(),
+      by: "owner",
+    })
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+    expect((await kinds("model.down")).at(-1)).toEqual([
+      null,
+      { model: HOME, substitute: SUB, by: "owner" },
+    ])
+    // so the agent of the other machine moves at its first failure, and
+    // is told the error the model went down with
+    await failsOn(OTHER, "team:c")
+    const ask = await sentTo(OTHER)
+    expect(types(ask)).toEqual(["model"])
+    expect(ask[0].payload).toMatchObject({ session: "ses_c", model: SUB })
+    await ack(t, OTHER, ask[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "max",
+    })
+    const retry = await sentTo(OTHER)
+    expect(retry[0].payload.text).toContain(
+      `${HOME} is down (${INTERNAL}). You go back`,
+    )
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+    // a turn that works on the model, on either machine, leaves his mark
+    await succeeds("team:b")
+    expect((await row()).down).toMatchObject({ by: "owner" })
+  })
+
+  test("a row that is removed takes its marks and their alerts with it; a machine that is gone loses its marks", async () => {
+    await away("team:a")
+    await awayOn(OTHER, "team:c")
+    // the machine n says hello under another name: no folder of n is
+    // known any more
+    await hello(t, OTHER, {
+      machine: "renamed",
+      plugin: { version: "1.5.0-build150" },
+    })
+    t.server.tick()
+    expect(marks()).toEqual([{ model: HOME, machine: "m" }])
+    expect((await kinds("model.up")).at(-1)).toEqual([
+      null,
+      { model: HOME, by: "autocode", machine: "n", gone: true },
+    ])
+    expect(await alerts()).toEqual([
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+    ])
+    expect((await set({ model: HOME, remove: true })).status).toBe(200)
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
+    // set again, the row is up
+    await set({ model: HOME, substitute: SUB })
+    expect((await row()).down).toBeNull()
+  })
+
+  test("marks that share an alert (as after the upgrade): it closes with the last of them", async () => {
+    await away("team:a")
+    const alert = (
+      t.server.db
+        .query("SELECT alert FROM fallback_down WHERE machine = 'm'")
+        .get() as { alert: string }
+    ).alert
+    expect(alert).toBeTruthy()
+    t.server.db.run(
+      "INSERT INTO fallback_down (model, machine, since, error, alert) " +
+        "VALUES (?, 'n', ?, ?, ?)",
+      [HOME, t.clock.now(), INTERNAL, alert],
+    )
+    await succeeds("team:b")
+    expect(marks()).toEqual([{ model: HOME, machine: "n" }])
+    expect((await alerts()).length).toBe(1)
+    await succeedsOn(OTHER, "team:c")
+    expect(marks()).toEqual([])
+    expect(await alerts()).toEqual([])
   })
 })

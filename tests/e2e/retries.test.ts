@@ -465,12 +465,15 @@ test("a model that keeps failing: the agent goes on with its substitute and is t
         was_model: HOME,
         by: "fallback",
       })
-      // the model is down, by Autocode, with one alert for the outage
-      expect((await table()).down, node).toMatchObject({ by: "autocode" })
+      // the model is down, by Autocode, with one alert for the outage;
+      // 1.6.0: on the machine of the agent that left it, and no other
+      const down = (await table()).down
+      expect(down, node).toMatchObject({ by: "autocode" })
+      expect(down.machines?.length, node).toBe(1)
       expect((await alerts()).length, node).toBe(1)
       expect((await alerts())[0].title, node).toBe(
-        `Model ${HOME} is down (provider.internal): its agents go on with ` +
-          SUB,
+        `Model ${HOME} is down on ${down.machines[0]} ` +
+          `(provider.internal): its agents there go on with ${SUB}`,
       )
       // no request goes to the model that is down meanwhile
       const old = (await asked("main")).length

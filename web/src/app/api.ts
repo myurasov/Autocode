@@ -115,8 +115,9 @@ export interface Agent {
  * model's place when it keeps failing, how the agent's effort moves
  * (-2 to 2 steps), what an agent without an effort gets (null: the
  * substitute's default), whether the model is down (since when, and by
- * whom: autocode or owner), how many agents run on it and how many are
- * away from it.
+ * whom: autocode or owner; 1.6.0: Autocode's mark is of a model on a
+ * machine, and `machines` names those), how many agents run on it and how
+ * many are away from it.
  */
 export interface Fallback {
   model: string;
@@ -129,7 +130,7 @@ export interface Fallback {
   // 1.6.0: the substitute is on a provider where a session has none of
   // Autocode's tools
   toolless?: boolean;
-  down: { since: string; by: string } | null;
+  down: { since: string; by: string; machines?: string[] } | null;
   agents: number;
   away: number;
 }

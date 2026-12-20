@@ -22,6 +22,18 @@ function usage(): never {
   throw new CliError(`usage: autocode ${USE}\n       autocode ${USE_ALWAYS}`, 2)
 }
 
+/*
+ * A row's STATE: up, or down since when and by whom. Autocode's mark is
+ * of a model on a machine (1.6.0): it says on which.
+ */
+function state(
+  down: { since: string; by: string; machines?: string[] } | null,
+): string {
+  if (!down) return "up"
+  const where = down.machines?.length ? ` on ${down.machines.join(", ")}` : ""
+  return `down${where} since ${local(down.since)} (${down.by})`
+}
+
 function print(args: Parsed, data: unknown, text: () => string) {
   console.log(
     args.switches.has("json") ? JSON.stringify(data, null, 2) : text(),
@@ -231,7 +243,7 @@ export async function fallback(args: Parsed): Promise<number> {
             // 1.6.0: a row that names the effort for every agent
             r.always ? `=${r.always}` : signed(r.shift),
             r.always ? "—" : (r.effort ?? "(default)"),
-            r.down ? `down since ${local(r.down.since)} (${r.down.by})` : "up",
+            state(r.down),
             String(r.agents),
             String(r.away),
           ]),

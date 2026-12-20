@@ -1083,6 +1083,15 @@ export const MIGRATIONS: string[] = [
    * - fallbacks.always: the effort that every agent gets on a row's
    *   substitute, in place of the shift ("let a row name the effort on
    *   the substitute, for providers whose efforts have their own names").
+   * - fallback_down: Autocode's mark of a model ON A MACHINE ("a model
+   *   marked down per machine"): since, the error it went down with,
+   *   and the owner's alert about it. The owner's mark by hand stays on
+   *   the model's row (fallbacks.down_since, down_by 'owner'), for the
+   *   whole server. A mark of Autocode's from before, which was on the
+   *   row too, moves to the machines of the agents that are away from
+   *   the model, with its alert (several marks may carry one alert: it
+   *   closes with the last of them); one with no agent away is dropped,
+   *   and its alert closed here.
    */
   `
   ALTER TABLE agents ADD COLUMN error_message TEXT;
@@ -1099,6 +1108,36 @@ export const MIGRATIONS: string[] = [
     learned_at INTEGER,
     alert TEXT
   );
+  CREATE TABLE fallback_down (
+    model TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    error TEXT,
+    alert TEXT,
+    PRIMARY KEY (model, machine)
+  );
+  INSERT INTO fallback_down (model, machine, since, error, alert)
+    SELECT f.model, h.machine, f.down_since, f.down_error, f.alert
+    FROM fallbacks f
+    JOIN agents a ON a.home_model = f.model
+    JOIN sessions s ON s.id = a.session_id
+    JOIN hosts h ON h.id = s.host_id
+    WHERE f.down_since IS NOT NULL
+    AND COALESCE(f.down_by, 'autocode') <> 'owner'
+    GROUP BY f.model, h.machine;
+  UPDATE inbox SET closed_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    WHERE kind = 'alert' AND closed_at IS NULL AND id IN (
+      SELECT f.alert FROM fallbacks f
+      WHERE f.down_since IS NOT NULL AND f.alert IS NOT NULL
+      AND COALESCE(f.down_by, 'autocode') <> 'owner'
+      AND NOT EXISTS (
+        SELECT 1 FROM fallback_down d WHERE d.model = f.model
+      )
+    );
+  UPDATE fallbacks
+    SET down_since = NULL, down_by = NULL, down_error = NULL, alert = NULL
+    WHERE down_since IS NOT NULL
+    AND COALESCE(down_by, 'autocode') <> 'owner';
   `,
 ]
 

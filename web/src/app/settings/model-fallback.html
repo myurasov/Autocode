@@ -15,7 +15,8 @@
       When an agent's turns keep failing on a model
       (<code title="agent.fallback_after">fallback_after</code> in a row), the
       agent goes on with the model's substitute, and the failed turn is
-      retried at once. The model is then marked down: the other agents on it
+      retried at once. The model is then marked down on that machine: the
+      other agents on it there
       move at their first failed turn. An agent goes back to its own model
       and effort between turns, once the model works again. Effort moves the
       agent's effort by that many steps along none, minimal, low, medium,
@@ -77,9 +78,15 @@
                     }
                   }
                 </td>
-                <td class="state" [class.down]="r.down">
+                <!-- Autocode's mark is of a model on a machine (1.6.0):
+                     the cell says on which -->
+                <td
+                  class="state"
+                  [class.down]="r.down"
+                  [attr.title]="stateTitle(r)"
+                >
                   @if (r.down; as d) {
-                    <span class="dot off"></span>Down since
+                    <span class="dot off"></span>Down{{ where(r) }} since
                     <span
                       class="time"
                       [title]="d.since"
