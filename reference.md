@@ -198,12 +198,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.2-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.3-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.2/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.2-build1` runs the release `v1.6.2`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.3/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.3-build1` runs the release `v1.6.3`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -257,7 +257,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.2-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.3-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -361,7 +361,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -806,7 +806,8 @@ What its exit code means:
   check failed, the start of its output, the check's command, and what to do (find out why and mend it, also if it
   works again by now; set the wake again or cancel it; tell you if the cause is not its own to mend). The alert
   says that the agent was told. Both come once for each run of failures: the count starts over when a check
-  exits 0 or 1. The agent is told also when you set the wake, since the check runs in its folder.
+  exits 0 or 1, and when the wake is set again. The agent is told also when you set the wake, since the check
+  runs in its folder.
 - One check runs at a time per wake. If the wake falls due again meanwhile, the two count as one.
 - **A check may do the routine pass.** A wake that mostly finds nothing to do costs a whole turn each time. Put
   its script in the check instead: the script does what needs no judgement and exits 1, and it exits 0, with what

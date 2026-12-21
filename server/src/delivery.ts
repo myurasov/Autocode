@@ -980,8 +980,11 @@ export class Delivery {
       [
         `The check of your wake "${wake}" failed 3 times in a row, so the ` +
           `wake did not run those times. Last: ${why}.`,
-        said ? `Its output:\n${said}` : "It printed nothing.",
-        `The check: ${String(command ?? "")}`,
+        // quoted, like a check's output in a wake's prompt and like every
+        // text that is not Autocode's own (the review before 1.6.3: what
+        // a check prints could pass for a section of the prompt)
+        said ? `Its output:\n${quote(said)}` : "It printed nothing.",
+        `The check:\n${quote(String(command ?? ""))}`,
         "Find out why it failed and mend it, also if it works again by " +
           "now: run it in your shell, in your folder. A check exits 0 to " +
           "wake you and 1 to skip a run quietly; any other exit, or " +
