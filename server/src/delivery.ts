@@ -939,16 +939,61 @@ export class Delivery {
         data: { name: item.wake, why, output: String(result?.output ?? "") },
       })
       // one alert per streak: the count goes back to 0 once a check runs
-      if (failures === 3)
+      if (failures === 3) {
+        const output = String(result?.output ?? "").slice(0, 2000)
         this.inbox.open("alert", {
           agent: row.id,
           title:
             `Wake "${item.wake}" of ${row.id}: ` +
             "its check failed 3 times in a row",
-          body: `Last: ${why}. ${String(result?.output ?? "").slice(0, 2000)}`,
+          body:
+            `Last: ${why}. ${output}\n\n` +
+            `Autocode told ${row.id} and asked it to mend the check.`,
         })
+        this.checkFails(row.id, item.wake, why, output, item.check_cmd)
+      }
     }
     return running
+  }
+
+  /*
+   * A wake's check failed three times in a row: its agent is told, and
+   * asked to mend it (1.6.3; the owner, 2026-12-21: "i got alert ... its
+   * check failed 3 times in a row ... but [the agent] did not seem to have
+   * acted on it / when such failures repeat, agent who snet them should me
+   * messaged and asked for a fix"). A failed check starts no turn, so only
+   * the owner heard of it. Once for each streak, with the owner's alert;
+   * also when the owner set the wake: the check runs in the agent's folder.
+   */
+  private checkFails(
+    agent: string,
+    wake: string,
+    why: string,
+    output: string,
+    command: unknown,
+  ) {
+    const said = output.trim()
+    const byOwner = this.wakes.row(agent, wake)?.set_by === "owner"
+    this.messages().notice(
+      agent,
+      `the check of your wake "${wake}" failed 3 times in a row`,
+      [
+        `The check of your wake "${wake}" failed 3 times in a row, so the ` +
+          `wake did not run those times. Last: ${why}.`,
+        said ? `Its output:\n${said}` : "It printed nothing.",
+        `The check: ${String(command ?? "")}`,
+        "Find out why it failed and mend it, also if it works again by " +
+          "now: run it in your shell, in your folder. A check exits 0 to " +
+          "wake you and 1 to skip a run quietly; any other exit, or " +
+          "running past its time limit, is a failure. Then set the wake " +
+          "again with the mended check (autocode_wake action=set with the " +
+          "same name replaces it), or cancel it if it is no longer needed. " +
+          "If the cause is not yours to mend, tell the owner what you " +
+          "found." +
+          (byOwner ? " The owner set this wake." : "") +
+          " The owner has an alert about this.",
+      ].join("\n\n"),
+    )
   }
 
   /*

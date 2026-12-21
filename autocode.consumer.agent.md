@@ -249,7 +249,9 @@ worth waking you for. It costs no model calls.
   or running past its time limit (`agent.check_timeout`, 60 s by
   default, or the wake's own; then the whole process group is
   stopped), is a failed check: the run is skipped, and three failures
-  in a row open an alert in the owner's inbox.
+  in a row open an alert in the owner's inbox. You are then told too,
+  in a notice with the check's output: find out why it failed and mend
+  it, also if it works again by now.
 - One check at a time per wake; runs that fall due while it runs are
   the same run.
 - A check may do the routine pass itself. Put the script that looks

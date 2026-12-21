@@ -464,21 +464,90 @@ describe("checks", () => {
     expect(prompt.payload.text).toContain("now")
   })
 
-  test("three failed checks in a row open an inbox alert", async () => {
+  /*
+   * The agent is told too since 1.6.3 (the owner, 2026-12-21: "i got alert
+   * ... its check failed 3 times in a row ... but [the agent] did not seem
+   * to have acted on it / when such failures repeat, agent who snet them
+   * should me messaged and asked for a fix"): a failed check starts no
+   * turn, so the agent never knew.
+   */
+  test("three failed checks in a row open an inbox alert, and the agent is told and asked to mend the check", async () => {
     for (const result of [
       { exit: 2, output: "boom" },
       { exit: null, output: "", timed_out: true },
-      { exit: 127, output: "not found" },
     ])
       expect(await checkThen(result)).toEqual([])
+    // the third: the alert, and a notice to the agent in a turn of its own
+    const [prompt, ...more] = await checkThen({
+      exit: 127,
+      output: "not found",
+    })
+    expect(more).toEqual([])
     const inbox = await owner("GET", "/v1/inbox")
     expect(inbox.body.items).toEqual([
       expect.objectContaining({
         kind: "alert",
         agent: "team:a",
         title: 'Wake "w" of team:a: its check failed 3 times in a row',
+        body:
+          "Last: exit 127. not found\n\n" +
+          "Autocode told team:a and asked it to mend the check.",
       }),
     ])
+    const text = prompt.payload.text as string
+    // Autocode's own notice: its subject is the prompt's first line
+    expect(
+      text.startsWith(
+        '[autocode] the check of your wake "w" failed 3 times in a row\n\n',
+      ),
+    ).toBe(true)
+    for (const part of [
+      'The check of your wake "w" failed 3 times in a row, so the wake ' +
+        "did not run those times. Last: exit 127.",
+      "\n\nIts output:\nnot found\n\n",
+      "\n\nThe check: ./has-work.sh\n\n",
+      "Find out why it failed and mend it, also if it works again by now",
+      "autocode_wake action=set with the same name replaces it",
+      "tell the owner what you found",
+      "The owner has an alert about this.",
+    ])
+      expect(text, part).toContain(part)
+    // the wake itself did not run
+    expect(text).not.toContain("Work.")
+    await turn()
+    // once for each streak: a fourth failure says nothing more
+    expect(await checkThen({ exit: 2, output: "boom" })).toEqual([])
+    expect((await owner("GET", "/v1/inbox")).body.items.length).toBe(1)
+    // a check that runs ends the streak; three more failures tell again
+    expect(await checkThen({ exit: 1, output: "" })).toEqual([])
+    for (const n of [1, 2])
+      expect(await checkThen({ exit: 3, output: "" }), String(n)).toEqual([])
+    const [again] = await checkThen({ exit: 3, output: "" })
+    expect(again.payload.text).toContain("Last: exit 3.")
+    expect(again.payload.text).toContain("\n\nIt printed nothing.\n\n")
+    expect((await owner("GET", "/v1/inbox")).body.items.length).toBe(2)
+  })
+
+  test("1.6.3: a wake that the owner set: its agent is told all the same, and that the owner set it; a check that timed out says so", async () => {
+    await owner("PUT", "/v1/agents/team:a/wakes/w", {
+      text: "Work.",
+      trigger: "every 1m",
+      check: "./has-work.sh",
+    })
+    for (const n of [1, 2])
+      expect(
+        await checkThen({ exit: null, output: "", timed_out: true }),
+        String(n),
+      ).toEqual([])
+    const [prompt] = await checkThen({
+      exit: null,
+      output: "half a line",
+      timed_out: true,
+    })
+    const text = prompt.payload.text as string
+    expect(text).toContain("Last: timed out.")
+    expect(text).toContain("\n\nIts output:\nhalf a line\n\n")
+    expect(text).toContain("The owner set this wake.")
   })
 })
 

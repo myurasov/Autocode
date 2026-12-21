@@ -798,9 +798,15 @@ What its exit code means:
 |---|---|
 | 0 | The agent is woken. The start of the check's output is quoted in the prompt: stdout, then stderr, up to `agent.check_output` characters (2000) |
 | 1 | The wake is skipped quietly this time: no prompt, no model call. It does not count toward `agent.min_interval` |
-| any other | A failed check: the wake is skipped this time. Three failures in a row open an alert in your Inbox |
+| any other | A failed check: the wake is skipped this time. Three failures in a row open an alert in your Inbox, and the agent is told and asked to mend the check |
 | none, after its time limit | The check and the commands it started are stopped. It counts as a failed check. The limit is `agent.check_timeout` (60 s), or the wake's own |
 
+- **A check that keeps failing is the agent's to mend.** A failed check starts no turn, so the agent would never
+  know. Since 1.6.3, at the third failure in a row Autocode sends the agent a notice with the alert: how the last
+  check failed, the start of its output, the check's command, and what to do (find out why and mend it, also if it
+  works again by now; set the wake again or cancel it; tell you if the cause is not its own to mend). The alert
+  says that the agent was told. Both come once for each run of failures: the count starts over when a check
+  exits 0 or 1. The agent is told also when you set the wake, since the check runs in its folder.
 - One check runs at a time per wake. If the wake falls due again meanwhile, the two count as one.
 - **A check may do the routine pass.** A wake that mostly finds nothing to do costs a whole turn each time. Put
   its script in the check instead: the script does what needs no judgement and exits 1, and it exits 0, with what
