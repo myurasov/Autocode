@@ -1688,10 +1688,11 @@ describe("the plugin in-process, tier 0b", () => {
     // the owner types while it runs; OpenCode goes on with the prompt in
     // the same execution, with no idle between
     fake.emit(typed("msg_ses_ty_2"))
+    // (OpenCode 2.4.5 names the input with a compaction's start and with
+    // its failure, not with its end: the plugin remembers it)
     fake.emit(
       event("session.compaction.ended", {
         reason: "manual",
-        inputID: input,
         text: "## Objective\n- (none)\n",
       }),
     )
@@ -1720,6 +1721,45 @@ describe("the plugin in-process, tier 0b", () => {
     expect(causes).toContainEqual(["owner", 2, 0.5])
     expect((await history("session.compact.done")).length).toBe(1)
     expect((await history("session.compacted")).length).toBe(1)
+  })
+
+  /*
+   * The end of a compaction names no input in OpenCode 2.4.5: the plugin
+   * says the one that its start named. So the owner's own compaction, which
+   * runs while Autocode's waits behind it, is not taken for Autocode's.
+   */
+  test("the end of another input's compaction is not Autocode's: the plugin says which input ended", async () => {
+    const dir = join(root, "work-164-other")
+    const id = "inproc:cother"
+    const { fake, event, history, input } = await compacting(dir, "ses_co", id)
+    const compactingNow = () =>
+      (
+        t.server.db
+          .query("SELECT compacting FROM agents WHERE id = ?")
+          .get(id) as any
+      ).compacting
+    // the helper started Autocode's; say that another one runs first
+    fake.emit(
+      event("session.compaction.started", {
+        reason: "manual",
+        inputID: "msg_the_owners_own",
+      }),
+    )
+    fake.emit(event("session.compaction.ended", { reason: "manual" }))
+    fake.emit(
+      event("session.compaction.started", { reason: "manual", inputID: input }),
+    )
+    await new Promise((r) => setTimeout(r, 500))
+    expect(compactingNow()).toBe(1)
+    fake.emit(event("session.compaction.ended", { reason: "manual" }))
+    await until(() => compactingNow() === 2, {
+      what: "the end of Autocode's own compaction",
+    })
+    fake.emit(event("session.execution.succeeded"))
+    await until(
+      async () => (await history("session.compact.done")).length === 1,
+      { what: "the compaction done" },
+    )
   })
 
   test("a compaction that OpenCode says failed: the plugin says so with OpenCode's words, one line, a key masked; no 'compaction done'", async () => {

@@ -265,6 +265,11 @@ describe("a compaction ends when OpenCode says so", () => {
     await started({ by: "compaction" })
     await compaction(true, { input: "msg_other" })
     expect(row().compacting).toBe(1)
+    // nor OpenCode's own, which names no input
+    await compaction(true, { reason: "auto" })
+    await compaction(false, { reason: "auto", error: CANNOT })
+    expect(row().compacting).toBe(1)
+    expect(await history("session.compact.failed")).toEqual([])
     await compaction(true, { input: "msg_c1" })
     expect(row().compacting).toBe(2)
   })

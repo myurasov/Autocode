@@ -1581,6 +1581,10 @@ export default {
     // the executions that a compaction started (1.6.4): an input that is
     // delivered in one after the compaction's end starts a turn of its own
     const compactionRuns = new CompactionRuns()
+    // the input that the session's running compaction is (1.6.4):
+    // OpenCode names it with the compaction's start and with its failure,
+    // not with its end (seen on 2.4.5)
+    const compactionInputs = new Map<string, string>()
     /*
      * A compaction's cost (1.1.0-rc3): OpenCode ends a compaction with no
      * session.step.ended, so its cost is read from the session's records
@@ -1617,6 +1621,7 @@ export default {
         shells.clear()
         outside.clear()
         compactionRuns.clear()
+        compactionInputs.clear()
         retrying.clear()
         try {
           const types = [
@@ -1673,6 +1678,9 @@ export default {
                 const at = Number(event.created) || Date.now()
                 if (event.type === "session.compaction.started") {
                   compacting.set(sid, at)
+                  if (typeof data?.inputID === "string")
+                    compactionInputs.set(sid, data.inputID)
+                  else compactionInputs.delete(sid)
                 } else {
                   /*
                    * 1.6.4 (the owner, 2026-12-22: "how did gaming master's
@@ -1686,6 +1694,11 @@ export default {
                   const ok = event.type === "session.compaction.ended"
                   const since = compacting.get(sid)
                   compacting.delete(sid)
+                  const input =
+                    typeof data?.inputID === "string"
+                      ? data.inputID
+                      : compactionInputs.get(sid)
+                  compactionInputs.delete(sid)
                   // (one that failed may have cost too: the review)
                   if (since !== undefined) void compactionCost(sid, since)
                   compactionRuns.compactionEnded(sid)
@@ -1698,9 +1711,7 @@ export default {
                     session: sid,
                     at,
                     ok,
-                    ...(typeof data?.inputID === "string"
-                      ? { input: data.inputID }
-                      : {}),
+                    ...(input ? { input } : {}),
                     ...(typeof data?.reason === "string"
                       ? { reason: data.reason }
                       : {}),

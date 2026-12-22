@@ -1142,8 +1142,10 @@ export class Hosts {
         event.type === "compaction.ended" &&
         typeof event.session === "string"
       ) {
-        // 1.6.4: a compaction is over when OpenCode says so
-        const agent = this.agentOf(event.session)
+        // 1.6.4: a compaction is over when OpenCode says so. Not
+        // OpenCode's own (`auto`): Autocode's are asked for (`manual`)
+        const agent =
+          event.reason === "auto" ? undefined : this.agentOf(event.session)
         if (agent)
           try {
             this.onCompactionEnded(

@@ -41,7 +41,10 @@ async function events(since: number, session: string) {
 }
 const types = (list: [string, any][], keep: RegExp) =>
   list.map(([type]) => type).filter((type) => keep.test(type))
-const TURN = /^session\.(execution|compaction)\.|^session\.inbox\.delivered$/
+// an execution's start and end, a compaction's start and end (not its
+// deltas), and an input's delivery
+const RUN = /^session\.(execution\.\w+|compaction\.(started|ended|failed))$/
+const TURN = new RegExp(`${RUN.source}|^session\\.inbox\\.delivered$`)
 const settled = (session: string, since: number) =>
   until(
     async () =>
@@ -111,9 +114,12 @@ describe("spike 12: OpenCode around a compaction", () => {
       "session.inbox.delivered",
       "session.execution.succeeded",
     ])
-    // the compaction's events name its input: the ID that was answered
-    const said = list.find(([type]) => type === "session.compaction.ended")!
+    // the compaction's start names its input, the ID that was answered
+    // (its end names none on 2.4.5: the plugin remembers the start's)
+    const said = list.find(([type]) => type === "session.compaction.started")!
     expect(said[1]).toMatchObject({ reason: "manual", inputID: res.result.id })
+    const end = list.find(([type]) => type === "session.compaction.ended")!
+    expect(end[1]).toMatchObject({ reason: "manual" })
   })
 
   test("a compaction with the steer delivery runs at a running turn's next step, and the turn goes on from the checkpoint", async () => {
@@ -139,9 +145,7 @@ describe("spike 12: OpenCode around a compaction", () => {
     const ended = await idle(s.id)
     expect(ended.outcome).toBe("succeeded")
     // one execution: the compaction in its middle
-    expect(
-      types(await events(since, s.id), /^session\.(execution|compaction)\./),
-    ).toEqual([
+    expect(types(await events(since, s.id), RUN)).toEqual([
       "session.execution.started",
       "session.compaction.started",
       "session.compaction.ended",
@@ -212,7 +216,7 @@ describe("spike 12: OpenCode around a compaction", () => {
     const ended = await idle(one.id, first.time.idle)
     expect(ended.outcome).toBe("succeeded")
     const list = await events(since, one.id)
-    expect(types(list, /^session\.(execution|compaction)\./)).toEqual([
+    expect(types(list, RUN)).toEqual([
       "session.execution.started",
       "session.compaction.started",
       "session.compaction.failed",
