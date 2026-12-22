@@ -132,6 +132,17 @@ export class Hosts {
   // `kind`: what started it, a cause's name (1.1.0-rc7).
   onTurnStarted: (session: string, cause: string | null, kind: string) => void =
     () => {}
+  /*
+   * 1.6.4: OpenCode said that a compaction of an agent's session ended
+   * (`ok`) or failed (`error`: its text); `input`: the ID of the input it
+   * was (what OpenCode answered the plugin's request for one).
+   */
+  onCompactionEnded: (
+    agent: string,
+    ok: boolean,
+    error?: string,
+    input?: string,
+  ) => void = () => {}
   // What a prompt of Autocode's (an injection) gives the turn it starts,
   // and what started the turn that started a known work (1.1.0-rc7).
   // The session's model, said with a turn's start; and which model
@@ -1127,6 +1138,25 @@ export class Hosts {
         try {
           this.onWorkStarted(event.session, event.ref, event.parent)
         } catch {}
+      } else if (
+        event.type === "compaction.ended" &&
+        typeof event.session === "string"
+      ) {
+        // 1.6.4: a compaction is over when OpenCode says so
+        const agent = this.agentOf(event.session)
+        if (agent)
+          try {
+            this.onCompactionEnded(
+              agent,
+              event.ok !== false,
+              typeof event.error === "string"
+                ? event.error.slice(0, 500)
+                : undefined,
+              typeof event.input === "string"
+                ? event.input.slice(0, 200)
+                : undefined,
+            )
+          } catch {}
       } else if (
         event.type === "turn.ended" &&
         typeof event.session === "string"

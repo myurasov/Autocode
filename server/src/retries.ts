@@ -401,6 +401,23 @@ export class Retries {
     })
   }
 
+  /*
+   * 1.6.4: the recovery compactions that OpenCode said failed, with its
+   * text, until their turn ends. OpenCode ends the execution of a failed
+   * compaction as succeeded: through 1.6.3 the retry followed it, and was
+   * refused the same way. In memory: after a restart of the server in
+   * between, the retry goes as before.
+   */
+  private readonly saidFailed = new Map<string, string>()
+
+  // OpenCode said that a compaction of the agent's session ended or failed.
+  compactionEnded(agent: string, ok: boolean, error?: string) {
+    const row = this.row(agent)
+    if (!row?.filter_compacting || !recovers(row)) return
+    if (ok) this.saidFailed.delete(agent)
+    else this.saidFailed.set(agent, error || "failed")
+  }
+
   // The plugin answered the compaction: done (null), or why it failed.
   compactAnswered(agent: string, failed: string | null) {
     this.set(agent, { filter_instruction: null })
@@ -663,6 +680,13 @@ export class Retries {
     const now = this.now()
     // a recovery's compaction ended (its own turn): the retry now
     if (row.filter_compacting && recovers(row)) {
+      // 1.6.4: OpenCode said that it failed, whatever its turn came to
+      const said = this.saidFailed.get(agent)
+      this.saidFailed.delete(agent)
+      if (said !== undefined) {
+        this.compactFailed(agent, said)
+        return
+      }
       // 1.6.0: the compaction of a context that is too long, whose own
       // turn failed (OpenCode asks the model for the summary, and that
       // request may be refused too): the retry would fail the same way

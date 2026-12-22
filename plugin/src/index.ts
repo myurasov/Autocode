@@ -74,7 +74,7 @@ import {
 } from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
-import { Inputs, Shells } from "./starts.ts"
+import { CompactionRuns, Inputs, Shells } from "./starts.ts"
 import {
   APPROVAL_TOOL,
   type ApprovalInput,
@@ -181,6 +181,22 @@ function failureText(
 ): { error_message?: string } {
   const text = outcome === "failed" ? errorText(message) : undefined
   return text ? { error_message: text } : {}
+}
+
+/*
+ * What the report of a failed compaction says of it (1.6.4): OpenCode's
+ * error as "type: message", one line, what looks like a key masked, at most
+ * 500 characters.
+ */
+function compactionError(error: unknown): { error?: string } {
+  const e = error as { type?: unknown; message?: unknown } | null | undefined
+  const type = typeof e?.type === "string" ? e.type : ""
+  const text = errorText(
+    [type, typeof e?.message === "string" ? e.message : ""]
+      .filter(Boolean)
+      .join(": "),
+  )
+  return text ? { error: text } : {}
 }
 
 // A compaction runs (true) or has ended: its totals are its own (usage.ts).
@@ -930,10 +946,13 @@ export default {
           return { removed: session }
         case "compact":
           // a context past agent.compact_at, or asked for (tier 0e)
-          log(`compact ${session}`)
+          // 1.6.4: or INTO the running turn (`steer`: the turn went on
+          // past the threshold after its notices): OpenCode compacts at
+          // the turn's next step, and the turn goes on from the summary
+          log(`compact ${session}${p.steer === true ? " (into its turn)" : ""}`)
           return await ctx.session.compact({
             sessionID: session,
-            delivery: "queue",
+            delivery: p.steer === true ? "steer" : "queue",
           })
         case "interrupt": {
           /*
@@ -1556,8 +1575,12 @@ export default {
     const inputs = new Inputs()
     // the commands that run now: one that outlives its turn is its work
     const shells = new Shells()
-    // the sessions whose running turn a compaction started, with its start
+    // the sessions in which a compaction runs, with its start (1.6.4: by
+    // OpenCode's word of it, so also one in the middle of a turn)
     const compacting = new Map<string, number>()
+    // the executions that a compaction started (1.6.4): an input that is
+    // delivered in one after the compaction's end starts a turn of its own
+    const compactionRuns = new CompactionRuns()
     /*
      * A compaction's cost (1.1.0-rc3): OpenCode ends a compaction with no
      * session.step.ended, so its cost is read from the session's records
@@ -1593,6 +1616,7 @@ export default {
         inputs.clear()
         shells.clear()
         outside.clear()
+        compactionRuns.clear()
         retrying.clear()
         try {
           const types = [
@@ -1639,13 +1663,46 @@ export default {
             }
             if (event.type in COMPACTION_EVENTS) {
               const sid = data?.sessionID
-              if (typeof sid === "string" && mine.has(sid))
+              if (typeof sid === "string" && mine.has(sid)) {
                 outside.compaction(
                   sid,
                   COMPACTION_EVENTS[
                     event.type as keyof typeof COMPACTION_EVENTS
                   ],
                 )
+                const at = Number(event.created) || Date.now()
+                if (event.type === "session.compaction.started") {
+                  compacting.set(sid, at)
+                } else {
+                  /*
+                   * 1.6.4 (the owner, 2026-12-22: "how did gaming master's
+                   * context grow to 600+k?"): the server is told that the
+                   * compaction ended, or failed, by OpenCode's word.
+                   * Through 1.6.3 it took a compaction for over when its
+                   * turn ended, and OpenCode runs a prompt typed during
+                   * the compaction in the same execution. Its cost is
+                   * read now (also one in the middle of a turn).
+                   */
+                  const ok = event.type === "session.compaction.ended"
+                  const since = compacting.get(sid)
+                  compacting.delete(sid)
+                  if (ok && since !== undefined) void compactionCost(sid, since)
+                  compactionRuns.compactionEnded(sid)
+                  channel.report({
+                    type: "compaction.ended",
+                    session: sid,
+                    at,
+                    ok,
+                    ...(typeof data?.inputID === "string"
+                      ? { input: data.inputID }
+                      : {}),
+                    ...(typeof data?.reason === "string"
+                      ? { reason: data.reason }
+                      : {}),
+                    ...(ok ? {} : compactionError(data?.error)),
+                  })
+                }
+              }
               continue
             }
             if (event.type === "session.usage.updated") {
@@ -1677,9 +1734,28 @@ export default {
               // into a turn or cancelled
               if (typeof data.inboxID !== "string" || !ours(event, session))
                 continue
-              if (event.type === "session.inbox.enqueued")
+              if (event.type === "session.inbox.enqueued") {
                 inputs.enqueued(session, data.inboxID, data.item)
-              else inputs.settled(session, data.inboxID)
+                continue
+              }
+              const input = inputs.take(session, data.inboxID)
+              /*
+               * 1.6.4: delivered in the execution of a compaction that
+               * has ended: OpenCode goes on with it at once, with no idle
+               * between. The server is told that a turn started, and
+               * what started it: the compaction is over, and this turn is
+               * the input's.
+               */
+              if (
+                event.type === "session.inbox.delivered" &&
+                compactionRuns.follows(session, input)
+              )
+                channel.report({
+                  type: "turn.started",
+                  session,
+                  at: Number(event.created) || Date.now(),
+                  ...input,
+                })
               continue
             }
             if (event.type === "session.deleted") {
@@ -1757,7 +1833,12 @@ export default {
                   : undefined
               if (outcome !== "started" && registered.has(session))
                 void reportAnswered(session)
+              // 1.6.4: an execution that a compaction started
+              if (outcome === "started")
+                compactionRuns.started(session, starter?.by)
+              else compactionRuns.ended(session)
               // a compaction's turn: its cost is read when the turn ends
+              // (when OpenCode's word of its end did not come)
               if (outcome === "started") {
                 if (starter?.by === "compaction") compacting.set(session, at)
                 else compacting.delete(session)

@@ -310,6 +310,7 @@ export class Agents {
             "error_since = NULL, error_at = NULL, retries = 0, " +
             "retry_at = NULL, context_tokens = NULL, context_limit = NULL, " +
             "compact_wanted = 0, compact_notified = 0, compacting = 0, " +
+            "compact_steps = 0, compact_forced = 0, " +
             // the old session's failure went with it: so did its steps of
             // recovery (the review before 1.4.0-alpha1)
             "filter_step = 0, filter_compacting = 0, " +

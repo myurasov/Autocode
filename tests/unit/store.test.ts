@@ -1239,9 +1239,8 @@ describe("store", () => {
     expect(schemaVersion(old)).toBe(39)
     expect(Object.keys(before[0])).not.toContain("error_message")
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 40))
     expect(schemaVersion(db)).toBe(40)
-    expect(MIGRATIONS.length).toBe(40)
     // the agent from before: its error as it was, with no text, and
     // not one of a context that is too long
     expect(db.query("SELECT * FROM agents").all()).toEqual(
@@ -1355,7 +1354,7 @@ describe("store", () => {
     mark("gw/hand", "owner", null)
     add("fallbacks", { model: "gw/up", substitute: "direct/x" })
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 40))
     expect(schemaVersion(db)).toBe(40)
     expect(
       db.query("SELECT * FROM fallback_down ORDER BY model, machine").all(),
@@ -1445,6 +1444,50 @@ describe("store", () => {
           "VALUES ('gw/opus', 'm', 1)",
       ),
     ).toThrow()
+    db.close()
+  })
+
+  /*
+   * 41 (1.6.4; the owner, 2026-12-22: "repeat 3 times, forcefully compact
+   * after"): the steps since an agent's last compaction notice, and
+   * whether the compaction that is out went into a running turn.
+   */
+  test("migration 41 adds the steps since a compaction notice and the mark of a forced compaction; an agent that was told keeps one notice", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 40))
+    const fill = (table: string) => {
+      const must = (
+        old.query(`PRAGMA table_info(${table})`).all() as {
+          name: string
+          type: string
+          notnull: number
+          pk: number
+          dflt_value: unknown
+        }[]
+      ).filter((c) => (c.notnull || c.pk) && c.dflt_value === null)
+      const values = must.map((c) => (c.type === "TEXT" ? "'x'" : "100"))
+      old.run(
+        `INSERT INTO ${table} (${must.map((c) => c.name).join(", ")}) ` +
+          `VALUES (${values.join(", ")})`,
+      )
+    }
+    fill("hosts")
+    fill("sessions")
+    fill("agents")
+    old.run("UPDATE agents SET compact_notified = 1, compacting = 1")
+    const before = old.query("SELECT * FROM agents").all() as any[]
+    expect(before.length).toBe(1)
+    expect(Object.keys(before[0])).not.toContain("compact_steps")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(41)
+    expect(MIGRATIONS.length).toBe(41)
+    expect(db.query("SELECT * FROM agents").all()).toEqual(
+      before.map((row) => ({ ...row, compact_steps: 0, compact_forced: 0 })),
+    )
+    expect(
+      db.query("SELECT compact_notified, compacting FROM agents").get(),
+    ).toEqual({ compact_notified: 1, compacting: 1 })
     db.close()
   })
 

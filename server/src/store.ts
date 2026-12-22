@@ -1143,6 +1143,27 @@ export const MIGRATIONS: string[] = [
     WHERE down_since IS NOT NULL
     AND COALESCE(down_by, 'autocode') <> 'owner';
   `,
+  /*
+   * 41 (1.6.4; the owner, 2026-12-22: "repeat 3 times, forcefully compact
+   * after"): a turn that goes on past agent.compact_at.
+   * - agents.compact_steps: the steps of the agent's own session since its
+   *   last compaction notice. After five of them, with the turn still
+   *   running, the notice is said again, three times; five after the last
+   *   the session is compacted in the middle of the turn.
+   *   agents.compact_notified, a flag before, is the number of notices of
+   *   this pass now (1 to 4): one that was told before the upgrade has
+   *   had one.
+   * - agents.compact_forced: the compaction that is out went INTO the
+   *   running turn: it is done when OpenCode says that it ended, not when
+   *   a turn ends.
+   * agents.compacting may be 2 from now: OpenCode said that the compaction
+   * ended, and its turn still runs (it is done at that turn's end, or as
+   * the turn starts that follows it in the same execution).
+   */
+  `
+  ALTER TABLE agents ADD COLUMN compact_steps INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE agents ADD COLUMN compact_forced INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

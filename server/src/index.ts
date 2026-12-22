@@ -546,6 +546,8 @@ export async function startServer(
     // a turn that starts before the resume prompt went: the cut turn goes
     // on already (OpenCode resumed it itself)
     if (agent && !run) costs.uncut(agent)
+    // 1.6.4: the turn that follows a compaction in its own execution
+    if (agent) costs.turnStarted(agent)
     /*
      * Settings that changed while the agent was not active (1.3.0): a
      * prompt of Autocode's carries them itself; a turn that somebody else
@@ -580,6 +582,12 @@ export async function startServer(
     if (agent) costs.answered(agent, event.model, event.requested)
   }
   costs.instruction = (id) => hosts.instruction(id)
+  // 1.6.4: a compaction is over when OpenCode says so (a recovery's, or
+  // one past agent.compact_at)
+  hosts.onCompactionEnded = (agent, ok, error, input) => {
+    retries.compactionEnded(agent, ok, error)
+    costs.compactionEnded(agent, ok, error, input)
+  }
   /*
    * The owner changed an agent's model to another (1.4.2; the owner,
    * 2026-12-05: "when i switch model, agent shopuld cancel old model

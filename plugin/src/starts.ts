@@ -105,6 +105,13 @@ export class Inputs {
     if (!list.size) this.waiting.delete(session)
   }
 
+  // It was delivered: what it was (1.6.4), and it waits no more.
+  take(session: string, id: string): Starter | undefined {
+    const starter = this.waiting.get(session)?.get(id)
+    this.settled(session, id)
+    return starter
+  }
+
   // What starts the turn that starts now: the oldest input that waits.
   starter(session: string): Starter | undefined {
     return this.waiting.get(session)?.values().next().value
@@ -123,6 +130,50 @@ export class Inputs {
     let n = 0
     for (const list of this.waiting.values()) n += list.size
     return n
+  }
+}
+
+/*
+ * The executions that a compaction started (1.6.4; the owner, 2026-12-22:
+ * "how did gaming master's context grow to 600+k?"). OpenCode runs an input
+ * that came while a compaction ran in the compaction's own execution, with
+ * no idle between (seen on 2.4.5: session.compaction.ended, then the
+ * input's session.inbox.delivered, and one session.execution.succeeded at
+ * the end of all). Through 1.6.3 the server took that whole turn for the
+ * compaction. The first input that is delivered in such an execution after
+ * OpenCode said that the compaction ended starts a turn of its own.
+ */
+export class CompactionRuns {
+  // the session's running execution: whether its compaction has ended
+  private readonly runs = new Map<string, boolean>()
+
+  // An execution started: `by`, the kind of the input that started it.
+  started(session: string, by: string | undefined) {
+    if (by === "compaction") this.runs.set(session, false)
+    else this.runs.delete(session)
+  }
+
+  // OpenCode said that the session's compaction ended, or failed.
+  compactionEnded(session: string) {
+    if (this.runs.has(session)) this.runs.set(session, true)
+  }
+
+  // An input was delivered: whether it starts a turn of its own (once).
+  follows(session: string, input: Starter | undefined): boolean {
+    if (!input || input.by === "compaction") return false
+    if (this.runs.get(session) !== true) return false
+    this.runs.delete(session)
+    return true
+  }
+
+  // The execution ended.
+  ended(session: string) {
+    this.runs.delete(session)
+  }
+
+  // Events were missed (the stream ended): what runs is not known.
+  clear() {
+    this.runs.clear()
   }
 }
 

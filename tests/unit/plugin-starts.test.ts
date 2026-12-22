@@ -11,7 +11,13 @@
  * the commands of a session that still run when its turn ends.
  */
 import { describe, expect, test } from "bun:test"
-import { Inputs, inputKind, inputRef, Shells } from "../../plugin/src/starts.ts"
+import {
+  CompactionRuns,
+  Inputs,
+  inputKind,
+  inputRef,
+  Shells,
+} from "../../plugin/src/starts.ts"
 
 // The items of OpenCode 2.3.0's session.inbox.enqueued, as seen live.
 const USER = {
@@ -238,5 +244,73 @@ describe("the commands that outlive their turn", () => {
     shells.created("sh_x", "")
     shells.created(7 as any, "ses_a")
     expect(shells.size).toBe(0)
+  })
+})
+
+/*
+ * 1.6.4 (the owner, 2026-12-22: "how did gaming master's context grow to
+ * 600+k?"): OpenCode runs a prompt that was typed while a compaction ran in
+ * the compaction's own execution. Seen on 2.4.5: session.execution.started,
+ * the compaction's session.inbox.delivered, session.compaction.started, the
+ * prompt's session.inbox.enqueued, session.compaction.ended, the prompt's
+ * session.inbox.delivered, its steps, one session.execution.succeeded.
+ */
+describe("the turn that follows a compaction in its own execution", () => {
+  const COMPACTION = { type: "compaction", payload: {}, delivery: "queue" }
+  const TYPED = {
+    type: "user",
+    payload: { text: "typed during the compaction" },
+    delivery: "steer",
+  }
+
+  test("an input is taken as it is delivered: what it was, once", () => {
+    const inputs = new Inputs()
+    inputs.enqueued("ses_a", "msg_c", COMPACTION)
+    inputs.enqueued("ses_a", "msg_t", TYPED)
+    expect(inputs.take("ses_a", "msg_c")).toEqual({ by: "compaction" })
+    expect(inputs.take("ses_a", "msg_c")).toBeUndefined()
+    expect(inputs.take("ses_b", "msg_t")).toBeUndefined()
+    expect(inputs.take("ses_a", "msg_t")).toEqual({
+      by: "user",
+      prompt: "msg_t",
+    })
+    expect(inputs.size).toBe(0)
+  })
+
+  test("an input delivered after the compaction that started the execution has ended starts a turn of its own, once", () => {
+    const inputs = new Inputs()
+    const runs = new CompactionRuns()
+    inputs.enqueued("ses_a", "msg_c", COMPACTION)
+    runs.started("ses_a", inputs.starter("ses_a")?.by)
+    // the compaction itself is delivered: no turn of its own
+    expect(runs.follows("ses_a", inputs.take("ses_a", "msg_c"))).toBe(false)
+    inputs.enqueued("ses_a", "msg_t", TYPED)
+    // not before OpenCode said that the compaction ended
+    expect(runs.follows("ses_a", { by: "user", prompt: "msg_t" })).toBe(false)
+    runs.compactionEnded("ses_a")
+    expect(runs.follows("ses_a", inputs.take("ses_a", "msg_t"))).toBe(true)
+    // what comes into that turn later is part of it
+    expect(runs.follows("ses_a", { by: "notice", ref: "sh_1" })).toBe(false)
+  })
+
+  test("not in an execution that something else started, not for another compaction, not after the execution ended", () => {
+    const runs = new CompactionRuns()
+    // a typed prompt started it; a compaction ran in its middle
+    runs.started("ses_a", "user")
+    runs.compactionEnded("ses_a")
+    expect(runs.follows("ses_a", { by: "user", prompt: "msg_t" })).toBe(false)
+    // a second compaction behind the first is no turn
+    runs.started("ses_a", "compaction")
+    runs.compactionEnded("ses_a")
+    expect(runs.follows("ses_a", { by: "compaction" })).toBe(false)
+    expect(runs.follows("ses_a", undefined)).toBe(false)
+    // the execution ended: the next input starts its own, as ever
+    runs.ended("ses_a")
+    expect(runs.follows("ses_a", { by: "user", prompt: "msg_t" })).toBe(false)
+    // a lost event stream forgets all
+    runs.started("ses_b", "compaction")
+    runs.compactionEnded("ses_b")
+    runs.clear()
+    expect(runs.follows("ses_b", { by: "user" })).toBe(false)
   })
 })

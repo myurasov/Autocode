@@ -29,7 +29,12 @@ import {
   triggerEnd,
 } from "@autocode/shared"
 import { promptCause } from "./causes.ts"
-import { type CompactDue, type CostView, RESUME } from "./costs.ts"
+import {
+  type CompactAgain,
+  type CompactDue,
+  type CostView,
+  RESUME,
+} from "./costs.ts"
 import type { History } from "./history.ts"
 import { type Hosts, refusedAsOld } from "./hosts.ts"
 import type { Loader } from "./loader.ts"
@@ -158,12 +163,25 @@ export class Delivery {
 
   costs?: {
     compactDue(agent: string): CompactDue | null
-    compacted(agent: string, due: CompactDue, instruction: string): void
+    compacted(
+      agent: string,
+      due: CompactDue,
+      instruction: string,
+      forced?: boolean,
+    ): void
     // compactions that are out, and one that could not be done
     compactsOut(): { id: string; instruction: string }[]
     compactFailed(agent: string, error: string): void
     compactNotice(due: CompactDue): { header: string; text: string }
-    compactNoticed(agent: string, due: CompactDue, steer?: boolean): void
+    compactNoticed(
+      agent: string,
+      due: CompactDue,
+      steer?: boolean,
+      again?: number,
+    ): void
+    // 1.6.4: a turn that goes on past the threshold after its notice
+    compactAgain(agent: string): CompactAgain | null
+    compactRepeat(again: CompactAgain): { header: string; text: string }
     injected(agent: string): void
     // the agent's spend and context, for a prompt's status line (1.1.0)
     view(agent: string): CostView
@@ -283,12 +301,13 @@ export class Delivery {
           this.db
             .query(
               "SELECT id FROM agents WHERE cut_at IS NOT NULL " +
-                "OR compact_wanted = 1 OR compact_notified = 1 ORDER BY id",
+                "OR compact_wanted = 1 OR compact_notified > 0 ORDER BY id",
             )
             .all() as { id: string }[]
         ).map((r) => r.id),
         ...this.idlePastCompactAt(),
         ...this.busyPastCompactAt(),
+        ...this.busyToldAgain(),
         ...this.unfinishedOffline(),
       ]),
     ].map((agent_id) => ({ agent_id }))
@@ -407,6 +426,29 @@ export class Delivery {
       })
   }
 
+  /*
+   * 1.6.4 (the owner, 2026-12-22: "repeat 3 times, forcefully compact
+   * after"): agents whose own turn goes on past agent.compact_at after the
+   * notice, and are due for the notice again or for the compaction by
+   * force.
+   */
+  private busyToldAgain(): string[] {
+    if (!this.costs) return []
+    const rows = this.db
+      .query(
+        `SELECT a.id FROM agents a JOIN sessions s ON s.id = a.session_id
+         JOIN hosts h ON h.id = s.host_id
+         WHERE a.context_tokens IS NOT NULL AND a.compacting = 0
+           AND a.compact_notified > 0 AND a.compact_steps > 0
+           AND a.paused = '' AND a.error IS NULL
+           AND s.busy = 1 AND s.inject_pending_at IS NULL
+           AND s.deleted_at IS NULL AND h.online = 1
+         ORDER BY a.id`,
+      )
+      .all() as { id: string }[]
+    return rows.map((r) => r.id).filter((id) => !!this.costs!.compactAgain(id))
+  }
+
   // Puts an injection's wakes and messages back in line.
   private requeue(inj: any) {
     if (!this.db.query("SELECT 1 FROM agents WHERE id = ?").get(inj.agent_id))
@@ -440,7 +482,10 @@ export class Delivery {
     // a compaction notice that did not arrive: told again, not compacted
     if (this.reasonsOf(inj).compact_notice)
       this.db
-        .query("UPDATE agents SET compact_notified = 0 WHERE id = ?")
+        .query(
+          "UPDATE agents SET compact_notified = 0, compact_steps = 0 " +
+            "WHERE id = ?",
+        )
         .run(inj.agent_id)
     // a steer went into a running turn: the session's state is that turn's
     if (!this.reasonsOf(inj).steer)
@@ -841,6 +886,34 @@ export class Delivery {
       this.costs!.compactNoticed(row.id, due, true)
       return
     }
+    /*
+     * 1.6.4 (the owner, 2026-12-22: "repeat 3 times, forcefully compact
+     * after"): the turn goes on past the threshold after its notice. The
+     * notice again, three times, each some steps after the one before;
+     * then the compaction goes INTO the turn (OpenCode's steer delivery of
+     * a compaction: at the turn's next step, and the turn goes on from
+     * the summary). No prompt of ours is on its way then, so the
+     * session's state stays the turn's.
+     */
+    const again = this.costs?.compactAgain(row.id)
+    if (again?.kind === "repeat") {
+      this.inject(
+        row,
+        [],
+        { n: 0, of: 0, ...this.costs!.compactRepeat(again) },
+        true,
+      )
+      this.costs!.compactNoticed(row.id, again.due, true, again.n)
+      return
+    }
+    if (again?.kind === "force") {
+      const id = this.hosts.enqueue(row.host_id, "compact", {
+        session: row.session_id,
+        steer: true,
+      })
+      this.costs!.compacted(row.id, again.due, id, true)
+      return
+    }
     if (this.messages().waitingFor(row.id)) return
     const items = this.db
       .query(
@@ -1056,7 +1129,7 @@ export class Delivery {
      * others sent, so that it always fits.
      */
     let items = queued
-    if (retry?.header !== COMPACT_NEXT) {
+    if (!retry?.header?.startsWith(COMPACT_NEXT)) {
       // (a changed model's notice too, 1.4.3: each stands after the ones
       // before it)
       for (const notice of this.settingsDue?.(row.id) ?? []) {
@@ -1185,7 +1258,9 @@ export class Delivery {
       ...(notices.length ? { notices: notices.map((m) => m.id) } : {}),
       ...(retry ? { retry: retry.n } : {}),
       // the compaction notice (tier 0g): sent again if it does not arrive
-      ...(retry?.header === COMPACT_NEXT ? { compact_notice: true } : {}),
+      ...(retry?.header?.startsWith(COMPACT_NEXT)
+        ? { compact_notice: true }
+        : {}),
       // into a running turn (the owner, 2026-11-09)
       ...(steer ? { steer: true } : {}),
     }

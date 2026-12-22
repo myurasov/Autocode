@@ -29,6 +29,16 @@ import { LEARNED_SHARE, type Windows } from "./windows.ts"
 
 const MAX_STEP_USD = 1000
 const MAX_COMPACT = 500_000
+/*
+ * 1.6.4 (the owner, 2026-12-22: "repeat 3 times, forcefully compact after"):
+ * a turn that goes on past the threshold is told again so many times, each
+ * after so many steps of the agent's own session; as many steps after the
+ * last, the session is compacted in the middle of the turn. Within this
+ * share of the model's window every step counts as NOTICE_STEPS.
+ */
+export const NOTICE_REPEATS = 3
+export const NOTICE_STEPS = 5
+export const NEAR_WINDOW = 0.05
 // The largest context window taken at a plugin's word.
 const MAX_WINDOW = 100_000_000
 // A model's window from an event: a whole number of tokens, or none.
@@ -82,6 +92,19 @@ export interface CompactDue {
   // 1.6.0: the threshold is the cap of the model's learned window (this
   // many tokens), not the setting's own
   learned?: number
+}
+
+/*
+ * 1.6.4: what a turn that goes on past the threshold after its notice gets
+ * now: the notice again (`n`: which of NOTICE_REPEATS), or the compaction by
+ * force. `near`: the context is close to the model's window, so every step
+ * counts.
+ */
+export interface CompactAgain {
+  kind: "repeat" | "force"
+  n: number
+  due: CompactDue
+  near: boolean
 }
 
 // How long the resume prompt waits for OpenCode's own resume of a cut turn.
@@ -620,6 +643,13 @@ export class Costs {
             "ELSE context_limit END WHERE id = ?",
         )
         .run(context, window, window, other ? 1 : 0, took, agent)
+      // 1.6.4: a step of a turn that was told of its compaction
+      this.db
+        .query(
+          "UPDATE agents SET compact_steps = compact_steps + 1 " +
+            "WHERE id = ? AND compact_notified > 0",
+        )
+        .run(agent)
       // what the agent holds was measured on this model now
       if (model) this.keep(agent, "measured", null)
       // 1.6.0: the model takes that much (a learned window that is
@@ -1047,7 +1077,10 @@ export class Costs {
    */
   turnEnded(agent: string, outcome = "succeeded") {
     const row = this.db
-      .query("SELECT compacting, compact_instruction FROM agents WHERE id = ?")
+      .query(
+        "SELECT compacting, compact_instruction, compact_forced " +
+          "FROM agents WHERE id = ?",
+      )
       .get(agent) as any
     /*
      * The turn that ended is the compaction's only when OpenCode took the
@@ -1058,11 +1091,31 @@ export class Costs {
     const took = row?.compact_instruction
       ? this.instruction(row.compact_instruction)
       : undefined
+    /*
+     * 1.6.4: a compaction that went INTO the running turn is done by
+     * OpenCode's word, not by a turn's end: this turn may have ended
+     * before OpenCode took the compaction in, which then runs after it,
+     * an execution of its own. From here it is an ordinary one: OpenCode's
+     * word ends it, or its own turn's end. A plugin from before 1.6.4
+     * queues it (its answer says so) and reports no end: OpenCode ran it
+     * as this turn ended, and this end is its end.
+     */
+    let waits = false
+    if (row?.compacting === 1 && row.compact_forced) {
+      this.db
+        .query("UPDATE agents SET compact_forced = 0 WHERE id = ?")
+        .run(agent)
+      waits = !took?.acked || (took.result as any)?.delivery === "steer"
+    }
+    // OpenCode said that it ended (1.6.4), or its instruction was done
+    const said = row?.compacting === 2
     const compacting =
-      !!row?.compacting && (!row.compact_instruction || !!took?.ok)
+      !waits &&
+      (said || (!!row?.compacting && (!row.compact_instruction || !!took?.ok)))
     // the compaction's turn is over: steps count as the context again
-    if (compacting || !row?.compact_instruction) this.injected(agent)
-    if (compacting && outcome === "succeeded") this.compactDone(agent)
+    if (!waits && (compacting || !row?.compact_instruction))
+      this.injected(agent)
+    if (compacting && (said || outcome === "succeeded")) this.compactDone(agent)
     const billTo = this.billTo(agent)
     if (billTo) {
       if (!billTo.startsWith("job:") && !this.busy(billTo))
@@ -1123,7 +1176,7 @@ export class Costs {
     const row = this.db
       .query(
         "SELECT context_tokens, context_limit, compact_wanted, compacting, " +
-          "compact_notified FROM agents WHERE id = ?",
+          "compact_notified, compact_steps FROM agents WHERE id = ?",
       )
       .get(agent) as any
     if (!row) return null
@@ -1147,16 +1200,55 @@ export class Costs {
     return {
       context,
       limit,
-      notified: !!row.compact_notified,
+      notified: row.compact_notified > 0,
       ...(holds.learned ? { learned: holds.learned } : {}),
     }
   }
 
   private forgetNotice(agent: string, row: any) {
-    if (row.compact_notified)
+    if (row.compact_notified || row.compact_steps)
       this.db
-        .query("UPDATE agents SET compact_notified = 0 WHERE id = ?")
+        .query(
+          "UPDATE agents SET compact_notified = 0, compact_steps = 0 " +
+            "WHERE id = ?",
+        )
         .run(agent)
+  }
+
+  /*
+   * 1.6.4 (the owner, 2026-12-22: "repeat 3 times, forcefully compact
+   * after"): what an agent whose turn goes on past the threshold after its
+   * notice gets now. Nothing until NOTICE_STEPS steps of its own session
+   * came since the last notice; then the notice again, NOTICE_REPEATS
+   * times; after the last, the compaction by force. Close to the model's
+   * window (within NEAR_WINDOW of the smaller of what OpenCode lists and
+   * what was learned from a refusal) every step counts. Not for a
+   * compaction the agent asked for, and not below the threshold again.
+   */
+  compactAgain(agent: string): CompactAgain | null {
+    const row = this.db
+      .query(
+        "SELECT compact_notified, compact_steps, context_limit, model " +
+          "FROM agents WHERE id = ?",
+      )
+      .get(agent) as any
+    if (!row?.compact_notified) return null
+    const due = this.compactDue(agent)
+    if (!due || due.limit <= 0 || !due.notified) return null
+    const windows = [
+      row.context_limit,
+      this.windows?.capOf(row.model)?.window,
+    ].filter((w): w is number => typeof w === "number" && w > 0)
+    const near =
+      windows.length > 0 &&
+      due.context >= Math.min(...windows) * (1 - NEAR_WINDOW)
+    if (row.compact_steps < (near ? 1 : NOTICE_STEPS)) return null
+    return {
+      kind: row.compact_notified > NOTICE_REPEATS ? "force" : "repeat",
+      n: row.compact_notified,
+      due,
+      near,
+    }
   }
 
   /*
@@ -1172,11 +1264,7 @@ export class Costs {
         `Your session's context is ${n(due.context)} tokens, past its ` +
         `compaction threshold of ${n(due.limit)} ` +
         // 1.6.0: which threshold that is, when the setting allows more
-        (due.learned
-          ? `(${LEARNED_SHARE * 100}% of the ${n(due.learned)} tokens ` +
-            "that your model takes, as Autocode learned from a refusal; " +
-            "agent.compact_at allows more). "
-          : "(agent.compact_at). ") +
+        `${this.thresholdSaid(due)}. ` +
         "When this " +
         "turn ends, Autocode compacts this session: a summary replaces the " +
         "conversation so far. Before you end this turn, bring your work to a " +
@@ -1184,14 +1272,66 @@ export class Costs {
         "done) and write down in files what you need to go on: the task, " +
         "where you are, decisions, open points and where your notes are. " +
         'After the compaction, "compaction done" tells you to go on, and ' +
-        "what waits for you comes with it.",
+        "what waits for you comes with it. " +
+        // 1.6.4
+        "If this turn goes on instead, Autocode tells you again, three " +
+        "times, and then compacts the session in the middle of the turn.",
     }
   }
 
-  compactNoticed(agent: string, due: CompactDue, steer = false) {
+  // Which threshold a notice names (1.6.0: the learned window's, when the
+  // setting allows more).
+  private thresholdSaid(due: CompactDue): string {
+    const n = (x: number) => x.toLocaleString("en-US")
+    return due.learned
+      ? `(${LEARNED_SHARE * 100}% of the ${n(due.learned)} tokens ` +
+          "that your model takes, as Autocode learned from a refusal; " +
+          "agent.compact_at allows more)"
+      : "(agent.compact_at)"
+  }
+
+  /*
+   * 1.6.4: the notice again, for a turn that goes on past the threshold
+   * (the owner, 2026-12-22: "repeat 3 times, forcefully compact after").
+   */
+  compactRepeat(again: CompactAgain): { header: string; text: string } {
+    const n = (x: number) => x.toLocaleString("en-US")
+    const left = NOTICE_REPEATS - again.n
+    return {
+      header: `compaction next, again (${again.n} of ${NOTICE_REPEATS})`,
+      text:
+        `Your session's context is now ${n(again.due.context)} tokens, ` +
+        `past its compaction threshold of ${n(again.due.limit)} ` +
+        `${this.thresholdSaid(again.due)}. You were told that Autocode ` +
+        "compacts this session when this turn ends, and the turn still " +
+        "runs. End it now: write down in files what you need to go on " +
+        "(the task, where you are, decisions, open points and where your " +
+        "notes are), then stop. A wake or a message brings you back, and " +
+        '"compaction done" tells you to go on. ' +
+        (left > 0
+          ? `Autocode says this ${left} more time${left === 1 ? "" : "s"} ` +
+            (again.near
+              ? "(at every step, as the context is close to your model's " +
+                "window)"
+              : `(every ${NOTICE_STEPS} steps)`) +
+            "; then it compacts the session in the middle of the turn."
+          : "This is the last time: if the turn still runs " +
+            (again.near
+              ? "at your next step"
+              : `${NOTICE_STEPS} steps from now`) +
+            ", Autocode compacts the session in the middle of it."),
+    }
+  }
+
+  // The notice went out; `again`: which repeat it was (1.6.4).
+  compactNoticed(agent: string, due: CompactDue, steer = false, again = 0) {
+    // the notices of this pass, and no step since the last
     this.db
-      .query("UPDATE agents SET compact_notified = 1 WHERE id = ?")
-      .run(agent)
+      .query(
+        "UPDATE agents SET compact_notified = ?, compact_steps = 0 " +
+          "WHERE id = ?",
+      )
+      .run(again + 1, agent)
     this.history.record("session.compact.noticed", {
       agent,
       data: {
@@ -1199,6 +1339,7 @@ export class Costs {
         limit: due.limit,
         // into a running turn (the owner, 2026-11-09)
         ...(steer ? { steer: true } : {}),
+        ...(again ? { again } : {}),
       },
     })
   }
@@ -1208,18 +1349,30 @@ export class Costs {
    * no other compaction comes, and the compaction's own steps (which read the
    * whole old conversation) do not count as the context.
    */
-  compacted(agent: string, due: CompactDue, instruction: string) {
+  compacted(
+    agent: string,
+    due: CompactDue,
+    instruction: string,
+    // 1.6.4: it went into the running turn (the turn went on past the
+    // threshold after its notices)
+    forced = false,
+  ) {
     this.db
       .query(
         "UPDATE agents SET compact_wanted = 0, context_tokens = NULL, " +
-          "compacting = 1, compact_notified = 0, compact_instruction = ?, " +
-          "compact_asked = ? WHERE id = ?",
+          "compacting = 1, compact_notified = 0, compact_steps = 0, " +
+          "compact_instruction = ?, compact_asked = ?, compact_forced = ? " +
+          "WHERE id = ?",
       )
       // one the agent asked for has no threshold (compactDue)
-      .run(instruction, due.limit === 0 ? 1 : 0, agent)
+      .run(instruction, due.limit === 0 ? 1 : 0, forced ? 1 : 0, agent)
     this.history.record("session.compacted", {
       agent,
-      data: { context: due.context, limit: due.limit },
+      data: {
+        context: due.context,
+        limit: due.limit,
+        ...(forced ? { forced: true } : {}),
+      },
     })
   }
 
@@ -1228,20 +1381,82 @@ export class Costs {
    * done, complete planned steps if any' so sessions dont stop if there are
    * things to do": a notice of Autocode's, so it goes first, with what waits.
    */
-  private compactDone(agent: string) {
-    this.history.record("session.compact.done", { agent })
+  private compactDone(agent: string, forced = false) {
+    this.history.record("session.compact.done", {
+      agent,
+      ...(forced ? { data: { forced: true } } : {}),
+    })
     try {
       this.notify({
         agent,
         subject: "compaction done",
-        text:
-          "Autocode compacted this session: a summary now stands for the " +
-          "conversation before it. If work was planned or in progress, carry " +
-          "on with the steps that are left, without waiting to be asked: " +
-          "first read the notes you wrote down (the task, where you are, " +
-          "what comes next). If nothing is left to do, end your turn.",
+        text: forced
+          ? // 1.6.4: it went into the turn, which goes on
+            "Autocode compacted this session in the middle of your turn: " +
+            "the turn went on past its compaction threshold after four " +
+            "notices. A summary now stands for the conversation before " +
+            "it. Go on with what you were doing: first read the notes you " +
+            "wrote down (the task, where you are, what comes next). If " +
+            "nothing is left to do, end your turn."
+          : "Autocode compacted this session: a summary now stands for the " +
+            "conversation before it. If work was planned or in progress, " +
+            "carry on with the steps that are left, without waiting to be " +
+            "asked: first read the notes you wrote down (the task, where " +
+            "you are, what comes next). If nothing is left to do, end " +
+            "your turn.",
       })
     } catch {}
+  }
+
+  /*
+   * 1.6.4 (the owner, 2026-12-22: "how did gaming master's context grow to
+   * 600+k?"): OpenCode said that a compaction of the agent's session ended
+   * (`ok`) or failed. Through 1.6.3 a compaction was over when its turn
+   * ended; OpenCode runs a prompt that was typed during the compaction in
+   * the same execution, and that whole turn was taken for the compaction.
+   *
+   * Only a compaction of Autocode's that is out counts, and only its own
+   * input (the ID that OpenCode gave the plugin for it): the owner's own
+   * compaction and OpenCode's own change nothing here. One that failed is
+   * failed at once: OpenCode ends its execution as succeeded. One that
+   * went into a running turn is done now. Any other is done when its turn
+   * ends, or as the turn starts that follows it in the same execution
+   * (compacting 2 until then).
+   */
+  compactionEnded(agent: string, ok: boolean, error?: string, input?: string) {
+    const row = this.db
+      .query(
+        "SELECT compacting, compact_instruction, compact_forced " +
+          "FROM agents WHERE id = ?",
+      )
+      .get(agent) as any
+    if (!row?.compacting || !row.compact_instruction) return
+    const mine = (this.instruction(row.compact_instruction)?.result as any)?.id
+    if (input && typeof mine === "string" && mine && mine !== input) return
+    if (!ok) {
+      this.compactFailed(agent, error || "failed")
+      return
+    }
+    if (row.compact_forced) {
+      this.injected(agent)
+      this.compactDone(agent, true)
+      return
+    }
+    this.db.query("UPDATE agents SET compacting = 2 WHERE id = ?").run(agent)
+  }
+
+  /*
+   * 1.6.4: a turn started. In the execution of a compaction that OpenCode
+   * said ended, it is the turn of the input that came during the
+   * compaction: the compaction is done, and this turn is an ordinary one.
+   */
+  turnStarted(agent: string) {
+    const row = this.db
+      .query("SELECT compacting FROM agents WHERE id = ?")
+      .get(agent) as any
+    if (row?.compacting !== 2) return
+    this.injected(agent)
+    this.compactDone(agent)
   }
 
   /*
@@ -1252,10 +1467,41 @@ export class Costs {
    */
   compactFailed(agent: string, error: string) {
     const row = this.db
-      .query("SELECT compact_asked FROM agents WHERE id = ?")
+      .query("SELECT compact_asked, compact_forced FROM agents WHERE id = ?")
       .get(agent) as any
     this.injected(agent)
-    this.history.record("session.compact.failed", { agent, data: { error } })
+    this.history.record("session.compact.failed", {
+      agent,
+      data: { error, ...(row?.compact_forced ? { forced: true } : {}) },
+    })
+    /*
+     * 1.6.4: one that went into a running turn: the owner is told, once
+     * while that alert is open (the turn goes on with its whole context,
+     * and is told again from its next step). Not when OpenCode found
+     * nothing to compact: a compaction ran a moment ago.
+     */
+    const title = `Agent ${agent}: its forced compaction failed`
+    if (
+      row?.compact_forced &&
+      !/compaction\.unavailable|nothing to compact/i.test(error) &&
+      !this.db
+        .query(
+          "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+            "AND title = ? AND closed_at IS NULL",
+        )
+        .get(agent, title)
+    )
+      this.inbox.open("alert", {
+        agent,
+        title,
+        body:
+          "Its turn went on past its compaction threshold after four " +
+          "notices, and the compaction that Autocode put into the turn " +
+          `failed. OpenCode said: ${error}. Its context is as it was. ` +
+          "Autocode tells the agent again and tries once more after four " +
+          "more notices. A step that its model refuses as too long is " +
+          "recovered by a compaction and a retry (agent.overflow_recovery).",
+      })
     if (!row?.compact_asked) return
     try {
       this.notify({
@@ -1295,7 +1541,7 @@ export class Costs {
     this.db
       .query(
         "UPDATE agents SET compacting = 0, compact_instruction = NULL, " +
-          "compact_asked = 0 WHERE id = ?",
+          "compact_asked = 0, compact_forced = 0 WHERE id = ?",
       )
       .run(agent)
   }
@@ -1307,8 +1553,9 @@ export class Costs {
   // How the host answered an instruction (set by the server: hosts).
   instruction: (
     id: string,
-  ) => { acked: boolean; ok: boolean; error: string | null } | undefined = () =>
-    undefined
+  ) =>
+    | { acked: boolean; ok: boolean; error: string | null; result?: unknown }
+    | undefined = () => undefined
 
   /*
    * A turn ended: a cut found at the hello just before was no cut (the
