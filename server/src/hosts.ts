@@ -144,8 +144,11 @@ export class Hosts {
     input?: string,
   ) => void = () => {}
   // 1.6.5: OpenCode delivered a prompt that the plugin had put into a
-  // running turn (a steer); `prompt`: its ID, the injection's.
+  // running turn (a steer), or cancelled it; `prompt`: its ID, the
+  // injection's. And: a host's plugin no longer knows what it steered.
   onInputDelivered: (session: string, prompt: string) => void = () => {}
+  onInputCancelled: (session: string, prompt: string) => void = () => {}
+  onInputsUnknown: (host: string) => void = () => {}
   // What a prompt of Autocode's (an injection) gives the turn it starts,
   // and what started the turn that started a known work (1.1.0-rc7).
   // The session's model, said with a turn's start; and which model
@@ -1170,6 +1173,20 @@ export class Hosts {
         // 1.6.5: a steered prompt is in its turn; no wait holds it back
         try {
           this.onInputDelivered(event.session, event.prompt.slice(0, 200))
+        } catch {}
+      } else if (
+        event.type === "input.cancelled" &&
+        typeof event.session === "string" &&
+        typeof event.prompt === "string"
+      ) {
+        try {
+          this.onInputCancelled(event.session, event.prompt.slice(0, 200))
+        } catch {}
+      } else if (event.type === "inputs.unknown") {
+        // the plugin missed events of OpenCode's: it will not report
+        // the deliveries of what it steered before
+        try {
+          this.onInputsUnknown(id)
         } catch {}
       } else if (
         event.type === "turn.ended" &&

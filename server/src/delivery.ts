@@ -1329,7 +1329,8 @@ export class Delivery {
      * reports that, it is on its way, and a wait of the agent's, which
      * would be that step, ends at once.
      */
-    if (steer) this.messages().steered(row.id, row.session_id, id, reasons)
+    if (steer)
+      this.messages().steered(row.id, row.session_id, row.host_id, id, reasons)
     this.history.record("injection.sent", {
       agent: row.id,
       session: row.session_id,

@@ -338,17 +338,17 @@ describe("messages", () => {
     const from = agents[0]!
     const to = nodes.length > 1 ? agents[2]! : agents[1]!
     const fake = new FakeModel(to.node)
-    // the model takes 15 s to write a step that calls wait for a minute,
-    // then a step that sees the steered message, then the turn's end
+    // the model takes 30 s to write a step that calls wait for 90 s, then
+    // a step that sees the steered message, then the turn's end
     await fake.script(
       [
         {
           session: to.session,
-          delay_ms: 15_000,
+          delay_ms: 30_000,
           tool_calls: [
             {
               name: "autocode_message",
-              arguments: { action: "wait", seconds: 60, from: from.id },
+              arguments: { action: "wait", seconds: 90, from: from.id },
             },
           ],
         },
@@ -357,7 +357,7 @@ describe("messages", () => {
       true,
     )
     const at = Date.now()
-    const turn = to.oc.run(to.session, `waiting turn ${run}`, 150_000)
+    const turn = to.oc.run(to.session, `waiting turn ${run}`, 180_000)
     await until(
       async () =>
         (await admin("GET", `/v1/agents/${to.id}`)).agent.status === "working",
@@ -374,14 +374,14 @@ describe("messages", () => {
           (x: any) =>
             x.preview.includes(`Early ${run}.`) && x.state === "processed",
         ),
-      { timeoutMs: 15_000, intervalMs: 200, what: "the message to be steered" },
+      { timeoutMs: 25_000, intervalMs: 200, what: "the message to be steered" },
     )
     // it went into the turn before the wait began: no wait took it
     expect(m.processed_via).toBe("steer")
-    expect(Date.now() - at).toBeLessThan(15_000)
+    expect(Date.now() - at).toBeLessThan(30_000)
     await turn
-    // through 1.6.4 the wait sat out its minute first
-    expect(Date.now() - at).toBeLessThan(50_000)
+    // through 1.6.4 the wait sat out its 90 s first: 120 s and more
+    expect(Date.now() - at).toBeLessThan(75_000)
     const requests = (await fake.requests()).filter(
       (r) => r.session === to.session && r.kind === "primary",
     )
@@ -398,19 +398,19 @@ describe("messages", () => {
       "Nothing came for this wait. On its way into your turn: 1 message.",
     )
     // the plugin reported the delivery, and History says that a wait ended
-    // early for it
-    const h = await until(
+    // early for it (other tests steer into this agent too: theirs ended
+    // no wait)
+    await until(
       async () =>
         (
           await admin(
             "GET",
             `/v1/history?kind=injection.delivered&match=${to.id}`,
           )
-        ).history[0],
+        ).history.find((h: any) => h.data.ended_wait === true),
       { timeoutMs: 15_000, intervalMs: 200, what: "the delivery's record" },
     )
-    expect(h.data).toMatchObject({ ended_wait: true })
-  }, 200_000)
+  }, 240_000)
 
   test("an agent reads and waits for a message in its own turn; it is not injected again", async () => {
     const from = agents[0]!

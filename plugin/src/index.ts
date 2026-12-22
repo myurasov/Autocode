@@ -1628,7 +1628,12 @@ export default {
     let subscribed = 0
     const watch = async () => {
       while (!events.signal.aborted) {
-        if (subscribed++) void reportActive()
+        if (subscribed++) {
+          void reportActive()
+          // 1.6.5: the deliveries of what was steered before are not
+          // known any more: the server stops counting on their reports
+          channel.report({ type: "inputs.unknown" })
+        }
         // a new stream: inputs announced or delivered meanwhile, and
         // commands started or ended, were missed
         inputs.clear()
@@ -1776,17 +1781,16 @@ export default {
                * steer) is in the turn now: OpenCode delivers it at the
                * turn's next step. The server is told, so that it knows
                * what is still on its way: a wait of the agent's would
-               * hold that back. Cancelled: it waits no more either.
+               * hold that back. Cancelled: it is not on its way either.
                */
-              if (
-                steered.delete(data.inboxID) &&
-                event.type === "session.inbox.delivered"
-              )
+              if (steered.delete(data.inboxID))
                 channel.report({
-                  type: "input.delivered",
+                  type:
+                    event.type === "session.inbox.delivered"
+                      ? "input.delivered"
+                      : "input.cancelled",
                   session,
                   prompt: data.inboxID,
-                  at: Number(event.created) || Date.now(),
                 })
               /*
                * 1.6.4: delivered in the execution of a compaction that

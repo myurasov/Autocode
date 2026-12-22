@@ -122,33 +122,45 @@ export function messageView(row: any, body = false): MessageView {
 }
 
 /*
- * A prompt that Autocode put into an agent's running turn (a steer) and
- * that OpenCode has not delivered yet (1.6.5): its header, when it was
- * sent, and whether it ended a wait already.
+ * A prompt that Autocode put into a session's running turn (a steer) and
+ * that OpenCode has not delivered yet (1.6.5): whose it was, its host, its
+ * header, when it was sent (the server's clock), and when it first ended
+ * a wait (real time).
  */
 interface OnWay {
-  session: string
+  agent: string
+  host: string
   header: string[]
   at: number
-  said: boolean
+  said?: number
 }
 
 // How a wait says the forced compaction that is on its way.
 const COMPACTION_COMING = "a compaction of this session"
+/*
+ * For so long after it first ended a wait, what is on its way ends another
+ * (the review before 1.6.5): the waits of one step begin together, and each
+ * of them would hold it back. Later ones wait: a delivery report that was
+ * lost costs a few early returns in two seconds, never a loop.
+ */
+const SAID_GRACE_MS = 2000
+// One whose delivery was never reported goes after a day.
+const ON_WAY_KEPT_MS = 24 * 60 * 60_000
 
 export class Messages {
   // Calls waiting for an agent's messages (its wait), by agent.
   private readonly waiters = new Map<string, Set<() => void>>()
   private closed = false
   /*
-   * What is on its way into each agent's running turn (1.6.5; the owner,
-   * 2026-12-22: "implement, cut a release"), by agent and injection. In
-   * memory only: after a restart nothing is on its way, and a wait
-   * behaves as before 1.6.5.
+   * What is on its way into each session's running turn (1.6.5; the owner,
+   * 2026-12-22: "implement, cut a release"), by session and injection. By
+   * session, not by agent: an agent that is renamed in mid-turn keeps it
+   * (the review before 1.6.5). In memory only: after a restart no steered
+   * prompt counts as on its way, and a wait behaves as before 1.6.5.
    */
   private readonly onWay = new Map<string, Map<string, OnWay>>()
-  // the agents whose forced compaction ended a wait already
-  private readonly compactionSaid = new Set<string>()
+  // when each agent's forced compaction first ended a wait (real time)
+  private readonly compactionSaid = new Map<string, number>()
 
   constructor(
     private readonly db: Database,
@@ -1081,57 +1093,92 @@ export class Messages {
   }
 
   /*
-   * A prompt went into the agent's running turn (a steer): it is on its
-   * way until the plugin reports its delivery, and a wait of the agent's
-   * ends now. `header`: the prompt's reasons, as its first line has them.
+   * A prompt went into the running turn of the agent's session (a steer):
+   * it is on its way until the plugin reports its delivery, and a wait of
+   * the agent's ends now. `header`: the prompt's reasons, as its first
+   * line has them.
    */
-  steered(agent: string, session: string, id: string, header: string[]) {
+  steered(
+    agent: string,
+    session: string,
+    host: string,
+    id: string,
+    header: string[],
+  ) {
     if (!this.reportsDelivery(agent)) return
-    const list = this.onWay.get(agent) ?? new Map<string, OnWay>()
+    const before = this.now() - ON_WAY_KEPT_MS
+    for (const [key, list] of [...this.onWay]) {
+      for (const [old, item] of [...list])
+        if (item.at < before) list.delete(old)
+      if (!list.size) this.onWay.delete(key)
+    }
+    const list = this.onWay.get(session) ?? new Map<string, OnWay>()
     list.set(id, {
-      session,
+      agent,
+      host,
       header: header.map((h) => h.replace(/, during your turn$/, "")),
       at: this.now(),
-      said: false,
     })
-    this.onWay.set(agent, list)
+    this.onWay.set(session, list)
     this.wake(agent)
   }
 
-  // The plugin reported its delivery: OpenCode put it into the turn.
-  delivered(id: string) {
-    for (const [agent, list] of this.onWay) {
-      const item = list.get(id)
-      if (!item) continue
-      this.forget(agent, id)
-      this.history.record("injection.delivered", {
-        agent,
-        session: item.session,
-        data: {
-          id,
-          ms: Math.max(0, this.now() - item.at),
-          // a wait of the agent's ended early for it
-          ...(item.said ? { ended_wait: true } : {}),
-        },
-      })
-      return
-    }
+  /*
+   * The plugin reported its delivery: OpenCode put it into the turn. Only
+   * a report that names the prompt's own session counts (the review
+   * before 1.6.5: a plugin may report a session that the server does not
+   * know).
+   */
+  delivered(session: string, id: string) {
+    const item = this.onWay.get(session)?.get(id)
+    if (!item) return
+    this.forget(session, id)
+    const now = this.db
+      .query("SELECT id FROM agents WHERE session_id = ?")
+      .get(session) as { id: string } | null
+    this.history.record("injection.delivered", {
+      agent: now?.id ?? item.agent,
+      session,
+      data: {
+        id,
+        ms: Math.max(0, this.now() - item.at),
+        // a wait of the agent's ended early for it
+        ...(item.said !== undefined ? { ended_wait: true } : {}),
+      },
+    })
   }
 
-  // It did not reach the turn (the steer failed): it is not on its way.
+  // OpenCode cancelled it before it reached the turn: it is not on its way.
+  cancelled(session: string, id: string) {
+    this.forget(session, id)
+  }
+
+  // It did not reach OpenCode (the steer failed): it is not on its way.
   undelivered(id: string) {
-    for (const agent of [...this.onWay.keys()]) this.forget(agent, id)
+    for (const session of [...this.onWay.keys()]) this.forget(session, id)
   }
 
-  private forget(agent: string, id: string) {
-    const list = this.onWay.get(agent)
+  private forget(session: string, id: string) {
+    const list = this.onWay.get(session)
     if (!list?.delete(id)) return
-    if (!list.size) this.onWay.delete(agent)
+    if (!list.size) this.onWay.delete(session)
   }
 
-  // The agent's turn ended, or one started: nothing is on its way into it.
-  turnOver(agent: string) {
-    this.onWay.delete(agent)
+  // The session's turn ended, or one started: nothing is on its way into it.
+  turnOver(session: string) {
+    this.onWay.delete(session)
+  }
+
+  /*
+   * A host's plugin no longer knows what it steered (it missed events of
+   * OpenCode's, or it is a new one): its reports will not come.
+   */
+  hostUnknown(host: string) {
+    for (const [session, list] of [...this.onWay]) {
+      for (const [id, item] of [...list])
+        if (item.host === host) list.delete(id)
+      if (!list.size) this.onWay.delete(session)
+    }
   }
 
   // A compaction went into the agent's running turn (1.6.4's forced one):
@@ -1142,30 +1189,38 @@ export class Messages {
   }
 
   /*
-   * What is on its way into the agent's running turn: the headers of the
-   * steered prompts that OpenCode has not delivered, oldest first, and the
-   * forced compaction that OpenCode has not said ended. `ends`: a wait
-   * ends on it, and what it ends on ends no second one (a delivery report
-   * that was lost costs one early return, not a loop).
+   * What is on its way into the running turn of the agent's session: the
+   * headers of the steered prompts that OpenCode has not delivered, oldest
+   * first, and the forced compaction that OpenCode has not said ended
+   * (that one is in the database, so it counts after a restart too).
+   * `ends`: a wait ends on it. What ended a wait ends the others that are
+   * open or begin within SAID_GRACE_MS, and none after.
    */
   coming(agent: string, ends = false): string[] {
+    const now = Date.now()
+    const open = (said: number | undefined) =>
+      !ends || said === undefined || now - said < SAID_GRACE_MS
     const out: string[] = []
-    for (const item of this.onWay.get(agent)?.values() ?? []) {
-      if (ends && item.said) continue
-      out.push(...item.header)
-      if (ends) item.said = true
-    }
     const row = this.db
-      .query("SELECT compacting, compact_forced FROM agents WHERE id = ?")
+      .query(
+        "SELECT session_id, compacting, compact_forced FROM agents " +
+          "WHERE id = ?",
+      )
       .get(agent) as any
+    for (const item of this.onWay.get(row?.session_id ?? "")?.values() ?? []) {
+      if (!open(item.said)) continue
+      out.push(...item.header)
+      if (ends) item.said ??= now
+    }
     const forced =
       row?.compacting === 1 &&
       row.compact_forced === 1 &&
       this.reportsDelivery(agent)
+    const said = this.compactionSaid.get(agent)
     if (!forced) this.compactionSaid.delete(agent)
-    else if (!ends || !this.compactionSaid.has(agent)) {
+    else if (open(said)) {
       out.push(COMPACTION_COMING)
-      if (ends) this.compactionSaid.add(agent)
+      if (ends && said === undefined) this.compactionSaid.set(agent, now)
     }
     return out
   }

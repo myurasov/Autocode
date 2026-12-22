@@ -1588,7 +1588,7 @@ export async function runMessage(
     }
     case "read": {
       const res = await call("POST", "/v1/me/messages/read", filterOf(input))
-      return res.messages.length ? readText(res) : NONE_WAIT + comingNote(res)
+      return (res.messages.length ? readText(res) : NONE_WAIT) + comingNote(res)
     }
     case "wait": {
       const seconds = Math.max(1, Math.min(Number(input.seconds) || 300, 3600))

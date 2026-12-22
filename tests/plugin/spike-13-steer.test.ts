@@ -44,20 +44,20 @@ beforeAll(async () => {
 })
 
 describe("spike 13: OpenCode's steer delivery", () => {
-  test("a steered prompt is announced at once and delivered at the turn's next step, after the tool call that runs", async () => {
+  test("steered prompts are announced at once and delivered together at the turn's next step, after the tool call that runs", async () => {
     const s = await oc.createSession({})
     await fake.script(
       [
         {
           session: s.id,
-          tool_calls: [{ name: "shell", arguments: { command: "sleep 6" } }],
+          tool_calls: [{ name: "shell", arguments: { command: "sleep 10" } }],
         },
-        { session: s.id, reply: "saw it" },
+        { session: s.id, reply: "saw them" },
       ],
       true,
     )
     const since = await probe.lastSeq()
-    const turn = oc.run(s.id, "a turn with a slow tool call", 90_000)
+    const turn = oc.run(s.id, "a turn with a slow tool call", 120_000)
     await until(
       async () =>
         (await events(since, s.id)).some(
@@ -65,39 +65,53 @@ describe("spike 13: OpenCode's steer delivery", () => {
         ),
       { timeoutMs: 30_000, what: "the turn to start" },
     )
-    // the tool call runs by now
+    // the tool call runs by now: two prompts go into the turn
     await Bun.sleep(1500)
-    const id = promptId(Date.now())
-    const res = await probe.call("session.prompt", {
-      sessionID: s.id,
-      id,
-      text: "STEERED-IN",
-      delivery: "steer",
-    })
-    expect(res.ok, res.error).toBe(true)
+    const ids = [promptId(Date.now()), promptId(Date.now() + 1)]
+    for (const [n, id] of ids.entries()) {
+      const res = await probe.call("session.prompt", {
+        sessionID: s.id,
+        id,
+        text: `STEERED-IN-${n}`,
+        delivery: "steer",
+      })
+      expect(res.ok, res.error).toBe(true)
+    }
     await turn
     const list = await events(since, s.id)
-    const of = (type: string) =>
+    const of = (type: string, id: string) =>
       list.find((e) => e.type === type && e.data.inboxID === id)
-    const announced = of("session.inbox.enqueued")
-    const delivered = of("session.inbox.delivered")
-    expect(announced).toBeDefined()
-    expect(delivered).toBeDefined()
-    // not when it was accepted: when the sleep had ended, seconds later
-    expect(delivered!.at - announced!.at).toBeGreaterThan(3000)
-    // in the same turn: one execution, and the delivery before its end
+    const delivered = ids.map((id) => of("session.inbox.delivered", id))
+    for (const [n, id] of ids.entries()) {
+      const announced = of("session.inbox.enqueued", id)
+      expect(announced).toBeDefined()
+      expect(delivered[n]).toBeDefined()
+      // not when it was accepted: when the sleep had ended, seconds later
+      expect(delivered[n]!.at - announced!.at).toBeGreaterThan(3000)
+    }
+    // both at the same step boundary (the server ends one wait for all
+    // that is on its way)
+    expect(Math.abs(delivered[0]!.at - delivered[1]!.at)).toBeLessThan(2000)
+    // in the same turn: one execution, and the deliveries before its end
     const order = list
-      .filter((e) => /^session\.execution\./.test(e.type) || e === delivered)
+      .filter(
+        (e) =>
+          /^session\.execution\./.test(e.type) ||
+          delivered.includes(e as (typeof delivered)[number]),
+      )
       .map((e) => e.type)
     expect(order).toEqual([
       "session.execution.started",
       "session.inbox.delivered",
+      "session.inbox.delivered",
       "session.execution.succeeded",
     ])
-    // and the model's next request carried it
+    // and the model's next request carried both
     const requests = (await fake.requests()).filter(
       (r) => r.session === s.id && r.kind === "primary",
     )
-    expect(JSON.stringify(requests.at(-1)?.messages)).toContain("STEERED-IN")
-  }, 150_000)
+    const last = JSON.stringify(requests.at(-1)?.messages)
+    expect(last).toContain("STEERED-IN-0")
+    expect(last).toContain("STEERED-IN-1")
+  }, 180_000)
 })

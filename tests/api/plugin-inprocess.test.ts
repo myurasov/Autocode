@@ -1618,8 +1618,6 @@ describe("the plugin in-process, tier 0b", () => {
       async () => (await agentOf("inproc:coming")).status === "working",
       { what: "the agent to be working" },
     )
-    // a typed prompt's delivery is no report of the plugin's
-    expect(await deliveries()).toEqual([])
     // a message for it goes into the running turn: a steer prompt
     await call(t.url, t.admin, "POST", "/v1/messages", {
       to: "inproc:coming",
@@ -1666,6 +1664,37 @@ describe("the plugin in-process, tier 0b", () => {
     expect((await run({ action: "list" })).text).toBe(
       "No messages wait for you.",
     )
+    // a prompt that OpenCode cancels before it reaches the turn: the
+    // plugin says so, and it is not on its way
+    await call(t.url, t.admin, "POST", "/v1/messages", {
+      to: "inproc:coming",
+      text: "Another.",
+    })
+    const another = await until(
+      () => {
+        t.server.tick()
+        return fake.calls.find(
+          (c) =>
+            c.kind === "prompt" &&
+            c.input.sessionID === "ses_coming" &&
+            c.input.delivery === "steer" &&
+            c.input.id !== steer.input.id,
+        )
+      },
+      { what: "the second steer prompt" },
+    )
+    fake.emit(typed(another.input.id, "steer"))
+    expect((await run({ action: "read" })).text).toBe(
+      "No messages wait for you. On its way into your turn, at your next " +
+        "step: 1 message.",
+    )
+    fake.emit(event("session.inbox.cancelled", { inboxID: another.input.id }))
+    await until(
+      async () =>
+        (await run({ action: "list" })).text === "No messages wait for you.",
+      { what: "the cancelled prompt to be off its way" },
+    )
+    expect(await deliveries()).toHaveLength(1)
     fake.emit(event("session.execution.succeeded"))
   })
 

@@ -308,6 +308,8 @@ export async function startServer(
   hosts.onSessionTurnEnded = (session) => {
     asks.turnEnded(session)
     jobs.sessionTurnEnded(session)
+    // 1.6.5: nothing is on its way into a turn that ended
+    messages.turnOver(session)
   }
   const delivery = new Delivery(
     db,
@@ -540,7 +542,7 @@ export async function startServer(
     const run = runOf(session)
     const agent = run ?? agents.agentOfSession(session)
     // 1.6.5: nothing is on its way into a turn that starts now
-    if (agent) messages.turnOver(agent)
+    messages.turnOver(session)
     if (agent) costParts.turn(costs.billTo(agent) ?? agent, run ? "run" : kind)
     // a turn that was counted for nobody has no first step to count: the
     // steps of a session that registers during it have no reload
@@ -591,8 +593,13 @@ export async function startServer(
     retries.compactionEnded(agent, ok, error, input)
     costs.compactionEnded(agent, ok, error, input)
   }
-  // 1.6.5: what was on its way into a running turn is in it
-  hosts.onInputDelivered = (_session, prompt) => messages.delivered(prompt)
+  // 1.6.5: what was on its way into a running turn is in it, or was
+  // cancelled; or its host's plugin can no longer say
+  hosts.onInputDelivered = (session, prompt) =>
+    messages.delivered(session, prompt)
+  hosts.onInputCancelled = (session, prompt) =>
+    messages.cancelled(session, prompt)
+  hosts.onInputsUnknown = (host) => messages.hostUnknown(host)
   /*
    * The owner changed an agent's model to another (1.4.2; the owner,
    * 2026-12-05: "when i switch model, agent shopuld cancel old model
@@ -810,8 +817,6 @@ export async function startServer(
     if (!empty) retries.turnEnded(agent, outcome, error, message)
     costs.uncut(agent)
     costs.turnEnded(agent, outcome)
-    // 1.6.5: nothing is on its way into a turn that ended
-    messages.turnOver(agent)
     /*
      * A run of a job: past run_usd it fails; idle with its reply it ends,
      * unless something of its own is pending (spec: no queued injection, no
@@ -1171,7 +1176,13 @@ export async function startServer(
     })
     costs.accountingStarted(session)
   }
-  hosts.onNewInstance = (host) => delivery.hostBack(host)
+  hosts.onNewInstance = (host) => {
+    delivery.hostBack(host)
+    // 1.6.5: a new plugin knows of no prompt that the one before steered.
+    // (Not at every hello: the same plugin says it again after a failed
+    // poll, and still reports its deliveries.)
+    messages.hostUnknown(host)
+  }
   history.record("server.started", { data: { id, version: VERSION } })
   locks.sweep()
   // alerts about failed turns of agents that work again (or are gone)

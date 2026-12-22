@@ -71,6 +71,10 @@ const ended = (session = "ses_b") =>
   report(t, HOST, [{ type: "turn.ended", session, outcome: "succeeded" }])
 const delivered = (prompt: string, session = "ses_b") =>
   report(t, HOST, [{ type: "input.delivered", session, prompt }])
+const coming = async (token = b) =>
+  (await as(token, "GET", "/v1/me/messages")).body.coming
+// what ended a wait ends another for two seconds: the waits of one step
+const GRACE = 2100
 const send = async (text: string) =>
   (await as(a, "POST", "/v1/messages", { to: "team:b", text })).body.messages[0]
     .id as string
@@ -131,7 +135,8 @@ describe("a message that was steered before the wait began", () => {
     expect(first.messages).toEqual([])
     expect(first.coming).toEqual(["1 message"])
     expect(first.ms).toBeLessThan(2000)
-    // once for each: a report that was lost costs one early return
+    // a wait that begins later waits: a report that was lost costs no loop
+    await Bun.sleep(GRACE)
     const second = await wait(1)
     expect(second.messages).toEqual([])
     expect(second.coming).toBeUndefined()
@@ -161,7 +166,8 @@ describe("a message that was steered before the wait began", () => {
     await injects()
     const res = await wait(5)
     expect(res.coming).toEqual(["1 message", "1 message"])
-    // nothing is coming any more: an open wait takes the next message
+    // they ended that wait: a later one is open, and takes the next message
+    await Bun.sleep(GRACE)
     const waiting = wait(5)
     await Bun.sleep(300)
     const id = await send("for the wait")
@@ -204,22 +210,107 @@ describe("a message that was steered before the wait began", () => {
     expect(typeof h[0].data.ms).toBe("number")
   })
 
-  test("the turn's end, a new turn or a steer that failed: nothing is coming", async () => {
+  /*
+   * The review before 1.6.5: the waits of one step begin together, and
+   * each of them would hold the prompt back.
+   */
+  test("the waits of one step all end: a second one that begins with the first does not hold it", async () => {
+    await started()
+    await send("the reply")
+    await injects()
+    const [one, two] = await Promise.all([
+      wait(5, { from: "team:a" }),
+      wait(5, { from: "team:c" }),
+    ])
+    expect(one.coming).toEqual(["1 message"])
+    expect(two.coming).toEqual(["1 message"])
+    expect(Math.max(one.ms, two.ms)).toBeLessThan(2000)
+    // and one that the step calls right after the first returned
+    expect((await wait(5)).coming).toEqual(["1 message"])
+  })
+
+  test("the turn's end, a new turn's start, a cancelled prompt or a steer that failed: nothing is coming", async () => {
     // the turn ended: OpenCode starts a turn with the prompt, no wait runs
     await started()
     await send("one")
     await injects()
+    expect(await coming()).toEqual(["1 message"])
     await ended()
+    expect(await coming()).toBeUndefined()
     expect((await wait(1)).coming).toBeUndefined()
-    // a steer the plugin could not deliver: its message waits again, and
-    // the wait takes it
+    // a turn's start with no end before it (a turn that follows a
+    // compaction in its execution)
     await started()
-    const id = await send("two")
+    await send("two")
+    await injects()
+    expect(await coming()).toEqual(["1 message"])
+    await started()
+    expect(await coming()).toBeUndefined()
+    // OpenCode cancelled the prompt before it reached the turn
+    await send("three")
+    const [p] = await injects()
+    expect(await coming()).toEqual(["1 message"])
+    await report(t, HOST, [
+      {
+        type: "input.cancelled",
+        session: "ses_b",
+        prompt: p.payload.prompt_id,
+      },
+    ])
+    expect(await coming()).toBeUndefined()
+    // a steer the plugin could not deliver: its message waits again
+    const id = await send("four")
     await injects(false)
     t.server.tick()
+    expect(await coming()).toBeUndefined()
+    expect((await wait(1, { from: "nobody" })).coming).toBeUndefined()
+    // and a wait takes it
     const res = await wait(5)
     expect(res.coming).toBeUndefined()
     expect(res.messages.map((m: any) => m.id)).toContain(id)
+  })
+
+  /*
+   * The review before 1.6.5: a report is believed only for the prompt's
+   * own session; and what a plugin no longer knows is not waited for.
+   */
+  test("another session's report changes nothing; a plugin that lost its events, or a new one, ends it; the same one's hello does not", async () => {
+    await started()
+    await send("one")
+    const [p] = await injects()
+    await delivered(p.payload.prompt_id, "ses_a")
+    await delivered(p.payload.prompt_id, "ses_unknown")
+    expect(await coming()).toEqual(["1 message"])
+    // the plugin's event stream ended and began again
+    await report(t, HOST, [{ type: "inputs.unknown" }])
+    expect(await coming()).toBeUndefined()
+    expect(
+      (await owner("GET", "/v1/history?kind=injection.delivered")).body.history,
+    ).toEqual([])
+    // the same plugin says hello again (a poll of its failed): it still
+    // reports its deliveries
+    await send("two")
+    await injects()
+    expect(await coming()).toEqual(["1 message"])
+    await hello(t, HOST, NEW)
+    expect(await coming()).toEqual(["1 message"])
+    // a new plugin (its OpenCode started again) knows of nothing that the
+    // one before steered
+    await hello(t, HOST, { ...NEW, instance: "inst-new" })
+    expect(await coming()).toBeUndefined()
+  })
+
+  test("an agent that is renamed in mid-turn keeps what is on its way", async () => {
+    await started()
+    await send("the reply")
+    const [p] = await injects()
+    await as(b, "POST", "/v1/me/rename", { id: "team:renamed" })
+    expect(await coming()).toEqual(["1 message"])
+    expect((await wait(5)).coming).toEqual(["1 message"])
+    await delivered(p.payload.prompt_id)
+    const h = (await owner("GET", "/v1/history?kind=injection.delivered")).body
+      .history
+    expect(h[0]).toMatchObject({ agent: "team:renamed" })
   })
 })
 
@@ -228,7 +319,9 @@ describe("what is steered while a wait is open", () => {
 
   test("a compaction notice ends the wait at once, and so does each repeat", async () => {
     await started()
+    // two waits of one step: neither holds the notice back
     const waiting = wait(5, { from: "team:a" })
+    const other = wait(5, { from: "team:c" })
     await Bun.sleep(300)
     await report(t, HOST, [step(120_000)])
     const [p] = await injects()
@@ -239,6 +332,9 @@ describe("what is steered while a wait is open", () => {
     expect(res.messages).toEqual([])
     expect(res.coming).toEqual(["compaction next"])
     expect(res.ms).toBeLessThan(3000)
+    const second = await other
+    expect(second.coming).toEqual(["compaction next"])
+    expect(second.ms).toBeLessThan(3000)
     await delivered(p.payload.prompt_id)
     // five steps later the notice comes again, into another open wait
     for (let i = 0; i < 4; i++) await report(t, HOST, [step(121_000 + i)])
@@ -253,31 +349,62 @@ describe("what is steered while a wait is open", () => {
     expect((await again).coming).toEqual(["compaction next, again (1 of 3)"])
   })
 
-  test("the forced compaction ends the wait at once, once", async () => {
-    await started()
-    await report(t, HOST, [step(120_000)])
+  // The turn up to the step before the forced compaction: the notice,
+  // its three repeats, each delivered, and four steps more.
+  async function beforeForce(context: number) {
+    await report(t, HOST, [step(context)])
     for (const p of await injects()) await delivered(p.payload.prompt_id)
-    // three repeats, each five steps after the one before
     for (let n = 0; n < 3; n++) {
-      for (let i = 0; i < 5; i++) await report(t, HOST, [step(121_000 + i)])
+      for (let i = 0; i < 5; i++) await report(t, HOST, [step(context + i)])
       for (const p of await injects()) await delivered(p.payload.prompt_id)
     }
-    for (let i = 0; i < 4; i++) await report(t, HOST, [step(123_000 + i)])
+    for (let i = 0; i < 4; i++) await report(t, HOST, [step(context + i)])
     expect(await sent()).toEqual([])
+  }
+  // The step that brings the forced compaction, into two open waits.
+  async function forced(context: number) {
     const waiting = wait(5, { from: "team:a" })
+    const other = wait(5, { from: "team:c" })
     await Bun.sleep(300)
-    await report(t, HOST, [step(124_000)])
+    await report(t, HOST, [step(context)])
     const out = await sent()
     expect(out.map((i) => i.type)).toEqual(["compact"])
     expect(out[0].payload).toMatchObject({ steer: true })
-    const res = await waiting
-    expect(res.coming).toEqual(["a compaction of this session"])
-    expect(res.ms).toBeLessThan(3000)
-    // still on its way (OpenCode has not said that it ended): no second
-    // early return
-    const second = await wait(1)
-    expect(second.coming).toBeUndefined()
-    expect(second.ms).toBeGreaterThanOrEqual(900)
+    for (const res of [await waiting, await other]) {
+      expect(res.coming).toEqual(["a compaction of this session"])
+      expect(res.ms).toBeLessThan(3000)
+    }
+  }
+
+  test("the forced compaction ends the waits at once; a later wait waits; the next forced one ends a wait again", async () => {
+    await started()
+    await beforeForce(120_000)
+    await forced(124_000)
+    // still on its way (OpenCode has not said that it ended): list says
+    // so, and a wait that begins later waits
+    expect(await coming()).toEqual(["a compaction of this session"])
+    await Bun.sleep(GRACE)
+    const later = await wait(1)
+    expect(later.coming).toBeUndefined()
+    expect(later.ms).toBeGreaterThanOrEqual(900)
+    // OpenCode says that it ended; the turn goes on from the summary
+    t.server.tick()
+    await report(t, HOST, [
+      {
+        type: "compaction.ended",
+        session: "ses_b",
+        ok: true,
+        input: "msg_c1",
+        reason: "manual",
+      },
+    ])
+    await report(t, HOST, [step(20_000)])
+    for (const p of await injects()) await delivered(p.payload.prompt_id)
+    expect(await coming()).toBeUndefined()
+    // and grows past the threshold again: the second forced compaction
+    // ends a wait as the first did
+    await beforeForce(130_000)
+    await forced(134_000)
   })
 })
 

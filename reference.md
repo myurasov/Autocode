@@ -140,7 +140,7 @@ Whatever falls due meanwhile waits. Then it arrives together, in one prompt that
 - **Messages and notices do not wait for an idle session.** While a turn of the agent runs, they join it at its next
   step: after the tool call or model step that runs now. So a long tool call holds them until it ends. OpenCode
   calls this steer delivery. Rules 2 and 3 still apply: a paused, waiting or offline agent gets no messages until
-  that ends. The agent's own `autocode_message wait` does not hold them: see
+  that ends. The agent's own `autocode_message wait` ends early for what is in the turn already: see
   [List, Read and Wait](#list-read-and-wait).
 - **Wakes** always wait for the turn to end.
 - **An agent in `error`** gets only retry prompts. Each carries the messages that waited, and the wakes without a
@@ -949,12 +949,15 @@ would be the step that runs, and would hold the message for its whole time. So i
   [a turn that does not end](#compaction) go into the turn also while a wait is open: the wait ends at once.
 - **`list` and `read` say it too:** `No messages wait for you. On its way into your turn, at your next step: 1
   message.`
-- **Once for each:** what ended a wait ends no second one.
+- **The waits of one step, and none after:** what ended a wait also ends the agent's other waits that are open or
+  begin within two seconds, and no later one.
 - **A message that the wait's filter does not take** stays until the wait ends, as before: the agent chose to wait
   for one thing.
 - **It needs the plugin of 1.6.5** on the agent's machine, which tells the server when OpenCode has delivered such
   a prompt. With an older plugin a wait holds it until the wait ends.
-- **After a restart of the server** nothing counts as on its way: the server keeps this in memory only.
+- **After a restart of the server** no message or notice counts as on its way: the server keeps those in memory
+  only. A forced compaction still does.
+- **A prompt that OpenCode cancelled, or one of a plugin that lost OpenCode's events,** is not on its way.
 
 ### Message States
 
