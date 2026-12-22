@@ -270,6 +270,55 @@ describe("a compaction ends when OpenCode says so", () => {
   })
 
   /*
+   * The review before 1.6.4: the plugin says the following turn's start only
+   * in an execution that a compaction started. A compaction that ran inside
+   * an execution that something else started (a Subagent's result came
+   * first), or a start that was missed, left the rest of that turn taken
+   * for the compaction. A compaction has no step of its own: a step after
+   * OpenCode said that it ended is work after it.
+   */
+  test("no start is said for the turn that follows: its first step ends the compaction", async () => {
+    await compactionOut()
+    await started({ by: "compaction" })
+    await compaction(true, { input: "msg_c1" })
+    expect(row().compacting).toBe(2)
+    await report(t, HOST, [step(30_000)])
+    expect(row().compacting).toBe(0)
+    expect((await history("session.compact.done")).length).toBe(1)
+    expect((await agent()).cost.context).toBe(30_000)
+    expect(texts(await sent())[0]).toStartWith(
+      "[autocode] compaction done, during your turn\n\n",
+    )
+    await ended()
+    expect((await history("session.compact.done")).length).toBe(1)
+  })
+
+  test("OpenCode's word may come before the plugin's answer, and twice: done once", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await ended()
+    t.server.tick()
+    const [out] = await instructions(t, HOST)
+    expect(out.type).toBe("compact")
+    // the events first, then the answer to the instruction
+    await started({ by: "compaction" })
+    await compaction(true, { input: "msg_early" })
+    await compaction(true, { input: "msg_early" })
+    expect(row().compacting).toBe(2)
+    await ack(t, HOST, out.id, {
+      id: "msg_early",
+      type: "compaction",
+      delivery: "queue",
+    })
+    await ended()
+    await compaction(true, { input: "msg_early" })
+    expect((await history("session.compact.done")).length).toBe(1)
+    t.clock.advance(2000)
+    expect(texts(await sent()).length).toBe(1)
+  })
+
+  /*
    * A context that is too long (1.6.0): its compaction failed by OpenCode's
    * word. Through 1.6.3 the retry followed the "succeeded" execution and
    * was refused again.
@@ -322,6 +371,38 @@ describe("a compaction ends when OpenCode says so", () => {
     expect(texts(await sent())[0]).toStartWith(
       "[autocode] retry 1 (context too long, compacted)",
     )
+  })
+
+  /*
+   * The review before 1.6.4: any failed compaction of the session was taken
+   * for the recovery's. Another input's is not its own; and "Nothing to
+   * compact yet" says that a compaction ran a moment ago: the retry goes.
+   */
+  test("a recovery's compaction: another input's failure, and 'Nothing to compact yet', do not stop the retry", async () => {
+    const refused = () =>
+      report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome: "failed",
+          error: BAD,
+          error_message: LONG,
+        },
+      ])
+    await started()
+    await refused()
+    expect(types(await sent())).toEqual(["compact"])
+    await started({ by: "compaction" })
+    await compaction(false, { input: "msg_other", error: CANNOT })
+    await compaction(false, {
+      input: "msg_c1",
+      error: "compaction.unavailable: Nothing to compact yet",
+    })
+    await ended()
+    expect(texts(await sent())[0]).toStartWith(
+      "[autocode] retry 1 (context too long, compacted)",
+    )
+    expect(await alerts()).toEqual([])
   })
 })
 
@@ -568,15 +649,129 @@ describe("a turn that goes on past the threshold", () => {
     await sent()
     await run(20, 121_000)
     expect(row()).toMatchObject({ compacting: 1, compact_forced: 1 })
+    // a wake waits (wakes do not go into a running turn)
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
+    t.clock.advance(MIN)
     await ended()
     expect(await history("session.compact.done")).toEqual([])
+    // the session is held for the compaction: the wake does not go first
+    // (the review before 1.6.4: it did, and "compaction done" was lost)
     expect(types(await sent())).toEqual([])
     await started({ by: "compaction" })
     await compaction(true, { input: "msg_c1" })
     await ended()
     expect((await history("session.compact.done")).length).toBe(1)
     t.clock.advance(2000)
-    expect(texts(await sent())[0]).toStartWith("[autocode] compaction done")
+    expect(texts(await sent())[0]).toStartWith(
+      '[autocode] compaction done, wake "w"\n\n',
+    )
+  })
+
+  test("the turn ends, the forced compaction never starts: after the no-turn wait what waits goes", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await run(20, 121_000)
+    await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "every 1m" })
+    t.clock.advance(MIN)
+    await ended()
+    expect(types(await sent())).toEqual([])
+    t.clock.advance(3 * MIN)
+    expect(texts(await sent())[0]).toStartWith('[autocode] wake "w"')
+    expect(row()).toMatchObject({ compacting: 0, compact_forced: 0 })
+  })
+
+  test("the turn ends before the plugin answered the forced compaction: it waits for OpenCode's word all the same", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await run(19, 121_000)
+    await report(t, HOST, [step(141_000)])
+    t.server.tick()
+    const [out] = await instructions(t, HOST)
+    expect(out.payload).toEqual({ session: "ses_a", steer: true })
+    await ended()
+    expect(await history("session.compact.done")).toEqual([])
+    await ack(t, HOST, out.id, {
+      id: "msg_late",
+      type: "compaction",
+      delivery: "steer",
+    })
+    await started({ by: "compaction" })
+    await compaction(true, { input: "msg_late" })
+    await ended()
+    expect((await history("session.compact.done")).length).toBe(1)
+  })
+
+  /*
+   * The review before 1.6.4: the turn's end cleared the mark of a forced
+   * compaction before the plugin's refusal was settled, so it failed as an
+   * ordinary one, with no alert.
+   */
+  test("the plugin refuses the forced compaction and the turn ends before the next tick: failed as a forced one, with the alert", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await run(19, 121_000)
+    await report(t, HOST, [step(141_000)])
+    t.server.tick()
+    const [out] = await instructions(t, HOST)
+    await report(t, HOST, [
+      { type: "ack", id: out.id, ok: false, error: "no steer delivery" },
+    ])
+    await ended()
+    await sent()
+    expect(await history("session.compact.failed")).toEqual([
+      { error: "no steer delivery", forced: true },
+    ])
+    expect((await alerts()).map((i: any) => i.title)).toEqual([
+      "Agent team:a: its forced compaction failed",
+    ])
+  })
+
+  /*
+   * The owner: "account for a possibiluty of model going over limit": the
+   * step after the forced compaction went out is refused as too long, and
+   * the turn fails with the compaction still on its way. The recovery's own
+   * compaction follows; OpenCode runs the first, and finds nothing to
+   * compact for the second.
+   */
+  test("the turn is refused as too long while the forced compaction is out: recovered, the retry goes", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await run(20, 121_000)
+    expect(row()).toMatchObject({ compacting: 1, compact_forced: 1 })
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: BAD,
+        error_message: LONG,
+      },
+    ])
+    // the recovery's compaction (msg_c2) goes out at once
+    const out = await sent()
+    expect(types(out)).toEqual(["compact"])
+    expect(out[0].payload).toEqual({ session: "ses_a" })
+    await started({ by: "compaction" })
+    await compaction(true, { input: "msg_c1" })
+    await compaction(false, {
+      input: "msg_c2",
+      error: "compaction.unavailable: Nothing to compact yet",
+    })
+    await ended()
+    expect(texts(await sent())[0]).toStartWith(
+      "[autocode] retry 1 (context too long, compacted)",
+    )
+    expect(await alerts()).toEqual([])
+    await started()
+    await report(t, HOST, [step(30_000)])
+    await ended()
+    expect((await agent()).error ?? null).toBeNull()
+    await sent()
+    expect(row()).toMatchObject({ compacting: 0, compact_forced: 0 })
   })
 
   /*
@@ -603,12 +798,50 @@ describe("a turn that goes on past the threshold", () => {
       payload: {},
       delivery: "queue",
     })
+    /*
+     * The review before 1.6.4: with the compaction queued behind the turn
+     * the rest of the turn was blind (no step measured, nothing steered
+     * in), which is worse than through 1.6.3. It is queued (compacting 3):
+     * the turn is measured and told as before; no second one is sent.
+     */
+    expect(types(await sent())).toEqual([])
+    expect(row()).toMatchObject({ compacting: 3, compact_forced: 0 })
+    await report(t, HOST, [step(150_000)])
+    expect((await agent()).cost.context).toBe(150_000)
+    await owner("POST", "/v1/messages", {
+      to: "team:a",
+      subject: "s",
+      text: "hello",
+    })
+    const told = await sent()
+    expect(told.map((i) => i.payload?.delivery)).toEqual(["steer"])
+    expect(texts(told)[0]).toStartWith("[autocode] 1 message, during")
+    expect(types(await run(30, 151_000))).toEqual([])
     await ended()
     expect((await history("session.compact.done")).length).toBe(1)
     t.clock.advance(2000)
     const said = texts(await sent())[0] as string
     expect(said).toStartWith("[autocode] compaction done\n\n")
     expect(said).toContain("Autocode compacted this session: a summary")
+  })
+
+  // Not done (spec): a turn into which a steer failed is told after it.
+  test("a repeat that could not go into the turn: nothing more goes into that turn; the notice comes after it", async () => {
+    await started()
+    await report(t, HOST, [step(120_000)])
+    await sent()
+    await run(4, 121_000)
+    await report(t, HOST, [step(125_000)])
+    t.server.tick()
+    const [inj] = await instructions(t, HOST)
+    expect(inj.payload.text).toStartWith(AGAIN(1))
+    await report(t, HOST, [
+      { type: "ack", id: inj.id, ok: false, error: "the session is gone" },
+    ])
+    expect(types(await run(30, 126_000))).toEqual([])
+    await ended()
+    t.clock.advance(2000)
+    expect(texts(await sent())[0]).toStartWith("[autocode] compaction next\n\n")
   })
 
   test("not while paused, and not with agent.compact_at off", async () => {

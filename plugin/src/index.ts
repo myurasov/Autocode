@@ -1686,8 +1686,13 @@ export default {
                   const ok = event.type === "session.compaction.ended"
                   const since = compacting.get(sid)
                   compacting.delete(sid)
-                  if (ok && since !== undefined) void compactionCost(sid, since)
+                  // (one that failed may have cost too: the review)
+                  if (since !== undefined) void compactionCost(sid, since)
                   compactionRuns.compactionEnded(sid)
+                  // the steps before it are reported first, as before a
+                  // turn's end: the server takes a step after this word
+                  // for work after the compaction (the review)
+                  await steps.get(sid)
                   channel.report({
                     type: "compaction.ended",
                     session: sid,

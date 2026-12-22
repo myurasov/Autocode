@@ -172,6 +172,8 @@ export class Delivery {
     // compactions that are out, and one that could not be done
     compactsOut(): { id: string; instruction: string }[]
     compactFailed(agent: string, error: string): void
+    // 1.6.4: the plugin's answer to one (how OpenCode took it in)
+    compactTaken(agent: string, result: unknown): void
     compactNotice(due: CompactDue): { header: string; text: string }
     compactNoticed(
       agent: string,
@@ -576,6 +578,8 @@ export class Delivery {
         this.retries.compactAnswered(
           r.id,
           state.ok ? null : (state.error ?? "failed"),
+          // 1.6.4: the input it is in OpenCode
+          state.ok ? (state.result as any)?.id : undefined,
         )
     }
     // a compaction OpenCode could not do, or whose instruction was lost
@@ -584,6 +588,7 @@ export class Delivery {
       if (!state) this.costs!.compactFailed(r.id, "its instruction was lost")
       else if (state.acked && !state.ok)
         this.costs!.compactFailed(r.id, state.error ?? "failed")
+      else if (state.acked) this.costs!.compactTaken(r.id, state.result)
     }
     const open = this.db
       .query("SELECT * FROM injections WHERE settled_at IS NULL")
@@ -867,7 +872,10 @@ export class Delivery {
    * the compaction when the turn ends.
    */
   private steer(row: any) {
-    if (row.inject_pending_at || row.error || row.compacting) return
+    // (a compaction that waits behind this turn, 3, holds nothing: the
+    // review before 1.6.4)
+    if (row.inject_pending_at || row.error) return
+    if (row.compacting && row.compacting !== 3) return
     const failed = this.db
       .query(
         "SELECT 1 FROM injections WHERE session_id = ? AND error IS NOT NULL " +

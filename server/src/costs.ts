@@ -590,12 +590,23 @@ export class Costs {
            steps = steps + 1`,
       )
       .run(payer, amount, day)
-    // the compaction's own step reads the old conversation: not the context
-    const compacting = !!(
-      this.db
-        .query("SELECT compacting FROM agents WHERE id = ?")
-        .get(agent) as any
-    )?.compacting
+    /*
+     * 1.6.4 (the review before it): OpenCode said that the compaction
+     * ended, and a step of the session's own comes. A compaction has no
+     * step of its own, so this is work after it, in a turn whose start
+     * nobody said (the compaction ran inside an execution that something
+     * else started, or the start was missed): the compaction is done.
+     */
+    if (Number.isInteger(context) && context >= 0) this.turnStarted(agent)
+    // the compaction's own step reads the old conversation: not the
+    // context. One that waits behind the running turn (3, below) leaves
+    // the turn's steps what they are
+    const compacting =
+      (
+        this.db
+          .query("SELECT compacting FROM agents WHERE id = ?")
+          .get(agent) as any
+      )?.compacting === 1
     // a step without the model's window keeps the last known one (the final
     // review: one such step had turned compaction off)
     if (Number.isInteger(context) && context >= 0 && !compacting) {
@@ -1101,17 +1112,48 @@ export class Costs {
      * as this turn ended, and this end is its end.
      */
     let waits = false
-    if (row?.compacting === 1 && row.compact_forced) {
+    // (one that the plugin refused stays as it is: the next tick fails it
+    // as a forced one, with the owner's alert; the review before 1.6.4)
+    if (
+      row?.compacting === 1 &&
+      row.compact_forced &&
+      !(took?.acked && !took.ok)
+    ) {
       this.db
         .query("UPDATE agents SET compact_forced = 0 WHERE id = ?")
         .run(agent)
       waits = !took?.acked || (took.result as any)?.delivery === "steer"
+      /*
+       * The session is held for it, as for a compaction that goes out
+       * between turns: what waits goes after it, with "compaction done"
+       * (the review before 1.6.4: a waiting wake went first, the
+       * compaction's end found nothing out, and "compaction done" was
+       * lost). A turn that did not succeed left the compaction in
+       * OpenCode's queue: nothing is held for that. A compaction that
+       * starts no turn frees the session after the no-turn wait.
+       */
+      if (waits && outcome === "succeeded")
+        this.db
+          .query(
+            "UPDATE sessions SET busy = 1, inject_pending_at = ? WHERE id = " +
+              "(SELECT session_id FROM agents WHERE id = ?)",
+          )
+          .run(this.now(), agent)
     }
     // OpenCode said that it ended (1.6.4), or its instruction was done
     const said = row?.compacting === 2
     const compacting =
       !waits &&
       (said || (!!row?.compacting && (!row.compact_instruction || !!took?.ok)))
+    // one that waited behind this turn (3) ran as the turn ended: what
+    // the turn's steps measured meanwhile is the context from before it
+    if (compacting && row?.compacting === 3)
+      this.db
+        .query(
+          "UPDATE agents SET context_tokens = NULL, compact_notified = 0, " +
+            "compact_steps = 0 WHERE id = ?",
+        )
+        .run(agent)
     // the compaction's turn is over: steps count as the context again
     if (!waits && (compacting || !row?.compact_instruction))
       this.injected(agent)
@@ -1443,6 +1485,26 @@ export class Costs {
       return
     }
     this.db.query("UPDATE agents SET compacting = 2 WHERE id = ?").run(agent)
+  }
+
+  /*
+   * 1.6.4 (the review before it): the plugin answered a compaction that
+   * was to go INTO the running turn, and OpenCode queued it (`delivery`
+   * is not "steer": a plugin from before 1.6.4, which knows no steered
+   * compaction and reports no end of one). It waits behind the turn, and
+   * OpenCode runs it when the turn has no more steps. Until then the turn
+   * is measured and told as it was before (compacting 3: no second
+   * compaction, no notice; its steps count, messages go in); the turn's
+   * end is its end.
+   */
+  compactTaken(agent: string, result: unknown) {
+    if ((result as any)?.delivery === "steer") return
+    this.db
+      .query(
+        "UPDATE agents SET compacting = 3, compact_forced = 0 " +
+          "WHERE id = ? AND compacting = 1 AND compact_forced = 1",
+      )
+      .run(agent)
   }
 
   /*

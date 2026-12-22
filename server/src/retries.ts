@@ -387,6 +387,9 @@ export class Retries {
   // Its compaction went out: the retry comes once its turn ends.
   compactSent(agent: string, instruction: string) {
     const row = this.row(agent)
+    // what OpenCode said of an earlier one is not this one's
+    this.saidFailed.delete(agent)
+    this.inputs.delete(agent)
     this.set(agent, {
       filter_compacting: 1,
       retry_at: null,
@@ -409,18 +412,39 @@ export class Retries {
    * between, the retry goes as before.
    */
   private readonly saidFailed = new Map<string, string>()
+  // the input that a recovery's compaction is in OpenCode (what OpenCode
+  // answered the plugin), once its instruction was settled
+  private readonly inputs = new Map<string, string>()
 
-  // OpenCode said that a compaction of the agent's session ended or failed.
-  compactionEnded(agent: string, ok: boolean, error?: string) {
+  // How the host answered an instruction (set by the server: hosts).
+  instruction: (id: string) => { result?: unknown } | undefined = () =>
+    undefined
+
+  /*
+   * OpenCode said that a compaction of the agent's session ended or
+   * failed. Only the recovery's own input counts (the review before
+   * 1.6.4: a compaction that Autocode had put into the failed turn ran
+   * first, and the recovery's own then found "Nothing to compact yet",
+   * which stopped the recovery though the session was compacted): another
+   * input's word is not its own, and nothing to compact is no failure.
+   */
+  compactionEnded(agent: string, ok: boolean, error?: string, input?: string) {
     const row = this.row(agent)
     if (!row?.filter_compacting || !recovers(row)) return
-    if (ok) this.saidFailed.delete(agent)
+    const mine = row.filter_instruction
+      ? (this.instruction(row.filter_instruction)?.result as any)?.id
+      : this.inputs.get(agent)
+    if (input && typeof mine === "string" && mine && mine !== input) return
+    const none = /compaction\.unavailable|nothing to compact/i
+    if (ok || none.test(error ?? "")) this.saidFailed.delete(agent)
     else this.saidFailed.set(agent, error || "failed")
   }
 
-  // The plugin answered the compaction: done (null), or why it failed.
-  compactAnswered(agent: string, failed: string | null) {
+  // The plugin answered the compaction: done (null), or why it failed;
+  // `input`: the input it is in OpenCode (1.6.4).
+  compactAnswered(agent: string, failed: string | null, input?: unknown) {
     this.set(agent, { filter_instruction: null })
+    if (typeof input === "string" && input) this.inputs.set(agent, input)
     if (failed) this.compactFailed(agent, failed)
   }
 
@@ -683,6 +707,7 @@ export class Retries {
       // 1.6.4: OpenCode said that it failed, whatever its turn came to
       const said = this.saidFailed.get(agent)
       this.saidFailed.delete(agent)
+      this.inputs.delete(agent)
       if (said !== undefined) {
         this.compactFailed(agent, said)
         return

@@ -397,6 +397,18 @@ async function startPlugin(
         calls.push({ kind: "interrupt", input })
         return { interrupted: true }
       },
+      // as OpenCode 2.4.5 answers: the input it made of the compaction
+      compact: async (input: any) => {
+        calls.push({ kind: "compact", input })
+        return {
+          id: `msg_cmp_${input.sessionID}`,
+          sessionID: input.sessionID,
+          time: { created: Date.now() },
+          type: "compaction",
+          payload: {},
+          delivery: input.delivery ?? "queue",
+        }
+      },
       hook: async (name: string, fn: any) => {
         if (noHooks.has(name)) throw new Error(`no session hook ${name}`)
         hooks[`session.${name}`] = fn
@@ -1553,6 +1565,196 @@ describe("the plugin in-process, tier 0b", () => {
       ["message", 1, 0.25],
       ["owner", 1, 0.25],
     ])
+  })
+
+  /*
+   * 1.6.4 (the owner, 2026-12-22: "how did gaming master's context grow to
+   * 600+k?"; "repeat 3 times, forcefully compact after"). The events are
+   * those of OpenCode 2.4.5 (pinned on real OpenCode by
+   * tests/plugin/spike-12-compaction.test.ts).
+   */
+  test("compact: queued between turns, or into the running turn when the server says steer", async () => {
+    const dir = join(root, "work-164-steer")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_cs", directory: dir }]),
+    )
+    const host = await hostOf(dir)
+    const queued = await instruct(host, "compact", { session: "ses_cs" })
+    expect(queued.ok).toBe(true)
+    expect(queued.result).toMatchObject({
+      id: "msg_cmp_ses_cs",
+      type: "compaction",
+      delivery: "queue",
+    })
+    const steered = await instruct(host, "compact", {
+      session: "ses_cs",
+      steer: true,
+    })
+    expect(steered.result).toMatchObject({ delivery: "steer" })
+    expect(
+      fake.calls.filter((c) => c.kind === "compact").map((c) => c.input),
+    ).toEqual([
+      { sessionID: "ses_cs", delivery: "queue" },
+      { sessionID: "ses_cs", delivery: "steer" },
+    ])
+  })
+
+  // What the two tests below share: a registered session whose turn passes
+  // the default threshold (500,000), is told, ends, and is compacted.
+  const compacting = async (dir: string, session: string, id: string) => {
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: session, directory: dir }]),
+    )
+    await register(fake, session, id)
+    // OpenCode's events carry their time: the server orders a session's
+    // turn events by it
+    let at = Date.now()
+    const event = (type: string, data = {}) => ({
+      type,
+      created: ++at,
+      location: { directory: dir },
+      data: { sessionID: session, ...data },
+    })
+    let n = 0
+    const step = (input: number) =>
+      event("session.step.ended", {
+        cost: 0.25,
+        tokens: { input },
+        assistantMessageID: `msg_${session}_step${++n}`,
+      })
+    const enqueued = (inboxID: string, item: unknown) =>
+      event("session.inbox.enqueued", { inboxID, item })
+    const typed = (inboxID: string) =>
+      enqueued(inboxID, {
+        type: "user",
+        payload: { text: "x" },
+        delivery: "steer",
+      })
+    const history = async (kind: string) =>
+      (
+        await call(
+          t.url,
+          t.admin,
+          "GET",
+          `/v1/history?kind=${kind}&agent=${id}`,
+        )
+      ).body.history as any[]
+    const prompt = (start: string) =>
+      until(
+        () => {
+          t.server.tick()
+          return fake.calls.find(
+            (c) =>
+              c.kind === "prompt" &&
+              c.input.sessionID === session &&
+              String(c.input.text).startsWith(start),
+          )
+        },
+        { what: `the prompt "${start}"` },
+      )
+    fake.emit(typed(`msg_${session}_1`))
+    fake.emit(event("session.execution.started"))
+    fake.emit(event("session.inbox.delivered", { inboxID: `msg_${session}_1` }))
+    fake.emit(step(600_000))
+    await prompt("[autocode] compaction next, during your turn")
+    fake.emit(event("session.execution.succeeded"))
+    await until(
+      () => {
+        t.server.tick()
+        return fake.calls.find(
+          (c) => c.kind === "compact" && c.input.sessionID === session,
+        )
+      },
+      { what: "the compaction" },
+    )
+    // OpenCode starts its execution
+    const input = `msg_cmp_${session}`
+    fake.emit(
+      enqueued(input, { type: "compaction", payload: {}, delivery: "queue" }),
+    )
+    fake.emit(event("session.execution.started"))
+    fake.emit(event("session.inbox.delivered", { inboxID: input }))
+    fake.emit(
+      event("session.compaction.started", { reason: "manual", inputID: input }),
+    )
+    return { fake, event, step, typed, history, prompt, input }
+  }
+
+  test("a prompt typed while a compaction runs: the plugin says the compaction's end and the typed turn's start; that turn is measured and told", async () => {
+    const dir = join(root, "work-164-typed")
+    const id = "inproc:typed"
+    const { fake, event, step, typed, history, prompt, input } =
+      await compacting(dir, "ses_ty", id)
+    // the owner types while it runs; OpenCode goes on with the prompt in
+    // the same execution, with no idle between
+    fake.emit(typed("msg_ses_ty_2"))
+    fake.emit(
+      event("session.compaction.ended", {
+        reason: "manual",
+        inputID: input,
+        text: "## Objective\n- (none)\n",
+      }),
+    )
+    fake.emit(event("session.inbox.delivered", { inboxID: "msg_ses_ty_2" }))
+    // the compaction is done while that turn runs
+    await until(
+      async () => (await history("session.compact.done")).length === 1,
+      { what: "the compaction done" },
+    )
+    expect((await agentOf(id)).status).toBe("working")
+    await prompt("[autocode] compaction done, during your turn")
+    // its steps count as the context
+    fake.emit(step(40_000))
+    await until(async () => (await agentOf(id)).cost?.context === 40_000, {
+      what: "the typed turn's step",
+    })
+    fake.emit(event("session.execution.succeeded"))
+    await until(async () => (await agentOf(id)).status === "idle", {
+      what: "the turn's end",
+    })
+    // the owner's two turns; the compaction is done once
+    const causes = (
+      (await call(t.url, t.admin, "GET", `/v1/costs/${id}`)).body
+        .causes as any[]
+    ).map((c) => [c.cause, c.turns, c.usd])
+    expect(causes).toContainEqual(["owner", 2, 0.5])
+    expect((await history("session.compact.done")).length).toBe(1)
+    expect((await history("session.compacted")).length).toBe(1)
+  })
+
+  test("a compaction that OpenCode says failed: the plugin says so with OpenCode's words, one line, a key masked; no 'compaction done'", async () => {
+    const dir = join(root, "work-164-failed")
+    const id = "inproc:cfail"
+    const { fake, event, history, input } = await compacting(dir, "ses_cf", id)
+    const key = "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF"
+    fake.emit(
+      event("session.compaction.failed", {
+        reason: "manual",
+        inputID: input,
+        error: {
+          type: "compaction.failed",
+          message:
+            "The compaction request cannot be reduced further\n" +
+            `without losing the latest exchange or checkpoint (${key})`,
+        },
+      }),
+    )
+    // OpenCode ends the execution of a failed compaction as succeeded
+    fake.emit(event("session.execution.succeeded"))
+    await until(
+      async () => (await history("session.compact.failed")).length === 1,
+      { what: "the failed compaction" },
+    )
+    const said = (await history("session.compact.failed"))[0].data.error
+    expect(said).toStartWith(
+      "compaction.failed: The compaction request cannot be reduced " +
+        "further without losing the latest exchange or checkpoint",
+    )
+    expect(said).not.toContain(key)
+    await until(async () => (await agentOf(id)).status === "idle", {
+      what: "the turn's end",
+    })
+    expect(await history("session.compact.done")).toEqual([])
   })
 
   /*

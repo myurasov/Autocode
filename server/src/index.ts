@@ -584,8 +584,9 @@ export async function startServer(
   costs.instruction = (id) => hosts.instruction(id)
   // 1.6.4: a compaction is over when OpenCode says so (a recovery's, or
   // one past agent.compact_at)
+  retries.instruction = (id) => hosts.instruction(id)
   hosts.onCompactionEnded = (agent, ok, error, input) => {
-    retries.compactionEnded(agent, ok, error)
+    retries.compactionEnded(agent, ok, error, input)
     costs.compactionEnded(agent, ok, error, input)
   }
   /*
