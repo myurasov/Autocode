@@ -1744,6 +1744,12 @@ describe('HelpPage', () => {
       // the owner, 2026-11-17: after it, go on; only after one that happened
       '[autocode] compaction done follows',
       'goes on with the steps that are left',
+      // 1.6.4 (the owner, 2026-12-22: "repeat 3 times, forcefully compact
+      // after"): a turn that goes on, and a prompt typed during one
+      'A turn that goes on past the limit is told again every 5 steps, ' +
+        'three times: compaction next, again (1 of 3)',
+      'Autocode compacts the session in the middle of the turn',
+      'The compaction counts as done when that turn starts',
       // one that OpenCode could not do
       'If OpenCode cannot do the compaction, nothing is compacted and no ' +
         'compaction done comes',

@@ -659,6 +659,18 @@
     </ol>
     <ul>
       <li>
+        A turn that goes on past the limit is told again every 5 steps, three
+        times: <code>compaction next, again (1 of 3)</code>. 5 steps after
+        the third, Autocode compacts the session in the middle of the turn,
+        and the turn goes on from the summary. Close to the model's window
+        every step counts as five.
+      </li>
+      <li>
+        A prompt that you type while a compaction runs goes on right after
+        it. The compaction counts as done when that turn starts: the agent is
+        told, and its context is measured again.
+      </li>
+      <li>
         If OpenCode cannot do the compaction, nothing is compacted and no
         <code>compaction done</code> comes. It is tried again after the next
         turn that passes the limit.

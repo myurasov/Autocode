@@ -102,7 +102,10 @@ come after you went on already, there is nothing to do again.
 ends (its context passed `agent.compact_at`). It comes as soon as it does,
 into a running turn too (`compaction next, during your turn`). Bring
 your work to a stable state and write down what you need; what waits
-comes after it.
+comes after it. Then END THE TURN: a turn that goes on is told again
+every 5 steps (`compaction next, again (1 of 3)`), three times, and then
+compacted in its middle, whatever you are doing. A wake or a message
+brings you back; waiting for messages inside the turn keeps it open.
 
 `[autocode] compaction done`: go on with the steps that are left, once
 the compaction went through: read your notes first, then carry on
@@ -493,7 +496,10 @@ submission, a refresh of shared data.
   for you: `[autocode] compaction next` (with the numbers) is a
   prompt of its own, and the compaction comes when that turn ends. In
   that turn, bring your work to a stable state and write down in files
-  what you need to go on. After it, `[autocode] compaction done` tells
+  what you need to go on, then end the turn. A turn that goes on past
+  the threshold is told again every 5 steps, three times; then Autocode
+  compacts the session in the middle of the turn, and you go on from the
+  summary. After it, `[autocode] compaction done` tells
   you to go on with what is left. `autocode_me action=compact` asks for one
   after your turn (no notice then). If OpenCode could not do the one you
   asked for, you get `[autocode] compaction failed`: nothing changed; ask

@@ -1369,6 +1369,10 @@ mends it:
 - **`agent.overflow_recovery`** is `compact` by default. With `off` the failure is handled by its type: not
   retried, and an alert at once. It can differ per agent or pattern.
 - **It needs the plugin of 1.6.0 on the agent's machine,** which sends the error's text.
+- **A compaction that failed is known by OpenCode's word** (1.6.4). OpenCode ends the run of a failed compaction as
+  succeeded: through 1.6.3 the retry followed it and was refused again. Now the alert comes at once, with what
+  OpenCode said. OpenCode shrinks a compaction that is itself too long (it summarises less), so that failure means
+  that even the latest exchange does not fit the window.
 - A turn that succeeds starts the steps over, and so does your Retry. `agent.retry_attempts` still limits the
   retries. A run of a job takes the same steps before it fails.
 - **It does not count for the model fallback:** the provider answered, and a substitute would be sent the same
@@ -1857,6 +1861,33 @@ autocode settings set agent.compact_at \
    its notes and goes on with the steps that are left, or ends its turn if none are. `compaction done` comes only
    after a compaction that OpenCode really did.
 
+**A turn that does not end** (1.6.4). Autocode compacts between turns, so a turn that goes on is not compacted by
+the steps above. Then:
+
+1. **The agent is told again, three times.** Every 5 steps of its own session after a notice, while the turn still
+   runs past the threshold: `[autocode] compaction next, again (1 of 3), during your turn`, then `(2 of 3)` and
+   `(3 of 3)`. Each says the context now, and tells the agent to write down its state and end the turn.
+2. **Then the session is compacted by force,** 5 steps after the third: in the middle of the turn, at its next
+   step. The turn does not end: it goes on from the summary. `[autocode] compaction done, during your turn` tells
+   the agent that it was compacted in the middle of its turn, and to read its notes.
+3. **Close to the model's window** (within 5% of it) every step counts as five: the notice, its three repeats and
+   the forced compaction come at five steps in a row.
+4. **Over the window:** a step that the model refuses as too long fails the turn. Autocode then compacts at once
+   and retries: see [A Context That Is Too Long](#a-context-that-is-too-long). OpenCode shrinks a compaction
+   that is itself too long: it summarises less, and what it leaves out is in no summary.
+
+- A turn that ends before the forced compaction is compacted between turns, as above.
+- A context that falls below the threshold again voids the notice and the count.
+- If the forced compaction fails, you get the alert "Agent X: its forced compaction failed", with what OpenCode
+  said. The agent is told again from its next step, and Autocode tries once more after four more notices.
+- The three repeats, the five steps and the 5% are fixed: there is no setting for them.
+- A machine whose plugin is older than 1.6.4 gets the repeats; its forced compaction waits for the turn's end.
+
+**A compaction ends when OpenCode says so** (1.6.4). A prompt that you type while a compaction runs goes on in the
+same run of OpenCode, with no pause between. Autocode takes the compaction for done as that turn starts: it sends
+`compaction done` into the turn, measures its context again, and counts its cost as yours. Through 1.6.3 it
+took that whole turn for the compaction, and neither measured nor told the agent anything until the turn ended.
+
 **An agent can ask for one:** `autocode_me action=compact` compacts after the current turn, without the
 `compaction next` notice.
 
@@ -2087,6 +2118,7 @@ Headers you will see:
 | `[autocode] your settings changed` | a setting that holds for the agent changed: you changed it, or a rename brought the agent under other rules |
 | `[autocode] your model changed` | you changed the agent's model to another one |
 | `[autocode] compaction next` | the session will be compacted when this turn ends |
+| `[autocode] compaction next, again (1 of 3)` | the turn went on past the threshold: told again; after the third, the session is compacted in the middle of the turn (1.6.4) |
 | `[autocode] compaction done` | the session was compacted |
 | `[autocode] compaction failed` | a compaction that the agent asked for could not be done |
 | `[autocode] question from AGENT: "..."` | an ask was sent to this agent to answer |
@@ -2326,8 +2358,8 @@ by one kind, or by a group such as `wake.*`.
 | `lock.left`, `lock.expired` | an agent left a queue; a hold ran out |
 | `cap.warned`, `cap.reached`, `cap.lifted` | the cost warning was sent; the agent was paused by its cap; that pause ended |
 | `cost.before` | what a session spent before it registered was counted. The data says the steps, the dollars and the days, and how much of it is older than the days kept; or why nothing could be counted |
-| `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next; the agent asked for one |
-| `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted |
+| `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next (`again`: 1 to 3, the notice said again to a turn that went on; 1.6.4); the agent asked for one |
+| `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
 | `job.set`, `job.deleted` | a job was set or deleted |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the owner deleted the kept session of a run |
@@ -3479,7 +3511,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 | An agent or a run spends too much | See [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent, or stops one run by its ID |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |
-| A session's context grows without end | Is `agent.compact_at` `off` for it? `autocode settings --agent AGENT` shows it. Otherwise look in History: `session.compact.failed` says that OpenCode could not compact it, and why |
+| A session's context grows without end | Is `agent.compact_at` `off` for it? `autocode settings --agent AGENT` shows it. Otherwise look in History: `session.compact.failed` says that OpenCode could not compact it, and why. A turn that never ends was not compacted through 1.6.3; from 1.6.4 it is told again three times and then compacted in its middle (`session.compacted` with `forced: true`) |
 | OpenCode was restarted under a turn | Nothing to do if it is back: see [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders) |
 | A lock stays held | `autocode locks` shows the holder and when the hold runs out. It is freed then, or at once with `autocode locks release NAME AGENT`. Unregistering an agent releases its locks |
 | The database file is large | It never shrinks by itself: see [What the Database Keeps](#what-the-database-keeps) and [Shrink the Database](#shrink-the-database) |
