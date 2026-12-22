@@ -1479,6 +1479,27 @@ function readText(res: any): string {
 
 const NONE_WAIT = "No messages wait for you."
 
+/*
+ * What Autocode has put into the running turn and OpenCode has not
+ * delivered yet (1.6.5; the owner, 2026-12-22: "implement, cut a release"):
+ * a steered prompt comes at the turn's next step, so list, read and wait
+ * cannot return it. The server names each (`coming`).
+ */
+function comingOf(res: any): string {
+  const list = Array.isArray(res?.coming)
+    ? (res.coming as unknown[]).filter(
+        (c): c is string => typeof c === "string" && c !== "",
+      )
+    : []
+  return list.join("; ")
+}
+const comingNote = (res: any): string => {
+  const coming = comingOf(res)
+  return coming
+    ? ` On its way into your turn, at your next step: ${coming}.`
+    : ""
+}
+
 // The filters list, read and wait take.
 function filterOf(input: MessageInput): Record<string, string> {
   const out: Record<string, string> = {}
@@ -1556,15 +1577,18 @@ export async function runMessage(
       if (input.reply_to) q.set("reply_to", input.reply_to)
       const qs = q.toString()
       const res = await call("GET", `/v1/me/messages${qs ? `?${qs}` : ""}`)
-      if (!res.messages.length) return NONE_WAIT
+      if (!res.messages.length) return NONE_WAIT + comingNote(res)
       const lines = (res.messages as any[]).map(
         (m) => `Waiting: ${messageHead(m)}, ${m.size} characters.`,
       )
-      return `${lines.join("\n")} Read it with autocode_message read.`
+      return (
+        `${lines.join("\n")} Read it with autocode_message read.` +
+        comingNote(res)
+      )
     }
     case "read": {
       const res = await call("POST", "/v1/me/messages/read", filterOf(input))
-      return res.messages.length ? readText(res) : NONE_WAIT
+      return res.messages.length ? readText(res) : NONE_WAIT + comingNote(res)
     }
     case "wait": {
       const seconds = Math.max(1, Math.min(Number(input.seconds) || 300, 3600))
@@ -1573,6 +1597,15 @@ export async function runMessage(
         ? await wait(body)
         : await call("POST", "/v1/me/messages/read", body)
       if (res.messages.length) return readText(res)
+      // 1.6.5: the server ended the wait early: what is on its way into
+      // the turn can only come once this call has returned
+      const coming = comingOf(res)
+      if (coming)
+        return (
+          `Nothing came for this wait. On its way into your turn: ${coming}. ` +
+          "It comes at your next step, and this wait ended early so that " +
+          "it can. Wait again after it if you still need to."
+        )
       return (
         `No message came within ${seconds} seconds; one that comes later is ` +
         "in your next prompt or turn."

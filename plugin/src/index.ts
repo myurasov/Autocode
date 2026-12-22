@@ -74,7 +74,7 @@ import {
 } from "./models.ts"
 import { account, compactionSteps } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
-import { CompactionRuns, Inputs, Shells } from "./starts.ts"
+import { CompactionRuns, Inputs, Shells, Steered } from "./starts.ts"
 import {
   APPROVAL_TOOL,
   type ApprovalInput,
@@ -906,12 +906,20 @@ export default {
           }
           // what Autocode types is never the turn a Stop All stops
           stopping.forget(session)
-          await ctx.session.prompt({
-            sessionID: session,
-            id: String(p.prompt_id),
-            text: String(p.text),
-            delivery: p.delivery === "steer" ? "steer" : "queue",
-          })
+          // 1.6.5: a prompt into a running turn: its delivery is reported
+          const steer = p.delivery === "steer"
+          if (steer) steered.add(String(p.prompt_id))
+          try {
+            await ctx.session.prompt({
+              sessionID: session,
+              id: String(p.prompt_id),
+              text: String(p.text),
+              delivery: steer ? "steer" : "queue",
+            })
+          } catch (err) {
+            steered.delete(String(p.prompt_id))
+            throw err
+          }
           return { injected: true }
         }
         case "answer":
@@ -1181,7 +1189,10 @@ export default {
                   (seconds + 15) * 1000,
                   signal,
                 ),
-              done: (res: any) => !!res.messages?.length,
+              // (1.6.5: or the server ended it for what is on its way
+              // into the turn)
+              done: (res: any) =>
+                !!res.messages?.length || !!res.coming?.length,
             }),
           ),
         ),
@@ -1585,6 +1596,9 @@ export default {
     // OpenCode names it with the compaction's start and with its failure,
     // not with its end (seen on 2.4.5)
     const compactionInputs = new Map<string, string>()
+    // the prompts that this plugin put into a running turn and whose
+    // delivery OpenCode has not announced yet (1.6.5)
+    const steered = new Steered()
     /*
      * A compaction's cost (1.1.0-rc3): OpenCode ends a compaction with no
      * session.step.ended, so its cost is read from the session's records
@@ -1622,6 +1636,7 @@ export default {
         outside.clear()
         compactionRuns.clear()
         compactionInputs.clear()
+        steered.clear()
         retrying.clear()
         try {
           const types = [
@@ -1755,6 +1770,24 @@ export default {
                 continue
               }
               const input = inputs.take(session, data.inboxID)
+              /*
+               * 1.6.5 (the owner, 2026-12-22: "implement, cut a release"):
+               * a prompt that this plugin put into a running turn (a
+               * steer) is in the turn now: OpenCode delivers it at the
+               * turn's next step. The server is told, so that it knows
+               * what is still on its way: a wait of the agent's would
+               * hold that back. Cancelled: it waits no more either.
+               */
+              if (
+                steered.delete(data.inboxID) &&
+                event.type === "session.inbox.delivered"
+              )
+                channel.report({
+                  type: "input.delivered",
+                  session,
+                  prompt: data.inboxID,
+                  at: Number(event.created) || Date.now(),
+                })
               /*
                * 1.6.4: delivered in the execution of a compaction that
                * has ended: OpenCode goes on with it at once, with no idle

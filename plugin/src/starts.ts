@@ -134,6 +134,39 @@ export class Inputs {
 }
 
 /*
+ * The prompts that the plugin put into a running turn (OpenCode's steer
+ * delivery) and whose delivery OpenCode has not announced yet (1.6.5; the
+ * owner, 2026-12-22: "implement, cut a release"). OpenCode delivers such a
+ * prompt at the turn's next step, after the running tool calls; the server
+ * is told when it did, since a wait of the agent's would hold it back
+ * (spec, Messages: "A wait never holds back what Autocode has put into the
+ * turn"). At most KEPT are kept: one whose delivery was never seen goes.
+ */
+export class Steered {
+  private readonly ids = new Set<string>()
+
+  add(id: string) {
+    this.ids.add(id)
+    while (this.ids.size > KEPT)
+      this.ids.delete(this.ids.values().next().value as string)
+  }
+
+  // Whether it was one of them; it is no more.
+  delete(id: string): boolean {
+    return this.ids.delete(id)
+  }
+
+  // Events were missed (the stream ended): what was delivered is not known.
+  clear() {
+    this.ids.clear()
+  }
+
+  get size(): number {
+    return this.ids.size
+  }
+}
+
+/*
  * The executions that a compaction started (1.6.4; the owner, 2026-12-22:
  * "how did gaming master's context grow to 600+k?"). OpenCode runs an input
  * that came while a compaction ran in the compaction's own execution, with

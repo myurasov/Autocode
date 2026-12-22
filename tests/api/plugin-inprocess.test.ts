@@ -1568,6 +1568,108 @@ describe("the plugin in-process, tier 0b", () => {
   })
 
   /*
+   * 1.6.5 (the owner, 2026-12-22: "implement, cut a release"): a reply came
+   * while an agent's model was writing the step that then called wait. It
+   * was steered, so the wait could not take it, and OpenCode could deliver
+   * it only when the wait ended: the wait sat out its whole time. Now the
+   * plugin reports the delivery of a prompt it steered, and until then the
+   * server ends a wait at once. The events are OpenCode 2.4.5's (pinned on
+   * real OpenCode by tests/plugin/spike-13-steer.test.ts).
+   */
+  test("a wait does not hold back a message that is in the turn already: it ends at once and says so; the plugin reports the delivery, and the next wait waits", async () => {
+    const dir = join(root, "work-165-coming")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_coming", directory: dir }]),
+    )
+    await register(fake, "ses_coming", "inproc:coming")
+    const event = (type: string, data = {}) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: "ses_coming", ...data },
+    })
+    const typed = (id: string, delivery: string) =>
+      event("session.inbox.enqueued", {
+        inboxID: id,
+        item: { type: "user", payload: { text: "x" }, delivery },
+      })
+    const run = async (input: any) => {
+      const at = Date.now()
+      const res = await tool(fake, "autocode_message").execute(input, {
+        sessionID: "ses_coming",
+      })
+      return { text: res.content as string, ms: Date.now() - at }
+    }
+    const deliveries = async () =>
+      (
+        await call(
+          t.url,
+          t.admin,
+          "GET",
+          "/v1/history?kind=injection.delivered",
+        )
+      ).body.history as any[]
+    // the owner types: a turn
+    fake.emit(typed("msg_typed_by_the_owner_2", "queue"))
+    fake.emit(event("session.execution.started"))
+    fake.emit(
+      event("session.inbox.delivered", { inboxID: "msg_typed_by_the_owner_2" }),
+    )
+    await until(
+      async () => (await agentOf("inproc:coming")).status === "working",
+      { what: "the agent to be working" },
+    )
+    // a typed prompt's delivery is no report of the plugin's
+    expect(await deliveries()).toEqual([])
+    // a message for it goes into the running turn: a steer prompt
+    await call(t.url, t.admin, "POST", "/v1/messages", {
+      to: "inproc:coming",
+      text: "The reply.",
+    })
+    const steer = await until(
+      () => {
+        t.server.tick()
+        return fake.calls.find(
+          (c) =>
+            c.kind === "prompt" &&
+            c.input.sessionID === "ses_coming" &&
+            c.input.delivery === "steer",
+        )
+      },
+      { what: "the steer prompt" },
+    )
+    fake.emit(typed(steer.input.id, "steer"))
+    // the agent's list says it, and its wait ends at once
+    expect((await run({ action: "list" })).text).toBe(
+      "No messages wait for you. On its way into your turn, at your next " +
+        "step: 1 message.",
+    )
+    const first = await run({ action: "wait", seconds: 20 })
+    expect(first.text).toBe(
+      "Nothing came for this wait. On its way into your turn: 1 message. " +
+        "It comes at your next step, and this wait ended early so that it " +
+        "can. Wait again after it if you still need to.",
+    )
+    expect(first.ms).toBeLessThan(5000)
+    // the tool call ended: OpenCode delivers the prompt at the next step
+    fake.emit(event("session.inbox.delivered", { inboxID: steer.input.id }))
+    await until(async () => (await deliveries()).length === 1, {
+      what: "the delivery's report",
+    })
+    expect((await deliveries())[0]).toMatchObject({
+      agent: "inproc:coming",
+      data: { id: steer.input.id, ended_wait: true },
+    })
+    // nothing is on its way: a wait waits its time
+    const second = await run({ action: "wait", seconds: 1 })
+    expect(second.text).toStartWith("No message came within 1 seconds")
+    expect(second.ms).toBeGreaterThanOrEqual(900)
+    expect((await run({ action: "list" })).text).toBe(
+      "No messages wait for you.",
+    )
+    fake.emit(event("session.execution.succeeded"))
+  })
+
+  /*
    * 1.6.4 (the owner, 2026-12-22: "how did gaming master's context grow to
    * 600+k?"; "repeat 3 times, forcefully compact after"). The events are
    * those of OpenCode 2.4.5 (pinned on real OpenCode by
@@ -1683,8 +1785,11 @@ describe("the plugin in-process, tier 0b", () => {
   test("a prompt typed while a compaction runs: the plugin says the compaction's end and the typed turn's start; that turn is measured and told", async () => {
     const dir = join(root, "work-164-typed")
     const id = "inproc:typed"
-    const { fake, event, step, typed, history, prompt, input } =
-      await compacting(dir, "ses_ty", id)
+    const { fake, event, step, typed, history, prompt } = await compacting(
+      dir,
+      "ses_ty",
+      id,
+    )
     // the owner types while it runs; OpenCode goes on with the prompt in
     // the same execution, with no idle between
     fake.emit(typed("msg_ses_ty_2"))

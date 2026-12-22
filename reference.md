@@ -140,7 +140,8 @@ Whatever falls due meanwhile waits. Then it arrives together, in one prompt that
 - **Messages and notices do not wait for an idle session.** While a turn of the agent runs, they join it at its next
   step: after the tool call or model step that runs now. So a long tool call holds them until it ends. OpenCode
   calls this steer delivery. Rules 2 and 3 still apply: a paused, waiting or offline agent gets no messages until
-  that ends.
+  that ends. The agent's own `autocode_message wait` does not hold them: see
+  [List, Read and Wait](#list-read-and-wait).
 - **Wakes** always wait for the turn to end.
 - **An agent in `error`** gets only retry prompts. Each carries the messages that waited, and the wakes without a
   check.
@@ -198,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.4-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.5-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.4/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.4-build1` runs the release `v1.6.4`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.5/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.5-build1` runs the release `v1.6.5`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -257,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.4-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.5-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -361,7 +362,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.4-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.5-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -936,6 +937,24 @@ An agent can also take its messages itself:
 - All three take `from=` and `reply_to=` as filters. `read` and `wait` also take `id=`.
 - A message arrives once: what `read` or `wait` returned never comes in a prompt.
 - `autocode_me action=status` says how many messages wait.
+
+**A wait never holds back what is in the turn already** (1.6.5). A message that comes while the agent's turn runs
+and no wait is open joins the turn: OpenCode delivers it at the turn's next step. A `wait` that starts just then
+would be the step that runs, and would hold the message for its whole time. So it does not wait:
+
+- **The wait returns at once** when it has nothing to take and something is on its way into the turn. It says what:
+  `Nothing came for this wait. On its way into your turn: 1 message.` The message comes with the agent's next
+  step, and the agent waits again after it if it still needs to.
+- **Notices too.** A compaction notice, its repeats and the forced compaction of
+  [a turn that does not end](#compaction) go into the turn also while a wait is open: the wait ends at once.
+- **`list` and `read` say it too:** `No messages wait for you. On its way into your turn, at your next step: 1
+  message.`
+- **Once for each:** what ended a wait ends no second one.
+- **A message that the wait's filter does not take** stays until the wait ends, as before: the agent chose to wait
+  for one thing.
+- **It needs the plugin of 1.6.5** on the agent's machine, which tells the server when OpenCode has delivered such
+  a prompt. With an older plugin a wait holds it until the wait ends.
+- **After a restart of the server** nothing counts as on its way: the server keeps this in memory only.
 
 ### Message States
 
@@ -2342,6 +2361,7 @@ by one kind, or by a group such as `wake.*`.
 | `wake.ended` | a wake reached the end of its trigger (`until`) and was removed |
 | `injection.sent` | Autocode typed a prompt, or put messages into a running turn |
 | `injection.failed`, `injection.no_turn` | a prompt did not reach its session; it reached OpenCode, but no turn started |
+| `injection.delivered` | OpenCode put a prompt that Autocode had sent into a running turn into that turn (`ms`: how long it was on its way; `ended_wait`: a wait of the agent's ended early for it). Only from a machine whose plugin is 1.6.5 or later |
 | `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered |
 | `message.read` | an agent took a message with `read` or `wait`, or its Inbox item was answered or closed; the data says which. A message that arrived in a prompt or in a running turn is in `injection.sent` |
 | `message.forwarded`, `message.forward_failed` | a message for an agent of a linked server was handed to that server; or was not: refused there later, given up after 6 hours, or its link was removed (the data says the reason) |

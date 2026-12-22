@@ -17,6 +17,7 @@ import {
   inputKind,
   inputRef,
   Shells,
+  Steered,
 } from "../../plugin/src/starts.ts"
 
 // The items of OpenCode 2.3.0's session.inbox.enqueued, as seen live.
@@ -312,5 +313,33 @@ describe("the turn that follows a compaction in its own execution", () => {
     runs.compactionEnded("ses_b")
     runs.clear()
     expect(runs.follows("ses_b", { by: "user" })).toBe(false)
+  })
+})
+
+/*
+ * 1.6.5 (the owner, 2026-12-22: "implement, cut a release"): the plugin
+ * reports the delivery of a prompt that it put into a running turn, and of
+ * no other input.
+ */
+describe("the prompts that the plugin steered", () => {
+  test("one is known until its delivery is announced, once", () => {
+    const steered = new Steered()
+    steered.add("msg_1")
+    steered.add("msg_2")
+    expect(steered.delete("msg_typed_by_the_owner")).toBe(false)
+    expect(steered.delete("msg_1")).toBe(true)
+    expect(steered.delete("msg_1")).toBe(false)
+    expect(steered.size).toBe(1)
+    // events were missed: what was delivered is not known
+    steered.clear()
+    expect(steered.delete("msg_2")).toBe(false)
+  })
+
+  test("at most 50 are kept: the oldest goes", () => {
+    const steered = new Steered()
+    for (let i = 0; i < 60; i++) steered.add(`msg_${i}`)
+    expect(steered.size).toBe(50)
+    expect(steered.delete("msg_9")).toBe(false)
+    expect(steered.delete("msg_10")).toBe(true)
   })
 })

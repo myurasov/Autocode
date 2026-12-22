@@ -91,12 +91,12 @@ describe("the version", () => {
     // listed window below what the model has taken stays out
     // 1.6.2 (the owner, 2026-12-19: "yes" to an agent's job list with its
     // run limit and running count; 2026-12-20: "now" to the release)
-    // 1.6.4 (the owner, 2026-12-22: "how did gaming master's context grow
-    // to 600+k?"; "repeat 3 times, forcefully compact after"; then "now"):
-    // a compaction ends when OpenCode says so, and a turn that goes on
-    // past the threshold is told again, then compacted by force
-    expect(RELEASE).toBe("1.6.4")
-    expect(versionOf(RELEASE, "161")).toBe("1.6.4-build161")
+    // 1.6.5 (the owner, 2026-12-22: "implement, cut a release", to the
+    // finding on an agent's wait that sat out its time while the reply
+    // was in its turn already): a wait never holds back what Autocode has
+    // put into the turn
+    expect(RELEASE).toBe("1.6.5")
+    expect(versionOf(RELEASE, "162")).toBe("1.6.5-build162")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

@@ -323,6 +323,10 @@ working state in files, not only in the conversation.
   message is processed once: what `read` or `wait` returned is never
   put into a prompt. To wait for a reply you can also end your turn: the
   reply wakes you. `autocode_me status` says how many wait.
+- A `wait` ends early when a message or a notice is in your turn
+  already: it came just before the wait began, and comes with your next
+  step. The wait says so (`On its way into your turn: 1 message`). Take
+  it in, then wait again if you still need to.
 - A message to `owner` lands in the owner's inbox; the answer comes
   back to you as a message from the owner.
 - An agent of a linked server is `SERVER/AGENT` (`autocode_me status`

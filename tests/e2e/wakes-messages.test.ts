@@ -326,6 +326,92 @@ describe("messages", () => {
     expect(m).toMatchObject({ state: "processed", processed_via: "steer" })
   }, 120_000)
 
+  /*
+   * 1.6.5 (the owner, 2026-12-22: "implement, cut a release"). An agent's
+   * `wait seconds=200` sat out its whole time while the reply was in its
+   * turn already: the reply came while its model was WRITING the step that
+   * then called wait, so it was steered (no wait was open), and OpenCode
+   * delivers a steered prompt at the turn's next step, which the wait was
+   * holding. Now such a wait ends at once.
+   */
+  test("a message that comes while the model writes the step that then waits is not held back by that wait", async () => {
+    const from = agents[0]!
+    const to = nodes.length > 1 ? agents[2]! : agents[1]!
+    const fake = new FakeModel(to.node)
+    // the model takes 15 s to write a step that calls wait for a minute,
+    // then a step that sees the steered message, then the turn's end
+    await fake.script(
+      [
+        {
+          session: to.session,
+          delay_ms: 15_000,
+          tool_calls: [
+            {
+              name: "autocode_message",
+              arguments: { action: "wait", seconds: 60, from: from.id },
+            },
+          ],
+        },
+        { session: to.session, reply: "saw it" },
+      ],
+      true,
+    )
+    const at = Date.now()
+    const turn = to.oc.run(to.session, `waiting turn ${run}`, 150_000)
+    await until(
+      async () =>
+        (await admin("GET", `/v1/agents/${to.id}`)).agent.status === "working",
+      { timeoutMs: 15_000, intervalMs: 200, what: "the turn to start" },
+    )
+    await callTool(from.oc, from.session, "autocode_message", {
+      action: "send",
+      to: to.id,
+      text: `Early ${run}.`,
+    })
+    const m = await until(
+      async () =>
+        (await admin("GET", `/v1/messages?agent=${to.id}`)).messages.find(
+          (x: any) =>
+            x.preview.includes(`Early ${run}.`) && x.state === "processed",
+        ),
+      { timeoutMs: 15_000, intervalMs: 200, what: "the message to be steered" },
+    )
+    // it went into the turn before the wait began: no wait took it
+    expect(m.processed_via).toBe("steer")
+    expect(Date.now() - at).toBeLessThan(15_000)
+    await turn
+    // through 1.6.4 the wait sat out its minute first
+    expect(Date.now() - at).toBeLessThan(50_000)
+    const requests = (await fake.requests()).filter(
+      (r) => r.session === to.session && r.kind === "primary",
+    )
+    const i = requests.findIndex((r) =>
+      JSON.stringify(r.messages).includes(`waiting turn ${run}`),
+    )
+    // the step after the wait: the wait's result says why it ended, and
+    // the message is there
+    const next = requests
+      .slice(i + 1)
+      .find((r) => JSON.stringify(r.messages).includes(`Early ${run}.`))
+    expect(next).toBeDefined()
+    expect(JSON.stringify(next!.messages)).toContain(
+      "Nothing came for this wait. On its way into your turn: 1 message.",
+    )
+    // the plugin reported the delivery, and History says that a wait ended
+    // early for it
+    const h = await until(
+      async () =>
+        (
+          await admin(
+            "GET",
+            `/v1/history?kind=injection.delivered&match=${to.id}`,
+          )
+        ).history[0],
+      { timeoutMs: 15_000, intervalMs: 200, what: "the delivery's record" },
+    )
+    expect(h.data).toMatchObject({ ended_wait: true })
+  }, 200_000)
+
   test("an agent reads and waits for a message in its own turn; it is not injected again", async () => {
     const from = agents[0]!
     const to = nodes.length > 1 ? agents[2]! : agents[1]!

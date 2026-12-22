@@ -480,6 +480,8 @@ export class Delivery {
       .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
       .run(this.now(), error, inj.id)
     if (!error) return
+    // 1.6.5: a steer that failed is not on its way into the turn
+    this.messages().undelivered(inj.id)
     if (this.isRetry(inj)) this.retries.unsent(inj.agent_id, true)
     // a compaction notice that did not arrive: told again, not compacted
     if (this.reasonsOf(inj).compact_notice)
@@ -920,6 +922,8 @@ export class Delivery {
         steer: true,
       })
       this.costs!.compacted(row.id, again.due, id, true)
+      // 1.6.5: a wait of the agent's must not hold it back
+      this.messages().compactionSteered(row.id)
       return
     }
     if (this.messages().waitingFor(row.id)) return
@@ -1319,6 +1323,13 @@ export class Delivery {
     })()
     for (const m of all)
       this.messages().markRead(m.id, steer ? "steer" : "prompt")
+    /*
+     * 1.6.5 (the owner, 2026-12-22: "implement, cut a release"): OpenCode
+     * delivers a steered prompt at the turn's next step. Until the plugin
+     * reports that, it is on its way, and a wait of the agent's, which
+     * would be that step, ends at once.
+     */
+    if (steer) this.messages().steered(row.id, row.session_id, id, reasons)
     this.history.record("injection.sent", {
       agent: row.id,
       session: row.session_id,

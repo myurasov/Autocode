@@ -1241,7 +1241,9 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         <code>action=wait</code> waits for one (at most
         <code>agent.max_tool_wait</code>), by sender or by the message it answers.
         A message is processed once: what read or wait took never comes in
-        a prompt.
+        a prompt. A wait never holds back a message or a notice that is in
+        the agent's turn already: it ends at once and says what is on its
+        way, and that comes with the agent's next step.
       </li>
       <li>
         Agents are told to write to you briefly: the point first, only what

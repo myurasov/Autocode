@@ -121,10 +121,34 @@ export function messageView(row: any, body = false): MessageView {
   }
 }
 
+/*
+ * A prompt that Autocode put into an agent's running turn (a steer) and
+ * that OpenCode has not delivered yet (1.6.5): its header, when it was
+ * sent, and whether it ended a wait already.
+ */
+interface OnWay {
+  session: string
+  header: string[]
+  at: number
+  said: boolean
+}
+
+// How a wait says the forced compaction that is on its way.
+const COMPACTION_COMING = "a compaction of this session"
+
 export class Messages {
   // Calls waiting for an agent's messages (its wait), by agent.
   private readonly waiters = new Map<string, Set<() => void>>()
   private closed = false
+  /*
+   * What is on its way into each agent's running turn (1.6.5; the owner,
+   * 2026-12-22: "implement, cut a release"), by agent and injection. In
+   * memory only: after a restart nothing is on its way, and a wait
+   * behaves as before 1.6.5.
+   */
+  private readonly onWay = new Map<string, Map<string, OnWay>>()
+  // the agents whose forced compaction ended a wait already
+  private readonly compactionSaid = new Set<string>()
 
   constructor(
     private readonly db: Database,
@@ -990,24 +1014,30 @@ export class Messages {
    * The agent's wait: a read once something the filter takes waits, or after
    * `seconds` (at most MAX_WAIT_SECONDS) with nothing. Real time, like an
    * approval's wait.
+   *
+   * 1.6.5: it never holds back what Autocode has put into the turn. A
+   * steered prompt lands at the turn's next step, and this call is the
+   * step that runs: with nothing to take and something on its way it
+   * returns at once and says what is coming (`coming`), once for each. A
+   * call that was cut off takes nothing: through 1.6.4 it took first and
+   * looked at the signal after, and marked a message read into a dead
+   * connection.
    */
   async wait(
     agent: string,
     filter: ReadFilter,
     seconds: number,
     signal?: AbortSignal,
-  ): Promise<{ messages: MessageView[]; left: number }> {
+  ): Promise<{ messages: MessageView[]; left: number; coming?: string[] }> {
     const deadline =
       Date.now() + Math.min(Math.max(0, seconds), MAX_WAIT_SECONDS) * 1000
     for (;;) {
+      if (signal?.aborted) return { messages: [], left: this.waiting(agent) }
       const got = this.take(agent, filter, "wait")
-      if (
-        got.messages.length ||
-        this.closed ||
-        Date.now() >= deadline ||
-        signal?.aborted
-      )
-        return got
+      if (got.messages.length) return got
+      const coming = this.coming(agent, true)
+      if (coming.length) return { ...got, coming }
+      if (this.closed || Date.now() >= deadline) return got
       await new Promise<void>((resolve) => {
         const set = this.waiters.get(agent) ?? new Set()
         this.waiters.set(agent, set)
@@ -1028,6 +1058,116 @@ export class Messages {
   // Whether the agent waits for its messages now (then nothing steers).
   waitingFor(agent: string): boolean {
     return (this.waiters.get(agent)?.size ?? 0) > 0
+  }
+
+  /*
+   * Whether the plugin of the agent's machine reports the delivery of a
+   * prompt it steered: 1.6.5 and later. For an older one nothing counts
+   * as on its way: its report would never come.
+   */
+  private reportsDelivery(agent: string): boolean {
+    const row = this.db
+      .query(
+        "SELECT h.plugin_version AS v FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id WHERE a.id = ?",
+      )
+      .get(agent) as { v: string | null } | null
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(row?.v ?? "")
+    if (!m) return false
+    const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])]
+    if (major !== 1) return major > 1
+    return minor > 6 || (minor === 6 && patch >= 5)
+  }
+
+  /*
+   * A prompt went into the agent's running turn (a steer): it is on its
+   * way until the plugin reports its delivery, and a wait of the agent's
+   * ends now. `header`: the prompt's reasons, as its first line has them.
+   */
+  steered(agent: string, session: string, id: string, header: string[]) {
+    if (!this.reportsDelivery(agent)) return
+    const list = this.onWay.get(agent) ?? new Map<string, OnWay>()
+    list.set(id, {
+      session,
+      header: header.map((h) => h.replace(/, during your turn$/, "")),
+      at: this.now(),
+      said: false,
+    })
+    this.onWay.set(agent, list)
+    this.wake(agent)
+  }
+
+  // The plugin reported its delivery: OpenCode put it into the turn.
+  delivered(id: string) {
+    for (const [agent, list] of this.onWay) {
+      const item = list.get(id)
+      if (!item) continue
+      this.forget(agent, id)
+      this.history.record("injection.delivered", {
+        agent,
+        session: item.session,
+        data: {
+          id,
+          ms: Math.max(0, this.now() - item.at),
+          // a wait of the agent's ended early for it
+          ...(item.said ? { ended_wait: true } : {}),
+        },
+      })
+      return
+    }
+  }
+
+  // It did not reach the turn (the steer failed): it is not on its way.
+  undelivered(id: string) {
+    for (const agent of [...this.onWay.keys()]) this.forget(agent, id)
+  }
+
+  private forget(agent: string, id: string) {
+    const list = this.onWay.get(agent)
+    if (!list?.delete(id)) return
+    if (!list.size) this.onWay.delete(agent)
+  }
+
+  // The agent's turn ended, or one started: nothing is on its way into it.
+  turnOver(agent: string) {
+    this.onWay.delete(agent)
+  }
+
+  // A compaction went into the agent's running turn (1.6.4's forced one):
+  // a wait of the agent's ends now.
+  compactionSteered(agent: string) {
+    this.compactionSaid.delete(agent)
+    this.wake(agent)
+  }
+
+  /*
+   * What is on its way into the agent's running turn: the headers of the
+   * steered prompts that OpenCode has not delivered, oldest first, and the
+   * forced compaction that OpenCode has not said ended. `ends`: a wait
+   * ends on it, and what it ends on ends no second one (a delivery report
+   * that was lost costs one early return, not a loop).
+   */
+  coming(agent: string, ends = false): string[] {
+    const out: string[] = []
+    for (const item of this.onWay.get(agent)?.values() ?? []) {
+      if (ends && item.said) continue
+      out.push(...item.header)
+      if (ends) item.said = true
+    }
+    const row = this.db
+      .query("SELECT compacting, compact_forced FROM agents WHERE id = ?")
+      .get(agent) as any
+    const forced =
+      row?.compacting === 1 &&
+      row.compact_forced === 1 &&
+      this.reportsDelivery(agent)
+    if (!forced) this.compactionSaid.delete(agent)
+    else if (!ends || !this.compactionSaid.has(agent)) {
+      out.push(COMPACTION_COMING)
+      if (ends) this.compactionSaid.add(agent)
+    }
+    return out
   }
 
   private wake(agent: string) {

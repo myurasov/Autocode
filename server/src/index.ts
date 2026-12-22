@@ -539,6 +539,8 @@ export async function startServer(
     wakeStats.turnStarted(cause)
     const run = runOf(session)
     const agent = run ?? agents.agentOfSession(session)
+    // 1.6.5: nothing is on its way into a turn that starts now
+    if (agent) messages.turnOver(agent)
     if (agent) costParts.turn(costs.billTo(agent) ?? agent, run ? "run" : kind)
     // a turn that was counted for nobody has no first step to count: the
     // steps of a session that registers during it have no reload
@@ -589,6 +591,8 @@ export async function startServer(
     retries.compactionEnded(agent, ok, error, input)
     costs.compactionEnded(agent, ok, error, input)
   }
+  // 1.6.5: what was on its way into a running turn is in it
+  hosts.onInputDelivered = (_session, prompt) => messages.delivered(prompt)
   /*
    * The owner changed an agent's model to another (1.4.2; the owner,
    * 2026-12-05: "when i switch model, agent shopuld cancel old model
@@ -806,6 +810,8 @@ export async function startServer(
     if (!empty) retries.turnEnded(agent, outcome, error, message)
     costs.uncut(agent)
     costs.turnEnded(agent, outcome)
+    // 1.6.5: nothing is on its way into a turn that ended
+    messages.turnOver(agent)
     /*
      * A run of a job: past run_usd it fails; idle with its reply it ends,
      * unless something of its own is pending (spec: no queued injection, no
@@ -1191,6 +1197,12 @@ export async function startServer(
    * a note by the agent or job that could not answer. Not a report (it
    * needs no answer), nor an ask that an agent or a job is answering.
    */
+  // 1.6.5: what is on its way into the agent's running turn, when
+  // anything is (a steered prompt that OpenCode has not delivered yet)
+  const comingOf = (agent: string): { coming?: string[] } => {
+    const coming = messages.coming(agent)
+    return coming.length ? { coming } : {}
+  }
   const waitingForOwner = (): number =>
     inbox.list().filter((i) => !i.report).length +
     asks.open().filter((k) => k.routed === "owner" || k.notes.length > 0).length
@@ -2243,14 +2255,17 @@ export async function startServer(
       access: ["session"],
       summary:
         "the calling agent's messages that wait, without text (?from=, " +
-        "?reply_to=); marks nothing",
+        "?reply_to=); marks nothing; coming: what Autocode has put into " +
+        "its running turn and OpenCode has not delivered yet",
       handler: ({ caller, url }) => {
         const q = url.searchParams
+        const agent = me(caller)
         return {
-          messages: messages.list(me(caller), {
+          messages: messages.list(agent, {
             from: q.get("from") ?? undefined,
             reply_to: q.get("reply_to") ?? undefined,
           }),
+          ...comingOf(agent),
         }
       },
     },
@@ -2261,7 +2276,9 @@ export async function startServer(
       summary:
         "read the calling agent's waiting messages now, whole ({id, from, " +
         "reply_to}; wait: seconds to wait for one, up to " +
-        "agent.max_tool_wait); they are read and never injected",
+        "agent.max_tool_wait); they are read and never injected; a wait " +
+        "with nothing to take ends at once while something is on its way " +
+        "into the running turn (coming)",
       handler: async ({ caller, body, req }) => {
         const agent = me(caller)
         const b = (await body()) ?? {}
@@ -2272,7 +2289,8 @@ export async function startServer(
           if (b[key] !== undefined && typeof b[key] !== "string")
             throw new AutocodeError("bad_request", `${key} must be a string`)
         const filter = { id: b.id, from: b.from, reply_to: b.reply_to }
-        if (b.wait === undefined) return messages.take(agent, filter)
+        if (b.wait === undefined)
+          return { ...messages.take(agent, filter), ...comingOf(agent) }
         const wait = Number(b.wait)
         if (typeof b.wait !== "number" || !Number.isFinite(wait) || wait < 0)
           throw new AutocodeError("bad_request", "wait must be seconds")

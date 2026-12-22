@@ -143,6 +143,9 @@ export class Hosts {
     error?: string,
     input?: string,
   ) => void = () => {}
+  // 1.6.5: OpenCode delivered a prompt that the plugin had put into a
+  // running turn (a steer); `prompt`: its ID, the injection's.
+  onInputDelivered: (session: string, prompt: string) => void = () => {}
   // What a prompt of Autocode's (an injection) gives the turn it starts,
   // and what started the turn that started a known work (1.1.0-rc7).
   // The session's model, said with a turn's start; and which model
@@ -1159,6 +1162,15 @@ export class Hosts {
                 : undefined,
             )
           } catch {}
+      } else if (
+        event.type === "input.delivered" &&
+        typeof event.session === "string" &&
+        typeof event.prompt === "string"
+      ) {
+        // 1.6.5: a steered prompt is in its turn; no wait holds it back
+        try {
+          this.onInputDelivered(event.session, event.prompt.slice(0, 200))
+        } catch {}
       } else if (
         event.type === "turn.ended" &&
         typeof event.session === "string"
