@@ -130,7 +130,7 @@ describe("a finished run's last turn", () => {
     )
     expect(told.body).toBe(
       "Its session worked on after the run ended. Autocode stopped it " +
-        "after 1m (agent.run_stop_after). The run cost $0.00 in all.",
+        "after 1m (agent.run_stop_after). The run cost $0.00 so far.",
     )
     // the stop took: the session goes, and nothing more is sent
     await turnEnds()
@@ -246,13 +246,54 @@ describe("the plugin keeps the session until the last turn ends", () => {
     expect(of(out, "remove")).toEqual([{ session: "ses_run1" }])
   })
 
-  test("a run that ends with no turn running tells the plugin at once, as before", async () => {
+  test("a run that ends idle, its last reply the result, has no last turn: the plugin is told at once, as before", async () => {
     await working({ delete_session: false })
-    await turnEnds("succeeded")
-    await finished()
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "succeeded",
+        reply: "done",
+      },
+    ])
+    expect(await run_()).toMatchObject({ state: "succeeded", result: "done" })
     expect(of(await sent(), "registration")).toEqual([
       { session: "ses_run1", agent: null },
     ])
+    t.clock.advance(5 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+  })
+
+  // The review: finish is called inside a turn, so a turn runs, also when
+  // the server did not hear it start. Such a run had no last turn: a kept
+  // session was watched by nothing.
+  test("finish from a session whose turn's start was not heard: the run has a last turn all the same", async () => {
+    await working({ delete_session: false })
+    await turnEnds("succeeded")
+    // a turn began and its start was lost; the model calls finish in it
+    await finished()
+    expect(of(await sent(), "registration")).toEqual([])
+    expect(
+      (await hello(t, HOST, { active: ["ses_run1"] })).body.registered,
+    ).toMatchObject({ ses_run1: RUN })
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+  })
+
+  test("the owner registers the session as an agent during the last turn: it is that agent's, and the plugin is not told that it is nobody's", async () => {
+    await working({ delete_session: false })
+    await finished()
+    const reg = await owner("POST", "/v1/agents", {
+      id: "team:kept",
+      session: "ses_run1",
+    })
+    expect(reg.status).toBe(201)
+    expect(
+      (await hello(t, HOST, { active: ["ses_run1"] })).body.registered,
+    ).toMatchObject({ ses_run1: "team:kept" })
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    await turnEnds("succeeded")
+    expect(of(await sent(), "registration")).toEqual([])
   })
 
   test("a plugin that starts while a last turn runs has the session in the hello's registered, under the run's ID", async () => {
@@ -283,7 +324,7 @@ describe("the plugin keeps the session until the last turn ends", () => {
       (i: any) => i.title === `Run ${RUN} was stopped`,
     )
     // what it cost when it was stopped
-    expect(told.body).toContain("The run cost $0.30 in all.")
+    expect(told.body).toContain("The run cost $0.30 so far.")
   })
 })
 
@@ -309,11 +350,11 @@ describe("a run's time limit holds for its session", () => {
     )
     expect(told.body).toBe(
       "Its session worked on after the run ended. Autocode stopped it " +
-        "at the run's time limit (5m). The run cost $0.00 in all.",
+        "at the run's time limit (5m). The run cost $0.00 so far.",
     )
   })
 
-  test("the stop at the time limit is checked: the interrupt is sent again every minute while the turn runs; the owner is alerted once, at the second", async () => {
+  test("the stop at the time limit is checked: the interrupt is sent again while the turn runs, a minute later and then at twice the time each; the owner is alerted once, at the second", async () => {
     await working({ timeout: "5m" })
     t.clock.advance(5 * MIN)
     expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
@@ -333,10 +374,15 @@ describe("a run's time limit holds for its session", () => {
     expect(titles.filter((x: string) => x === stuck).length).toBe(1)
     const alert = (await alerts()).find((i: any) => i.title === stuck)
     expect(alert.body).toBe(
-      "Autocode interrupted its session ses_run1 twice, and a turn still " +
-        "runs in it. Autocode tries again every minute; stop the session " +
-        "in OpenCode if that does not help.",
+      "Autocode interrupted its session ses_run1, and a turn still runs " +
+        "in it a minute later. It is interrupted again now, and then " +
+        "after 2, 4, 8 minutes and so on while the turn runs; stop the " +
+        "session in OpenCode if that does not help.",
     )
+    // the third two minutes after the second, and so on, each twice as
+    // long after the one before
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
     t.clock.advance(1 * MIN)
     expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
     expect((await alerts()).filter((i: any) => i.title === stuck).length).toBe(
@@ -355,13 +401,15 @@ describe("a run's time limit holds for its session", () => {
     ).toEqual([3, 2])
   })
 
-  test("a last turn's stop is checked the same way", async () => {
+  test("a last turn's stop is checked the same way; a session that is to be removed is removed when two interrupts did not end its turn", async () => {
     await working()
     await finished()
     t.clock.advance(1 * MIN)
     expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
     t.clock.advance(1 * MIN)
-    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    let out = await sent()
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect(of(out, "remove")).toEqual([])
     expect(
       (await alerts()).filter(
         (i: any) => i.title === `The session of run ${RUN} does not stop`,
@@ -372,8 +420,126 @@ describe("a run's time limit holds for its session", () => {
       (await alerts()).filter((i: any) => i.title === `Run ${RUN} was stopped`)
         .length,
     ).toBe(1)
+    t.clock.advance(2 * MIN)
+    out = await sent()
+    expect(of(out, "interrupt")).toEqual([])
+    expect(of(out, "remove")).toEqual([{ session: "ses_run1" }])
+    expect((await history("run.stopped"))[0].data).toEqual({
+      id: RUN,
+      job: "mail",
+      after: 4 * MIN,
+      tries: 3,
+      removed: true,
+    })
+    // and that is the end of it
+    t.clock.advance(30 * MIN)
+    out = await sent()
+    expect(of(out, "interrupt")).toEqual([])
+    expect(of(out, "remove")).toEqual([])
+  })
+
+  test("the interrupt of a stop is dropped when the host has not taken it within a minute", async () => {
+    await working({ delete_session: false })
+    await finished()
+    t.clock.advance(1 * MIN)
+    t.server.tick()
+    const row = t.server.db
+      .query(
+        "SELECT created_at, expires_at FROM instructions " +
+          "WHERE type = 'interrupt' ORDER BY created_at DESC",
+      )
+      .get() as any
+    expect(row.expires_at - row.created_at).toBe(60_000)
+  })
+
+  test("a job deleted under its run's last turn: the turn is stopped all the same", async () => {
+    await working()
+    await finished()
+    expect((await owner("DELETE", "/v1/jobs/mail")).status).toBe(200)
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
     await turnEnds()
     expect(of(await sent(), "remove")).toEqual([{ session: "ses_run1" }])
+  })
+})
+
+// The review: a prompt that is on its way counts as busy too, and is no
+// turn: a run that fails at its limit in that state has no last turn. (A
+// guard: the prompt goes with the agent, so no alert came before either.)
+test("a run that fails at its time limit while a prompt for it is still on its way has no last turn: no second interrupt, no alert", async () => {
+  await working({ timeout: "5m" })
+  // its turn ends with nothing said: the run goes on, idle
+  await report(t, HOST, [
+    { type: "turn.ended", session: "ses_run1", outcome: "succeeded" },
+  ])
+  expect(await run_()).toMatchObject({ state: "running" })
+  t.clock.advance(4 * MIN)
+  // a message for it is handed to its host, which does not take it
+  await owner("POST", "/v1/messages", { to: RUN, text: "Go on." })
+  t.server.tick()
+  expect(
+    t.server.db
+      .query("SELECT busy, inject_pending_at FROM sessions WHERE id = ?")
+      .get("ses_run1"),
+  ).toMatchObject({ busy: 1, inject_pending_at: t.clock.now() })
+  t.clock.advance(1 * MIN)
+  t.server.tick()
+  expect(await run_()).toMatchObject({ state: "failed" })
+  t.clock.advance(1 * MIN)
+  t.server.tick()
+  expect((await alerts()).map((i: any) => i.title)).toEqual([
+    `Run ${RUN} failed: time limit (5m)`,
+  ])
+  expect(
+    (
+      t.server.db
+        .query("SELECT count(*) AS n FROM instructions WHERE type = ?")
+        .get("interrupt") as any
+    ).n,
+  ).toBe(1)
+})
+
+describe("the session's host is offline", () => {
+  const offline = () =>
+    t.server.db.query("UPDATE hosts SET online = 0 WHERE id = ?").run(HOST)
+
+  test("nothing is sent and nobody is told; the last turn is stopped when the host is back", async () => {
+    await working()
+    await finished()
+    offline()
+    t.clock.advance(10 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect(await history("run.stopped")).toEqual([])
+    expect((await run_()).stopped).toBe(null)
+    await hello(t, HOST, { active: ["ses_run1"] })
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+  })
+
+  test("Stop All leaves a last turn on an offline host to the scheduler", async () => {
+    await working()
+    await finished()
+    offline()
+    expect((await owner("POST", "/v1/stop-all")).status).toBe(200)
+    expect(await history("run.stopped")).toEqual([])
+  })
+
+  test("the minute to the next try counts from the host's return: no false alert", async () => {
+    await working({ timeout: "5m" })
+    t.clock.advance(5 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    offline()
+    // a pass now and then while it is away
+    for (let i = 0; i < 10; i++) {
+      t.clock.advance(1 * MIN)
+      t.server.tick()
+    }
+    await hello(t, HOST, { active: ["ses_run1"] })
+    expect(of(await sent(), "interrupt")).toEqual([])
+    const stuck = `The session of run ${RUN} does not stop`
+    expect((await alerts()).map((i: any) => i.title)).not.toContain(stuck)
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await alerts()).map((i: any) => i.title)).toContain(stuck)
   })
 })
 
@@ -400,19 +566,202 @@ describe("a last turn whose end was not said", () => {
     expect(await history("run.stopped")).toEqual([])
   })
 
-  test("a new turn began in a kept session: it is not the run's, and is left alone", async () => {
+  test("somebody typed into the kept session: the last turn is over, and that turn is left alone", async () => {
     await working({ delete_session: false })
     await finished()
     t.clock.advance(10 * SEC)
     // the last turn's end was lost; the owner types into the kept session
-    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
     t.clock.advance(5 * MIN)
     const out = await sent()
     expect(of(out, "interrupt")).toEqual([])
     expect(of(out, "registration")).toEqual([
       { session: "ses_run1", agent: null },
     ])
+    expect(await history("run.stopped")).toEqual([])
   })
+
+  test("somebody typed into a session that was to be removed: it is removed", async () => {
+    await working()
+    await finished()
+    t.clock.advance(10 * SEC)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    const out = await sent()
+    expect(of(out, "interrupt")).toEqual([])
+    expect(of(out, "remove")).toEqual([{ session: "ses_run1" }])
+  })
+
+  test("a turn's start said again while the last turn runs changes nothing: it is stopped when its time is up", async () => {
+    await working()
+    await finished()
+    t.clock.advance(10 * SEC)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    let out = await sent()
+    expect(of(out, "interrupt")).toEqual([])
+    expect(of(out, "remove")).toEqual([])
+    t.clock.advance(50 * SEC)
+    out = await sent()
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+  })
+})
+
+/*
+ * The review before 1.6.6: a kept session (a failed run's, or a job with
+ * delete_session off) was watched by nothing once its last turn had ended.
+ * OpenCode starts turns by itself: when a command that the run left in the
+ * background ends, when a Subagent's result comes, when it resumes a turn.
+ * Such a turn is the run's work going on after its end, past its time
+ * limit too.
+ */
+describe("a kept session after its run's end", () => {
+  const kept = async () => {
+    await working({ delete_session: false })
+    await finished()
+    await turnEnds("succeeded")
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    t.clock.advance(10 * MIN)
+  }
+
+  test("a turn that begins by itself is stopped at once: said in History, the destination told once", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    let out = await sent()
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await history("run.stopped")).map((h: any) => h.data)).toEqual([
+      { id: RUN, job: "mail", after: 10 * MIN, why: "after its end" },
+    ])
+    const told = (await alerts()).filter(
+      (i: any) => i.title === `Run ${RUN} was stopped`,
+    )
+    expect(told.map((i: any) => i.body)).toEqual([
+      "Its session began to work again by itself after the run ended. " +
+        "Autocode stopped it at once. The run cost $0.00 so far.",
+    ])
+    await turnEnds()
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    // a second one: stopped and recorded, and nobody told again
+    t.clock.advance(1 * MIN)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    out = await sent()
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await history("run.stopped")).length).toBe(2)
+    expect(
+      (await alerts()).filter((i: any) => i.title.includes("stop")).length,
+    ).toBe(1)
+  })
+
+  test("its stop is checked as every stop: sent again a minute later, with the alert", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await alerts()).map((i: any) => i.title)).toContain(
+      `The session of run ${RUN} does not stop`,
+    )
+  })
+
+  test("a turn that somebody typed, and a compaction asked for, are left alone", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([])
+    await turnEnds("succeeded")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "compaction" },
+    ])
+    t.clock.advance(5 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect(await history("run.stopped")).toEqual([])
+  })
+
+  test("a failed run's kept session: a turn that begins by itself after the time limit is stopped at once", async () => {
+    await working({ timeout: "5m" })
+    t.clock.advance(5 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    await turnEnds()
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    t.clock.advance(20 * MIN)
+    // the plugin finds it at work (a command of the run ended)
+    await hello(t, HOST, { active: ["ses_run1"] })
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await history("run.stopped"))[0].data).toMatchObject({
+      why: "after its end",
+    })
+    // its destination was told of the failure, and is not told again
+    expect(
+      (await alerts()).filter((i: any) => i.title.includes("was stopped")),
+    ).toEqual([])
+    // this turn's stop is its first: sent again a minute later, with the
+    // alert (the stop at the time limit, long over, does not count)
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await alerts()).map((i: any) => i.title)).toContain(
+      `The session of run ${RUN} does not stop`,
+    )
+  })
+
+  test("a session that is an agent's now is that agent's", async () => {
+    await kept()
+    const reg = await owner("POST", "/v1/agents", {
+      id: "team:kept",
+      session: "ses_run1",
+    })
+    expect(reg.status).toBe(201)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([])
+  })
+})
+
+/*
+ * The review: after finish the session's tools told it to register, and
+ * it could. A kept session then lived on as an agent with no time limit.
+ */
+describe("what an ended run's session may do", () => {
+  test("while its last turn runs it cannot register itself, and its tools say that the run has ended; the owner may register it", async () => {
+    await working({ delete_session: false })
+    await finished()
+    const token = await sessionToken(t, HOST, "ses_run1")
+    const reg = await as(token, "POST", "/v1/agents", { id: "team:again" })
+    expect(reg.status).toBe(403)
+    expect(reg.body.error).toEqual({
+      code: "run_ended",
+      message:
+        `this session was the run ${RUN}, which has ended: end your turn ` +
+        "now, with no further tool call",
+    })
+    const fin = await as(token, "POST", "/v1/me/finish", { result: "again" })
+    expect(fin.body.error.code).toBe("run_ended")
+    // once the last turn has ended the session is as any other
+    await turnEnds("succeeded")
+    const later = await as(token, "POST", "/v1/me/finish", { result: "x" })
+    expect(later.body.error.code).toBe("not_registered")
+    expect(
+      (await as(token, "POST", "/v1/agents", { id: "team:again" })).status,
+    ).toBe(201)
+  })
+})
+
+test("a change of agent.run_stop_after is told to no agent: it holds for runs' last turns only", async () => {
+  await call(t.url, t.admin, "PATCH", "/v1/settings", {
+    server: { "agent.run_stop_after": "30s" },
+  })
+  t.server.tick()
+  expect(
+    (await owner("GET", "/v1/messages?agent=team:lead")).body.messages,
+  ).toEqual([])
+  expect(of(await instructions(t, HOST), "inject")).toEqual([])
 })
 
 test("Stop All stops the last turns too", async () => {

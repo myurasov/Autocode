@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.5-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.6-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.5/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.5-build1` runs the release `v1.6.5`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.6/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.6-build1` runs the release `v1.6.6`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.5-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.6-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -362,7 +362,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.5-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.6-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -2019,17 +2019,27 @@ turn. That turn is the run's last turn, and it should end right away: the tool's
 
 - The last turn gets `agent.run_stop_after` to end, 1 minute by default. Then Autocode interrupts the session, its
   Subagents first. History has `run.stopped`, and the run's destination gets `run ID was stopped`, with what the
-  run cost in all. `autocode job runs NAME --json` has the time as `stopped`.
+  run cost so far. `autocode job runs NAME --json` has the time as `stopped`.
 - The session is removed when the stopped turn ends. With `--keep-session` it stays, stopped.
 - The run's time limit holds for the last turn too: no session of a run works past the run's start plus its time
   limit.
-- A stop is checked. When the turn still runs a minute later, the interrupt is sent again, and so every minute
-  until the turn ends. At the second try you get an Inbox alert, `The session of run ID does not stop`. The same
-  holds for the stop of a run at its time limit.
+- A stop is checked. When the turn still runs a minute later, the interrupt is sent again, then after 2, 4, 8
+  minutes and so on, at most an hour apart. At the second try you get an Inbox alert, `The session of run ID does
+  not stop`. A session that is to be removed anyway is removed when two interrupts did not end its turn. The same
+  holds for the stop of a run at its time limit. While the session's host is offline nothing is sent; it goes on
+  when the host is back.
 - The steps of the last turn count for the run, and Autocode's line stays in the session's system text until the
   turn ends, so the closing reply reads the provider's cache.
+- While its last turn runs, the session cannot register itself, and its tools answer that the run has ended.
 - Set the time for one job's runs with a rule for their IDs: `autocode settings set agent.run_stop_after 20s --match
-  'JOB:*'`. `0` stops the last turn at once.
+  'JOB:*'`. `0` stops the last turn at once. No agent is told when this setting changes: it is read for runs only.
+
+**A kept session is yours, not the run's.** The session of a failed run is always kept, and a job with
+`--keep-session` keeps every session. After the run's end Autocode leaves alone what you do there: a turn that you
+start by typing, and a compaction that you ask for. A turn that begins there in any other way is the run's work
+going on by itself, for example when a command that the run left in the background ends, or when a Subagent's
+result comes. Autocode stops such a turn at once, and History has `run.stopped` with `why: after its end`. A
+session that you register as an agent is that agent's from then on.
 
 **A run fails** in one of four ways:
 
@@ -2402,7 +2412,7 @@ by one kind, or by a group such as `wake.*`.
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
 | `job.set`, `job.deleted` | a job was set or deleted |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
-| `run.stopped` | Autocode interrupted the session of a run that had ended: its last turn worked on (`why`: `agent.run_stop_after`, `time limit` or `stop-all`; `after`: how long after the run's end), or an earlier stop did not take (`tries`) |
+| `run.stopped` | Autocode interrupted the session of a run that had ended (`after`: how long after the run's end). `why`: its last turn worked on (`agent.run_stop_after`, `time limit`, `stop-all`), or a turn began by itself (`after its end`). `tries`: an earlier stop did not take; with `removed`, the session was removed then |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the owner deleted the kept session of a run |
 | `scheduler.error` | the server hit an error while it delivered to an agent; the data says which |
 
@@ -2451,6 +2461,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
+| `run_ended` | the calling session was a run of a job that has ended, and a turn of it still runs: it should end its turn |
 | `bad_setting` | a setting's name or value is wrong. The reason says what is expected |
 | `bad_pattern` | a pattern is not IDs with `*`, separated by commas; or it names another server's agents |
 | `bad_request`, `bad_json` | the call itself is wrong. The reason says what |

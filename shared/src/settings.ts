@@ -52,6 +52,9 @@ export interface SettingDef {
   default: SettingValue | (() => SettingValue)
   values?: readonly string[]
   min?: number
+  // read for the IDs of runs only (1.6.6): an agent is not told when it
+  // changes
+  runs?: true
   help: string
 }
 
@@ -172,6 +175,7 @@ export const SETTINGS: Record<string, SettingDef> = {
     scope: "agent",
     topic: "Wakes and Jobs",
     default: "1m",
+    runs: true,
     help:
       "a run's last turn is stopped when it still runs this long after " +
       "the run ended (0: at once)",

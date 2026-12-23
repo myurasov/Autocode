@@ -91,12 +91,13 @@ describe("the version", () => {
     // listed window below what the model has taken stays out
     // 1.6.2 (the owner, 2026-12-19: "yes" to an agent's job list with its
     // run limit and running count; 2026-12-20: "now" to the release)
-    // 1.6.5 (the owner, 2026-12-22: "implement, cut a release", to the
-    // finding on an agent's wait that sat out its time while the reply
-    // was in its turn already): a wait never holds back what Autocode has
-    // put into the turn
-    expect(RELEASE).toBe("1.6.5")
-    expect(versionOf(RELEASE, "162")).toBe("1.6.5-build162")
+    // 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def,
+    // configurable. make sure jobs with time limits set stricktly enforce
+    // them.", then "then cut a release", to the finding on a finished
+    // run whose session worked on for hours): a run's end is the end of
+    // its session's work
+    expect(RELEASE).toBe("1.6.6")
+    expect(versionOf(RELEASE, "163")).toBe("1.6.6-build163")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

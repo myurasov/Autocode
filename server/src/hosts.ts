@@ -133,8 +133,14 @@ export class Hosts {
   // injection's ID; for a turn that OpenCode's own notice started, the
   // prompt of the turn before it), or null for the owner's (1.1.0).
   // `kind`: what started it, a cause's name (1.1.0-rc7).
-  onTurnStarted: (session: string, cause: string | null, kind: string) => void =
-    () => {}
+  // `typed` (1.6.6): somebody typed the prompt that started it (one that
+  // is not Autocode's), or asked for the compaction that it is.
+  onTurnStarted: (
+    session: string,
+    cause: string | null,
+    kind: string,
+    typed: boolean,
+  ) => void = () => {}
   /*
    * 1.6.4: OpenCode said that a compaction of an agent's session ended
    * (`ok`) or failed (`error`: its text); `input`: the ID of the input it
@@ -688,6 +694,24 @@ export class Hosts {
   }
 
   /*
+   * A session that is at work, as its own call shows (1.6.6: a run calls
+   * finish inside a turn), though the server has no turn of it: the turn's
+   * start was not heard. It counts as started now, like one found in the
+   * list of the sessions that work.
+   */
+  atWork(session: string) {
+    this.working(session)
+    const row = this.db
+      .query("SELECT busy FROM sessions WHERE id = ? AND deleted_at IS NULL")
+      .get(session) as { busy: number } | null
+    if (!row || row.busy) return
+    this.turnStarted(session)
+    this.db
+      .query("UPDATE sessions SET turn_steps = 1 WHERE id = ?")
+      .run(session)
+  }
+
+  /*
    * A session that the plugin found at work when a prompt for it came
    * (1.4.3: the resume prompt of a turn that went on by itself, which the
    * plugin does not type). While that prompt still counts as on its way,
@@ -875,7 +899,12 @@ export class Hosts {
         this.onTurnModel(model)
       } catch {}
     try {
-      this.onTurnStarted(session, cause, kind)
+      this.onTurnStarted(
+        session,
+        cause,
+        kind,
+        (by === "user" && prompted === null) || by === "compaction",
+      )
     } catch {}
   }
 

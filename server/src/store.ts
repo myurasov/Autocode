@@ -1178,6 +1178,8 @@ export const MIGRATIONS: string[] = [
    * - runs.stop_tries: the interrupts sent to stop the run's session (the
    *   one at its time limit is the first); runs.stop_tried_at: the last
    *   one's time. One that did not take is sent again a minute later.
+   * - An index on runs.session_id: each step's cost and each turn's start
+   *   and end ask for the run of a session, and read every run for it.
    */
   `
   ALTER TABLE runs ADD COLUMN turn_open INTEGER NOT NULL DEFAULT 0;
@@ -1186,6 +1188,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN stop_tried_at INTEGER;
   UPDATE runs SET turn_open = 1 WHERE remove_pending = 1;
   CREATE INDEX runs_turn_open ON runs (turn_open) WHERE turn_open = 1;
+  CREATE INDEX runs_session ON runs (session_id);
   `,
 ]
 

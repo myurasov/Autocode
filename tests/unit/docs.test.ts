@@ -1585,20 +1585,34 @@ test("the reference says how a job has several runs at the same time, what their
 // 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def, configurable.
 // make sure jobs with time limits set stricktly enforce them."): a run's
 // end is the end of its session's work.
-test("the reference says that a run which works on after finish is stopped, how its time limit holds, and the setting", () => {
+test("the reference says that a run which works on after finish is stopped, how its time limit holds, what a kept session is, and the setting", () => {
   const ref = flat("reference.md")
   for (const part of [
     "**A run that works on after `finish` is stopped.**",
     "The last turn gets `agent.run_stop_after` to end, 1 minute by default.",
     "History has `run.stopped`, and the run's destination gets `run ID " +
-      "was stopped`, with what the run cost in all.",
+      "was stopped`, with what the run cost so far.",
     "no session of a run works past the run's start plus its time limit.",
+    "the interrupt is sent again, then after 2, 4, 8 minutes and so on, at " +
+      "most an hour apart.",
     "At the second try you get an Inbox alert, `The session of run ID does " +
       "not stop`.",
+    "A session that is to be removed anyway is removed when two interrupts " +
+      "did not end its turn.",
+    "While its last turn runs, the session cannot register itself, and its " +
+      "tools answer that the run has ended.",
     "autocode settings set agent.run_stop_after 20s --match 'JOB:*'",
+    "No agent is told when this setting changes: it is read for runs only.",
+    // the review: a kept session after its run's end
+    "**A kept session is yours, not the run's.**",
+    "A turn that begins there in any other way is the run's work going on " +
+      "by itself",
+    "Autocode stops such a turn at once, and History has `run.stopped` " +
+      "with `why: after its end`.",
     "| `agent.run_stop_after` | `1m` |",
     "| `run.stopped` | Autocode interrupted the session of a run that had " +
       "ended",
+    "| `run_ended` | the calling session was a run of a job that has ended",
     "It also stops the last turn of a run that has called `finish` and " +
       "still works.",
   ])

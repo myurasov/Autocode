@@ -33,8 +33,10 @@ type Values = Record<string, SettingValue>
 export function effective(layers: SettingsLayers, agent: string): Values {
   const { values } = resolveSettings(layers, agent)
   const out: Values = {}
+  // (not one that is read for runs' IDs only: 1.6.6)
   for (const [key, def] of Object.entries(SETTINGS))
-    if (def.scope === "agent") out[key] = values[key] as SettingValue
+    if (def.scope === "agent" && !def.runs)
+      out[key] = values[key] as SettingValue
   return out
 }
 

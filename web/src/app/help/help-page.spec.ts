@@ -1010,8 +1010,11 @@ describe('HelpPage', () => {
       'A session that works on after it is stopped after 1 minute ' +
         "(agent.run_stop_after), or at the run's time limit when that " +
         'comes first',
-      'A stop that does not take is sent again every minute, and you get ' +
-        'an alert at the second.',
+      'A stop that does not take is sent again, a minute later and then ' +
+        'at twice the time each, and you get an alert at the second.',
+      // the review before 1.6.6: a kept session after its run's end
+      'A turn that begins there by itself, as when a command that the ' +
+        'run left in the background ends, is stopped at once.',
       'one run at a time',
       // 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs
       // of the same job in parallel?")

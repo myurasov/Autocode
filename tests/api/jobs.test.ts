@@ -348,6 +348,12 @@ describe("runs", () => {
     expect(
       (await owner("GET", "/v1/agents/mail:2026-10-28T12:00")).status,
     ).toBe(404)
+    // 1.6.6: finish is called inside a turn, so one runs (also when the
+    // server did not hear it start), and the session goes when it ends
+    expect((await sent()).filter((i) => i.type === "remove")).toEqual([])
+    await report(t, HOST, [
+      { type: "turn.ended", session: "ses_run1", outcome: "succeeded" },
+    ])
     const out = await sent()
     expect(
       out.filter((i) => i.type === "remove").map((i) => i.payload),

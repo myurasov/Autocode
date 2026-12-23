@@ -98,6 +98,10 @@ export class Agents {
   // What an owner's view adds (tier 0e: the agent's cost).
   extra: (agent: string) => Record<string, unknown> = () => ({})
 
+  // A session asks to register itself: throws when it may not (1.6.6: an
+  // ended run's session, while a turn of the run still runs in it).
+  registerCheck: (session: string) => void = () => {}
+
   // A session became an agent's: by a registration, or an ID moved to it.
   onBound: (agent: string, session: string, host: string | null) => void =
     () => {}
@@ -256,6 +260,7 @@ export class Agents {
         "registering needs a session token or the admin token",
         403,
       )
+    if (caller.kind !== "admin") this.registerCheck(session)
     const sessionRow = this.db
       .query("SELECT host_id FROM sessions WHERE id = ?")
       .get(session) as any

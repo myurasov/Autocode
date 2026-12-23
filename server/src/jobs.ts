@@ -44,9 +44,11 @@ const DEFAULT_TIMEOUT = 3_600_000
 const MAX_RUNS = 20
 // How long a spawn sent to an online host may go unanswered.
 const SPAWN_GRACE = 120_000
-// a stop of a run's session that did not take is sent again this often
+// a stop of a run's session that did not take is sent again a minute
+// later, then after 2, 4, 8 minutes and so on, at most an hour apart
 // (1.6.6)
 const STOP_AGAIN = 60_000
+const STOP_AGAIN_MAX = 3_600_000
 // How a run was started (`how`); an agent's ID is in `started_by`.
 type How = "owner" | "schedule" | "ask" | "agent"
 
@@ -58,7 +60,14 @@ export interface JobsDeps {
   history: History
   now: () => number
   tz: () => string
-  enqueue: (host: string, type: string, payload: unknown) => string
+  // `expiresInMs`: the instruction is dropped when the host has not
+  // taken it by then
+  enqueue: (
+    host: string,
+    type: string,
+    payload: unknown,
+    expiresInMs?: number,
+  ) => string
   instruction: (
     id: string,
   ) =>
@@ -74,6 +83,8 @@ export interface JobsDeps {
   agentOf: (session: string) => string | undefined
   // agent.run_stop_after for a run's ID, in milliseconds
   stopAfter: (run: string) => number
+  // a session is at work though its turn's start was not heard
+  atWork: (session: string) => void
   // a message from autocode to an agent, or an inbox item for the owner
   tell: (to: string, subject: string, text: string) => void
   alert: (title: string, body: string) => void
@@ -914,7 +925,8 @@ export class Jobs {
    * and nothing pending, it succeeds.
    */
   turnEnded(agent: string, reply: string | null, pending: boolean) {
-    this.removePending(agent)
+    // (a finished run's session is seen to by sessionTurnEnded, which runs
+    // first and goes by the session: the run's ID may be another's by now)
     const run = this.db
       .query("SELECT * FROM runs WHERE id = ? AND state = 'running'")
       .get(agent) as any
@@ -941,17 +953,6 @@ export class Jobs {
     if (run) this.fail(run, reason)
   }
 
-  // A run whose last turn ended (its session's removal waited for that).
-  private removePending(id: string) {
-    const run = this.db
-      .query(
-        "SELECT * FROM runs WHERE id = ? " +
-          "AND (remove_pending = 1 OR turn_open = 1)",
-      )
-      .get(id) as any
-    if (run) this.lastTurnEnded(run)
-  }
-
   private removeSession(run: any) {
     const host = this.hostOf(run, this.row(run.job))
     if (host && run.session_id)
@@ -974,6 +975,36 @@ export class Jobs {
   }
 
   /*
+   * A turn began in a session (1.6.6, the review: a kept session was
+   * watched by nothing once its last turn had ended). In the session of a
+   * run that has ended, which is kept and no agent's:
+   * - a turn that somebody typed (`typed`: a prompt that is not
+   *   Autocode's, or a compaction asked for) is theirs. A last turn that
+   *   still counted as running ended without its end being said.
+   * - any other turn is the run's work going on by itself: the end of a
+   *   command it left in the background, a Subagent's result, a turn that
+   *   OpenCode resumed, a prompt of Autocode's that was on its way. It is
+   *   stopped at once, whatever agent.run_stop_after says: the run is over.
+   */
+  turnStartedIn(session: string, typed: boolean) {
+    const run = this.db
+      .query(
+        "SELECT * FROM runs WHERE session_id = ? " +
+          "AND state IN ('succeeded', 'failed') AND removed = 0",
+      )
+      .get(session) as any
+    if (!run) return
+    if (typed) {
+      if (run.turn_open) this.lastTurnEnded(run)
+      return
+    }
+    // the last turn itself, found again (its start said twice): watched on
+    if (run.turn_open || this.d.agentOf(session)) return
+    this.db.query("UPDATE runs SET turn_open = 1 WHERE id = ?").run(run.id)
+    this.stop(this.runRow(run.id), this.row(run.job), "after its end")
+  }
+
+  /*
    * A run's end is the end of its session's work (1.6.6; the owner,
    * 2026-12-23: "give it 1 minute by def, configurable. make sure jobs with
    * time limits set stricktly enforce them."). The turn that runs in a
@@ -983,50 +1014,71 @@ export class Jobs {
    * limit, and a model that went on calling tools worked for hours,
    * counted for nobody (two on 2026-12-22).
    *
-   * Each pass: a last turn whose end was not said (its session is gone or
-   * idle, or another turn began in it) is taken as ended. One that runs
-   * agent.run_stop_after past the run's end, or past the run's time
-   * limit, is stopped. A stop that did not take (also the one at a
-   * running run's time limit) is sent again every minute, and the owner is
-   * alerted at the second. While the session's host is offline nothing is
-   * sent: it goes on when the host is back.
+   * Each pass: a last turn whose end was not said (its session or its
+   * host's record is gone, or the session is idle) is taken as ended. One
+   * that runs agent.run_stop_after past the run's end, or past the run's
+   * time limit, is stopped. A stop that did not take (also the one at a
+   * running run's time limit) is sent again: a minute later, then after 2,
+   * 4, 8 minutes and so on, at most an hour apart; the owner is alerted at
+   * the second. A session that is to be removed anyway (delete_session) is
+   * removed when two interrupts did not end its turn. While the session's
+   * host is offline nothing is sent and the minutes do not count: it goes
+   * on when the host is back.
    */
   private lastTurns(now: number) {
+    // (one run's trouble does not keep the pass from the others)
     for (const run of this.db
       .query("SELECT * FROM runs WHERE turn_open = 1")
-      .all() as any[]) {
-      const s = this.db
-        .query(
-          `SELECT s.busy, s.deleted_at, s.turn_started_at, h.online
-           FROM sessions s LEFT JOIN hosts h ON h.id = s.host_id
-           WHERE s.id = ?`,
-        )
-        .get(run.session_id ?? "") as any
-      if (!s || s.deleted_at) {
-        this.lastTurnEnded(run, true)
-        continue
-      }
-      if (!s.busy || (s.turn_started_at ?? 0) > (run.ended_at ?? 0)) {
-        this.lastTurnEnded(run)
-        continue
-      }
-      if (!s.online) continue
-      const job = this.row(run.job)
-      if (run.stop_tries > 0) {
-        if (now - (run.stop_tried_at ?? 0) >= STOP_AGAIN)
-          this.stop(run, job, "again")
-      } else if (now - run.started_at >= this.limits(run, job).timeout)
-        this.stop(run, job, "time limit")
-      else if (now - (run.ended_at ?? now) >= this.d.stopAfter(run.id))
-        this.stop(run, job, "agent.run_stop_after")
+      .all() as any[])
+      try {
+        this.lastTurn(run, now)
+      } catch {}
+  }
+
+  private lastTurn(run: any, now: number) {
+    const s = this.db
+      .query(
+        `SELECT s.busy, s.deleted_at, h.online, h.id AS host
+         FROM sessions s LEFT JOIN hosts h ON h.id = s.host_id
+         WHERE s.id = ?`,
+      )
+      .get(run.session_id ?? "") as any
+    // its session is gone, or its host's record is (a host forgotten long
+    // after it went offline): nothing is left to stop
+    if (!s || s.deleted_at || !s.host) return this.lastTurnEnded(run, true)
+    if (!s.busy) return this.lastTurnEnded(run)
+    if (!s.online) {
+      // the time to the next try counts from the host's return
+      if (run.stop_tries > 0 && now - (run.stop_tried_at ?? 0) >= 10_000)
+        this.db
+          .query("UPDATE runs SET stop_tried_at = ? WHERE id = ?")
+          .run(now, run.id)
+      return
     }
+    const job = this.row(run.job)
+    if (run.stop_tries > 0) {
+      const wait = Math.min(
+        STOP_AGAIN * 2 ** Math.min(run.stop_tries - 1, 10),
+        STOP_AGAIN_MAX,
+      )
+      if (now - (run.stop_tried_at ?? 0) >= wait) this.stop(run, job, "again")
+    } else if (now - run.started_at >= this.limits(run, job).timeout)
+      this.stop(run, job, "time limit")
+    else if (now - (run.ended_at ?? now) >= this.d.stopAfter(run.id))
+      this.stop(run, job, "agent.run_stop_after")
   }
 
   // Stop All: the last turns that run are stopped now (they are no agents'
-  // turns, so the agents' Stop All does not reach them).
+  // turns, so the agents' Stop All does not reach them). One on an offline
+  // host is stopped by the scheduler when its host is back.
   stopLastTurns() {
     for (const run of this.db
-      .query("SELECT * FROM runs WHERE turn_open = 1 AND stop_tries = 0")
+      .query(
+        `SELECT r.* FROM runs r JOIN sessions s ON s.id = r.session_id
+         JOIN hosts h ON h.id = s.host_id
+         WHERE r.turn_open = 1 AND r.stop_tries = 0 AND h.online = 1
+           AND s.busy = 1 AND s.deleted_at IS NULL`,
+      )
       .all() as any[])
       this.stop(run, this.row(run.job), "stop-all")
   }
@@ -1047,30 +1099,64 @@ export class Jobs {
     return out
   }
 
+  // The ended run whose turn runs in a session now (its last turn, or one
+  // that began by itself after it): for what the session's tools are told.
+  endedRunOf(session: string): string | undefined {
+    return (
+      (
+        this.db
+          .query(
+            "SELECT id FROM runs WHERE session_id = ? AND turn_open = 1 " +
+              "AND state IN ('succeeded', 'failed')",
+          )
+          .get(session) as { id: string } | null
+      )?.id ?? undefined
+    )
+  }
+
   /*
    * A run's session is interrupted (the plugin stops its Subagents first):
-   * its last turn, which worked on after the run's end, or a turn that the
-   * interrupt before did not end. The first stop of a last turn is said in
-   * History and to the run's destination, with what the run cost in all.
+   * its last turn, which worked on after the run's end; a turn that began
+   * by itself after it; or a turn that the interrupt before did not end.
+   * Each is said in History. The first stop of a run's session is told to
+   * the run's destination, with what the run cost so far.
    */
   private stop(
     run: any,
     job: any,
-    why: "agent.run_stop_after" | "time limit" | "stop-all" | "again",
+    why:
+      | "agent.run_stop_after"
+      | "time limit"
+      | "stop-all"
+      | "after its end"
+      | "again",
   ) {
     const now = this.d.now()
     const host = this.hostOf(run, job)
-    if (host && run.session_id)
-      this.d.enqueue(host, "interrupt", { session: run.session_id })
+    // nobody to tell it to: nothing is said to be stopped
+    if (!host || !run.session_id) return
     const tries = (run.stop_tries ?? 0) + 1
     const cost = this.d.spent(run.id)
+    const after = now - (run.ended_at ?? now)
+    // two interrupts did not end the turn of a session that is to be
+    // removed when it ends: it is removed now
+    if (why === "again" && tries > 2 && run.remove_pending) {
+      this.db.query("UPDATE runs SET cost = ? WHERE id = ?").run(cost, run.id)
+      this.d.history.record("run.stopped", {
+        data: { id: run.id, job: run.job, after, tries, removed: true },
+      })
+      this.lastTurnEnded(run)
+      return
+    }
+    // (one that the host does not take within the minute is dropped: a
+    // late one could end a turn that somebody typed into a kept session)
+    this.d.enqueue(host, "interrupt", { session: run.session_id }, STOP_AGAIN)
     this.db
       .query(
         "UPDATE runs SET stop_tries = ?, stop_tried_at = ?, " +
           "stopped_at = COALESCE(stopped_at, ?), cost = ? WHERE id = ?",
       )
       .run(tries, now, now, cost, run.id)
-    const after = now - (run.ended_at ?? now)
     if (why === "again") {
       this.d.history.record("run.stopped", {
         data: { id: run.id, job: run.job, after, tries },
@@ -1078,41 +1164,56 @@ export class Jobs {
       if (tries === 2)
         this.d.alert(
           `The session of run ${run.id} does not stop`,
-          `Autocode interrupted its session ${run.session_id} twice, and ` +
-            "a turn still runs in it. Autocode tries again every minute; " +
-            "stop the session in OpenCode if that does not help.",
+          `Autocode interrupted its session ${run.session_id}, and a ` +
+            "turn still runs in it a minute later. It is interrupted " +
+            "again now, and then after 2, 4, 8 minutes and so on while " +
+            "the turn runs; stop the session in OpenCode if that does " +
+            "not help.",
         )
       return
     }
     this.d.history.record("run.stopped", {
       data: { id: run.id, job: run.job, after, why },
     })
-    const how =
-      why === "time limit"
-        ? "at the run's time limit " +
-          `(${formatDuration(this.limits(run, job).timeout)})`
-        : why === "stop-all"
-          ? "with Stop All"
-          : `after ${formatDuration(this.d.stopAfter(run.id))} ` +
-            "(agent.run_stop_after)"
+    // told once for a run: its destination knows of a failure already
+    if (run.stopped_at) return
+    const text =
+      why === "after its end"
+        ? "Its session began to work again by itself after the run " +
+          "ended. Autocode stopped it at once."
+        : "Its session worked on after the run ended. Autocode stopped " +
+          `it ${
+            why === "time limit"
+              ? "at the run's time limit " +
+                `(${formatDuration(this.limits(run, job).timeout)})`
+              : why === "stop-all"
+                ? "with Stop All"
+                : `after ${formatDuration(this.d.stopAfter(run.id))} ` +
+                  "(agent.run_stop_after)"
+          }.`
     try {
       this.d.tell(
         this.dest(run, job),
         `run ${run.id} was stopped`,
-        "Its session worked on after the run ended. Autocode stopped it " +
-          `${how}. The run cost $${cost.toFixed(2)} in all.`,
+        `${text} The run cost $${cost.toFixed(2)} so far.`,
       )
     } catch {}
   }
 
   /*
-   * A run's last turn is over. Its session is removed when that was owed
-   * (delete_session); one that stays is the plugin's no longer: it is told
-   * of the un-registration now (unless the session is an agent's again).
-   * `gone`: the session was deleted, so there is nothing to remove or tell.
+   * A turn of an ended run that was watched is over. Its session is
+   * removed when that was owed (delete_session); one that stays is the
+   * plugin's no longer: it is told of the un-registration now (unless the
+   * session is an agent's again). `gone`: the session was deleted, so
+   * there is nothing to remove or tell.
    */
   private lastTurnEnded(run: any, gone = false) {
-    this.db.query("UPDATE runs SET turn_open = 0 WHERE id = ?").run(run.id)
+    this.db
+      .query(
+        "UPDATE runs SET turn_open = 0, stop_tries = 0, " +
+          "stop_tried_at = NULL WHERE id = ?",
+      )
+      .run(run.id)
     if (gone) {
       this.db
         .query(
@@ -1157,6 +1258,13 @@ export class Jobs {
 
   private succeed(run: any, result: string, inStep = false) {
     const job = this.row(run.job)
+    // finish is called inside a turn: the session is at work, also when
+    // that turn's start was not heard (1.6.6, the review: such a run had
+    // no last turn, and a kept session was watched by nothing)
+    if (inStep && run.session_id)
+      try {
+        this.d.atWork(run.session_id)
+      } catch {}
     // the whole result stays in the run; the message is cut
     const whole = result.slice(0, 1_000_000)
     // what it spent up to here. A run that ends with finish ends inside
@@ -1234,11 +1342,16 @@ export class Jobs {
    */
   private end(run: any, remove: boolean, stopped = false) {
     const r = this.runRow(run.id)
+    // (a prompt that is on its way counts as busy too, and is no turn: one
+    // that starts a turn after the run's end is stopped by turnStartedIn)
     const busy =
       !!r?.session_id &&
       !!(
         this.db
-          .query("SELECT busy FROM sessions WHERE id = ?")
+          .query(
+            "SELECT busy FROM sessions WHERE id = ? " +
+              "AND inject_pending_at IS NULL",
+          )
           .get(r.session_id) as any
       )?.busy
     // only while the ID is the run's (another session may hold it)

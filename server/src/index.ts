@@ -537,7 +537,11 @@ export async function startServer(
       return "other"
     }
   }
-  hosts.onTurnStarted = (session, cause, kind) => {
+  hosts.onTurnStarted = (session, cause, kind, typed) => {
+    // 1.6.6: in an ended run's session a turn that nobody typed is stopped
+    try {
+      jobs.turnStartedIn(session, typed)
+    } catch {}
     wakeStats.turnStarted(cause)
     const run = runOf(session)
     const agent = run ?? agents.agentOfSession(session)
@@ -1057,8 +1061,10 @@ export async function startServer(
     history,
     now,
     tz,
-    enqueue: (host, type, payload) => hosts.enqueue(host, type, payload),
+    enqueue: (host, type, payload, expiresInMs) =>
+      hosts.enqueue(host, type, payload, expiresInMs),
     instruction: (instructionId) => hosts.instruction(instructionId),
+    atWork: (session) => hosts.atWork(session),
     noteSession: (host, session) => {
       const row = db
         .query("SELECT directory FROM hosts WHERE id = ?")
@@ -1159,6 +1165,12 @@ export async function startServer(
   retries.onGivenUp = (agent, reason) => jobs.turnsFailed(agent, reason)
   hosts.runsOf = (host) => jobs.runSessionsOf(host)
   hosts.lastTurnsOf = (host) => jobs.lastTurnsOf(host)
+  // a session cannot register itself while a turn of its ended run runs
+  // in it (the owner may register it)
+  agents.registerCheck = (session) => {
+    const refused = runEnded(session)
+    if (refused) throw refused
+  }
   /*
    * When a session was first some agent's, as far as History still knows:
    * its steps since then were counted as they ran, under whatever ID it had
@@ -1228,9 +1240,22 @@ export async function startServer(
   const waitingForOwner = (): number =>
     inbox.list().filter((i) => !i.report).length +
     asks.open().filter((k) => k.routed === "owner" || k.notes.length > 0).length
+  // 1.6.6: what a session is told while a turn of its ended run still
+  // runs in it. Through 1.6.5 it was told to register, and it could.
+  const runEnded = (session: string | undefined) => {
+    const run = session ? jobs.endedRunOf(session) : undefined
+    return run
+      ? new AutocodeError(
+          "run_ended",
+          `this session was the run ${run}, which has ended: end your ` +
+            "turn now, with no further tool call",
+          403,
+        )
+      : undefined
+  }
   const me = (caller: { session?: string } | undefined): string => {
     const agent = caller?.session ? agents.agentOfSession(caller.session) : ""
-    if (!agent) throw notRegistered()
+    if (!agent) throw runEnded(caller?.session) ?? notRegistered()
     return agent
   }
   // Whether the plugin of a session's host is older than 1.3.0, when the
