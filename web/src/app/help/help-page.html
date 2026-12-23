@@ -1535,6 +1535,14 @@ autocode job set daily-report --host HOST --model MODEL \
         or while OpenCode's image tool is still making an image for it.
       </li>
       <li>
+        A run that calls <code>finish</code> is over at once, and its turn
+        should end there. A session that works on after it is stopped after
+        1 minute (<code>agent.run_stop_after</code>), or at the run's time
+        limit when that comes first: its destination is told, with what the
+        run cost in all. A stop that does not take is sent again every
+        minute, and you get an alert at the second.
+      </li>
+      <li>
         A run has a time limit (<code>--timeout</code>, 1 hour by default) and
         can have a cost cap in dollars (<code>--run-usd</code>; Run Cap on
         the Jobs tab). Past either it fails: you get an alert, and its session
@@ -2694,6 +2702,14 @@ autocode settings --agent kaggle:lead</pre
           <td><code>agent.check_output</code></td>
           <td>2000</td>
           <td>characters of a check's output put into the prompt</td>
+        </tr>
+        <tr>
+          <td><code>agent.run_stop_after</code></td>
+          <td>1m</td>
+          <td>
+            a run's last turn is stopped when it still runs this long after
+            the run ended (0: at once)
+          </td>
         </tr>
       </tbody>
       <tbody>

@@ -1480,14 +1480,51 @@ describe("store", () => {
     expect(Object.keys(before[0])).not.toContain("compact_steps")
     old.close()
     const db = openStore(path)
-    expect(schemaVersion(db)).toBe(41)
-    expect(MIGRATIONS.length).toBe(41)
+    expect(schemaVersion(db)).toBe(MIGRATIONS.length)
     expect(db.query("SELECT * FROM agents").all()).toEqual(
       before.map((row) => ({ ...row, compact_steps: 0, compact_forced: 0 })),
     )
     expect(
       db.query("SELECT compact_notified, compacting FROM agents").get(),
     ).toEqual({ compact_notified: 1, compacting: 1 })
+    db.close()
+  })
+
+  /*
+   * 42 (1.6.6; the owner, 2026-12-23: "give it 1 minute by def,
+   * configurable. make sure jobs with time limits set stricktly enforce
+   * them."): a run's last turn, and the stops of its session.
+   */
+  test("migration 42 adds a run's last turn and its stops; a run whose session's removal waited for its turn has a last turn", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 41))
+    const run = (id: string, pending: number) =>
+      old.run(
+        "INSERT INTO runs (id, job, started_by, state, started_at, " +
+          "session_id, remove_pending) VALUES (?, 'mail', 'owner', " +
+          "'succeeded', 100, ?, ?)",
+        [id, `ses_${id}`, pending],
+      )
+    run("a", 1)
+    run("b", 0)
+    const before = old.query("SELECT * FROM runs ORDER BY id").all() as any[]
+    expect(Object.keys(before[0])).not.toContain("turn_open")
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(42)
+    expect(MIGRATIONS.length).toBe(42)
+    const more = { stopped_at: null, stop_tries: 0, stop_tried_at: null }
+    expect(db.query("SELECT * FROM runs ORDER BY id").all()).toEqual([
+      { ...before[0], turn_open: 1, ...more },
+      { ...before[1], turn_open: 0, ...more },
+    ])
+    // the scheduler's pass reads the last turns from an index of them
+    const plan = (
+      db
+        .query("EXPLAIN QUERY PLAN SELECT * FROM runs WHERE turn_open = 1")
+        .all() as { detail: string }[]
+    ).map((step) => step.detail)
+    expect(plan.join(" ")).toContain("runs_turn_open")
     db.close()
   })
 

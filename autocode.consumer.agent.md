@@ -556,7 +556,10 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   scheduled ones too. `action=job_delete job=NAME` deletes one of yours;
   they all go when you unregister.
 - Started as a run yourself (your prompt ends by saying so): do the
-  work, then `autocode_me action=finish result=...`. If you end a turn
+  work, then `autocode_me action=finish result=...`. `finish` ends the
+  run at once: end your turn right after it, with no further tool call.
+  A session that works on after `finish` is stopped
+  (`agent.run_stop_after`, 1m by default). If you end a turn
   with nothing waiting and without finishing, its last reply is the
   result. A Subagent of yours that still works in the background counts as
   waiting: the run goes on until its result has come and you have replied.

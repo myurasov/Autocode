@@ -1074,7 +1074,17 @@ export async function startServer(
         session,
         description,
       }),
-    unregister: (agentId) => agents.unregister(agentId, "owner"),
+    unregister: (agentId, quiet) => agents.unregister(agentId, "owner", quiet),
+    agentOf: (session) => agents.agentOfSession(session),
+    // read for the run's ID: a rule for JOB:* sets it for a job's runs
+    stopAfter: (runId) =>
+      parseDuration(
+        String(
+          resolveSettings(settings.layers(), runId).values[
+            "agent.run_stop_after"
+          ],
+        ),
+      ),
     // the owner (the inbox) and agents, a pattern or a list of both
     tell: (to, subject, text) => {
       const parts = to.split(",").map((x) => x.trim())
@@ -1148,6 +1158,7 @@ export async function startServer(
     jobs.start(job, "ask", "ask", undefined, ask)?.id ?? null
   retries.onGivenUp = (agent, reason) => jobs.turnsFailed(agent, reason)
   hosts.runsOf = (host) => jobs.runSessionsOf(host)
+  hosts.lastTurnsOf = (host) => jobs.lastTurnsOf(host)
   /*
    * When a session was first some agent's, as far as History still knows:
    * its steps since then were counted as they ran, under whatever ID it had
@@ -2700,7 +2711,12 @@ export async function startServer(
       path: "/v1/stop-all",
       access: ["admin"],
       summary: "pause every agent and interrupt every running turn",
-      handler: () => agents.stopAll(),
+      handler: () => {
+        const out = agents.stopAll()
+        // the last turns of ended runs are no agents' turns (1.6.6)
+        jobs.stopLastTurns()
+        return out
+      },
     },
     {
       method: "POST",

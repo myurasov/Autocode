@@ -324,8 +324,10 @@ describe("autocode_me jobs, run and finish", () => {
     expect(
       await runMe({ action: "finish", result: "five lines" } as any, c),
     ).toBe(
+      // 1.6.6: a session that works on after finish is stopped
       "Finished run mail:2026-10-28T12:00; the result is on its way. " +
-        "Your session ends now: stop here.",
+        "End your turn now, with no further tool call: a session that " +
+        "works on is stopped.",
     )
     expect(calls.map(([k, b]) => [k, b])).toEqual([
       ["GET /v1/jobs", undefined],

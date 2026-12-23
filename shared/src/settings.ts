@@ -163,6 +163,19 @@ export const SETTINGS: Record<string, SettingDef> = {
     min: 0,
     help: "characters of a check's output put into the prompt",
   },
+  // 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def, configurable"):
+  // a run that called finish inside a turn is over, and that turn, its
+  // last, is stopped when it still runs this long after. Read for the
+  // run's ID, so a rule for JOB:* sets it for one job's runs.
+  "agent.run_stop_after": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: "1m",
+    help:
+      "a run's last turn is stopped when it still runs this long after " +
+      "the run ended (0: at once)",
+  },
   "agent.compact_at": {
     kind: "compact",
     scope: "agent",

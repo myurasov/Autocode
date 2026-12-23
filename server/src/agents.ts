@@ -424,7 +424,13 @@ export class Agents {
     return this.ownerView(row, by === "owner")
   }
 
-  unregister(id: string, by: "self" | "owner" | "expired") {
+  /*
+   * `quiet` (1.6.6): the session's plugin is not told now. A run that ended
+   * inside a turn stays the plugin's until that turn ends (jobs.ts tells
+   * it then): it goes on reporting the turn's steps, and Autocode's line
+   * stays in the system text, so the provider's cache is not missed.
+   */
+  unregister(id: string, by: "self" | "owner" | "expired", quiet = false) {
     const row = this.byId(id)
     if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
     this.db.query("DELETE FROM agents WHERE id = ?").run(id)
@@ -442,7 +448,8 @@ export class Agents {
       },
     })
     this.onUnregister(id)
-    if (!row.deleted_at) this.notice(row.host_id, row.session_id, null)
+    if (!row.deleted_at && !quiet)
+      this.notice(row.host_id, row.session_id, null)
     return { unregistered: id }
   }
 

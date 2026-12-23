@@ -727,6 +727,9 @@ describe('HelpPage', () => {
       // 1.1.0 (the owner, 2026-11-20): a check may do the routine pass
       ['agent.check_timeout_max', '10m'],
       ['agent.check_output', '2000'],
+      // 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def,
+      // configurable")
+      ['agent.run_stop_after', '1m'],
       ['agent.compact_at', '50% max 500000'],
       ['agent.expire_after', '14d'],
       ['agent.daily_usd', 'off'],
@@ -1003,6 +1006,12 @@ describe('HelpPage', () => {
       "autocode_me action=status lists the agent's runs of today, each " +
         'with its state and cost',
       'autocode_me action=finish result=',
+      // 1.6.6: a run's end is the end of its session's work
+      'A session that works on after it is stopped after 1 minute ' +
+        "(agent.run_stop_after), or at the run's time limit when that " +
+        'comes first',
+      'A stop that does not take is sent again every minute, and you get ' +
+        'an alert at the second.',
       'one run at a time',
       // 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs
       // of the same job in parallel?")

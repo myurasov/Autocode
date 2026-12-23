@@ -120,6 +120,9 @@ export class Hosts {
   ) => void = () => {}
   // The host's sessions that are runs of jobs now (tier 0f).
   runsOf: (host: string) => string[] = () => []
+  // the host's sessions in which an ended run's last turn runs, with their
+  // runs' IDs (1.6.6)
+  lastTurnsOf: (host: string) => Record<string, string> = () => ({})
   // A question or permission opened or settled in a session (tier 0d).
   onAsk: (host: string, event: any) => void = () => {}
   // A model step's cost (tier 0e), and a turn cut by a lost OpenCode.
@@ -625,7 +628,9 @@ export class Hosts {
       created: !before,
       poll: { wait: this.options.pollWait },
       sessions: this.sessionsOf(id),
-      registered: this.registeredOf(id),
+      // with the sessions of ended runs whose last turn still runs, under
+      // their runs' IDs (1.6.6): the plugin keeps them until that turn ends
+      registered: { ...this.lastTurnsOf(id), ...this.registeredOf(id) },
       // sessions that are runs of jobs (their turns report their last reply)
       runs: this.runsOf(id),
     }

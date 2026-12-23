@@ -1164,6 +1164,29 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN compact_steps INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE agents ADD COLUMN compact_forced INTEGER NOT NULL DEFAULT 0;
   `,
+  /*
+   * 42 (1.6.6; the owner, 2026-12-23: "give it 1 minute by def,
+   * configurable. make sure jobs with time limits set stricktly enforce
+   * them."): a run's end is the end of its session's work. A run that ends
+   * while a turn runs in its session (it called finish inside a step, or
+   * it failed at its time limit) has a last turn, which nothing watched
+   * through 1.6.5.
+   * - runs.turn_open: 1 while the run's last turn runs. A run whose
+   *   session's removal waits for its turn's end has one.
+   * - runs.stopped_at: when Autocode first stopped the run's session after
+   *   its end (a run's view: stopped).
+   * - runs.stop_tries: the interrupts sent to stop the run's session (the
+   *   one at its time limit is the first); runs.stop_tried_at: the last
+   *   one's time. One that did not take is sent again a minute later.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN turn_open INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN stopped_at INTEGER;
+  ALTER TABLE runs ADD COLUMN stop_tries INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN stop_tried_at INTEGER;
+  UPDATE runs SET turn_open = 1 WHERE remove_pending = 1;
+  CREATE INDEX runs_turn_open ON runs (turn_open) WHERE turn_open = 1;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

@@ -617,8 +617,9 @@ export async function runMe(
         result: input.result,
       })
       return (
-        `Finished run ${res.finished}; the result is on its way. Your ` +
-        "session ends now: stop here."
+        `Finished run ${res.finished}; the result is on its way. End ` +
+        "your turn now, with no further tool call: a session that works " +
+        "on is stopped."
       )
     }
     case "compact":

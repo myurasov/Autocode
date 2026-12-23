@@ -1581,3 +1581,32 @@ test("the reference says how a job has several runs at the same time, what their
   ])
     expect(ref, part).toContain(part)
 })
+
+// 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def, configurable.
+// make sure jobs with time limits set stricktly enforce them."): a run's
+// end is the end of its session's work.
+test("the reference says that a run which works on after finish is stopped, how its time limit holds, and the setting", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**A run that works on after `finish` is stopped.**",
+    "The last turn gets `agent.run_stop_after` to end, 1 minute by default.",
+    "History has `run.stopped`, and the run's destination gets `run ID " +
+      "was stopped`, with what the run cost in all.",
+    "no session of a run works past the run's start plus its time limit.",
+    "At the second try you get an Inbox alert, `The session of run ID does " +
+      "not stop`.",
+    "autocode settings set agent.run_stop_after 20s --match 'JOB:*'",
+    "| `agent.run_stop_after` | `1m` |",
+    "| `run.stopped` | Autocode interrupted the session of a run that had " +
+      "ended",
+    "It also stops the last turn of a run that has called `finish` and " +
+      "still works.",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.consumer.agent.md")
+  expect(guide).toContain(
+    "`finish` ends the run at once: end your turn right after it, with no " +
+      "further tool call. A session that works on after `finish` is " +
+      "stopped (`agent.run_stop_after`, 1m by default).",
+  )
+})

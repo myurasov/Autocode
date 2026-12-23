@@ -52,6 +52,7 @@ afterAll(async () => {
     job,
     `${job}-owner`,
     `${job}-slow`,
+    `${job}-on`,
     `${job}-sub`,
     `${job}-asks`,
     `${starter?.id}:own-${run}`,
@@ -300,6 +301,108 @@ describe("jobs across machines", () => {
       async () => !(await oc.getSession(failed.session).catch(() => undefined)),
       { timeoutMs: 60_000, intervalMs: 1000, what: "the session deleted" },
     )
+  }, 300_000)
+
+  /*
+   * 1.6.6: a run that calls finish and goes on calling tools. Through 1.6.5
+   * its session worked on, watched by nothing (two did for hours on
+   * 2026-12-22), its steps after finish counted for nobody, and Autocode's
+   * line gone from the system text, so the provider's cache was missed.
+   */
+  test("a run that works on after finish is stopped after agent.run_stop_after; its session goes, its steps count, and Autocode's line stays until then", async () => {
+    const name = `${job}-on`
+    await admin("PATCH", "/v1/settings", {
+      server: { "agent.run_stop_after": "6s" },
+    })
+    try {
+      await admin("PUT", `/v1/jobs/${name}`, {
+        host: jobHost,
+        model: "fake/main",
+        prompt: `Count the word ${run} on.`,
+        trigger: "fire-only",
+      })
+      const fake = new FakeModel(nodes.at(-1)!)
+      const usage = { prompt_tokens: 1000, completion_tokens: 10 }
+      await fake.script(
+        [
+          {
+            match: `Count the word ${run} on.`,
+            tool_calls: [
+              {
+                name: "autocode_me",
+                arguments: { action: "finish", result: `counted ${run}` },
+              },
+            ],
+            usage,
+          },
+          // it does not stop there: one tool call after another
+          ...Array.from({ length: 60 }, () => ({
+            match: `Count the word ${run} on.`,
+            tool_calls: [
+              { name: "autocode_me", arguments: { action: "status" } },
+            ],
+            usage,
+            delay_ms: 1000,
+          })),
+        ],
+        true,
+      )
+      await admin("POST", `/v1/jobs/${name}/run`)
+      const done = await runOf(name, "succeeded")
+      expect(done.result).toBe(`counted ${run}`)
+      const stopped = await until(
+        async () =>
+          (
+            (await admin("GET", "/v1/history?kind=run.stopped&limit=200"))
+              .history as any[]
+          ).find((h) => h.data?.id === done.id),
+        { timeoutMs: 60_000, intervalMs: 500, what: "the run's stop" },
+      )
+      expect(stopped.data).toMatchObject({
+        job: name,
+        why: "agent.run_stop_after",
+      })
+      expect(stopped.data.after).toBeGreaterThanOrEqual(6000)
+      expect(stopped.data.after).toBeLessThan(20_000)
+      // the stopped turn ends, and the session is removed
+      const oc = new OpenCode(nodes.at(-1)!)
+      await until(
+        async () => !(await oc.getSession(done.session).catch(() => undefined)),
+        { timeoutMs: 60_000, intervalMs: 1000, what: "the session removed" },
+      )
+      const asked = ((await fake.requests()) as any[]).filter(
+        (r) => r.session === done.session && r.kind === "primary",
+      )
+      // it worked on for the six seconds, a step a second
+      expect(asked.length).toBeGreaterThanOrEqual(4)
+      expect(asked.length).toBeLessThan(40)
+      // Autocode's line was in every request, the ones after finish too
+      for (const r of asked)
+        expect(JSON.stringify(r.messages)).toContain(
+          `This session is Autocode agent \`${done.id}\``,
+        )
+      // the steps after finish count for the run (each 1000 tokens in and
+      // 10 out, at $1 and $2 a million); through 1.6.5 none of them did
+      const STEP = 0.00102
+      const after = await until(
+        async () => {
+          const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+          return r.cost >= 3 * STEP - 1e-9 ? r : undefined
+        },
+        { timeoutMs: 30_000, intervalMs: 1000, what: "the run's cost" },
+      )
+      expect(after.cost).toBeLessThan(asked.length * STEP + 1e-9)
+      expect(after.stopped).toBe(stopped.at)
+      // the owner, its destination, was told
+      const told = (await admin("GET", "/v1/inbox")).items.find(
+        (i: any) => i.title === `Run ${done.id} was stopped`,
+      )
+      expect(told.body).toContain("after 6s (agent.run_stop_after)")
+    } finally {
+      await admin("PATCH", "/v1/settings", {
+        server: { "agent.run_stop_after": null },
+      })
+    }
   }, 300_000)
 
   test("job:<name>: a run answers the starter's question, permission and approval", async () => {

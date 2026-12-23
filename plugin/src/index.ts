@@ -1818,6 +1818,9 @@ export default {
               outside.forget(session)
               providers.delete(session)
               said.forget(session)
+              // (a finished run's session that was removed when its last
+              // turn ended is never told of its un-registration: 1.6.6)
+              registered.delete(session)
               channel.report({ type: "session.deleted", session })
               // its token is dead: no need to keep it
               void tokens.drop(session)

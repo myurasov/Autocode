@@ -2014,11 +2014,28 @@ Then:
 3. Its session is removed, unless the job has `--keep-session`. Nothing in the session survives, so a run writes
    what is worth keeping to files in its folder.
 
+**A run that works on after `finish` is stopped.** A run that calls `finish` is over at once, in the middle of its
+turn. That turn is the run's last turn, and it should end right away: the tool's answer tells the model so.
+
+- The last turn gets `agent.run_stop_after` to end, 1 minute by default. Then Autocode interrupts the session, its
+  Subagents first. History has `run.stopped`, and the run's destination gets `run ID was stopped`, with what the
+  run cost in all. `autocode job runs NAME --json` has the time as `stopped`.
+- The session is removed when the stopped turn ends. With `--keep-session` it stays, stopped.
+- The run's time limit holds for the last turn too: no session of a run works past the run's start plus its time
+  limit.
+- A stop is checked. When the turn still runs a minute later, the interrupt is sent again, and so every minute
+  until the turn ends. At the second try you get an Inbox alert, `The session of run ID does not stop`. The same
+  holds for the stop of a run at its time limit.
+- The steps of the last turn count for the run, and Autocode's line stays in the session's system text until the
+  turn ends, so the closing reply reads the provider's cache.
+- Set the time for one job's runs with a rule for their IDs: `autocode settings set agent.run_stop_after 20s --match
+  'JOB:*'`. `0` stops the last turn at once.
+
 **A run fails** in one of four ways:
 
 | Cause | What happens |
 |---|---|
-| it passes its time limit | its running turn is interrupted, and so are its Subagents |
+| it passes its time limit | its running turn is interrupted, and so are its Subagents; the stop is checked, as above |
 | it passes `run_usd` | it fails when the turn that passed the cap ends |
 | its session cannot start | for example, its host stayed offline for the whole time limit |
 | its turn fails and is not retried, or the retries ran out | see [When Things Fail](#when-things-fail) |
@@ -2385,6 +2402,7 @@ by one kind, or by a group such as `wake.*`.
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
 | `job.set`, `job.deleted` | a job was set or deleted |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
+| `run.stopped` | Autocode interrupted the session of a run that had ended: its last turn worked on (`why`: `agent.run_stop_after`, `time limit` or `stop-all`; `after`: how long after the run's end), or an earlier stop did not take (`tries`) |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the owner deleted the kept session of a run |
 | `scheduler.error` | the server hit an error while it delivered to an agent; the data says which |
 
@@ -2830,6 +2848,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 | `agent.check_timeout` | `60s` | a wake's check is stopped after this long, unless the wake has its own limit |
 | `agent.check_timeout_max` | `10m` | the longest time a wake may ask for its own check (`check_timeout` on the wake) |
 | `agent.check_output` | `2000` | how many characters of a check's output go into the prompt |
+| `agent.run_stop_after` | `1m` | a run's last turn, which goes on after the run called `finish`, is stopped after this long (`0`: at once); see [How a Run Ends](#how-a-run-ends) |
 
 **Session**
 
@@ -3284,6 +3303,7 @@ For a run of a job:
 - **Stop All** also pauses runs and interrupts their turns. An interrupted run is not finished. It keeps its job
   busy until its time limit, so scheduled runs are recorded as `skipped` meanwhile, unless a later turn finishes it
   or you end it as above.
+  It also stops the last turn of a run that has called `finish` and still works.
 
 Stop All interrupts turns, those of Subagents too. It does not look for commands that agents left running in the
 background, such as a training command started with `nohup`: stop those yourself.
