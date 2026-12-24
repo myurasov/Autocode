@@ -277,7 +277,12 @@ export class Agents {
       })
       throw new AutocodeError(
         "session_has_id",
-        `this session is already registered as ${other.id}; unregister first`,
+        // (a run told to unregister first would do that: 1.6.8)
+        this.runWorks(other.id)
+          ? `this session is ${other.id}, a job's run, which still works: ` +
+              "a run keeps its ID until it ends"
+          : `this session is already registered as ${other.id}; ` +
+              "unregister first",
         409,
       )
     }
@@ -458,6 +463,12 @@ export class Agents {
     return { unregistered: id }
   }
 
+  /*
+   * A session unregisters itself; not a run of a job that still works. It
+   * keeps its ID until it ends (as for a rename): without it the run could
+   * not finish, held its place in the job until its time limit, and escaped
+   * its cap (1.6.8, the review). The owner may unregister it.
+   */
   unregisterSession(session: string) {
     const row = this.bySession(session)
     if (!row)
@@ -466,7 +477,22 @@ export class Agents {
         "this session is not registered",
         404,
       )
+    if (this.runWorks(row.id))
+      throw new AutocodeError(
+        "run_running",
+        `${row.id} is a job's run, which still works: a run keeps its ID ` +
+          "until it ends. End it with finish (autocode_me action=finish " +
+          "result=...): it is unregistered then",
+        409,
+      )
     return this.unregister(row.id, "self")
+  }
+
+  // Whether an agent is a job's run that is not over.
+  private runWorks(id: string): boolean {
+    return !!this.db
+      .query("SELECT 1 FROM runs WHERE id = ? AND state = 'running'")
+      .get(id)
   }
 
   // `text`: the owner's view with an error's text (the owner's own read;

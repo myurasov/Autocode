@@ -432,6 +432,9 @@ describe("the session of a cancelled run", () => {
   test("is deleted when its turn has ended, for a job that deletes its sessions; the steps of that turn count", async () => {
     await mail({}, lead)
     await cancel(MAIL, "stop", lead)
+    expect(await run_(MAIL)).toMatchObject({
+      stopped: new Date(t.clock.now()).toISOString(),
+    })
     let out = await sent()
     expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
     expect(of(out, "remove")).toEqual([])
@@ -545,7 +548,11 @@ describe("a run that has not begun to work", () => {
     t.server.tick()
     expect(await run_(MAIL)).toMatchObject({ state: "starting" })
     const res = await cancel(MAIL, "too late", lead)
-    expect(res.body.run).toMatchObject({ state: "cancelled", session: null })
+    expect(res.body.run).toMatchObject({
+      state: "cancelled",
+      session: null,
+      stopped: null,
+    })
     await hello(t, HOST)
     expect(of(await sent(), "spawn")).toEqual([])
     expect(await run_(MAIL)).toMatchObject({ state: "cancelled" })
@@ -680,20 +687,16 @@ describe("an ask whose run never came to work goes to the owner", () => {
  * the run still holds, and no other.
  */
 describe("a run that does not hold its session any more", () => {
-  // the run's agent goes, and (`id`) the session becomes another's
+  // the owner takes the run's agent away, and the session becomes another's
   const taken = async (by: "owner" | "itself", id = "team:adopted") => {
+    await owner("DELETE", `/v1/agents/${enc(MAIL)}`)
     if (by === "owner") {
-      await owner("DELETE", `/v1/agents/${enc(MAIL)}`)
       const reg = await owner("POST", "/v1/agents", {
         id,
         session: "ses_run1",
       })
       expect(reg.status).toBe(201)
-    } else {
-      const self = await sessionToken(t, HOST, "ses_run1")
-      expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
-      await registered(t, HOST, "ses_run1", id)
-    }
+    } else await registered(t, HOST, "ses_run1", id)
     await sent()
     expect(await run_(MAIL)).toMatchObject({ state: "running" })
   }
@@ -701,13 +704,15 @@ describe("a run that does not hold its session any more", () => {
     (await owner("GET", "/v1/agents")).body.agents.map((a: any) => a.id)
 
   for (const by of ["owner", "itself"] as const)
-    test(`is over when it is cancelled, and the agent that has the session now goes on (registered by the ${by === "owner" ? "owner" : "run itself"}); the answer says so`, async () => {
+    test(`is over when it is cancelled, and the agent that has the session now goes on (registered by ${by === "owner" ? "the owner" : "itself"}); the answer says so`, async () => {
       await mail({}, lead)
       await taken(by)
       const res = await cancel(MAIL, "not needed", lead)
       expect(res.status).toBe(200)
       expect(res.body.run).toMatchObject({ state: "cancelled" })
       expect(res.body.session_agent).toBe("team:adopted")
+      // (nothing was stopped, so no time of a stop)
+      expect(res.body.run.stopped).toBe(null)
       const out = [...(await sent())]
       for (let i = 0; i < 5; i++) {
         t.clock.advance(MIN)
@@ -719,6 +724,55 @@ describe("a run that does not hold its session any more", () => {
       expect(await agents()).toContain("team:adopted")
       expect(await inbox()).toEqual([])
     })
+
+  /*
+   * The second look: a run that unregistered itself and registered under
+   * another ID escaped its cap (a turn's end was looked up by the agent's
+   * ID), and could not finish. A model could come to it by accident: the
+   * refusal of another ID said "unregister first". A run keeps its ID, as
+   * for a rename; the owner may take it away.
+   */
+  test("only the owner takes a run's session from it: a run that works cannot unregister, nor register another ID", async () => {
+    await mail({ run_usd: 1 }, lead)
+    const self = await sessionToken(t, HOST, "ses_run1")
+    let res = await as(self, "DELETE", "/v1/me")
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "run_running",
+      message:
+        `${MAIL} is a job's run, which still works: a run keeps its ID ` +
+        "until it ends. End it with finish (autocode_me action=finish " +
+        "result=...): it is unregistered then",
+    })
+    res = await as(self, "POST", "/v1/agents", { id: "team:own" })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "session_has_id",
+      message:
+        `this session is ${MAIL}, a job's run, which still works: a run ` +
+        "keeps its ID until it ends",
+    })
+    // its own ID again is no other
+    expect((await as(self, "POST", "/v1/agents", { id: MAIL })).status).toBe(
+      200,
+    )
+    // so its cap holds
+    await step(1.5)
+    await turn("ended")
+    expect(await run_(MAIL)).toMatchObject({
+      state: "failed",
+      reason: "run cap ($1.50 of $1.00)",
+    })
+    // over, its session is as any other
+    await sent()
+    expect(
+      (await as(self, "POST", "/v1/agents", { id: "team:own" })).status,
+    ).toBe(201)
+    expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+    // and the ended run's ID is no run at work
+    await registered(t, HOST, "ses_run1", MAIL)
+    expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+  })
 
   test("what waits to be typed for the agent that has the session now is typed", async () => {
     await mail({}, lead)

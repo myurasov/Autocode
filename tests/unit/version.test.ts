@@ -117,8 +117,8 @@ describe("the version", () => {
     expect(VERSION).toBe(`${RELEASE}-dev`)
   })
 
-  // (1.6.8: five of them had stayed at 1.6.7)
-  test("every package file says the release", async () => {
+  // (1.6.8: five of them had stayed at 1.6.7, and so had bun.lock)
+  test("every package file says the release, and so do the lock files and the examples of DEVELOPMENT.md", async () => {
     const root = resolve(import.meta.dir, "../..")
     const read = async (file: string) =>
       JSON.parse(await readFile(join(root, file), "utf8"))
@@ -129,6 +129,18 @@ describe("the version", () => {
       RELEASE,
       RELEASE,
     ])
+    const said = async (file: string, form: RegExp) =>
+      [...(await readFile(join(root, file), "utf8")).matchAll(form)].map(
+        (m) => m[1],
+      )
+    const parts = await said(
+      "bun.lock",
+      /"name": "@autocode\/\w+",\s+"version": "([^"]+)"/g,
+    )
+    expect(parts).toEqual([RELEASE, RELEASE, RELEASE, RELEASE])
+    const examples = await said("DEVELOPMENT.md", /\bv(\d+\.\d+\.\d+)-build/g)
+    expect(examples.length).toBeGreaterThan(0)
+    expect(new Set(examples)).toEqual(new Set([RELEASE]))
   })
 
   // The owner, 2026-11-17: "make opencode 2.3 base minumum supported

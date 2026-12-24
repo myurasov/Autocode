@@ -1709,6 +1709,14 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
       "minute.",
     "When its machine is offline, the interrupt waits until it is back.",
     "**When another agent has the session by then, it goes on.**",
+    // (the second look)
+    "So cancel such a run: at its time limit the turn in that session is " +
+      "interrupted.",
+    "A run cannot unregister itself, or register under another ID, while " +
+      "it works (1.6.8): it ends with `finish`.",
+    "| `run_running` | `job delete-session`: the run is still running. " +
+      "`unregister`: the caller is a run that still works; it ends with " +
+      "`finish` |",
     "The one that waits for the result gets `run ID was cancelled`, with " +
       "who did it, why, and what the run cost.",
     "Runs that the cancelled run had started go on.",
@@ -1736,6 +1744,8 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
     "Do not delete a run's session for that",
     "a second start in the same minute is refused, unless the first was " +
       "cancelled",
+    "You keep the run's ID until it ends: `unregister` and another ID are " +
+      "refused.",
     "`action=status` lists your runs of today with their IDs, those that " +
       "work first, and names the runs at work that you started of others' " +
       "jobs",

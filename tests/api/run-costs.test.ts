@@ -135,10 +135,11 @@ describe("an agent reads what each of its runs cost", () => {
 
   /*
    * The second look of the review before 1.4.3. A session is its run's
-   * while the run works, whoever is registered in it: a run that
-   * unregisters and registers under another ID does not take its steps
-   * off its payer's bill. (A failed run's kept session that somebody
-   * registers later is that agent's: owner-model.test.ts.)
+   * while the run works, whoever is registered in it: one that registers
+   * under another ID does not take its steps off its payer's bill. (Since
+   * 1.6.8 a run cannot unregister itself; the owner can unregister it. A
+   * failed run's kept session that somebody registers later is that
+   * agent's: owner-model.test.ts.)
    */
   test("a working run that registers its session under another ID still counts for the run and for its payer", async () => {
     await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 2 })
@@ -146,7 +147,10 @@ describe("an agent reads what each of its runs cost", () => {
     const run = await runs_()
     await report(t, HOST, [{ type: "turn.started", session: run.session }])
     await step(run.session, 0.4, "s1")
-    expect((await as(run.token, "DELETE", "/v1/me")).status).toBe(200)
+    const [{ id }] = (await mine()).runs_today
+    expect(
+      (await owner("DELETE", `/v1/agents/${encodeURIComponent(id)}`)).status,
+    ).toBe(200)
     const other = await registered(t, HOST, run.session, "team:other")
     await step(run.session, 0.25, "s2")
     expect((await mine()).runs_today).toMatchObject([
@@ -293,6 +297,15 @@ describe("an agent reads what each of its runs cost", () => {
       },
     ])
     expect(await started(other)).toEqual([])
+    // (runs.started_by says "owner" or "schedule" for the others, and an
+    // agent may be called so)
+    t.server.db
+      .query(
+        "UPDATE runs SET how = 'schedule', started_by = 'schedule' WHERE id != ? AND job = 'team:other:scan'",
+      )
+      .run(theirs.id)
+    const named = await registered(t, HOST, "ses_named", "schedule")
+    expect(await started(named)).toEqual([])
     expect((await mine()).runs_today.map((r: any) => r.id)).toEqual([
       old.id,
       over.id,

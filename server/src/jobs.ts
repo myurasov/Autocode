@@ -1888,13 +1888,15 @@ export class Jobs {
     const now = this.d.now()
     const who = by === "owner" ? "the owner" : by
     const reason = who ? `by ${who}${why ? `: ${why}` : ""}` : why
+    const host = this.hostOf(run, job)
+    const stopped = !!by && !!host && !!run.session_id && !this.takenBy(run)
     // (stopped_at: a later stop of its session is told to nobody)
     this.db
       .query(
         "UPDATE runs SET state = 'cancelled', reason = ?, ended_at = ?, " +
           "cost = ?, stopped_at = ? WHERE id = ?",
       )
-      .run(reason, now, cost, now, run.id)
+      .run(reason, now, cost, stopped ? now : null, run.id)
     this.d.history.record("run.cancelled", {
       data: { id: run.id, job: run.job, by, reason: why || null },
     })
@@ -1911,10 +1913,8 @@ export class Jobs {
       )
     } catch {}
     if (!run.session_id && run.instruction_id) this.d.unsend(run.instruction_id)
-    const host = this.hostOf(run, job)
     // (it waits for a host that is offline, as the one at the time limit
     // does: it is the first try, and a second alerts the owner)
-    const stopped = !!by && !!host && !!run.session_id && !this.takenBy(run)
     if (stopped) this.d.enqueue(host, "interrupt", { session: run.session_id })
     this.end(run, !!by && this.deletes(run, job), stopped)
     if (!by) this.gone(run.id)

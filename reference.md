@@ -447,7 +447,8 @@ An agent is unregistered in one of four ways:
    expire, and neither does one with an open ask. A job or a wake that it proposed and that waits for your approval
    is not an open ask: it goes with the agent. With `agent.expire_after` `0` an agent never expires: for agents that
    stay idle for months and wake only on a message (`autocode settings set agent.expire_after 0 --match 'PATTERN'`).
-4. It is a run of a job, and the run ends.
+4. It is a run of a job, and the run ends. A run cannot unregister itself, or register under another ID, while it
+   works (1.6.8): it ends with `finish`. You can unregister it.
 
 Unregistering removes the agent's wakes and the jobs that it set, releases its locks, closes its open asks and
 alerts, and drops the messages that still wait for it. Asks that were sent to it go back to you. Its history and
@@ -2060,7 +2061,8 @@ job cancel RUN [--text WHY]`. An agent cancels a run that it started, or one of 
   offline, the interrupt waits until it is back. Then the session is deleted, unless the job has `--keep-session`.
 - **When another agent has the session by then, it goes on.** That is so after the run's own agent was unregistered
   and the session registered under another ID. Nothing in it is stopped or deleted, and the answer names that
-  agent. A session whose run was unregistered while it worked, and that is nobody's, is stopped but not deleted.
+  agent. So cancel such a run: at its time limit the turn in that session is interrupted.
+- A session whose run was unregistered while it worked, and that is nobody's, is stopped but not deleted.
 - The one that waits for the result gets `run ID was cancelled`, with who did it, why, and what the run cost. Who
   cancelled it is not told. The list of runs has who and why as the reason.
 - An ask that the run was to answer goes to you.
@@ -2557,7 +2559,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or it could not read OpenCode's list there (no model listed, no such session, no answer from OpenCode in time). The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
 | `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already, one that was not cancelled. The reason says which |
-| `run_running` | `job delete-session`: the run is still running |
+| `run_running` | `job delete-session`: the run is still running. `unregister`: the caller is a run that still works; it ends with `finish` |
 | `run_over` | `job cancel`, or `action=cancel`: the run has ended already. The reason says how and when |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session, or it is an agent's by now; its host is no longer known |
 | `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken, once the agent could have read this |

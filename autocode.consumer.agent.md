@@ -588,8 +588,9 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   result. A Subagent of yours that still works in the background counts as
   waiting: the run goes on until its result has come and you have replied.
   A run past its time limit, or past its `run_usd` cap, is stopped and
-  counts as failed. Inside a run, `autocode_me action=status` says what
-  the run spent so far and its cap ("This run: ...").
+  counts as failed. You keep the run's ID until it ends: `unregister` and
+  another ID are refused. Inside a run, `autocode_me action=status` says
+  what the run spent so far and its cap ("This run: ...").
 
 <!-- topic: prompts -->
 
