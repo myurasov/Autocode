@@ -277,12 +277,15 @@ export class Agents {
       })
       throw new AutocodeError(
         "session_has_id",
-        // (a run told to unregister first would do that: 1.6.8)
-        this.runWorks(other.id)
-          ? `this session is ${other.id}, a job's run, which still works: ` +
-              "a run keeps its ID until it ends"
-          : `this session is already registered as ${other.id}; ` +
-              "unregister first",
+        // (a run told to unregister first would do that; the owner may
+        // take its ID away: 1.6.8)
+        !this.runWorks(other.id)
+          ? `this session is already registered as ${other.id}; ` +
+              "unregister first"
+          : `this session is ${other.id}, a job's run, which still works` +
+              (mine
+                ? "; unregister it first"
+                : ": a run keeps its ID until it ends"),
         409,
       )
     }

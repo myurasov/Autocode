@@ -752,6 +752,20 @@ describe("a run that does not hold its session any more", () => {
         `this session is ${MAIL}, a job's run, which still works: a run ` +
         "keeps its ID until it ends",
     })
+    // the owner may take it away, and is told how
+    for (const force of [false, true]) {
+      res = await owner("POST", "/v1/agents", {
+        id: "team:own",
+        session: "ses_run1",
+        force,
+      })
+      expect(res.body.error).toEqual({
+        code: "session_has_id",
+        message:
+          `this session is ${MAIL}, a job's run, which still works; ` +
+          "unregister it first",
+      })
+    }
     // its own ID again is no other
     expect((await as(self, "POST", "/v1/agents", { id: MAIL })).status).toBe(
       200,
@@ -772,6 +786,37 @@ describe("a run that does not hold its session any more", () => {
     // and the ended run's ID is no run at work
     await registered(t, HOST, "ses_run1", MAIL)
     expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+  })
+
+  // (the third look: idle for longer than agent.expire_after, while it
+  // waits for a Subagent in the background, it lost its ID)
+  test("a run that works does not expire; once it is over, an agent under its ID does", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.expire_after": "30m" },
+    })
+    await mail({ timeout: "3h", delete_session: false }, lead)
+    await turn("ended")
+    // (the two others have a turn now and then, so they stay)
+    const later = async (steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        t.clock.advance(20 * MIN)
+        await hello(t, HOST)
+        for (const session of ["ses_lead", "ses_other"]) {
+          await turn("started", session)
+          await turn("ended", session)
+        }
+        await sent()
+        t.server.maintenance()
+      }
+    }
+    await later(4)
+    expect(await agents()).toContain(MAIL)
+    expect(await run_(MAIL)).toMatchObject({ state: "running" })
+    await cancel(MAIL, "stop", lead)
+    await sent()
+    await registered(t, HOST, "ses_run1", MAIL)
+    await later(2)
+    expect((await agents()).sort()).toEqual(["team:lead", "team:other"])
   })
 
   test("what waits to be typed for the agent that has the session now is typed", async () => {

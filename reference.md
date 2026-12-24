@@ -448,7 +448,7 @@ An agent is unregistered in one of four ways:
    is not an open ask: it goes with the agent. With `agent.expire_after` `0` an agent never expires: for agents that
    stay idle for months and wake only on a message (`autocode settings set agent.expire_after 0 --match 'PATTERN'`).
 4. It is a run of a job, and the run ends. A run cannot unregister itself, or register under another ID, while it
-   works (1.6.8): it ends with `finish`. You can unregister it.
+   works (1.6.8): it ends with `finish`. Nor does it expire while it works. You can unregister it.
 
 Unregistering removes the agent's wakes and the jobs that it set, releases its locks, closes its open asks and
 alerts, and drops the messages that still wait for it. Asks that were sent to it go back to you. Its history and

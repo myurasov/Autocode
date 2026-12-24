@@ -1851,7 +1851,9 @@ export class Costs {
     })
   }
 
-  // Agents whose session's last turn ended agent.expire_after ago.
+  // Agents whose session's last turn ended agent.expire_after ago. Not a
+  // run of a job that still works: it keeps its ID until it ends (1.6.8),
+  // also when it waits for a Subagent for longer than that.
   expired(): string[] {
     const out: string[] = []
     for (const row of this.db
@@ -1861,7 +1863,9 @@ export class Costs {
          WHERE s.busy = 0 AND a.paused NOT IN ('owner', 'stop-all')
            AND NOT EXISTS (SELECT 1 FROM asks k WHERE k.agent_id = a.id
                            AND k.state = 'open' AND k.job_def IS NULL
-                           AND k.wake_def IS NULL)`,
+                           AND k.wake_def IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.id
+                           AND r.state = 'running')`,
       )
       .all() as any[]) {
       const after = parseDuration(

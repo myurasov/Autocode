@@ -1713,7 +1713,8 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
     "So cancel such a run: at its time limit the turn in that session is " +
       "interrupted.",
     "A run cannot unregister itself, or register under another ID, while " +
-      "it works (1.6.8): it ends with `finish`.",
+      "it works (1.6.8): it ends with `finish`. Nor does it expire while " +
+      "it works. You can unregister it.",
     "| `run_running` | `job delete-session`: the run is still running. " +
       "`unregister`: the caller is a run that still works; it ends with " +
       "`finish` |",
