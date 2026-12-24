@@ -12,6 +12,10 @@ import { join } from "node:path"
 import {
   AutocodeError,
   checkId,
+  JOB_SETTINGS,
+  type JobChange,
+  jobSettingName,
+  jobSettingText,
   localTime,
   MIN_OPENCODE,
   machineName,
@@ -38,7 +42,15 @@ import { graphView } from "./graph.ts"
 import { History } from "./history.ts"
 import { Hosts } from "./hosts.ts"
 import { json, openapi, type Route, router } from "./http.ts"
-import { type JobDef, Jobs } from "./jobs.ts"
+import { checkEffort } from "./job-effort.ts"
+import {
+  changesOf,
+  cutChanges,
+  defOf,
+  type JobDef,
+  Jobs,
+  type ProposedJob,
+} from "./jobs.ts"
 import { Links } from "./links.ts"
 import {
   type EnsureService,
@@ -49,6 +61,7 @@ import {
 } from "./loader.ts"
 import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
+import { OwnerEdits } from "./owner-edits.ts"
 import {
   MODEL_SUBJECT,
   type ModelChange,
@@ -565,8 +578,10 @@ export async function startServer(
      */
     if (agent && !run && kind !== "compaction") {
       settingsNotices.due(agent)
-      // and a change of its model (1.4.3)
+      // and a change of its model (1.4.3), and the owner's edits of its
+      // jobs (1.6.7)
       modelDue(agent)
+      ownerEdits.due(agent)
     }
   }
   // the work that outlives its turn (1.1.0-rc2, exact attribution): a
@@ -1046,7 +1061,7 @@ export async function startServer(
       messages.dropNotices(agent)
       // the jobs it set go with it (the owner, 2026-11-09)
       for (const name of jobs.createdBy(agent))
-        jobs.remove(name, "creator unregistered")
+        jobs.remove(name, agent, "creator unregistered")
     },
     (agent) => delivery.cancelPending(agent),
   )
@@ -1091,6 +1106,11 @@ export async function startServer(
           ],
         ),
       ),
+    keepFailed: (runId) => {
+      const { values } = resolveSettings(settings.layers(), runId)
+      const keep = String(values["agent.run_keep_failed"])
+      return keep === "forever" ? null : parseDuration(keep)
+    },
     // the owner (the inbox) and agents, a pattern or a list of both
     tell: (to, subject, text) => {
       const parts = to.split(",").map((x) => x.trim())
@@ -1129,7 +1149,10 @@ export async function startServer(
     },
   })
   asks.jobIdle = (job) => jobs.idle(job)
-  asks.setJob = (def, agent) => jobs.store(def as JobDef, agent)
+  asks.setJob = (def, agent) => jobs.approved(def as ProposedJob, agent)
+  // 1.6.7: a failed run's session whose time is over was deleted, or not
+  hosts.onSessionDropped = (session, answer) =>
+    jobs.dropAnswered(session, answer)
   /*
    * An approved wake counts from the approval, with the terms it showed.
    * One that cannot be set any more (its end passed while it waited, its
@@ -1283,12 +1306,21 @@ export async function startServer(
     now,
     (agent, text) => messages.notice(agent, SETTINGS_SUBJECT, text),
   )
+  // the owner's edits of the jobs that agents set (1.6.7)
+  const ownerEdits = new OwnerEdits(db, now, {
+    isActive: (agent) => settingsNotices.isActive(agent),
+    settings: (job) => jobs.settings(job),
+    send: (agent, subject, text) => messages.notice(agent, subject, text),
+  })
+  jobs.edits = ownerEdits
   // into the prompt that is being written for an agent: its settings'
-  // notice, then its model's (1.4.3)
+  // notice, then its model's (1.4.3), then those of its jobs (1.6.7)
   delivery.settingsDue = (agent) =>
-    [settingsNotices.due(agent), modelDue(agent)].filter(
-      (id): id is string => !!id,
-    )
+    [
+      settingsNotices.due(agent),
+      modelDue(agent),
+      ...ownerEdits.due(agent),
+    ].filter((id): id is string => !!id)
   // A rename: the owner's rules go by the ID, so other settings may hold
   // for the agent under its new one.
   const renamed = (id: string, to: unknown, by: "owner" | "self") => {
@@ -1307,6 +1339,154 @@ export async function startServer(
         "the owner names the agent: {agent: ID}",
       )
     return agents.get(b.agent).id
+  }
+  /*
+   * A job is set, by the owner (`by`: "owner") or by the agent whose own it
+   * is (1.6.7). `whole`: the fields are a definition (PUT); else they are
+   * changes of the job when it is there, and of a new one everything it
+   * needs. `ask`: agent.job_mode is ask, and the owner approves it first.
+   */
+  const setsJob = async (
+    by: string,
+    name: string,
+    body: any,
+    how: {
+      whole: boolean
+      ask?: boolean
+      session?: string
+      signal?: AbortSignal
+    },
+  ): Promise<{ status: number; body: any }> => {
+    const agent = by === "owner" ? undefined : by
+    // the job as it is, and as the call would have it
+    const plan = () => {
+      const row = jobs.row(name)
+      if (agent && row && row.created_by !== agent)
+        throw new AutocodeError(
+          "forbidden",
+          `the job ${name} is not yours`,
+          403,
+        )
+      if (!agent && !how.whole && !row)
+        throw new AutocodeError("no_job", `no job ${name}`, 404)
+      const was = row ? defOf(row) : undefined
+      if (!agent)
+        return { was, def: jobs.check(name, body, how.whole ? undefined : was) }
+      // an agent's job has a cap, its own folder and itself by default
+      if (
+        (!was && body.run_usd === undefined) ||
+        body.run_usd === null ||
+        body.run_usd === "off"
+      )
+        throw new AutocodeError(
+          "bad_request",
+          "run_usd is required for an agent's job: its most dollars a run",
+        )
+      const own = (key: "host" | "to", value: () => unknown) =>
+        body[key] === null || (!was && body[key] === undefined)
+          ? { [key]: value() }
+          : {}
+      return {
+        was,
+        def: jobs.check(
+          name,
+          {
+            ...body,
+            ...own(
+              "host",
+              () =>
+                (
+                  db
+                    .query("SELECT host_id FROM sessions WHERE id = ?")
+                    .get(how.session ?? "") as any
+                )?.host_id,
+            ),
+            ...own("to", () => agent),
+          },
+          was,
+        ),
+      }
+    }
+    let { was, def } = plan()
+    const unchecked = await checkEffort(
+      { db, hosts, now, closing: () => closing },
+      def,
+      was,
+      !!body.variant,
+      how.signal,
+    )
+    // the check may have waited for the plugin: the job as it is now
+    ;({ was, def } = plan())
+    const told = unchecked ? { unchecked } : {}
+    const changes = was ? changesOf(was, def) : undefined
+    const given = JOB_SETTINGS.filter((s) => body[s] !== undefined)
+    if (agent && how.ask && (!changes || changes.length)) {
+      const approval = asks.proposeJob(
+        agent,
+        how.session!,
+        name,
+        !!was,
+        jobs.describeDef(def, was),
+        { ...def, ...(was ? { given } : {}) },
+        changes?.find((c) => c.setting === "prompt")?.from_chars,
+      )
+      return {
+        status: 202,
+        body: {
+          state: "asked",
+          name,
+          approval: approval.id,
+          ...(was ? { change: true } : {}),
+          ...told,
+        },
+      }
+    }
+    if (agent && !how.ask) refusesUnseen(agent, name, was, given, changes ?? [])
+    const res = jobs.store(def, by)
+    return {
+      status: res.status,
+      body: {
+        ...(agent ? { state: "set", name } : {}),
+        job: res.job,
+        ...(changes ? { changed: cutChanges(changes) } : {}),
+        ...told,
+      },
+    }
+  }
+  // An agent does not undo an edit of the owner's that it has not seen: the
+  // refusal shows it, so the same call again is taken (owner-edits.ts).
+  const refusesUnseen = (
+    agent: string,
+    name: string,
+    was: JobDef | undefined,
+    given: string[],
+    changes: JobChange[],
+  ) => {
+    const again = "The same call again sets it as you gave it."
+    const at = was ? undefined : ownerEdits.gone(agent, name)
+    if (at !== undefined)
+      throw new AutocodeError(
+        "job_changed",
+        `the owner deleted the job ${name} on ${localTime(at, tz())}, and ` +
+          `you have not set it since. Nothing was set. ${again}`,
+        409,
+      )
+    const unseen = was && ownerEdits.unseen(agent, name, given, changes)
+    if (!unseen) return
+    const said = unseen.changes.map(
+      (c) =>
+        `${jobSettingName(c.setting)} is ` +
+        `${jobSettingText(c.setting, c.from, c.from_chars)}, you gave ` +
+        jobSettingText(c.setting, c.to, c.to_chars),
+    )
+    throw new AutocodeError(
+      "job_changed",
+      `the owner changed the job ${name} on ${localTime(unseen.at, tz())}, ` +
+        `and you have not seen it since: ${said.join("; ")}. Nothing was ` +
+        "set. To keep what the owner set, leave those settings out: " +
+        `job_set changes only what you give. ${again}`,
+      409,
+    )
   }
   // Who acts: the owner (admin token) or the calling agent.
   const actor = (caller: any): string =>
@@ -1677,22 +1857,65 @@ export async function startServer(
       access: ["admin", "session"],
       summary:
         "every job (an agent sees each job's name, description, max_runs " +
-        "and running)",
+        "and running; one job whole: GET /v1/jobs/{name})",
       handler: ({ caller }) => ({
         jobs: caller?.kind === "admin" ? jobs.list() : jobs.listForAgents(),
       }),
+    },
+    /*
+     * 1.6.7 (the owner, 2026-12-23: "we should be able to see all
+     * information about our jobs."): an agent reads any job of the server
+     * whole, as it may run it. One that reads its own has seen what the
+     * owner changed of it (owner-edits.ts).
+     */
+    {
+      method: "GET",
+      path: "/v1/jobs/:name",
+      access: ["admin", "session"],
+      summary:
+        "one job whole: every setting, the prompt, its next and last run, " +
+        "who set it (created_by) and who changed it last (changed_by, " +
+        "updated_at)",
+      handler: ({ caller, params }) => {
+        const agent = caller?.kind === "admin" ? undefined : me(caller)
+        const name = jobs.nameFor(String(params.name), agent)
+        const row = jobs.row(name)
+        if (!row) throw new AutocodeError("no_job", `no job ${name}`, 404)
+        if (agent && row.created_by === agent) ownerEdits.seen(agent, name)
+        return { job: jobs.view(row) }
+      },
     },
     {
       method: "PUT",
       path: "/v1/jobs/:name",
       access: ["admin"],
       summary:
-        "set a job {host, model, prompt, trigger, to, description, variant, " +
-        "agent, timeout, run_usd, delete_session, max_runs: how many of " +
-        "its runs may work at the same time, 1 to 20, default 1}",
-      handler: async ({ params, body }) => {
-        const res = jobs.set(params.name, await body())
-        return json({ job: res.job }, res.status)
+        "set a job, or replace one whole {host, model, prompt, trigger, " +
+        "to, description, variant, agent, timeout, run_usd, " +
+        "delete_session, max_runs: how many of its runs may work at the " +
+        "same time, 1 to 20, default 1}; 409 effort_refused when the " +
+        "model does not offer the variant",
+      handler: async ({ params, body, req }) => {
+        const res = await setsJob("owner", String(params.name), await body(), {
+          whole: true,
+          signal: req.signal,
+        })
+        return json(res.body, res.status)
+      },
+    },
+    {
+      method: "PATCH",
+      path: "/v1/jobs/:name",
+      access: ["admin"],
+      summary:
+        "change the given settings of a job, the others stay (those of " +
+        "PUT; null or an empty text empties one); answers what changed",
+      handler: async ({ params, body, req }) => {
+        const res = await setsJob("owner", String(params.name), await body(), {
+          whole: false,
+          signal: req.signal,
+        })
+        return json(res.body, res.status)
       },
     },
     {
@@ -1700,7 +1923,7 @@ export async function startServer(
       path: "/v1/jobs/:name",
       access: ["admin"],
       summary: "delete a job (its runs' history stays)",
-      handler: ({ params }) => jobs.remove(params.name),
+      handler: ({ params }) => jobs.remove(params.name, "owner"),
     },
     {
       method: "POST",
@@ -1715,9 +1938,10 @@ export async function startServer(
         const by = actor(caller)
         // an agent may name its own job by its short name: <agent>:<name>
         // when no job has the name itself (agents suite, 2026-11-09)
-        let name = String(params.name)
-        if (by !== "owner" && !jobs.row(name) && jobs.row(`${by}:${name}`))
-          name = `${by}:${name}`
+        const name = jobs.nameFor(
+          String(params.name),
+          by === "owner" ? undefined : by,
+        )
         return json(
           {
             run: jobs.start(
@@ -1760,14 +1984,24 @@ export async function startServer(
      * the owner with the whole definition), allow (set at once), deny.
      */
     {
+      method: "GET",
+      path: "/v1/me/jobs",
+      access: ["session"],
+      summary: "the jobs that the calling agent set, each whole",
+      handler: ({ caller }) => ({ jobs: jobs.of(me(caller)) }),
+    },
+    {
       method: "POST",
       path: "/v1/me/jobs",
       access: ["session"],
       summary:
-        "set or change a job of the calling agent's own (name, and the " +
-        "owner's job fields; run_usd required; host: its own by default): " +
-        "201 set, or 202 asked (agent.job_mode ask: the owner approves first)",
-      handler: async ({ caller, body }) => {
+        "set a job of the calling agent's own (name, and the owner's job " +
+        "fields; run_usd required; host: its own by default), or change " +
+        "the given fields of one, the others stay: 201 set, 200 changed " +
+        "(`changed` says what), or 202 asked (agent.job_mode ask: the " +
+        "owner approves first); 409 job_changed when it would undo an " +
+        "edit of the owner's that the agent has not seen",
+      handler: async ({ caller, body, req }) => {
         const agent = me(caller)
         const b = (await body()) as any
         if (!b || typeof b !== "object")
@@ -1787,50 +2021,13 @@ export async function startServer(
         if (typeof given !== "string" || !given)
           throw new AutocodeError("bad_request", "a job needs a name")
         const name = given.startsWith(`${agent}:`) ? given : `${agent}:${given}`
-        if (
-          fields.run_usd === undefined ||
-          fields.run_usd === null ||
-          fields.run_usd === "off"
-        )
-          throw new AutocodeError(
-            "bad_request",
-            "run_usd is required for an agent's job: its most dollars a run",
-          )
-        const host =
-          fields.host ??
-          (
-            db
-              .query("SELECT host_id FROM sessions WHERE id = ?")
-              .get(caller!.session!) as any
-          )?.host_id
-        const def = jobs.check(name, {
-          ...fields,
-          host,
-          to: fields.to ?? agent,
+        const res = await setsJob(agent, name, fields, {
+          whole: false,
+          ask: mode !== "allow",
+          session: caller!.session!,
+          signal: req.signal,
         })
-        const existing = jobs.row(name)
-        if (existing && existing.created_by !== agent)
-          throw new AutocodeError(
-            "forbidden",
-            `the job ${name} is not yours`,
-            403,
-          )
-        if (mode === "allow") {
-          jobs.store(def, agent)
-          return json(
-            { state: "set", name, job: jobs.view(jobs.row(name)) },
-            201,
-          )
-        }
-        const approval = asks.proposeJob(
-          agent,
-          caller!.session!,
-          name,
-          !!existing,
-          jobs.describeDef(def, existing),
-          def,
-        )
-        return json({ state: "asked", name, approval: approval.id }, 202)
+        return json(res.body, res.status)
       },
     },
     {
@@ -1845,7 +2042,7 @@ export async function startServer(
         const row = jobs.row(name)
         if (!row || row.created_by !== agent)
           throw new AutocodeError("no_job", `no job ${name} of yours`, 404)
-        return jobs.remove(name)
+        return jobs.remove(name, agent)
       },
     },
     {

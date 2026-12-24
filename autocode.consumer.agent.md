@@ -523,7 +523,10 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
 
 - `autocode_me action=jobs` lists the ones you can run, each with how
   many runs it may have at a time and how many work now;
-  `action=run job=NAME text=...` starts one (your text is added to its
+  `action=job_show job=NAME` shows one whole: every setting, its prompt,
+  when and by whom it was last changed. `autocode me --json` has your own
+  jobs as `jobs`, each whole.
+- `action=run job=NAME text=...` starts one (your text is added to its
   prompt, marked as yours). Its result comes to you as a notice:
   `[autocode] result of run NAME:... ($1.02)`, with what the run cost
   when it ended. A plus after the figure, `($1.02+)`, says that the run
@@ -552,9 +555,20 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   Unless the owner lets you set jobs at once (`agent.job_mode`), the owner
   approves it first: the answer comes as a notice (`[autocode] approval
   "Job ..." approved` or rejected), and meanwhile you go on with your
-  work. Changing a job asks again. Every run of your jobs counts for you,
-  scheduled ones too. `action=job_delete job=NAME` deletes one of yours;
-  they all go when you unregister.
+  work. Every run of your jobs counts for you, scheduled ones too.
+  `action=job_delete job=NAME` deletes one of yours; they all go when you
+  unregister.
+- `job_set` on a job of yours that exists changes only the settings you
+  give; the others stay. So name what you want to change, and no more:
+  `action=job_set job=NAME max_runs=12`. The answer names each change.
+  `variant=default` takes the effort away. An effort that the model does
+  not offer is refused, with the ones it offers.
+- The owner may edit or delete your jobs. You are told with a notice,
+  `your job NAME changed`, with each value before and now. If you keep
+  your jobs in notes or a file, put the owner's values there. A `job_set`
+  that would undo an edit you have not seen is refused (`job_changed`)
+  and says what the owner set: keep that, unless you have a reason not
+  to; the same call again is taken.
 - Started as a run yourself (your prompt ends by saying so): do the
   work, then `autocode_me action=finish result=...`. `finish` ends the
   run at once: end your turn right after it, with no further tool call.

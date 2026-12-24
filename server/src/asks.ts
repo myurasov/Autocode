@@ -267,6 +267,9 @@ export class Asks {
     change: boolean,
     lines: string[],
     def: unknown,
+    // how long the job's prompt is now, when the change gives it another
+    // one (1.6.7)
+    promptWas?: number,
   ): AskView {
     for (const old of this.db
       .query(
@@ -280,7 +283,9 @@ export class Asks {
       `${agent} asks to ${change ? "change" : "set"} the job ${name}:`,
       ...lines,
       "",
-      "Its prompt:",
+      promptWas === undefined
+        ? "Its prompt:"
+        : `Its prompt (changed; it has ${promptWas} characters now):`,
       ...String((def as any).prompt)
         .split("\n")
         .map((l) => `> ${l}`),

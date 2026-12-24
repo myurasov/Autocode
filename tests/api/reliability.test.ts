@@ -798,7 +798,8 @@ describe("review of 0e", () => {
     expect(res.status).toBe(200)
     const v = (await owner("GET", "/v1/settings")).body
     expect(JSON.stringify(v)).not.toContain("total_usd")
-    expect(JSON.stringify(v)).not.toContain("keep_failed")
+    // (the whole name: agent.run_keep_failed is another setting, 1.6.7)
+    expect(JSON.stringify(v)).not.toContain('"keep_failed"')
   })
 
   test("a deleted session's agent stays (offline, only the owner moves its ID) but its locks go", async () => {

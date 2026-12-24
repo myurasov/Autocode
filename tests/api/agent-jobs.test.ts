@@ -394,9 +394,10 @@ describe("an agent's job with several runs at a time (1.6.0)", () => {
     expect(asked.text).not.toContain("runs at a time")
   })
 
-  // The review before 1.6.0: a job set again without max_runs has one run
-  // at a time again, and the approval did not say so.
-  test("the review: changing a job that has several runs at a time says what becomes of them, also when the change names none", async () => {
+  // The review before 1.6.0: a job set again without max_runs had one run
+  // at a time again, and the approval did not say so. Since 1.6.7 it keeps
+  // what it has; the approval says what a change makes of it.
+  test("the review: changing a job that has several runs at a time says what becomes of them; a change that names none leaves them", async () => {
     await owner("PATCH", "/v1/settings", {
       agents: { "team:lead": { "agent.job_mode": "allow" } },
     })
@@ -405,15 +406,15 @@ describe("an agent's job with several runs at a time (1.6.0)", () => {
     await owner("PATCH", "/v1/settings", {
       agents: { "team:lead": { "agent.job_mode": "ask" } },
     })
-    const res = await as(lead, "POST", "/v1/me/jobs", DEF)
+    const res = await as(lead, "POST", "/v1/me/jobs", { ...DEF, max_runs: 1 })
     expect(res.status).toBe(202)
     const item = await approvalOf()
     expect(item.text).toContain("- runs at a time: 1 (it has 3 now)")
-    // and one that keeps them says the number alone
-    const same = await as(lead, "POST", "/v1/me/jobs", { ...DEF, max_runs: 3 })
+    // and one that names none keeps them: the approval says the number alone
+    const same = await as(lead, "POST", "/v1/me/jobs", { ...DEF, run_usd: 4 })
     expect(same.status).toBe(202)
     const again = await approvalOf()
-    expect(again.text).toContain("- runs at a time: 3")
-    expect(again.text).not.toContain("it has")
+    expect(again.text).toContain("- runs at a time: 3\n")
+    expect(again.text).toContain("- run_usd: $4.00 (it has $2.00 now)")
   })
 })

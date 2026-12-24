@@ -1190,6 +1190,53 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX runs_turn_open ON runs (turn_open) WHERE turn_open = 1;
   CREATE INDEX runs_session ON runs (session_id);
   `,
+  /*
+   * 43 (1.6.7; the owner, 2026-12-23: "we should be able to see all
+   * information about our jobs.", "yes" to: an agent reads its job whole
+   * and does not overwrite an edit of the owner's unseen; a failed run's
+   * session is kept for a day):
+   * - jobs.changed_by: who changed the job last, "owner" or an agent; for
+   *   the jobs there are, as History has it (null: it has none left).
+   * - agents.owner_edits: the settings of its jobs that the owner changed
+   *   and the agent has not seen since (owner-edits.ts). Which ones the
+   *   owner changed before is not on record: a job of an agent's that the
+   *   owner set last counts as edited in every setting, so that the agent's
+   *   next job_set does not undo that unseen. Nothing is told of it.
+   * - runs.drop_at: when the session of a failed run is deleted. The
+   *   sessions that are still kept, of jobs that delete theirs, get the
+   *   run's end plus a day; not one in which a turn began after the run's
+   *   end, nor one that is an agent's.
+   */
+  `
+  ALTER TABLE jobs ADD COLUMN changed_by TEXT;
+  ALTER TABLE agents ADD COLUMN owner_edits TEXT;
+  ALTER TABLE runs ADD COLUMN drop_at INTEGER;
+  UPDATE jobs SET changed_by = (
+    SELECT COALESCE(json_extract(h.data, '$.by'), 'owner') FROM history h
+    WHERE h.kind = 'job.set' AND json_extract(h.data, '$.name') = jobs.name
+    ORDER BY h.id DESC LIMIT 1);
+  UPDATE agents SET owner_edits = (
+    SELECT json_group_object(j.name, json_object('at', j.updated_at,
+      'fields', json('{"description":{"told":true},"model":{"told":true},' ||
+        '"variant":{"told":true},"agent":{"told":true},' ||
+        '"prompt":{"told":true},"trigger":{"told":true},' ||
+        '"run_usd":{"told":true},"timeout":{"told":true},' ||
+        '"max_runs":{"told":true},"delete_session":{"told":true},' ||
+        '"host":{"told":true},"to":{"told":true}}')))
+    FROM jobs j WHERE j.created_by = agents.id AND j.changed_by = 'owner')
+  WHERE EXISTS (SELECT 1 FROM jobs j
+    WHERE j.created_by = agents.id AND j.changed_by = 'owner');
+  UPDATE runs SET drop_at = ended_at + 86400000
+  WHERE state = 'failed' AND removed = 0 AND session_id IS NOT NULL
+    AND ended_at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM jobs j
+      WHERE j.name = runs.job AND j.delete_session = 1)
+    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = runs.session_id
+      AND (s.deleted_at IS NOT NULL OR s.turn_started_at > runs.ended_at))
+    AND NOT EXISTS (SELECT 1 FROM agents a
+      WHERE a.session_id = runs.session_id);
+  CREATE INDEX runs_drop ON runs (drop_at) WHERE drop_at IS NOT NULL;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

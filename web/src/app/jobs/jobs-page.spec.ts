@@ -989,8 +989,19 @@ describe('JobsPage', () => {
     http.expectNone('/v1/jobs');
   });
 
-  it('Edit fills the form with the job, its host even when offline, and opens it; Set Job replaces the job', async () => {
+  /*
+   * 1.6.7 (the owner, 2026-12-23, "yes" to: an edit is not lost): Edit
+   * sends what the owner changed in the form, and only that, so what an
+   * agent changed of the job meanwhile stays.
+   */
+  it('Edit fills the form with the job, its host even when offline, and opens it; Set Job sends only what was changed', async () => {
     const page = await open();
+    const hint = () => text(form(page).querySelector('.buttons .muted'));
+    expect(hint()).toBe(
+      "A job of the same name is replaced. A run's session is deleted " +
+        "after the run, a failed run's a day later, unless you untick " +
+        'Delete Session.',
+    );
     button(job(page, 'team:nightly'), 'Edit')!.click();
     await settle(fixture);
     const panel = form(page);
@@ -1012,37 +1023,118 @@ describe('JobsPage', () => {
     expect(
       (panel.querySelector('#job-delete') as HTMLInputElement).checked,
     ).toBe(false);
+    expect(hint()).toBe(
+      'Only what you change is set; the rest of team:nightly stays as it is.',
+    );
+
+    // nothing changed: nothing is sent
     button(panel, 'Set Job')!.click();
-    const put = http.expectOne('/v1/jobs/team%3Anightly');
-    expect(put.request.body).toEqual({
-      host: 'm:2',
-      model: 'anthropic/claude-sonnet',
-      agent: 'build',
-      prompt: 'Build and test.',
-      trigger: 'fire-only',
-      to: 'team:lead',
-      timeout: '30m',
-      run_usd: 'off',
-      delete_session: false,
+    await settle(fixture);
+    expect(text(panel.querySelector('.notice'))).toBe(
+      'Nothing of job team:nightly was changed.',
+    );
+
+    // a field changed, one emptied, one filled, the box ticked
+    type(panel.querySelector('#job-prompt'), 'Build, test, report.');
+    type(panel.querySelector('#job-agent'), '');
+    type(panel.querySelector('#job-run-usd'), '4');
+    (panel.querySelector('#job-delete') as HTMLInputElement).click();
+    await settle(fixture);
+    button(panel, 'Set Job')!.click();
+    const patch = http.expectOne('/v1/jobs/team%3Anightly');
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({
+      agent: '',
+      prompt: 'Build, test, report.',
+      run_usd: 4,
+      delete_session: true,
     });
-    put.flush({ job: jobs()[1] });
+    patch.flush({ job: jobs()[1], changed: [] });
     await settle(fixture);
     load();
     await settle(fixture);
+    expect(text(panel.querySelector('.notice'))).toBe(
+      'Changed job team:nightly.',
+    );
+    // the form is a new job's again
+    expect(value(page, '#job-name')).toBe('');
+  });
 
-    // A job with a description, a variant and a cap keeps them.
+  it('Edit, then another name: a new job, sent whole', async () => {
+    const page = await open();
     button(job(page, 'mail'), 'Edit')!.click();
     await settle(fixture);
-    expect(value(page, '#job-description')).toBe("Summarizes the day's mail");
-    expect(value(page, '#job-variant')).toBe('high');
-    expect(value(page, '#job-run-usd')).toBe('2');
+    const panel = form(page);
+    type(panel.querySelector('#job-name'), 'mail-2');
+    await settle(fixture);
+    expect(text(panel.querySelector('.buttons .muted'))).toContain(
+      'A job of the same name is replaced.',
+    );
     button(panel, 'Set Job')!.click();
-    expect(http.expectOne('/v1/jobs/mail').request.body).toMatchObject({
+    const put = http.expectOne('/v1/jobs/mail-2');
+    expect(put.request.method).toBe('PUT');
+    expect(put.request.body).toEqual({
+      host: 'm:1',
       description: "Summarizes the day's mail",
+      model: 'openai/gpt-5',
       variant: 'high',
+      prompt: "Summarize today's mail in five lines.",
+      trigger: 'every 1h',
+      to: 'owner',
+      timeout: '1h',
       run_usd: 2,
       delete_session: true,
     });
+    // the server says that it could not check the effort
+    put.flush({ job: jobs()[0], unchecked: 'laptop is offline' });
+    await settle(fixture);
+    load();
+    await settle(fixture);
+    expect(text(panel.querySelector('.notice'))).toBe(
+      'Set job mail-2. Its effort was not checked: laptop is offline.',
+    );
+  });
+
+  it("an effort that the model does not have: the server's refusal is shown, and the form stays", async () => {
+    const page = await open();
+    button(job(page, 'mail'), 'Edit')!.click();
+    await settle(fixture);
+    const panel = form(page);
+    type(panel.querySelector('#job-variant'), 'xhigh');
+    await settle(fixture);
+    button(panel, 'Set Job')!.click();
+    const patch = http.expectOne('/v1/jobs/mail');
+    expect(patch.request.body).toEqual({ variant: 'xhigh' });
+    const why =
+      'the model openai/gpt-5 does not offer the effort xhigh on laptop; ' +
+      'it offers: low, medium, high';
+    apiError(patch, 409, 'effort_refused', why);
+    await settle(fixture);
+    expect(text(panel.querySelector('.errmsg'))).toBe(why);
+    expect(value(page, '#job-variant')).toBe('xhigh');
+    // the next try still sends only the change
+    type(panel.querySelector('#job-variant'), 'low');
+    await settle(fixture);
+    button(panel, 'Set Job')!.click();
+    expect(http.expectOne('/v1/jobs/mail').request.body).toEqual({
+      variant: 'low',
+    });
+  });
+
+  it("a job's sub-row says when it was last changed, and by whom", async () => {
+    const list = jobs();
+    list[0] = { ...list[0]!, changed_by: 'owner' };
+    list[1] = { ...list[1]!, changed_by: 'team:lead' };
+    const page = await open(list);
+    const said = async (name: string) => {
+      await show(page, name);
+      return text(detail(page, name)!.querySelector('.changed'));
+    };
+    const when = localTime('2026-11-07T09:00:00.000Z');
+    expect(await said('mail')).toBe(`Last changed ${when} by the owner.`);
+    expect(await said('team:nightly')).toBe(
+      `Last changed ${when} by team:lead.`,
+    );
   });
 
   /*
@@ -1050,7 +1142,7 @@ describe('JobsPage', () => {
    * only so that two runs could work at once: "cant we just allow
    * multiple runs of the same job in parallel?").
    */
-  it('Runs at a Time: a job with more than one says how many of its runs work; Edit shows it and Set Job sends it; one at a time is not sent; what is no number goes to the server as typed', async () => {
+  it('Runs at a Time: a job with more than one says how many of its runs work; Edit shows it and Set Job sends it when it was changed; what is no number goes to the server as typed', async () => {
     const list = jobs();
     list[1] = { ...list[1]!, max_runs: 3, running: 2 };
     const page = await open(list);
@@ -1090,14 +1182,14 @@ describe('JobsPage', () => {
     await settle(fixture);
     button(panel, 'Set Job')!.click();
     const put = http.expectOne('/v1/jobs/team%3Anightly');
-    expect(put.request.body).toMatchObject({ max_runs: 5 });
+    expect(put.request.body).toEqual({ max_runs: 5 });
     put.flush({ job: { ...list[1]!, max_runs: 5 } });
     await settle(fixture);
     load(list);
     await settle(fixture);
     // it keeps what was typed after a Set, as Time Limit and Run Cap do
     expect(value(page, '#job-max-runs')).toBe(' 5 ');
-    // one at a time, also left empty: the field is not sent
+    // one at a time, also left empty
     for (const typed of ['1', '']) {
       button(job(page, 'team:nightly'), 'Edit')!.click();
       await settle(fixture);
@@ -1105,7 +1197,7 @@ describe('JobsPage', () => {
       await settle(fixture);
       button(panel, 'Set Job')!.click();
       const one = http.expectOne('/v1/jobs/team%3Anightly');
-      expect('max_runs' in one.request.body, typed).toBe(false);
+      expect(one.request.body, typed).toEqual({ max_runs: 1 });
       one.flush({ job: list[1] });
       await settle(fixture);
       load(list);
@@ -1162,6 +1254,9 @@ describe('JobsPage', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const id = 'team:nightly:2026-11-08T02:00';
     try {
+      expect(button(run(page, id), 'Delete Session')!.title).toBe(
+        "The failed run's session, kept for you to look at",
+      );
       button(run(page, id), 'Delete Session')!.click();
       expect(confirm).toHaveBeenCalledWith(`Delete the session of run ${id}?`);
       http.expectNone((r) => r.url.endsWith('/session'));
@@ -1186,6 +1281,21 @@ describe('JobsPage', () => {
     } finally {
       confirm.mockRestore();
     }
+  });
+
+  // 1.6.7: a failed run's session is kept for a day, then deleted.
+  it("Delete Session's tooltip says until when the session is kept", async () => {
+    const until = '2026-11-09T02:05:00.000Z';
+    const runs = [RUNS[0]!, { ...RUNS[1]!, session_until: until }];
+    const page = await open(jobs(), runs);
+    await show(page, 'team:nightly', runs);
+    expect(
+      button(run(page, 'team:nightly:2026-11-08T02:00'), 'Delete Session')!
+        .title,
+    ).toBe(
+      "The failed run's session, kept for you to look at until " +
+        `${localTime(until)}; then Autocode deletes it`,
+    );
   });
 
   it("a job's last run is a link: it opens the job's sub-row and that run in it, highlighted and in view; so does a link from another tab (?run=)", async () => {

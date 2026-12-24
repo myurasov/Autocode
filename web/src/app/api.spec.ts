@@ -451,8 +451,19 @@ describe('Api', () => {
     const put = http.expectOne('/v1/jobs/team%3Areport');
     expect(put.request.method).toBe('PUT');
     expect(put.request.body).toEqual(input);
-    put.flush({ job: { name: 'team:report' } });
-    expect((await set).name).toBe('team:report');
+    put.flush({ job: { name: 'team:report' }, unchecked: 'm is offline' });
+    expect(await set).toMatchObject({
+      job: { name: 'team:report' },
+      unchecked: 'm is offline',
+    });
+
+    // 1.6.7: only what is given changes
+    const change = api.changeJob('team:report', { max_runs: 3 });
+    const patch = http.expectOne('/v1/jobs/team%3Areport');
+    expect(patch.request.method).toBe('PATCH');
+    expect(patch.request.body).toEqual({ max_runs: 3 });
+    patch.flush({ job: { name: 'team:report', max_runs: 3 } });
+    expect((await change).job.max_runs).toBe(3);
 
     const run = api.runJob('report', 'Only today.');
     const post = http.expectOne('/v1/jobs/report/run');

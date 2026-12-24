@@ -12,7 +12,14 @@
  * server's zone and from now.
  */
 
-import { localTime, parseDuration } from "@autocode/shared"
+import {
+  JOB_SETTINGS,
+  jobChangeLine,
+  jobSettingName,
+  jobSettingText,
+  localTime,
+  parseDuration,
+} from "@autocode/shared"
 
 export interface MeInput {
   action:
@@ -25,6 +32,7 @@ export interface MeInput {
     | "jobs"
     | "run"
     | "finish"
+    | "job_show"
     | "job_set"
     | "job_delete"
     | "rename"
@@ -69,12 +77,14 @@ export const ME_TOOL = {
     "messages, writing to the owner, locks, asks, costs, jobs, prompts, " +
     "scripts), compact " +
     "(compact " +
-    "your session after this turn), jobs (the jobs you can run), run (job, " +
+    "your session after this turn), jobs (the jobs you can run), " +
+    "job_show (job: one whole, with every setting, its prompt, and when " +
+    "and by whom it was last changed), run (job, " +
     "text: start a run; its result comes to you), finish (result: a run of " +
     "a job ends with it), job_set (job, model, prompt, trigger, run_usd; " +
     "optional host, to, timeout, variant, opencode_agent, keep_session, " +
-    "max_runs, description: set a job of your own, <your ID>:<job>; the " +
-    "owner may " +
+    "max_runs, description: set a job of your own, <your ID>:<job>; of " +
+    "one that exists only what you give changes; the owner may " +
     "approve it first; its runs' cost counts for you), job_delete (job: " +
     "one of yours), rename (id: a new ID for you; everything of yours " +
     "comes along), model (agent, model, effort, token_file: the owner's " +
@@ -95,6 +105,7 @@ export const ME_TOOL = {
           "jobs",
           "run",
           "finish",
+          "job_show",
           "job_set",
           "job_delete",
           "rename",
@@ -104,8 +115,8 @@ export const ME_TOOL = {
       job: {
         type: "string",
         description:
-          "run, job_set, job_delete: the job's name (yours: <your " +
-          "ID>:<name>; the prefix is added)",
+          "run, job_show, job_set, job_delete: the job's name (yours: " +
+          "<your ID>:<name>; the prefix is added)",
       },
       model: {
         type: "string",
@@ -125,34 +136,41 @@ export const ME_TOOL = {
       },
       run_usd: {
         type: "number",
-        description: "job_set (required): the most dollars a run may spend",
+        description:
+          "job_set (a new job needs it): the most dollars a run may spend",
       },
       host: {
         type: "string",
-        description: "job_set: where it runs (default: your own folder)",
+        description: "job_set: where it runs (a new job: your own folder)",
       },
       to: {
         type: "string",
-        description: "job_set: who gets results (default: you)",
+        description: "job_set: who gets results (a new job: you)",
       },
       timeout: {
         type: "string",
-        description: "job_set: a run's time limit, 1m to 7d (default 1h)",
+        description: "job_set: a run's time limit, 1m to 7d (a new job: 1h)",
       },
-      variant: { type: "string", description: "job_set: the model's variant" },
+      variant: {
+        type: "string",
+        description:
+          'job_set: the model\'s variant, its effort ("default": none)',
+      },
       opencode_agent: {
         type: "string",
-        description: "job_set: the OpenCode agent its runs use",
+        description:
+          'job_set: the OpenCode agent its runs use ("default": OpenCode\'s ' +
+          "own)",
       },
       keep_session: {
         type: "boolean",
-        description: "job_set: keep each run's session (default: removed)",
+        description: "job_set: keep each run's session (a new job: removed)",
       },
       max_runs: {
         type: "number",
         description:
           "job_set: the most runs of it that work at the same time, 1 to 20 " +
-          "(default 1); they share its folder",
+          "(a new job: 1); they share its folder",
       },
       text: {
         type: "string",
@@ -243,6 +261,71 @@ function clockOf(me: any): Clock {
     now: me?.server?.time ? Date.parse(me.server.time) : Date.now(),
     tz: me?.server?.timezone || "UTC",
   }
+}
+
+/*
+ * What job_set sends (1.6.7): the settings that were given, by their names
+ * in the API; the server leaves the others as they are. Models fill in
+ * what they do not mean with an empty text: that is not given. So a word
+ * takes a variant or an OpenCode agent away: "default", as OpenCode calls
+ * a model without a variant ("none" is an effort that some models have).
+ */
+function jobFields(input: MeInput): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  for (const key of [
+    "model",
+    "prompt",
+    "trigger",
+    "host",
+    "to",
+    "timeout",
+    "description",
+  ] as const)
+    if (typeof input[key] === "string" && input[key].trim())
+      body[key] = input[key]
+  for (const [key, value] of [
+    ["variant", input.variant],
+    ["agent", input.opencode_agent],
+  ] as const)
+    if (typeof value === "string" && value.trim())
+      body[key] = value.trim() === "default" ? null : value
+  for (const key of ["run_usd", "max_runs"] as const)
+    if (input[key] !== undefined && input[key] !== null) body[key] = input[key]
+  if (typeof input.keep_session === "boolean")
+    body.delete_session = !input.keep_session
+  return body
+}
+
+// A job whole (1.6.7), each setting under the name that job_set has for it.
+function jobText(job: any, tz: string): string {
+  const at = (iso: string) => localTime(Date.parse(iso), tz)
+  const who = (by: string | null | undefined) =>
+    by === "owner" ? "the owner" : by
+  const place = [
+    job.machine,
+    job.directory,
+    ...(job.online ? [] : ["offline"]),
+  ].filter(Boolean)
+  const last = job.last_run
+  const prompt = String(job.prompt ?? "")
+  return [
+    `Job ${job.name}, set by ${job.created_by ?? "the owner"}; last changed ` +
+      `${at(job.updated_at)}` +
+      `${job.changed_by ? ` by ${who(job.changed_by)}` : ""}:`,
+    ...JOB_SETTINGS.filter((s) => s !== "prompt").map(
+      (s) =>
+        `- ${jobSettingName(s)}: ${jobSettingText(s, job[s])}` +
+        (s === "host" && place.length ? ` (${place.join(", ")})` : ""),
+    ),
+    `Next run: ${job.next ? at(job.next) : "none by schedule"}. ` +
+      `Running now: ${job.running ?? 0}. Last run: ` +
+      (last
+        ? `${last.id} (${last.state}), started ${at(last.started)}`
+        : "none") +
+      `. Its runs spent $${Number(job.cost_today ?? 0).toFixed(2)} today.`,
+    `Its prompt (${prompt.length} characters):`,
+    ...prompt.split("\n").map((l) => `> ${l}`),
+  ].join("\n")
 }
 
 // "2026-11-03 08:00 PST (in 45m)"
@@ -539,7 +622,8 @@ export async function runMe(
       const res = await call("GET", "/v1/jobs")
       if (!res.jobs.length) return "No jobs. The owner defines them."
       return [
-        "Jobs you can run (autocode_me action=run job=NAME text=...):",
+        "Jobs you can run (autocode_me action=run job=NAME text=...; " +
+          "action=job_show job=NAME shows one whole):",
         ...res.jobs.map(
           (j: any) =>
             `${j.name}${j.description ? `: ${j.description}` : ""}` +
@@ -563,44 +647,47 @@ export async function runMe(
         "from autocode (result of run ...)."
       )
     }
+    case "job_show": {
+      if (!input.job) return "error: job_show needs the job's name"
+      const res = await call("GET", `/v1/jobs/${encodeURIComponent(input.job)}`)
+      const me = await call("GET", "/v1/me").catch(() => undefined)
+      return jobText(res.job, clockOf(me).tz)
+    }
     case "job_set": {
-      if (
-        !input.job ||
-        !input.model ||
-        !input.prompt ||
-        !input.trigger ||
-        input.run_usd === undefined
-      )
+      if (!input.job)
         return (
-          "error: job_set needs job (its name), model, prompt, trigger and " +
-          "run_usd"
+          "error: job_set needs job (its name); a new job also needs model, " +
+          "prompt, trigger and run_usd"
         )
-      const body: Record<string, unknown> = {
+      const res = await call("POST", "/v1/me/jobs", {
         name: input.job,
-        model: input.model,
-        prompt: input.prompt,
-        trigger: input.trigger,
-        run_usd: input.run_usd,
-      }
-      if (input.host) body.host = input.host
-      if (input.to) body.to = input.to
-      if (input.timeout) body.timeout = input.timeout
-      if (input.variant) body.variant = input.variant
-      if (input.opencode_agent) body.agent = input.opencode_agent
-      if (input.keep_session) body.delete_session = false
-      // 1.6.0: left out, the job has one run at a time
-      if (input.max_runs !== undefined) body.max_runs = input.max_runs
-      if (input.description) body.description = input.description
-      const res = await call("POST", "/v1/me/jobs", body)
-      if (res.state === "set")
+        ...jobFields(input),
+      })
+      const note = res.unchecked
+        ? `\nIts effort was not checked: ${res.unchecked}.`
+        : ""
+      if (res.state !== "set")
         return (
-          `Job ${res.name} is set. Run it with autocode_me action=run ` +
-          `job=${res.name}; every run's cost counts for you.`
+          `Job ${res.name} is with the owner for approval ` +
+          `(${res.approval}): ` +
+          (res.change
+            ? "it stays as it is until then"
+            : "it exists once approved") +
+          ", and a notice tells you (approval " +
+          `"Job ${res.name}" approved or rejected). Go on with your work.` +
+          note
         )
+      // a job that was there (1.6.7): what of it changed
+      if (Array.isArray(res.changed))
+        return res.changed.length
+          ? `Job ${res.name} is changed:\n` +
+              `${res.changed.map(jobChangeLine).join("\n")}\n` +
+              `Its other settings are as they were.${note}`
+          : `Job ${res.name} has these settings already: nothing ` +
+              `changed.${note}`
       return (
-        `Job ${res.name} is with the owner for approval (${res.approval}): ` +
-        "it exists once approved, and a notice tells you (approval " +
-        `"Job ${res.name}" approved or rejected). Go on with your work.`
+        `Job ${res.name} is set. Run it with autocode_me action=run ` +
+        `job=${res.name}; every run's cost counts for you.${note}`
       )
     }
     case "job_delete": {

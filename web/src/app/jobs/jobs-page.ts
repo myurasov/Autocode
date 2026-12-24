@@ -43,7 +43,7 @@ import {
   type RunDetail,
 } from '../api';
 import { AgentId, Breaks, IdParts, TimeText } from '../breaks';
-import { folded } from '../format';
+import { folded, localTime } from '../format';
 import { AgentLink, highlightParam, scrollToHighlight } from '../links';
 import { leftText } from '../locks/locks-page';
 import { TRIGGER_HINT } from '../wakes/wakes-page';
@@ -85,6 +85,43 @@ function runsOf(text: string): number {
   if (!typed) return 1;
   const n = Number(typed);
   return Number.isFinite(n) ? n : (typed as unknown as number);
+}
+
+// What the form has other than the job it was opened with (1.6.7): what the
+// owner changed. An emptied field goes as an empty text.
+function changedOf(was: Job, now: Required<JobInput>): Partial<JobInput> {
+  const before: Required<JobInput> = {
+    host: was.host,
+    description: (was.description ?? '').trim(),
+    model: was.model,
+    variant: was.variant ?? '',
+    agent: was.agent ?? '',
+    prompt: was.prompt,
+    trigger: was.trigger,
+    to: was.to,
+    timeout: was.timeout,
+    run_usd: was.run_usd,
+    delete_session: was.delete_session,
+    max_runs: was.max_runs ?? 1,
+  };
+  return Object.fromEntries(
+    Object.entries(now).filter(
+      ([key, value]) => value !== before[key as keyof JobInput],
+    ),
+  );
+}
+
+// A new job as it is sent: what is left empty has its default there, and
+// one run at a time is what a job has without the field (1.6.0).
+function newJob(all: Required<JobInput>): JobInput {
+  const { description, variant, agent, max_runs, ...job } = all;
+  return {
+    ...job,
+    ...(description ? { description } : {}),
+    ...(variant ? { variant } : {}),
+    ...(agent ? { agent } : {}),
+    ...(max_runs === 1 ? {} : { max_runs }),
+  };
 }
 
 // Who started a run, when not an agent: the owner, a schedule or an ask.
@@ -242,6 +279,12 @@ export class JobsPage {
     maxRuns: signal('1'),
     deleteSession: signal(true),
   };
+  // The job that Edit put into the form, as it was then: what differs from
+  // it is what the owner changed (1.6.7).
+  private readonly edited = signal<Job | null>(null);
+  protected readonly editing = computed(
+    () => this.edited()?.name === this.form.name().trim(),
+  );
   protected readonly setting = signal(false);
   protected readonly set = signal('');
   protected readonly setError = signal('');
@@ -437,6 +480,22 @@ export class JobsPage {
     return leftText(Date.parse(time ?? '') - now);
   }
 
+  // When a job was last changed, and by whom (1.6.7).
+  protected changedText(job: Job): string {
+    const by = job.changed_by === 'owner' ? 'the owner' : job.changed_by;
+    return `Last changed ${localTime(job.updated_at)}${by ? ` by ${by}` : ''}.`;
+  }
+
+  // What a failed run's kept session is, and until when (1.6.7).
+  protected keptText(run: Run): string {
+    return (
+      "The failed run's session, kept for you to look at" +
+      (run.session_until
+        ? ` until ${localTime(run.session_until)}; then Autocode deletes it`
+        : '')
+    );
+  }
+
   // A destination that is one agent (a link), not the owner or a pattern.
   protected isAgent(to: string): boolean {
     return !STARTERS.includes(to) && !/[*,]/.test(to);
@@ -500,6 +559,7 @@ export class JobsPage {
     f.runUsd.set(String(job.run_usd));
     f.maxRuns.set(String(job.max_runs ?? 1));
     f.deleteSession.set(job.delete_session);
+    this.edited.set(job);
     f.open.set(true);
     this.set.set('');
     this.setError.set('');
@@ -518,35 +578,54 @@ export class JobsPage {
     );
   }
 
-  protected async setJob(): Promise<void> {
-    if (!this.canSet()) return;
+  // The form as it is filled in, each setting of the job.
+  private entered(): Required<JobInput> {
     const f = this.form;
-    const name = f.name().trim();
-    const job: JobInput = {
+    return {
       host: f.host(),
+      description: f.description().trim(),
       model: f.model().trim(),
+      variant: f.variant().trim(),
+      agent: f.agent().trim(),
       prompt: f.prompt(),
       trigger: f.trigger().trim(),
       to: f.to().trim() || 'owner',
       timeout: f.timeout().trim() || '1h',
       run_usd: capOf(f.runUsd()),
       delete_session: f.deleteSession(),
+      max_runs: runsOf(f.maxRuns()),
     };
-    // one at a time is what a job has without it (1.6.0)
-    const most = runsOf(f.maxRuns());
-    if (most !== 1) job.max_runs = most;
-    for (const [key, field] of [
-      ['description', f.description],
-      ['variant', f.variant],
-      ['agent', f.agent],
-    ] as const)
-      if (field().trim()) job[key] = field().trim();
-    this.setting.set(true);
+  }
+
+  /*
+   * A new job goes to the server whole, as does one that takes the place
+   * of another. Of a job that Edit put into the form only what the owner
+   * changed goes (1.6.7): what an agent changed of its job since the form
+   * was opened stays.
+   */
+  protected async setJob(): Promise<void> {
+    if (!this.canSet()) return;
+    const f = this.form;
+    const name = f.name().trim();
+    const job = this.entered();
+    const was = this.editing() ? this.edited() : null;
     this.set.set('');
     this.setError.set('');
+    const changed = was ? changedOf(was, job) : null;
+    if (changed && !Object.keys(changed).length) {
+      this.set.set(`Nothing of job ${name} was changed.`);
+      return;
+    }
+    this.setting.set(true);
     try {
-      await this.api.setJob(name, job);
-      this.set.set(`Set job ${name}.`);
+      const { unchecked } = changed
+        ? await this.api.changeJob(name, changed)
+        : await this.api.setJob(name, newJob(job));
+      this.set.set(
+        `${changed ? 'Changed' : 'Set'} job ${name}.` +
+          (unchecked ? ` Its effort was not checked: ${unchecked}.` : ''),
+      );
+      this.edited.set(null);
       for (const field of [
         f.name,
         f.description,

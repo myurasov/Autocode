@@ -1160,6 +1160,7 @@ export class Hosts {
         if (first) {
           this.accounted(event)
           this.modelSet(event)
+          this.sessionDropped(event)
         }
       } else if (
         event.type === "turn.started" &&
@@ -1469,6 +1470,32 @@ export class Hosts {
           ? said(event.result.effort, 100)
           : said(payload.effort, 100),
         interrupted: event.result.interrupted === true,
+      })
+    } catch {}
+  }
+
+  /*
+   * The plugin answered the deletion of a failed run's session whose time
+   * is over (1.6.7: a `remove` that says since when the session is unused):
+   * it is gone, or was used since (`used`), or the deletion failed.
+   */
+  onSessionDropped: (
+    session: string,
+    answer: { ok: boolean; used: boolean; error: string | null },
+  ) => void = () => {}
+
+  private sessionDropped(event: any) {
+    try {
+      const row = this.db
+        .query("SELECT type, payload FROM instructions WHERE id = ?")
+        .get(event.id) as { type: string; payload: string } | null
+      if (row?.type !== "remove") return
+      const payload = JSON.parse(row.payload)
+      if (payload?.unused_since === undefined) return
+      this.onSessionDropped(String(payload.session), {
+        ok: event.ok !== false,
+        used: event.result?.used === true,
+        error: typeof event.error === "string" ? event.error : null,
       })
     } catch {}
   }

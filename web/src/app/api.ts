@@ -390,6 +390,8 @@ export interface Job {
   running?: number;
   // the agent that set it (the owner, 2026-11-09), else null: the owner's
   created_by?: string | null;
+  // who changed it last (1.6.7): owner or an agent; null: not on record
+  changed_by?: string | null;
   last_run: { id: string; state: string; started: string } | null;
   // what its runs spent today, all of them, in dollars (1.4.0)
   cost_today: number;
@@ -412,6 +414,13 @@ export interface JobInput {
   delete_session?: boolean;
   // 1.6.0: left out, the job has one run at a time
   max_runs?: number;
+}
+
+// What a set of a job answers (1.6.7): the job, and why its effort was not
+// checked against what the model has, when it was not.
+export interface JobSet {
+  job: Job;
+  unchecked?: string;
 }
 
 // A run of a job, newest first.
@@ -437,6 +446,8 @@ export interface Run {
   ended: string | null;
   // a failed run's session, kept until the owner deletes it
   session_kept: boolean;
+  // when Autocode deletes it (1.6.7); null: not by itself
+  session_until?: string | null;
   ask?: string;
 }
 
@@ -865,13 +876,15 @@ export class Api {
     return (await this.call(this.http.get<{ jobs: Job[] }>('/v1/jobs'))).jobs;
   }
 
-  // Sets a job, or replaces the one of that name.
-  async setJob(name: string, job: JobInput): Promise<Job> {
-    return (
-      await this.call(
-        this.http.put<{ job: Job }>(`/v1/jobs/${path(name)}`, job),
-      )
-    ).job;
+  // Sets a job, or replaces the one of that name. (The server may ask the
+  // job's machine for the model's efforts first: at most 6 seconds.)
+  setJob(name: string, job: JobInput): Promise<JobSet> {
+    return this.call(this.http.put<JobSet>(`/v1/jobs/${path(name)}`, job));
+  }
+
+  // Changes the given settings of a job; the others stay (1.6.7).
+  changeJob(name: string, fields: Partial<JobInput>): Promise<JobSet> {
+    return this.call(this.http.patch<JobSet>(`/v1/jobs/${path(name)}`, fields));
   }
 
   // Deletes a job; its runs' history stays.

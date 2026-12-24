@@ -1570,9 +1570,11 @@ describe("several runs of one job at a time (1.6.0)", () => {
   test("the review: the API's own description of the routes says max_runs, and what a start at the limit gets", async () => {
     const api = (await call(t.url, undefined, "GET", "/openapi.json")).body
     expect(api.paths["/v1/jobs/{name}"].put.summary).toBe(
-      "set a job {host, model, prompt, trigger, to, description, variant, " +
-        "agent, timeout, run_usd, delete_session, max_runs: how many of " +
-        "its runs may work at the same time, 1 to 20, default 1}",
+      "set a job, or replace one whole {host, model, prompt, trigger, to, " +
+        "description, variant, agent, timeout, run_usd, delete_session, " +
+        "max_runs: how many of its runs may work at the same time, 1 to " +
+        "20, default 1}; 409 effort_refused when the model does not offer " +
+        "the variant",
     )
     expect(api.paths["/v1/jobs/{name}/run"].post.summary).toBe(
       "start a run now {text: added to the prompt}; refused (409 " +

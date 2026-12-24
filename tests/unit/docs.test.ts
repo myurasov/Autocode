@@ -1624,3 +1624,77 @@ test("the reference says that a run which works on after finish is stopped, how 
       "stopped (`agent.run_stop_after`, 1m by default).",
   )
 })
+
+/*
+ * 1.6.7 (the owner, 2026-12-23: "we should be able to see all information
+ * about our jobs.", and "yes" to the five points and to one day for the
+ * sessions of failed runs).
+ */
+test("the reference says how an agent reads and changes a job, what the owner's edits do, and how the effort is checked", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**An agent reads a job whole** (1.6.7): `autocode_me " +
+      "action=job_show job=NAME` shows every setting under the name that " +
+      "`job_set` has for it, the prompt, the next and the last run",
+    "It works for every job on the agent's server, yours too",
+    "**`job_set` on a job that exists changes only the settings that are " +
+      "given** (1.6.7); the others stay as they are.",
+    "`variant=default` takes the effort away",
+    "Once approved, only the settings that the agent gave are put on the " +
+      "job, so an edit of yours in between stays.",
+    "**When you change or delete an agent's job, the agent is told** " +
+      "(1.6.7): a notice, `your job NAME changed`",
+    "**An agent does not overwrite an edit of yours that it has not " +
+      "seen** (1.6.7).",
+    "the call is refused (`job_changed`), with what you set and what the " +
+      "agent gave.",
+    "Reading the job with `job_show` counts as seen too; the notice alone " +
+      "does not.",
+    "**`autocode job set` replaces the whole job.** A flag that you leave " +
+      "out goes back to its default.",
+    "**Edit on the Jobs tab changes only what you change in the form** " +
+      "(1.6.7).",
+    "refuses another one (`effort_refused`), with the ones it offers.",
+    "no list came within 6 seconds, or OpenCode does not list the model.",
+    "| `job_changed` | `job_set`: the owner changed or deleted the job",
+    "| `effort_refused` | the job's model does not offer that effort",
+    "| `job.set` | a job was set. `by`: `owner`, or the agent; `changes`",
+    "`job_show` (`job`)",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "`action=job_show job=NAME` shows one whole: every setting, its " +
+      "prompt, when and by whom it was last changed.",
+    "`job_set` on a job of yours that exists changes only the settings " +
+      "you give; the others stay. So name what you want to change, and no " +
+      "more: `action=job_set job=NAME max_runs=12`.",
+    "If you keep your jobs in notes or a file, put the owner's values " +
+      "there.",
+    "A `job_set` that would undo an edit you have not seen is refused " +
+      "(`job_changed`) and says what the owner set",
+  ])
+    expect(guide, part).toContain(part)
+})
+
+test("the reference says how long a failed run's session is kept, how to keep one, and what the upgrade deletes", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "Its session is **kept for a day**, so that you can look at it.",
+    "**How long a failed run's session is kept** is " +
+      "`agent.run_keep_failed`, `1d` by default (1.6.7; before, the " +
+      "session stayed until you deleted it)",
+    "`0` deletes it at once. `forever` keeps it until you delete it.",
+    "autocode settings set agent.run_keep_failed 3d --match 'JOB:*'",
+    "**To keep one session for good, type into it.**",
+    "A job with `--keep-session` keeps the sessions of its failed runs too.",
+    "**At the upgrade to 1.6.7** the sessions of runs that failed more " +
+      "than a day before are deleted, for the jobs that delete their " +
+      "sessions.",
+    "| `agent.run_keep_failed` | `1d` | a failed run's session is kept " +
+      "this long",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("Its session is kept until you delete it")
+  expect(ref).not.toContain("Autocode never removes it by itself")
+})

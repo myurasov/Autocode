@@ -96,8 +96,12 @@ describe("the version", () => {
     // them.", then "then cut a release", to the finding on a finished
     // run whose session worked on for hours): a run's end is the end of
     // its session's work
-    expect(RELEASE).toBe("1.6.6")
-    expect(versionOf(RELEASE, "163")).toBe("1.6.6-build163")
+    // 1.6.7 (the owner, 2026-12-23: "we should be able to see all
+    // information about our jobs.", and "yes" to building and releasing
+    // it): an agent reads its job whole, a job changes only in what is
+    // named, the owner's edits are not lost
+    expect(RELEASE).toBe("1.6.7")
+    expect(versionOf(RELEASE, "164")).toBe("1.6.7-build164")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

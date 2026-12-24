@@ -16,8 +16,13 @@
  * unregistered and, with delete_session, its session removed once its last
  * turn ends. A run past its time limit or run_usd, or whose turn failed and
  * is not retried, fails: the destination is told, the owner gets an alert,
- * the session is kept until the owner deletes it. A run waits for its host
- * (an unloaded folder is loaded again) up to its time limit.
+ * the session is kept for agent.run_keep_failed (a day; 1.6.7) and then
+ * deleted. A run waits for its host (an unloaded folder is loaded again) up
+ * to its time limit.
+ *
+ * Since 1.6.7 an agent reads a job whole, and a job that is there changes
+ * only in the settings that are given (the owner, 2026-12-23: "we should be
+ * able to see all information about our jobs.").
  */
 import type { Database } from "bun:sqlite"
 import {
@@ -26,6 +31,10 @@ import {
   formatDuration,
   formatTrigger,
   isReservedId,
+  JOB_SETTINGS,
+  type JobChange,
+  type JobSetting,
+  localTime,
   nextRun,
   onlyFields,
   parseDuration,
@@ -36,8 +45,11 @@ import {
 } from "@autocode/shared"
 import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
+import type { OwnerEdits } from "./owner-edits.ts"
 
 const MAX_PROMPT = 32_000
+// how much of a prompt History keeps of a job's change (1.6.7)
+const PROMPT_KEPT = 4000
 const MAX_RESULT = 32_000
 const DEFAULT_TIMEOUT = 3_600_000
 // The most runs of a job that may work at the same time (max_runs).
@@ -49,6 +61,9 @@ const SPAWN_GRACE = 120_000
 // (1.6.6)
 const STOP_AGAIN = 60_000
 const STOP_AGAIN_MAX = 3_600_000
+// the deletion of a failed run's session that got no answer, or failed, is
+// asked again this much later (1.6.7)
+const DROP_AGAIN = 3_600_000
 // How a run was started (`how`); an agent's ID is in `started_by`.
 type How = "owner" | "schedule" | "ask" | "agent"
 
@@ -83,6 +98,8 @@ export interface JobsDeps {
   agentOf: (session: string) => string | undefined
   // agent.run_stop_after for a run's ID, in milliseconds
   stopAfter: (run: string) => number
+  // agent.run_keep_failed for a run's ID, in milliseconds; null: forever
+  keepFailed: (run: string) => number | null
   // a session is at work though its turn's start was not heard
   atWork: (session: string) => void
   // a message from autocode to an agent, or an inbox item for the owner
@@ -121,8 +138,94 @@ export interface JobDef {
   maxRuns?: number
 }
 
+// What an approval keeps of an agent's change of its job (1.6.7): the whole
+// definition as the owner reads it, and which settings the agent gave. One
+// from before has no `given`: it is stored whole.
+export type ProposedJob = JobDef & { given?: JobSetting[] }
+
+// Where a definition has each setting.
+const PLACE = {
+  description: "description",
+  model: "model",
+  variant: "variant",
+  agent: "agent",
+  prompt: "prompt",
+  trigger: "trigger",
+  run_usd: "runUsd",
+  timeout: "timeout",
+  max_runs: "maxRuns",
+  delete_session: "deleteSession",
+  host: "host",
+  to: "to",
+} as const satisfies Record<JobSetting, keyof JobDef>
+
+// A job's row as the definition it was set with.
+export function defOf(row: any): JobDef {
+  return {
+    name: row.name,
+    description: row.description ?? "",
+    host: row.host_id,
+    model: row.model,
+    variant: row.variant ?? null,
+    agent: row.agent ?? null,
+    prompt: row.prompt,
+    trigger: JSON.parse(row.trigger),
+    to: row.dest,
+    timeout: row.timeout_ms,
+    runUsd: row.run_usd ?? null,
+    deleteSession: !!row.delete_session,
+    maxRuns: row.max_runs ?? 1,
+  }
+}
+
+// A definition's settings, by their names and with their values in the API.
+export function settingsOf(def: JobDef): Record<JobSetting, unknown> {
+  return {
+    description: def.description,
+    model: def.model,
+    variant: def.variant,
+    agent: def.agent,
+    prompt: def.prompt,
+    trigger: formatTrigger(def.trigger),
+    run_usd: def.runUsd ?? "off",
+    timeout: formatDuration(def.timeout),
+    max_runs: def.maxRuns ?? 1,
+    delete_session: def.deleteSession,
+    host: def.host,
+    to: def.to,
+  }
+}
+
+// What differs between a job and another definition of it.
+export function changesOf(was: JobDef, def: JobDef): JobChange[] {
+  const from = settingsOf(was)
+  const to = settingsOf(def)
+  return JOB_SETTINGS.filter((s) => from[s] !== to[s]).map((setting) => ({
+    setting,
+    from: from[setting],
+    to: to[setting],
+    ...(setting === "prompt"
+      ? { from_chars: was.prompt.length, to_chars: def.prompt.length }
+      : {}),
+  }))
+}
+
+const cut = (text: unknown) =>
+  typeof text === "string" && text.length > PROMPT_KEPT
+    ? `${text.slice(0, PROMPT_KEPT)}…`
+    : text
+
+// Changes as they are recorded and answered: a long prompt is cut.
+export const cutChanges = (changes: JobChange[]): JobChange[] =>
+  changes.map((c) =>
+    c.setting === "prompt" ? { ...c, from: cut(c.from), to: cut(c.to) } : c,
+  )
+
 export class Jobs {
   constructor(private readonly d: JobsDeps) {}
+
+  // The owner's edits of agents' jobs (owner-edits.ts, 1.6.7).
+  edits: OwnerEdits | undefined
 
   private get db() {
     return this.d.db
@@ -171,6 +274,8 @@ export class Jobs {
       running: this.active(row.name).length,
       // the agent that set it (the owner, 2026-11-09), else the owner's
       created_by: row.created_by ?? null,
+      // who changed it last (1.6.7): "owner" or an agent; null: not known
+      changed_by: row.changed_by ?? null,
       last_run: last
         ? { id: last.id, state: last.state, started: iso(last.started_at) }
         : null,
@@ -218,6 +323,8 @@ export class Jobs {
       started: iso(r.started_at),
       ended: iso(r.ended_at),
       session_kept: r.state === "failed" && !!r.session_id && !r.removed,
+      // when Autocode deletes it (1.6.7); null: not by itself
+      session_until: r.state === "failed" && !r.removed ? iso(r.drop_at) : null,
       // when Autocode stopped its session, which worked on after the run's
       // end (1.6.6)
       stopped: iso(r.stopped_at),
@@ -228,32 +335,47 @@ export class Jobs {
     }
   }
 
-  set(nameInput: unknown, body: any, createdBy: string | null = null) {
-    const def = this.check(nameInput, body)
-    return this.store(def, createdBy)
+  // The owner's definition, whole: a new job, or one replaced (PUT).
+  set(nameInput: unknown, body: any) {
+    return this.store(this.check(nameInput, body), "owner")
   }
 
-  // A job's definition, checked (the owner's set, an agent's proposal).
-  check(nameInput: unknown, body: any): JobDef {
+  /*
+   * The job that a caller names: an agent may name its own by the short
+   * name, <agent>:<name>, when no job has the name itself (agents suite,
+   * 2026-11-09; reading one since 1.6.7).
+   */
+  nameFor(name: string, agent?: string): string {
+    return agent && !this.row(name) && this.row(`${agent}:${name}`)
+      ? `${agent}:${name}`
+      : name
+  }
+
+  // A job's settings as they are now, by their names in the API.
+  settings(name: string): Record<JobSetting, unknown> | undefined {
+    const row = this.row(name)
+    return row ? settingsOf(defOf(row)) : undefined
+  }
+
+  /*
+   * A job's definition, checked (the owner's set, an agent's proposal).
+   * `was`: the job as it is, whose settings hold where `body` does not name
+   * one (1.6.7); a setting that is given is checked, one that is not is not
+   * (a job whose host is gone can still get another prompt).
+   */
+  check(nameInput: unknown, body: any, was?: JobDef): JobDef {
     const name = checkId(nameInput, "job name")
     if (!body || typeof body !== "object")
       throw new AutocodeError("bad_request", "the body must be an object")
-    onlyFields(body, [
-      "host",
-      "description",
-      "model",
-      "variant",
-      "agent",
-      "prompt",
-      "trigger",
-      "to",
-      "timeout",
-      "run_usd",
-      "delete_session",
-      "max_runs",
-    ])
-    const host = checkId(body.host, "host ID")
-    if (!this.db.query("SELECT 1 FROM hosts WHERE id = ?").get(host))
+    onlyFields(body, [...JOB_SETTINGS])
+    // not given: as the job has it
+    const stays = (setting: JobSetting) =>
+      was !== undefined && body[setting] === undefined
+    const host = stays("host") ? was!.host : checkId(body.host, "host ID")
+    if (
+      !stays("host") &&
+      !this.db.query("SELECT 1 FROM hosts WHERE id = ?").get(host)
+    )
       throw new AutocodeError("unknown_host", `no host ${host}`, 404)
     const text = (v: unknown, what: string, max: number, need = false) => {
       if (v === undefined || v === null || v === "") {
@@ -267,20 +389,32 @@ export class Jobs {
         )
       return v
     }
-    const description = text(body.description, "a description", 1000) ?? ""
-    const model = text(body.model, "a model (provider/model)", 200, true)!
+    const description = stays("description")
+      ? was!.description
+      : (text(body.description, "a description", 1000) ?? "")
+    const model = stays("model")
+      ? was!.model
+      : text(body.model, "a model (provider/model)", 200, true)!
     if (!/^[^/\s]+\/\S+$/.test(model))
       throw new AutocodeError(
         "bad_request",
         "the model is provider/model, like openai/gpt-5",
       )
-    const variant = text(body.variant, "a variant", 100)
-    const agent = text(body.agent, "an OpenCode agent", 100)
-    const prompt = text(body.prompt, "a prompt", MAX_PROMPT, true)!
-    if (typeof body.trigger !== "string")
+    const variant = stays("variant")
+      ? was!.variant
+      : text(body.variant, "a variant", 100)
+    const agent = stays("agent")
+      ? was!.agent
+      : text(body.agent, "an OpenCode agent", 100)
+    const prompt = stays("prompt")
+      ? was!.prompt
+      : text(body.prompt, "a prompt", MAX_PROMPT, true)!
+    if (!stays("trigger") && typeof body.trigger !== "string")
       throw new AutocodeError("bad_trigger", "a job needs a trigger")
     const now = this.d.now()
-    const trigger = parseTrigger(body.trigger, { tz: this.d.tz(), now })
+    const trigger = stays("trigger")
+      ? was!.trigger
+      : parseTrigger(body.trigger, { tz: this.d.tz(), now })
     // idle and `fire-only once` are a wake's (a job is fired many times)
     if (
       trigger.kind === "idle" ||
@@ -296,14 +430,16 @@ export class Jobs {
         "bad_trigger",
         "a job's trigger takes no end (until): delete the job instead",
       )
-    // as for a wake: such a job would never run
+    // as for a wake: such a job would never run (but for the trigger that
+    // the job has already: one whose time has passed can still be changed)
     if (
       trigger.kind === "at" &&
+      (!was || formatTrigger(trigger) !== formatTrigger(was.trigger)) &&
       nextRun(trigger, now, { tz: this.d.tz(), anchor: now }) === null
     )
       throw new AutocodeError("bad_trigger", "that time has passed already")
-    const to = String(body.to ?? "owner")
-    if (to !== "owner") {
+    const to = stays("to") ? was!.to : String(body.to ?? "owner")
+    if (!stays("to") && to !== "owner") {
       const parts = parsePattern(to)
       if (!parts?.length) throw new AutocodeError("bad_request", "bad to")
       for (const p of parts)
@@ -313,7 +449,7 @@ export class Jobs {
             throw new AutocodeError("bad_request", `${p} is reserved`)
         }
     }
-    let timeout = DEFAULT_TIMEOUT
+    let timeout = stays("timeout") ? was!.timeout : DEFAULT_TIMEOUT
     if (body.timeout !== undefined && body.timeout !== null) {
       timeout = parseDuration(body.timeout)
       if (timeout < 60_000 || timeout > 7 * 86_400_000)
@@ -322,7 +458,7 @@ export class Jobs {
           "a run's time limit is from 1m to 7d",
         )
     }
-    let runUsd: number | null = null
+    let runUsd: number | null = stays("run_usd") ? was!.runUsd : null
     if (
       body.run_usd !== undefined &&
       body.run_usd !== null &&
@@ -335,9 +471,12 @@ export class Jobs {
           "run_usd is dollars above 0, or off",
         )
     }
-    const deleteSession = body.delete_session !== false
+    const deleteSession = stays("delete_session")
+      ? was!.deleteSession
+      : body.delete_session !== false
     // 1.6.0: how many runs of it may work at the same time
-    let maxRuns = 1
+    let maxRuns = stays("max_runs") ? (was!.maxRuns ?? 1) : 1
+    // (null too is refused: the CLI sends it for what is no number)
     if (body.max_runs !== undefined) {
       maxRuns = body.max_runs
       if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > MAX_RUNS)
@@ -363,34 +502,33 @@ export class Jobs {
     }
   }
 
-  // A checked definition stored: a new job, or the one of that name changed.
-  store(def: JobDef, createdBy: string | null = null) {
-    const {
-      name,
-      description,
-      host,
-      model,
-      variant,
-      agent,
-      prompt,
-      trigger,
-      to,
-      timeout,
-      runUsd,
-      deleteSession,
-    } = def
-    const maxRuns = def.maxRuns ?? 1
-    const now = this.d.now()
-    // an every's runs keep to the time it was set (no drift from late ticks)
-    const next = nextRun(trigger, now, { tz: this.d.tz(), anchor: now })
+  /*
+   * A checked definition stored: a new job, or the one of that name
+   * changed. `by`: "owner", or the agent whose job it is. One that differs
+   * in nothing is neither stored nor recorded (1.6.7), and a trigger that
+   * is the one the job has keeps its next run. The agent that set a job is
+   * told what the owner changed of it.
+   */
+  store(def: JobDef, by: string) {
+    const { name, trigger } = def
     const before = this.row(name)
+    const was = before ? defOf(before) : undefined
+    const changes = was ? changesOf(was, def) : undefined
+    if (changes && !changes.length)
+      return { status: 200, job: this.view(before), changes }
+    const now = this.d.now()
+    const same = !!was && formatTrigger(was.trigger) === formatTrigger(trigger)
+    // an every's runs keep to the time it was set (no drift from late ticks)
+    const next = same
+      ? before.next_at
+      : nextRun(trigger, now, { tz: this.d.tz(), anchor: now })
     this.db
       .query(
         `INSERT INTO jobs (name, description, host_id, model, variant, agent,
            prompt, trigger, next_at, dest, timeout_ms, run_usd,
            delete_session, created_at, updated_at, anchor_at, created_by,
-           max_runs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           max_runs, changed_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (name) DO UPDATE SET description = excluded.description,
            host_id = excluded.host_id, model = excluded.model,
            variant = excluded.variant, agent = excluded.agent,
@@ -399,38 +537,64 @@ export class Jobs {
            timeout_ms = excluded.timeout_ms, run_usd = excluded.run_usd,
            delete_session = excluded.delete_session,
            updated_at = excluded.updated_at, anchor_at = excluded.anchor_at,
-           max_runs = excluded.max_runs`,
+           max_runs = excluded.max_runs, changed_by = excluded.changed_by`,
       )
       .run(
         name,
-        description,
-        host,
-        model,
-        variant,
-        agent,
-        prompt,
+        def.description,
+        def.host,
+        def.model,
+        def.variant,
+        def.agent,
+        def.prompt,
         JSON.stringify(trigger),
         next,
-        to,
-        timeout,
-        runUsd,
-        deleteSession ? 1 : 0,
+        def.to,
+        def.timeout,
+        def.runUsd,
+        def.deleteSession ? 1 : 0,
         now,
         now,
-        now,
+        same ? before.anchor_at : now,
         // the creator stays when the owner changes an agent's job
-        createdBy ?? before?.created_by ?? null,
-        maxRuns,
+        by === "owner" ? (before?.created_by ?? null) : by,
+        def.maxRuns ?? 1,
+        by,
       )
     this.d.history.record("job.set", {
       data: {
         name,
         trigger: formatTrigger(trigger),
         replaced: !!before,
-        ...(createdBy ? { by: createdBy } : {}),
+        by,
+        ...(changes ? { changes: cutChanges(changes) } : {}),
       },
     })
-    return { status: before ? 200 : 201, job: this.view(this.row(name)) }
+    if (by === "owner" && before?.created_by && changes)
+      this.edits?.changed(before.created_by, name, changes)
+    return {
+      status: before ? 200 : 201,
+      job: this.view(this.row(name)),
+      ...(changes ? { changes } : {}),
+    }
+  }
+
+  /*
+   * An agent's proposal that the owner approved (agent.job_mode ask). Of a
+   * job that is there only the settings that the agent gave are changed
+   * (1.6.7): what the owner edited while the approval waited stays.
+   */
+  approved(proposed: ProposedJob, agent: string) {
+    const { given, ...def } = proposed
+    const row = this.row(def.name)
+    const out: any = row && given ? defOf(row) : def
+    if (row && given)
+      for (const setting of given)
+        out[PLACE[setting]] = (def as any)[PLACE[setting]]
+    const res = this.store(out, agent)
+    this.edits?.gone(agent, def.name)
+    this.edits?.unseen(agent, def.name, given ?? [...JOB_SETTINGS], [])
+    return res
   }
 
   list() {
@@ -444,7 +608,8 @@ export class Jobs {
    * (the owner, 2026-12-19: "yes", to an agent's job list with its run
    * limit and running count) how many runs each may have at a time and
    * how many work now. An agent that raises a job's max_runs when work
-   * waits could not read them back. The rest of a job is the owner's.
+   * waits could not read them back. A job whole is read one at a time
+   * (1.6.7: GET /v1/jobs/{name}); the list stays short.
    */
   listForAgents() {
     return (
@@ -459,14 +624,35 @@ export class Jobs {
     }))
   }
 
-  remove(nameInput: unknown, why?: string) {
+  // The jobs that an agent set, whole.
+  of(agent: string) {
+    return (
+      this.db
+        .query("SELECT * FROM jobs WHERE created_by = ? ORDER BY name")
+        .all(agent) as any[]
+    ).map((r) => this.view(r))
+  }
+
+  // `by`: who deletes it, "owner" or its agent; the definition that goes is
+  // kept in History (1.6.7).
+  remove(nameInput: unknown, by: string, why?: string) {
     const name = checkId(nameInput, "job name")
-    if (!this.row(name))
-      throw new AutocodeError("no_job", `no job ${name}`, 404)
+    const row = this.row(name)
+    if (!row) throw new AutocodeError("no_job", `no job ${name}`, 404)
     this.db.query("DELETE FROM jobs WHERE name = ?").run(name)
+    const was = settingsOf(defOf(row))
     this.d.history.record("job.deleted", {
-      data: { name, ...(why ? { why } : {}) },
+      data: {
+        name,
+        by,
+        ...(why ? { why } : {}),
+        was: { ...was, prompt: cut(was.prompt) },
+      },
     })
+    if (row.created_by && !why) {
+      if (by === "owner") this.edits?.deleted(row.created_by, name)
+      else this.edits?.seen(by, name)
+    }
     return { deleted: name }
   }
 
@@ -480,31 +666,46 @@ export class Jobs {
   }
 
   // A job's definition in words, for the owner's approval of an agent's
-  // (`was`: the job's row as it is now, when the approval changes one).
-  describeDef(def: JobDef, was?: any): string[] {
-    const usd = (n: number) => `$${n.toFixed(2)}`
-    const most = def.maxRuns ?? 1
-    const had = was ? (was.max_runs ?? 1) : most
-    return [
-      `- host: ${def.host}`,
-      `- model: ${def.model}${def.variant ? ` (${def.variant})` : ""}` +
-        (def.agent ? `, OpenCode agent ${def.agent}` : ""),
-      `- trigger: ${formatTrigger(def.trigger)}`,
-      `- run_usd: ${def.runUsd === null ? "off" : usd(def.runUsd)}`,
-      `- results to: ${def.to}`,
-      `- time limit: ${formatDuration(def.timeout)}`,
-      `- session: ${def.deleteSession ? "removed after the run" : "kept"}`,
-      // 1.6.0: said when it is more than the one of every job before,
-      // and when the change takes it from a job that has more (the
-      // review before 1.6.0: a job set again without it has one)
-      ...(most > 1 || had > 1
-        ? [
-            `- runs at a time: ${most}` +
-              (had !== most ? ` (it has ${had} now)` : ""),
-          ]
-        : []),
-      ...(def.description ? [`- description: ${def.description}`] : []),
-    ]
+  // (`was`: the job as it is now, when the approval changes one: a line
+  // that would change says what the job has).
+  describeDef(def: JobDef, was?: JobDef): string[] {
+    const usd = (n: number | null) => (n === null ? "off" : `$${n.toFixed(2)}`)
+    const words = (d: JobDef) => ({
+      host: d.host,
+      model:
+        `${d.model}${d.variant ? ` (${d.variant})` : ""}` +
+        (d.agent ? `, OpenCode agent ${d.agent}` : ""),
+      trigger: formatTrigger(d.trigger),
+      run_usd: usd(d.runUsd),
+      "results to": d.to,
+      "time limit": formatDuration(d.timeout),
+      session: d.deleteSession ? "removed after the run" : "kept",
+      "runs at a time": String(d.maxRuns ?? 1),
+      description: d.description || "none",
+    })
+    const has: Record<string, string> | undefined = was && words(was)
+    // said only when it is more than what every job has, or when the change
+    // takes it back to that (1.6.0, the review)
+    const plain: Record<string, string> = {
+      "runs at a time": "1",
+      description: "none",
+    }
+    return Object.entries(words(def))
+      .filter(
+        ([label, value]) =>
+          value !== plain[label] || (has && has[label] !== value),
+      )
+      .map(([label, value]) => {
+        const now = has?.[label]
+        return (
+          `- ${label}: ${value}` +
+          (now === undefined || now === value
+            ? ""
+            : label === "session"
+              ? ` (it is ${now} now)`
+              : ` (it has ${now} now)`)
+        )
+      })
   }
 
   // One run, with the prompt it was sent (1.4.0; null for a run from
@@ -850,6 +1051,7 @@ export class Jobs {
       }
     }
     this.lastTurns(now)
+    this.dropSessions(now)
     for (const job of this.db
       .query("SELECT * FROM jobs WHERE next_at IS NOT NULL AND next_at <= ?")
       .all(now) as any[]) {
@@ -957,9 +1159,99 @@ export class Jobs {
     const host = this.hostOf(run, this.row(run.job))
     if (host && run.session_id)
       this.d.enqueue(host, "remove", { session: run.session_id })
+    this.gone(run.id)
+  }
+
+  // A run's session is no more, or is asked to go.
+  private gone(run: string) {
     this.db
-      .query("UPDATE runs SET removed = 1, remove_pending = 0 WHERE id = ?")
-      .run(run.id)
+      .query(
+        "UPDATE runs SET removed = 1, remove_pending = 0, drop_at = NULL " +
+          "WHERE id = ?",
+      )
+      .run(run)
+  }
+
+  /*
+   * A failed run's session is kept for agent.run_keep_failed, and then
+   * deleted (1.6.7; the owner, 2026-12-23: "yes" to one day). runs.drop_at
+   * is the time, for a job that deletes its sessions. A session that is an
+   * agent's now, also for a while, is somebody's: it stays, as one that
+   * somebody typed into does (turnStartedIn). One whose host is offline, or
+   * in which a turn still runs, waits.
+   *
+   * The plugin looks once more before it deletes the session: `unused_since`
+   * is the last thing the server knows of in it. An answer that does not
+   * come, and a deletion that failed, are asked again an hour later.
+   */
+  private dropSessions(now: number) {
+    this.db.exec(
+      "UPDATE runs SET drop_at = NULL WHERE drop_at IS NOT NULL " +
+        "AND session_id IN (SELECT session_id FROM agents)",
+    )
+    for (const run of this.db
+      .query(
+        "SELECT * FROM runs WHERE drop_at IS NOT NULL AND drop_at <= ? " +
+          "AND removed = 0 AND turn_open = 0",
+      )
+      .all(now) as any[])
+      try {
+        const s = this.db
+          .query(
+            `SELECT s.busy, s.deleted_at, s.idle_since, s.turn_event_at,
+                    s.turn_started_at, s.host_id, h.online
+             FROM sessions s LEFT JOIN hosts h ON h.id = s.host_id
+             WHERE s.id = ?`,
+          )
+          .get(run.session_id) as any
+        if (s?.deleted_at) this.gone(run.id)
+        // its host is not on record any more: nobody can be asked
+        else if (!s || s.online === null)
+          this.db
+            .query("UPDATE runs SET drop_at = NULL WHERE id = ?")
+            .run(run.id)
+        else if (s.online && !s.busy) {
+          this.d.enqueue(
+            s.host_id,
+            "remove",
+            {
+              session: run.session_id,
+              unused_since: Math.max(
+                s.turn_event_at ?? 0,
+                s.turn_started_at ?? 0,
+                s.idle_since ?? 0,
+              ),
+            },
+            STOP_AGAIN,
+          )
+          this.db
+            .query("UPDATE runs SET drop_at = ? WHERE id = ?")
+            .run(now + DROP_AGAIN, run.id)
+        }
+      } catch {}
+  }
+
+  // The plugin's answer to such a deletion (hosts.ts): the session is gone,
+  // somebody used it since the server last heard of it, or it failed.
+  dropAnswered(
+    session: string,
+    answer: { ok: boolean; used: boolean; error: string | null },
+  ) {
+    const run = this.db
+      .query(
+        "SELECT * FROM runs WHERE session_id = ? AND state = 'failed' " +
+          "AND drop_at IS NOT NULL AND removed = 0",
+      )
+      .get(session) as any
+    if (!run) return
+    if (answer.used)
+      this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
+    else if (answer.ok || /not found/i.test(answer.error ?? "")) {
+      this.gone(run.id)
+      this.d.history.record("run.session_deleted", {
+        data: { id: run.id, by: "agent.run_keep_failed" },
+      })
+    }
   }
 
   // A turn of a session ended; when it was an ended run's last turn, the
@@ -995,6 +1287,9 @@ export class Jobs {
       .get(session) as any
     if (!run) return
     if (typed) {
+      // it is theirs from here on: it is not deleted by itself (1.6.7)
+      if (run.drop_at !== null)
+        this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
       if (run.turn_open) this.lastTurnEnded(run)
       return
     }
@@ -1302,12 +1597,17 @@ export class Jobs {
   private fail(run: any, reason: string, stopped = false) {
     const job = this.row(run.job)
     const cost = this.d.spent(run.id)
+    const now = this.d.now()
+    // how long its session is kept, for the owner to look at (1.6.7); null:
+    // until it is deleted by hand, as the job keeps its sessions
+    const keep = job?.delete_session ? this.d.keepFailed(run.id) : null
+    const until = keep ? now + keep : null
     this.db
       .query(
         "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
-          "cost = ? WHERE id = ?",
+          "cost = ?, drop_at = ? WHERE id = ?",
       )
-      .run(reason, this.d.now(), cost, run.id)
+      .run(reason, now, cost, run.session_id ? until : null, run.id)
     this.d.history.record("run.failed", {
       data: { id: run.id, job: run.job, reason },
     })
@@ -1321,15 +1621,23 @@ export class Jobs {
         )
       } catch {}
     const session = this.runRow(run.id)?.session_id
+    const by = `with autocode job delete-session ${run.id}`
     this.d.alert(
       `Run ${run.id} failed: ${reason}`,
-      session
-        ? `Its session ${session} is kept for you to look at; delete it on ` +
-            `the Jobs page or with autocode job delete-session ${run.id}.`
-        : "No session was made.",
+      !session
+        ? "No session was made."
+        : keep === 0
+          ? "Its session is deleted (agent.run_keep_failed is 0)."
+          : until
+            ? `Its session ${session} is kept until ` +
+              `${localTime(until, this.d.tz())} for you to look at, then ` +
+              "Autocode deletes it (agent.run_keep_failed). Type into the " +
+              "session to keep it, or delete it now on the Jobs page or " +
+              `${by}.`
+            : `Its session ${session} is kept for you to look at; delete ` +
+              `it on the Jobs page or ${by}.`,
     )
-    // a failed run's session is kept until the owner deletes it
-    this.end(run, false, stopped)
+    this.end(run, keep === 0, stopped)
   }
 
   /*

@@ -32,7 +32,14 @@ async function agentOf(c: Connection, word: string): Promise<string> {
 }
 
 export async function me(args: Parsed): Promise<number> {
-  const res = await connect(args).call("GET", "/v1/me")
+  const c = connect(args)
+  const res = await c.call("GET", "/v1/me")
+  // the jobs that the agent set, each whole (1.6.7; a server from before
+  // does not have them)
+  if (res.registered && args.switches.has("json")) {
+    const own = await c.call("GET", "/v1/me/jobs").catch(() => undefined)
+    if (own) res.jobs = own.jobs
+  }
   print(args, res, () => {
     if (!res.registered)
       return `this session is not registered (${res.session})`

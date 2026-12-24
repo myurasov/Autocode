@@ -180,6 +180,20 @@ export const SETTINGS: Record<string, SettingDef> = {
       "a run's last turn is stopped when it still runs this long after " +
       "the run ended (0: at once)",
   },
+  // 1.6.7 (the owner, 2026-12-23: "yes" to one day, in place of "until the
+  // owner deletes it"): for a job that deletes its sessions. Read for the
+  // run's ID, when the run fails.
+  "agent.run_keep_failed": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Wakes and Jobs",
+    default: "1d",
+    values: ["forever"],
+    runs: true,
+    help:
+      "a failed run's session is kept this long, for you to look at, and " +
+      "then deleted (0: deleted at once; forever: never deleted)",
+  },
   "agent.compact_at": {
     kind: "compact",
     scope: "agent",
@@ -628,13 +642,16 @@ export function normalizeSetting(key: string, value: unknown): SettingValue {
   const text = typeof value === "string" ? value.trim() : value
   switch (def.kind) {
     case "duration": {
+      // (a word of its own: agent.run_keep_failed's forever)
+      if (def.values?.includes(String(text))) return String(text)
       try {
         return formatDuration(parseDuration(text as string | number))
       } catch {
         return fail(
           key,
-          "expected a duration like 90s, 5m or 1h30m " +
-            `(got ${JSON.stringify(value)})`,
+          "expected a duration like 90s, 5m or 1h30m" +
+            (def.values ? `, or ${def.values.join(", ")}` : "") +
+            ` (got ${JSON.stringify(value)})`,
         )
       }
     }

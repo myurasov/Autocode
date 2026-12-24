@@ -32,8 +32,14 @@ describe("the settings' names over the API", () => {
     // 27 since 1.5.0: the model fallback's three; 28 since 1.5.2: the
     // effort's way back; 29 since 1.5.4: agent.fallback_unknown; 30
     // since 1.6.0: agent.overflow_recovery; 31 since 1.6.6:
-    // agent.run_stop_after
-    expect(names.length).toBe(31)
+    // agent.run_stop_after; 32 since 1.6.7: agent.run_keep_failed
+    expect(names.length).toBe(32)
+    expect(view.schema["agent.run_keep_failed"]).toMatchObject({
+      scope: "agent",
+      topic: "Wakes and Jobs",
+      default: "1d",
+      values: ["forever"],
+    })
     expect(view.schema["agent.run_stop_after"]).toMatchObject({
       scope: "agent",
       topic: "Wakes and Jobs",

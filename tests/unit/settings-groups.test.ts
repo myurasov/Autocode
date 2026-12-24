@@ -30,6 +30,8 @@ const NAMES = [
   "agent.check_timeout_max",
   "agent.check_output",
   "agent.run_stop_after",
+  // 1.6.7 (the owner, 2026-12-23): how long a failed run's session is kept
+  "agent.run_keep_failed",
   "agent.compact_at",
   "agent.expire_after",
   "agent.daily_usd",
@@ -63,8 +65,8 @@ describe("the settings' names and groups", () => {
     expect(
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
       // 24 since 1.6.0: agent.overflow_recovery; 25 since 1.6.6:
-      // agent.run_stop_after
-    ).toBe(25)
+      // agent.run_stop_after; 26 since 1.6.7: agent.run_keep_failed
+    ).toBe(26)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -99,6 +101,7 @@ describe("the settings' names and groups", () => {
       "agent.check_output",
       // 1.6.6: a finished run's last turn
       "agent.run_stop_after",
+      "agent.run_keep_failed",
     ])
     expect(of("Session")).toEqual(["agent.compact_at", "agent.expire_after"])
     expect(of("Costs")).toEqual(["agent.daily_usd", "agent.cap_warn"])
@@ -260,6 +263,7 @@ describe("a name from before 1.3.0", () => {
       "agent.effort_return",
       "agent.overflow_recovery",
       "agent.run_stop_after",
+      "agent.run_keep_failed",
     ]
     for (const name of NAMES) {
       const old = name.slice(name.indexOf(".") + 1)

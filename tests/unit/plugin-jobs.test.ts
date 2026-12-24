@@ -16,6 +16,7 @@ import {
   Stopping,
   spawnInput,
   subagentSessions,
+  usedSince,
 } from "../../plugin/src/jobs.ts"
 import { ME_TOOL, runMe } from "../../plugin/src/tools.ts"
 
@@ -281,7 +282,8 @@ describe("autocode_me jobs, run and finish", () => {
       calls,
     )
     expect(await runMe({ action: "jobs" }, c)).toBe(
-      "Jobs you can run (autocode_me action=run job=NAME text=...):\n" +
+      "Jobs you can run (autocode_me action=run job=NAME text=...; " +
+        "action=job_show job=NAME shows one whole):\n" +
         "mail: Summarizes mail",
     )
     // 1.6.2 (the owner, 2026-12-19: "yes"): each job with how many runs it
@@ -308,7 +310,8 @@ describe("autocode_me jobs, run and finish", () => {
       [],
     )
     expect(await runMe({ action: "jobs" }, now)).toBe(
-      "Jobs you can run (autocode_me action=run job=NAME text=...):\n" +
+      "Jobs you can run (autocode_me action=run job=NAME text=...; " +
+        "action=job_show job=NAME shows one whole):\n" +
         "build: Builds a lane (runs at a time: 3; running now: 2)\n" +
         "mail (runs at a time: 1; running now: 0)\n" +
         "old: From an older server\n" +
@@ -347,7 +350,7 @@ describe("autocode_me job_set and job_delete", () => {
 
   test("the actions and their fields are described", () => {
     const props = ME_TOOL.input.properties as any
-    for (const a of ["job_set", "job_delete"])
+    for (const a of ["job_show", "job_set", "job_delete"])
       expect(props.action.enum).toContain(a)
     for (const f of [
       "model",
@@ -368,7 +371,7 @@ describe("autocode_me job_set and job_delete", () => {
       type: "number",
       description:
         "job_set: the most runs of it that work at the same time, 1 to 20 " +
-        "(default 1); they share its folder",
+        "(a new job: 1); they share its folder",
     })
     expect(ME_TOOL.description).toContain(
       "optional host, to, timeout, variant, opencode_agent, keep_session, " +
@@ -376,6 +379,18 @@ describe("autocode_me job_set and job_delete", () => {
     )
     expect(ME_TOOL.description).toContain("job_set (job, model, prompt")
     expect(ME_TOOL.description).toContain("job_delete (job")
+    // 1.6.7: a job is read whole, and set again only in what is given
+    expect(ME_TOOL.description).toContain(
+      "job_show (job: one whole, with every setting, its prompt, and when " +
+        "and by whom it was last changed)",
+    )
+    expect(ME_TOOL.description).toContain(
+      "of one that exists only what you give changes",
+    )
+    expect(props.job.description).toContain("run, job_show, job_set")
+    expect(props.variant.description).toBe(
+      'job_set: the model\'s variant, its effort ("default": none)',
+    )
   })
 
   test("job_set sends the definition; the answer says set or asked", async () => {
@@ -469,8 +484,244 @@ describe("autocode_me job_set and job_delete", () => {
         "job=team:lead:digest; every run's cost counts for you.",
     )
     expect(await runMe({ action: "job_set" } as any, set)).toBe(
-      "error: job_set needs job (its name), model, prompt, trigger and run_usd",
+      "error: job_set needs job (its name); a new job also needs model, " +
+        "prompt, trigger and run_usd",
     )
+  })
+
+  /*
+   * 1.6.7 (the owner, 2026-12-23, "yes" to: when an agent changes a job,
+   * only the settings it names change).
+   */
+  test("job_set sends only what is given: an empty text is not given; default takes an effort or an OpenCode agent away", async () => {
+    const calls: any[] = []
+    const c = call(
+      {
+        "POST /v1/me/jobs": { state: "set", name: "team:lead:x", changed: [] },
+      },
+      calls,
+    )
+    const sent = async (input: object) => {
+      await runMe({ action: "job_set", job: "x", ...input } as any, c)
+      return calls.at(-1)[1]
+    }
+    expect(await sent({ max_runs: 12 })).toEqual({ name: "x", max_runs: 12 })
+    // as models fill in what they do not mean
+    expect(
+      await sent({
+        run_usd: 7,
+        model: "",
+        prompt: "",
+        trigger: " ",
+        host: "",
+        to: "",
+        timeout: "",
+        variant: "",
+        opencode_agent: "",
+        description: "",
+        max_runs: null,
+      }),
+    ).toEqual({ name: "x", run_usd: 7 })
+    expect(
+      await sent({ variant: "default", opencode_agent: "default" }),
+    ).toEqual({ name: "x", variant: null, agent: null })
+    // "none" is an effort that some models have
+    expect(await sent({ variant: "none" })).toEqual({
+      name: "x",
+      variant: "none",
+    })
+    expect(await sent({ keep_session: false })).toEqual({
+      name: "x",
+      delete_session: true,
+    })
+    expect(await sent({ keep_session: true })).toEqual({
+      name: "x",
+      delete_session: false,
+    })
+  })
+
+  test("the answer names each change; nothing changed; a change that the owner approves; an effort that was not checked", async () => {
+    const answer = (body: object, input: object = { run_usd: 7 }) =>
+      runMe(
+        { action: "job_set", job: "x", ...input } as any,
+        call({ "POST /v1/me/jobs": { name: "team:lead:x", ...body } }),
+      )
+    expect(
+      await answer({
+        state: "set",
+        changed: [
+          { setting: "run_usd", from: 5, to: 7 },
+          { setting: "delete_session", from: false, to: true },
+          {
+            setting: "prompt",
+            from: "a",
+            to: "b",
+            from_chars: 531,
+            to_chars: 653,
+          },
+        ],
+      }),
+    ).toBe(
+      "Job team:lead:x is changed:\n" +
+        "- run_usd: 5, now 7\n" +
+        "- keep_session: true, now false\n" +
+        "- prompt: 531 characters, now 653 characters\n" +
+        "Its other settings are as they were.",
+    )
+    expect(await answer({ state: "set", changed: [] })).toBe(
+      "Job team:lead:x has these settings already: nothing changed.",
+    )
+    expect(
+      await answer({ state: "asked", approval: "ask_1", change: true }),
+    ).toBe(
+      "Job team:lead:x is with the owner for approval (ask_1): it stays as " +
+        'it is until then, and a notice tells you (approval "Job ' +
+        'team:lead:x" approved or rejected). Go on with your work.',
+    )
+    expect(
+      await answer({
+        state: "set",
+        changed: [{ setting: "variant", from: null, to: "max" }],
+        unchecked: "m is offline",
+      }),
+    ).toBe(
+      "Job team:lead:x is changed:\n" +
+        "- variant: not set, now max\n" +
+        "Its other settings are as they were.\n" +
+        "Its effort was not checked: m is offline.",
+    )
+    expect(
+      await answer({ state: "set", unchecked: "the plugin on m is older" }),
+    ).toBe(
+      "Job team:lead:x is set. Run it with autocode_me action=run " +
+        "job=team:lead:x; every run's cost counts for you.\n" +
+        "Its effort was not checked: the plugin on m is older.",
+    )
+  })
+})
+
+/*
+ * 1.6.7 (the owner, 2026-12-23: "we should be able to see all information
+ * about our jobs.").
+ */
+describe("autocode_me job_show", () => {
+  const JOB = {
+    name: "team:lead:review",
+    description: "Reviews one brief",
+    host: "m:1",
+    machine: "m",
+    directory: "/work",
+    online: true,
+    model: "fake/main",
+    model_name: "Main",
+    variant: "xhigh",
+    prompt: "Act as review.agent.md.\nYour brief is in the text.",
+    trigger: 'cron "0 9 * * 1-5" America/Los_Angeles',
+    next: "2026-12-24T17:00:00.000Z",
+    to: "team:lead",
+    timeout: "2h",
+    run_usd: 5,
+    delete_session: true,
+    max_runs: 14,
+    running: 2,
+    created_by: "team:lead",
+    changed_by: "owner",
+    last_run: {
+      id: "team:lead:review:2026-12-23T17:12",
+      state: "succeeded",
+      started: "2026-12-23T17:12:00.000Z",
+    },
+    cost_today: 12.304,
+    created_at: "2026-12-22T08:05:12.000Z",
+    updated_at: "2026-12-24T01:37:38.000Z",
+  }
+  const call = (job: object) =>
+    (async (method: string, path: string) => {
+      if (path === "/v1/me")
+        return {
+          registered: true,
+          server: { time: "x", timezone: "America/Los_Angeles" },
+        }
+      expect(`${method} ${path}`).toBe("GET /v1/jobs/review")
+      return { job }
+    }) as any
+  const show = (job: object = {}) =>
+    runMe(
+      { action: "job_show", job: "review" } as any,
+      call({ ...JOB, ...job }),
+    )
+
+  test("every setting under the name that job_set has for it, then its runs, who changed it and when, and the prompt", async () => {
+    expect(await show()).toBe(
+      [
+        "Job team:lead:review, set by team:lead; last changed 2026-12-23 " +
+          "17:37 PST by the owner:",
+        "- description: Reviews one brief",
+        "- model: fake/main",
+        "- variant: xhigh",
+        "- opencode_agent: not set",
+        '- trigger: cron "0 9 * * 1-5" America/Los_Angeles',
+        "- run_usd: 5",
+        "- timeout: 2h",
+        "- max_runs: 14",
+        "- keep_session: false",
+        "- host: m:1 (m, /work)",
+        "- to: team:lead",
+        "Next run: 2026-12-24 09:00 PST. Running now: 2. Last run: " +
+          "team:lead:review:2026-12-23T17:12 (succeeded), started " +
+          "2026-12-23 09:12 PST. Its runs spent $12.30 today.",
+        "Its prompt (50 characters):",
+        "> Act as review.agent.md.",
+        "> Your brief is in the text.",
+      ].join("\n"),
+    )
+  })
+
+  test("the owner's job; one that never ran, has no schedule and an offline host; whose last change is not on record", async () => {
+    const text = await show({
+      created_by: null,
+      changed_by: null,
+      online: false,
+      next: null,
+      last_run: null,
+      running: 0,
+      run_usd: "off",
+      cost_today: 0,
+    })
+    expect(text).toContain(
+      "Job team:lead:review, set by the owner; last changed 2026-12-23 " +
+        "17:37 PST:",
+    )
+    expect(text).toContain("- host: m:1 (m, /work, offline)")
+    expect(text).toContain("- run_usd: off")
+    expect(text).toContain(
+      "Next run: none by schedule. Running now: 0. Last run: none. Its " +
+        "runs spent $0.00 today.",
+    )
+  })
+
+  test("it needs the job's name", async () => {
+    expect(await runMe({ action: "job_show" } as any, call(JOB))).toBe(
+      "error: job_show needs the job's name",
+    )
+  })
+})
+
+/*
+ * 1.6.7: a failed run's session is deleted after a day, unless somebody
+ * used it since the server last heard of it.
+ */
+describe("whether a session was used since", () => {
+  const since = 1_000_000_000
+  test("OpenCode's own time of its last change decides, with five minutes for what comes after a turn", () => {
+    expect(usedSince({ time: { updated: since } }, since)).toBe(false)
+    expect(usedSince({ time: { updated: since + 300_000 } }, since)).toBe(false)
+    expect(usedSince({ time: { updated: since + 300_001 } }, since)).toBe(true)
+  })
+
+  test("a session whose time cannot be read counts as used: it is not deleted", () => {
+    expect(usedSince({ time: {} }, since)).toBe(true)
+    expect(usedSince(undefined, since)).toBe(true)
   })
 })
 

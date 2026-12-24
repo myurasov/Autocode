@@ -142,6 +142,7 @@ export function renameAgent(
       ["asks", "answered_by"],
       ["inbox", "agent_id"],
       ["jobs", "created_by"],
+      ["jobs", "changed_by"],
       ["runs", "started_by"],
       ["runs", "bill_to"],
     ] as const)
@@ -236,6 +237,29 @@ export function renameAgent(
       if (dest !== j.dest)
         run("UPDATE jobs SET dest = ? WHERE name = ?", dest, j.name)
     }
+    // the owner's edits of its jobs that it has not seen, by the jobs' names
+    // (1.6.7)
+    const edits = (
+      db.query("SELECT owner_edits AS e FROM agents WHERE id = ?").get(to) as {
+        e: string | null
+      } | null
+    )?.e
+    if (edits)
+      try {
+        const moved = Object.fromEntries(
+          Object.entries(JSON.parse(edits)).map(([name, held]) => [
+            name.startsWith(`${from}:`)
+              ? `${to}:${name.slice(from.length + 1)}`
+              : name,
+            held,
+          ]),
+        )
+        run(
+          "UPDATE agents SET owner_edits = ? WHERE id = ?",
+          JSON.stringify(moved),
+          to,
+        )
+      } catch {}
     // its open proposals of jobs carry the job's name and destination
     for (const k of db
       .query(

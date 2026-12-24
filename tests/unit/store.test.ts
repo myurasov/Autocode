@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PAIRS_SQL } from "@autocode/server/graph"
 import { MIGRATIONS, openStore, schemaVersion } from "@autocode/server/store"
-import { RENAMED_VALUES } from "@autocode/shared"
+import { JOB_SETTINGS, RENAMED_VALUES } from "@autocode/shared"
 
 const dirs: string[] = []
 function tempDb(): string {
@@ -1482,7 +1482,13 @@ describe("store", () => {
     const db = openStore(path)
     expect(schemaVersion(db)).toBe(MIGRATIONS.length)
     expect(db.query("SELECT * FROM agents").all()).toEqual(
-      before.map((row) => ({ ...row, compact_steps: 0, compact_forced: 0 })),
+      before.map((row) => ({
+        ...row,
+        compact_steps: 0,
+        compact_forced: 0,
+        // (migration 43)
+        owner_edits: null,
+      })),
     )
     expect(
       db.query("SELECT compact_notified, compacting FROM agents").get(),
@@ -1510,9 +1516,8 @@ describe("store", () => {
     const before = old.query("SELECT * FROM runs ORDER BY id").all() as any[]
     expect(Object.keys(before[0])).not.toContain("turn_open")
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 42))
     expect(schemaVersion(db)).toBe(42)
-    expect(MIGRATIONS.length).toBe(42)
     const more = { stopped_at: null, stop_tries: 0, stop_tried_at: null }
     expect(db.query("SELECT * FROM runs ORDER BY id").all()).toEqual([
       { ...before[0], turn_open: 1, ...more },
@@ -1525,6 +1530,143 @@ describe("store", () => {
         .all() as { detail: string }[]
     ).map((step) => step.detail)
     expect(plan.join(" ")).toContain("runs_turn_open")
+    db.close()
+  })
+
+  /*
+   * 43 (1.6.7; the owner, 2026-12-23: "we should be able to see all
+   * information about our jobs.", and "yes" to one day for the sessions of
+   * failed runs).
+   */
+  test("migration 43: who changed each job last, from History; an agent's job that the owner set last counts as edited and unseen; the kept sessions of failed runs get a day", async () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 42))
+    const DAY = 86_400_000
+    // a row with these values; what else it needs is filled in
+    const put = (table: string, values: Record<string, unknown>) => {
+      const row: Record<string, unknown> = { ...values }
+      for (const c of old.query(`PRAGMA table_info(${table})`).all() as any[])
+        if (!(c.name in row) && (c.notnull || c.pk) && c.dflt_value === null)
+          row[c.name] = c.type === "TEXT" ? "x" : 1
+      const names = Object.keys(row)
+      old.run(
+        `INSERT INTO ${table} (${names.join(", ")}) ` +
+          `VALUES (${names.map(() => "?").join(", ")})`,
+        names.map((n) => row[n]) as any[],
+      )
+    }
+    put("hosts", { id: "m:1" })
+    for (const [id, session] of [
+      ["team:lead", "ses_lead"],
+      ["team:other", "ses_other"],
+      ["team:heir", "ses_heir"],
+    ]) {
+      put("sessions", { id: session, host_id: "m:1" })
+      put("agents", { id, session_id: session })
+    }
+    const job = (name: string, by: string | null, keeps = false) =>
+      put("jobs", {
+        name,
+        created_by: by,
+        delete_session: keeps ? 0 : 1,
+        updated_at: 777,
+      })
+    job("mail", null)
+    job("team:lead:review", "team:lead")
+    job("team:lead:build", "team:lead", true)
+    job("team:other:x", "team:other")
+    job("team:other:old", "team:other")
+    const set = (name: string, by?: string) =>
+      put("history", {
+        id: null,
+        kind: "job.set",
+        data: JSON.stringify({ name, ...(by ? { by } : {}) }),
+      })
+    set("mail")
+    set("team:lead:review", "team:lead")
+    // the owner's sets had no `by`
+    set("team:lead:review")
+    set("team:lead:build")
+    set("team:lead:build", "team:lead")
+    set("team:other:x", "team:other")
+    // failed runs, each with its session
+    const run = (
+      id: string,
+      of: string,
+      o: { state?: string; removed?: number; turn?: number; session?: string },
+    ) => {
+      const session = o.session ?? `ses_${id}`
+      if (!o.session)
+        put("sessions", {
+          id: session,
+          host_id: "m:1",
+          turn_started_at: o.turn ?? 400,
+        })
+      put("runs", {
+        id,
+        job: of,
+        state: o.state ?? "failed",
+        ended_at: 500,
+        session_id: session,
+        removed: o.removed ?? 0,
+      })
+    }
+    run("kept", "mail", {})
+    run("gone", "mail", { removed: 1 })
+    run("fine", "mail", { state: "succeeded" })
+    run("keeps", "team:lead:build", {})
+    run("jobless", "nowhere", {})
+    run("used", "mail", { turn: 501 })
+    run("heir", "mail", { session: "ses_heir" })
+    old.close()
+
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(43)
+    expect(MIGRATIONS.length).toBe(43)
+    expect(
+      db.query("SELECT name, changed_by FROM jobs ORDER BY name").all(),
+    ).toEqual([
+      { name: "mail", changed_by: "owner" },
+      { name: "team:lead:build", changed_by: "team:lead" },
+      { name: "team:lead:review", changed_by: "owner" },
+      // none of its sets is left in History
+      { name: "team:other:old", changed_by: null },
+      { name: "team:other:x", changed_by: "team:other" },
+    ])
+    const edits = (
+      db.query("SELECT id, owner_edits FROM agents ORDER BY id").all() as {
+        id: string
+        owner_edits: string | null
+      }[]
+    ).map((a) => [a.id, a.owner_edits && JSON.parse(a.owner_edits)])
+    expect(edits).toEqual([
+      ["team:heir", null],
+      [
+        "team:lead",
+        {
+          "team:lead:review": {
+            at: 777,
+            fields: Object.fromEntries(
+              JOB_SETTINGS.map((s) => [s, { told: true }]),
+            ),
+          },
+        },
+      ],
+      ["team:other", null],
+    ])
+    expect(
+      db.query("SELECT id, drop_at FROM runs WHERE drop_at IS NOT NULL").all(),
+    ).toEqual([{ id: "kept", drop_at: 500 + DAY }])
+    // the scheduler's pass reads them from an index
+    const plan = (
+      db
+        .query(
+          "EXPLAIN QUERY PLAN SELECT * FROM runs WHERE drop_at IS NOT NULL " +
+            "AND drop_at <= 5",
+        )
+        .all() as { detail: string }[]
+    ).map((step) => step.detail)
+    expect(plan.join(" ")).toContain("runs_drop")
     db.close()
   })
 

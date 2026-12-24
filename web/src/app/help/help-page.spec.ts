@@ -730,6 +730,8 @@ describe('HelpPage', () => {
       // 1.6.6 (the owner, 2026-12-23: "give it 1 minute by def,
       // configurable")
       ['agent.run_stop_after', '1m'],
+      // 1.6.7 (the owner, 2026-12-23): how long a failed run's session is kept
+      ['agent.run_keep_failed', '1d'],
       ['agent.compact_at', '50% max 500000'],
       ['agent.expire_after', '14d'],
       ['agent.daily_usd', 'off'],
@@ -1036,6 +1038,20 @@ describe('HelpPage', () => {
       'one that answers an ask counts for the agent that asked',
       "the job's own row on Costs, job:",
       'autocode_me action=job_set',
+      // 1.6.7 (the owner, 2026-12-23: "we should be able to see all
+      // information about our jobs.", and "yes" to the five points)
+      'Set again, a job changes only in the settings that the agent gives.',
+      'autocode_me action=job_show job=NAME shows an agent any job whole: ' +
+        'every setting, its prompt, and when and by whom it was last changed.',
+      "When you edit or delete an agent's job, the agent is told what " +
+        'changed. It cannot overwrite an edit of yours that it has not ' +
+        'seen: its call is refused once, with what you set.',
+      'An effort (--variant) that the model does not offer is refused when ' +
+        'the job is set, with the ones it offers.',
+      'Edit on the Jobs tab sets only what you change in the form; ' +
+        'autocode job set replaces the whole job.',
+      'its session is kept for a day, for you to look at, and then deleted ' +
+        '(agent.run_keep_failed). Type into it to keep it.',
       'agent.job_mode',
       'the job exists once you approve it',
       // the 1.0.0 pass: every morning at 9, the result to the owner

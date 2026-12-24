@@ -49,6 +49,7 @@ import {
   Stopping,
   spawnInput,
   subagentSessions,
+  usedSince,
 } from "./jobs.ts"
 import {
   activeSessions,
@@ -594,18 +595,25 @@ export default {
      * 1.4.4), together less than the 10 seconds the server waits: 2 for
      * the session, 4 for the local API, 3 for the plugin's own list.
      */
-    const listModels = async (session: string) => {
-      const info: any = await inTime(
-        ctx.session.get({ sessionID: session }),
-        2000,
-        "OpenCode did not answer about the session in 2 seconds",
-      ).catch((err: unknown) => {
-        if (sessionIsGone(err))
-          throw new Error(`OpenCode has no session ${session}`)
-        throw err
-      })
+    // Without a session (1.6.7) it is this folder's list: a job's effort is
+    // checked against it, and the server waits 6 seconds for that.
+    const listModels = async (session?: string) => {
+      const info: any = !session
+        ? undefined
+        : await inTime(
+            ctx.session.get({ sessionID: session }),
+            2000,
+            "OpenCode did not answer about the session in 2 seconds",
+          ).catch((err: unknown) => {
+            if (sessionIsGone(err))
+              throw new Error(`OpenCode has no session ${session}`)
+            throw err
+          })
+      const own = session ? 3000 : 2000
       const models = offered(
-        api ? await modelsFor(api, info, 4000, 3000) : await ownModels(3000),
+        api
+          ? await modelsFor(api, info, session ? 4000 : 3000, own)
+          : await ownModels(own),
       )
       if (!models.length)
         throw new Error("OpenCode's list of models could not be read")
@@ -947,8 +955,22 @@ export default {
           return { session: id }
         }
         case "remove":
-          // a finished run's session (delete_session), or a failed one the
-          // owner deleted
+          // a finished run's session (delete_session), or a failed one that
+          // the owner deleted, or whose time is over (1.6.7: that one only
+          // when nobody used it since the server last heard of it)
+          if (typeof p.unused_since === "number") {
+            const info = await ctx.session
+              .get({ sessionID: session })
+              .catch((err: unknown) => {
+                if (sessionIsGone(err)) return null
+                throw err
+              })
+            if (info === null) return { removed: session, gone: true }
+            if (usedSince(info, p.unused_since)) {
+              log(`not removed ${session}: it was used since`)
+              return { removed: null, used: true }
+            }
+          }
           log(`remove ${session}`)
           await ctx.session.remove({ sessionID: session })
           return { removed: session }
@@ -1043,8 +1065,9 @@ export default {
           return { ok: true }
         }
         case "models":
-          // the lists of the owner's model form
-          return await listModels(session)
+          // the lists of the owner's model form; a job's effort is checked
+          // (no session: this folder's)
+          return await listModels(session || undefined)
         case "model":
           // a turn that could not start: its effort is no longer offered
           if (p.recover === true) return await recoverModel(session)

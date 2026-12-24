@@ -1553,11 +1553,20 @@ autocode job set daily-report --host HOST --model MODEL \
         A run has a time limit (<code>--timeout</code>, 1 hour by default) and
         can have a cost cap in dollars (<code>--run-usd</code>; Run Cap on
         the Jobs tab). Past either it fails: you get an alert, and its session
-        is kept until you delete it.
+        is kept for a day, for you to look at, and then deleted
+        (<code>agent.run_keep_failed</code>). Type into it to keep it.
       </li>
       <li>
-        The session of a run that succeeded is deleted, unless the job was set
-        with <code>--keep-session</code>.
+        The session of a run that succeeded is deleted. A job that was set
+        with <code>--keep-session</code> keeps them all.
+      </li>
+      <li>
+        An effort (<code>--variant</code>) that the model does not offer is
+        refused when the job is set, with the ones it offers.
+      </li>
+      <li>
+        Edit on the Jobs tab sets only what you change in the form;
+        <code>autocode job set</code> replaces the whole job.
       </li>
       <li>
         A run whose host is offline waits for it, up to its time limit.
@@ -1606,7 +1615,18 @@ autocode job set daily-report --host HOST --model MODEL \
         Agents can set jobs of their own with
         <code>autocode_me action=job_set</code>. Such a job is named
         <code>&lt;agent&gt;:&lt;name&gt;</code> and needs a cost cap,
-        <code>run_usd</code>.
+        <code>run_usd</code>. Set again, a job changes only in the settings
+        that the agent gives.
+      </li>
+      <li>
+        <code>autocode_me action=job_show job=NAME</code> shows an agent any
+        job whole: every setting, its prompt, and when and by whom it was
+        last changed.
+      </li>
+      <li>
+        When you edit or delete an agent's job, the agent is told what
+        changed. It cannot overwrite an edit of yours that it has not seen:
+        its call is refused once, with what you set.
       </li>
       <li>
         With <code>agent.job_mode</code>&ngsp;<code>ask</code> (the default) an
@@ -2291,7 +2311,8 @@ autocode job set daily-report --host HOST --model MODEL \
         kept.
       </li>
       <li>
-        A failed run's session is kept; Delete Session in its row removes it.
+        A failed run's session is kept for a day; Delete Session in its row
+        removes it before that.
       </li>
       <li>
         The runs of jobs that were deleted since are under Deleted jobs, at
@@ -2716,6 +2737,14 @@ autocode settings --agent kaggle:lead</pre
           <td>
             a run's last turn is stopped when it still runs this long after
             the run ended (0: at once)
+          </td>
+        </tr>
+        <tr>
+          <td><code>agent.run_keep_failed</code></td>
+          <td>1d</td>
+          <td>
+            a failed run's session is kept this long, for you to look at, and
+            then deleted (0: at once; forever: never)
           </td>
         </tr>
       </tbody>

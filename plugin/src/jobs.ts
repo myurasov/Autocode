@@ -189,6 +189,22 @@ export function spawnInput(directory: string, p: any) {
   }
 }
 
+// What may still change in a session after its last turn's end was heard,
+// and how far two machines' clocks may differ.
+const USED_SLACK_MS = 300_000
+
+/*
+ * Whether a session was used since `since`, the time of the last thing the
+ * server knows of in it (1.6.7: a failed run's session is deleted after a
+ * day; somebody may have gone on in it while the server did not hear).
+ * OpenCode's own time of the session's last change decides. One that cannot
+ * be read counts as used: what may be somebody's is not deleted.
+ */
+export function usedSince(info: any, since: number): boolean {
+  const at = info?.time?.updated
+  return typeof at !== "number" || at > since + USED_SLACK_MS
+}
+
 const textOf = (m: any) =>
   (Array.isArray(m?.content) ? m.content : [])
     .filter((p: any) => p?.type === "text" && typeof p.text === "string")

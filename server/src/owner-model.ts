@@ -276,7 +276,7 @@ function priced(p: any): ListedModel["price"] {
 
 // The plugin's list as the form gets it: each model once, what is no model
 // left out, sorted by ID.
-function listed(answer: any): ListedModel[] {
+export function listed(answer: any): ListedModel[] {
   const out = new Map<string, ListedModel>()
   for (const m of Array.isArray(answer?.models) ? answer.models : []) {
     const id = m?.id
@@ -311,6 +311,46 @@ function listed(answer: any): ListedModel[] {
   return [...out.values()].sort((a, b) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
   )
+}
+
+/*
+ * A host is asked for something that is not kept, and its answer waited
+ * for: at most `waitMs`. One that does not come in time is taken back,
+ * fetched or not (a late answer has nobody to go to); one that came is
+ * read and dropped. `none`: why there is no answer.
+ */
+export async function askHost(
+  d: OwnerModelDeps,
+  host: string,
+  type: string,
+  payload: unknown,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<
+  | { answer: NonNullable<ReturnType<Hosts["instruction"]>> }
+  | { none: "closing" | "gone" | "late" }
+> {
+  const since = d.now()
+  const instruction = d.hosts.enqueue(host, type, payload, waitMs)
+  for (;;) {
+    if (d.closing()) {
+      try {
+        d.hosts.drop(instruction)
+      } catch {}
+      return { none: "closing" }
+    }
+    const state = d.hosts.instruction(instruction)
+    if (state?.acked) {
+      d.hosts.discard(instruction)
+      return { answer: state }
+    }
+    const late = d.now() - since >= waitMs
+    if (!state || late || signal?.aborted) {
+      if (state) d.hosts.drop(instruction)
+      return { none: !state && !late ? "gone" : "late" }
+    }
+    await Bun.sleep(LOOK_MS)
+  }
 }
 
 /*
@@ -355,43 +395,27 @@ export async function ownerListsModels(
         "does not run, or the agent's folder is not open in it",
       409,
     )
-  const since = d.now()
-  const instruction = d.hosts.enqueue(
+  // (the answer is not kept: it holds the machine's whole list)
+  const asked = await askHost(
+    d,
     row.host_id,
     "models",
     { session: row.session_id },
     MODELS_WAIT_MS,
+    signal,
   )
-  let state: ReturnType<Hosts["instruction"]>
-  for (;;) {
-    if (d.closing()) {
-      try {
-        d.hosts.drop(instruction)
-      } catch {}
-      throw new AutocodeError(
-        "no_answer",
-        "the server stops: the list was not waited for",
-        504,
-      )
-    }
-    state = d.hosts.instruction(instruction)
-    if (state?.acked) break
-    const late = d.now() - since >= MODELS_WAIT_MS
-    if (!state || late || signal?.aborted) {
-      if (state) d.hosts.drop(instruction)
-      throw new AutocodeError(
-        "no_answer",
-        !state && !late
+  if ("none" in asked)
+    throw new AutocodeError(
+      "no_answer",
+      asked.none === "closing"
+        ? "the server stops: the list was not waited for"
+        : asked.none === "gone"
           ? "the plugin of the agent's machine did not answer: its host " +
-              "is gone"
+            "is gone"
           : "the plugin of the agent's machine did not answer in 10 seconds",
-        504,
-      )
-    }
-    await Bun.sleep(LOOK_MS)
-  }
-  // read: the answer is not kept (it holds the machine's whole list)
-  d.hosts.discard(instruction)
+      504,
+    )
+  const state = asked.answer
   if (!state.ok)
     throw new AutocodeError(
       "models_unknown",

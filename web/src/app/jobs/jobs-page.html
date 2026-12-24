@@ -192,10 +192,16 @@
       </button>
       @if (set()) {
         <span class="notice" role="status">{{ set() }}</span>
+      } @else if (editing()) {
+        <span class="muted"
+          >Only what you change is set; the rest of {{ form.name().trim() }}
+          stays as it is.</span
+        >
       } @else {
         <span class="muted"
-          >A job of the same name is replaced; a run's session is deleted
-          after it succeeds unless you untick Delete Session.</span
+          >A job of the same name is replaced. A run's session is deleted
+          after the run, a failed run's a day later, unless you untick Delete
+          Session.</span
         >
       }
     </div>
@@ -338,6 +344,7 @@
       @if (isOpen(j.name)) {
         <tr class="detail" [attr.data-detail]="j.name">
           <td colspan="10">
+            <p class="muted changed">{{ changedText(j) }}</p>
             <h3>Prompt</h3>
             <pre class="prompt">{{ j.prompt }}</pre>
             <h3>Runs</h3>
@@ -505,7 +512,7 @@
                 type="button"
                 [disabled]="busy()"
                 (click)="deleteSession(r)"
-                title="The failed run's session, kept for you to look at"
+                [title]="keptText(r)"
               >
                 Delete Session
               </button>

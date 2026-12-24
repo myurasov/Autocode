@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.6-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.7-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.6/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.6-build1` runs the release `v1.6.6`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.7/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.7-build1` runs the release `v1.6.7`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.6-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.7-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -362,7 +362,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.6-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.7-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -391,7 +391,7 @@ Each tool takes an `action`.
 
 | Tool | Actions, with their parameters |
 |---|---|
-| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `run` (`job`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
+| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
 | `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
@@ -1951,15 +1951,26 @@ yours from the ID column of `autocode hosts`.
 | `--trigger TRIGGER` | `every`, `at`, `in` or `cron`, as for wakes: a time that has passed is refused. Or `fire-only`: no schedule, started by you, an agent or an ask. An `at` or `in` job runs once | required |
 | `--to TO` | where the result goes: `owner`, an agent ID, a pattern or a list | `owner` |
 | `--description TEXT` | a line that agents see in `autocode_me action=jobs` | none |
-| `--variant VARIANT` | the model's variant, such as `high`: how hard it is set to think | the model's default |
+| `--variant VARIANT` | the model's variant, such as `high`: its effort, how hard it is set to think. One that the model does not offer is refused: see below | the model's default |
 | `--agent OPENCODE_AGENT` | the OpenCode agent that the run's session uses. Not an Autocode agent's ID | OpenCode's default |
 | `--timeout DURATION` | the run's time limit, from 1m to 7d | `1h` |
 | `--run-usd DOLLARS` | the run's cost cap in dollars | no cap |
 | `--max-runs N` | how many of the job's runs may work at the same time, from 1 to 20 | `1` |
-| `--keep-session` | keep the session of a run that succeeded | it is removed |
+| `--keep-session` | keep the sessions of the job's runs | a run's session is deleted after the run, a failed run's a day later |
 
 The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**. `--max-runs` is **Runs at a Time** in its
 form.
+
+- **`autocode job set` replaces the whole job.** A flag that you leave out goes back to its default.
+- **Edit on the Jobs tab changes only what you change in the form** (1.6.7). What an agent changed of its job since
+  you opened the form stays. Give the form another name, and it sets a new job.
+- **The effort is checked when a job is set** (1.6.7), by you or by an agent. OpenCode does not start a turn with an
+  effort that the model does not offer. So Autocode asks OpenCode on the job's machine for the model's efforts, and
+  refuses another one (`effort_refused`), with the ones it offers. When nobody can say, the job is set, and the
+  answer tells you that the effort was not checked, and why: the machine is offline, its plugin is older than
+  1.6.7, no list came within 6 seconds, or OpenCode does not list the model. An edit that leaves the model, the
+  effort and the host as they are is never held up by this.
+- **When a job was last changed, and by whom,** is in its row on the Jobs tab, once you open it.
 
 ### Start Runs
 
@@ -1985,7 +1996,8 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
   new one starts until fewer are.
 - **An agent reads both numbers** since 1.6.2: `autocode_me action=jobs` lists each job with how many runs it may
   have at a time and how many are running, like `build: Builds a lane (runs at a time: 3; running now: 2)`. A
-  run that is starting counts as running. The list has nothing else of a job but its name and description.
+  run that is starting counts as running. The list has nothing else of a job but its name and description:
+  `autocode_me action=job_show job=NAME` shows one whole (1.6.7), with every setting and its prompt.
 - `autocode job list` and the Jobs tab say how many of such a job's runs are running: `2 of 3 running`.
 - **A job with one run at a time starts at most one run a minute.** A second start in the minute of an earlier run
   is refused (`job_busy`), or skipped for the schedule, also after that run has ended. A job with several runs
@@ -2034,7 +2046,7 @@ turn. That turn is the run's last turn, and it should end right away: the tool's
 - Set the time for one job's runs with a rule for their IDs: `autocode settings set agent.run_stop_after 20s --match
   'JOB:*'`. `0` stops the last turn at once. No agent is told when this setting changes: it is read for runs only.
 
-**A kept session is yours, not the run's.** The session of a failed run is always kept, and a job with
+**A kept session is yours, not the run's.** The session of a failed run is kept for a day, and a job with
 `--keep-session` keeps every session. After the run's end Autocode leaves alone what you do there: a turn that you
 start by typing, and a compaction that you ask for. A turn that begins there in any other way is the run's work
 going on by itself, for example when a command that the run left in the background ends, or when a Subagent's
@@ -2054,12 +2066,27 @@ After a failure:
 
 1. You get an Inbox alert that says why and names the session. A destination other than the owner is told too.
 2. The run's agent is unregistered.
-3. Its session is **kept**, so that you can look at it. Open it in OpenCode on that host's folder: its title is the
-   run's ID.
-4. Delete the session when you are done: **Delete Session** on the Jobs tab, or `autocode job delete-session RUN`.
-   Autocode never removes it by itself. Do it within `server.history_days`: after that the run's record is gone, and the
-   session can only be deleted in OpenCode. The command also deletes the session that a `--keep-session` job kept
-   after a run that succeeded; the Jobs tab has the button for failed runs only.
+3. Its session is **kept for a day**, so that you can look at it. Open it in OpenCode on that host's folder: its title
+   is the run's ID. The alert says until when it is kept.
+4. After that day Autocode deletes the session. To delete it before, use **Delete Session** on the Jobs tab, or
+   `autocode job delete-session RUN`.
+
+**How long a failed run's session is kept** is `agent.run_keep_failed`, `1d` by default (1.6.7; before, the session
+stayed until you deleted it):
+
+- `0` deletes it at once. `forever` keeps it until you delete it.
+- Set it for one job's runs with a rule for their IDs: `autocode settings set agent.run_keep_failed 3d --match
+  'JOB:*'`. It is read when the run fails, so a change holds for the runs that fail after it.
+- **To keep one session for good, type into it.** A session that somebody types into, or asks a compaction of, or
+  registers as an agent, is not deleted. Autocode also asks OpenCode when the session last changed, right before it
+  deletes it, and leaves a session that was used while the server did not hear of it.
+- A job with `--keep-session` keeps the sessions of its failed runs too. Autocode never deletes those. Delete them
+  within `server.history_days`: after that the run's record is gone, and the session can only be deleted in
+  OpenCode. The command also deletes the session that such a job kept after a run that succeeded; the Jobs tab has
+  the button for failed runs only.
+- While the session's machine is offline, the deletion waits for it.
+- **At the upgrade to 1.6.7** the sessions of runs that failed more than a day before are deleted, for the jobs that
+  delete their sessions.
 
 ### Whom a Run's Cost Counts For
 
@@ -2108,8 +2135,8 @@ autocode_me  action=run  job=digest
 autocode_me  action=job_delete  job=digest
 ```
 
-`job_set` takes `job`, `model`, `prompt`, `trigger` and `run_usd`, all required. Optional: `host`, `to`, `timeout`,
-`variant`, `opencode_agent`, `keep_session`, `max_runs`, `description`.
+For a new job, `job_set` takes `job`, `model`, `prompt`, `trigger` and `run_usd`, all required. Optional: `host`,
+`to`, `timeout`, `variant`, `opencode_agent`, `keep_session`, `max_runs`, `description`.
 
 - **Its name** becomes `<agent>:<name>`, like `kaggle:lead:digest`. So your settings rules for that ID pattern apply
   to its runs. `run` finds it by either name.
@@ -2121,11 +2148,39 @@ autocode_me  action=job_delete  job=digest
   - `deny`: the job is refused.
 - **Meanwhile** the agent goes on with its work: a proposed job does not make it `waiting`. It is told by a notice,
   `[autocode] approval "Job kaggle:lead:digest" approved`. A new proposal of the same job replaces the old one.
-- **Changing a job** asks again. The job stays as it was until you approve.
 - **Who set it.** The job records its creator: **Set By** on the Jobs tab, SET BY in `autocode job list`. All its
   runs count for the creator.
 - **Deleting.** `job_delete` deletes one of the agent's own jobs. All of them go when the creator unregisters. You
   can edit or delete them like any job.
+
+**An agent reads a job whole** (1.6.7): `autocode_me action=job_show job=NAME` shows every setting under the name that
+`job_set` has for it, the prompt, the next and the last run, what its runs spent today, who set the job, and when and
+by whom it was last changed. It works for every job on the agent's server, yours too: an agent may run each of them.
+`autocode me --json` in an agent's shell has the agent's own jobs as `jobs`, each whole. Before 1.6.7 an agent could
+read no more than the short list.
+
+**`job_set` on a job that exists changes only the settings that are given** (1.6.7); the others stay as they are. The
+answer names each change, like `max_runs: 14, now 12`.
+
+- `variant=default` takes the effort away, and `opencode_agent=default` the OpenCode agent. An empty text counts as
+  not given.
+- A trigger that is not given, or is the one the job has, keeps its next run.
+- When nothing differs, nothing is stored, and you are not asked.
+- **With `ask`** the job stays as it is until you approve. The approval shows the whole definition as it would be,
+  and each line that changes says what the job has now. Once approved, only the settings that the agent gave are put
+  on the job, so an edit of yours in between stays.
+- Before 1.6.7 `job_set` replaced the whole job, and a setting that was left out went back to its default without a
+  word.
+
+**When you change or delete an agent's job, the agent is told** (1.6.7): a notice, `your job NAME changed`, with each
+setting, its value before and its value now, or `your job NAME was deleted`. An agent that is active gets it at once.
+One that is not is not woken: its next turn has it, several edits in one notice.
+
+**An agent does not overwrite an edit of yours that it has not seen** (1.6.7). When its `job_set` would give a setting
+that you changed another value, the call is refused (`job_changed`), with what you set and what the agent gave.
+Nothing is changed then. The agent has seen the edit from there on: the same call again is taken. Reading the job
+with `job_show` counts as seen too; the notice alone does not. In the same way, a job that you deleted is not set
+again without the agent being told first. This holds with `allow`; with `ask` you decide on the approval.
 
 ## Injected Prompts
 
@@ -2410,10 +2465,11 @@ by one kind, or by a group such as `wake.*`.
 | `cost.before` | what a session spent before it registered was counted. The data says the steps, the dollars and the days, and how much of it is older than the days kept; or why nothing could be counted |
 | `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next (`again`: 1 to 3, the notice said again to a turn that went on; 1.6.4); the agent asked for one |
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
-| `job.set`, `job.deleted` | a job was set or deleted |
+| `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7) |
+| `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7) |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
 | `run.stopped` | Autocode interrupted the session of a run that had ended (`after`: how long after the run's end). `why`: its last turn worked on (`agent.run_stop_after`, `time limit`, `stop-all`), or a turn began by itself (`after its end`). `tries`: an earlier stop did not take; with `removed`, the session was removed then |
-| `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the owner deleted the kept session of a run |
+| `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the kept session of a run was deleted, by the owner or, with `by: agent.run_keep_failed`, after its time |
 | `scheduler.error` | the server hit an error while it delivered to an agent; the data says which |
 
 ### Error Codes
@@ -2460,6 +2516,8 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
+| `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken |
+| `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
 | `run_ended` | the calling session was a run of a job that has ended, and a turn of it still runs: it should end its turn |
 | `bad_setting` | a setting's name or value is wrong. The reason says what is expected |
@@ -2860,6 +2918,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 | `agent.check_timeout_max` | `10m` | the longest time a wake may ask for its own check (`check_timeout` on the wake) |
 | `agent.check_output` | `2000` | how many characters of a check's output go into the prompt |
 | `agent.run_stop_after` | `1m` | a run's last turn, which goes on after the run called `finish`, is stopped after this long (`0`: at once); see [How a Run Ends](#how-a-run-ends) |
+| `agent.run_keep_failed` | `1d` | a failed run's session is kept this long, for you to look at, and then deleted (`0`: at once; `forever`: never); see [How a Run Ends](#how-a-run-ends) |
 
 **Session**
 
@@ -3561,7 +3620,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 | Symptom | Check |
 |---|---|
 | An agent seems to ignore Autocode | Ask it to load the `autocode` skill, or to call `autocode_me action=help` |
-| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn. Its session is kept until you delete it: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
+| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn. Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
 | An agent or a run spends too much | See [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent, or stops one run by its ID |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |
