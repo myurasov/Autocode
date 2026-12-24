@@ -530,6 +530,23 @@ export class JobsPage {
     await this.refresh();
   }
 
+  // Ends a run that starts or works (1.6.8), with a reason when the owner
+  // gives one. (OK is named: "Cancel" in the dialog means not to.)
+  protected async cancelRun(run: Run): Promise<void> {
+    const text = prompt(
+      `Cancel run ${run.id}?\n\nOK ends it now: its turn is interrupted, ` +
+        'and no result comes. Its session is deleted, unless the job keeps ' +
+        'its sessions.\n\nWhy (optional):',
+      '',
+    );
+    if (text === null) return;
+    await this.act(async () => {
+      await this.api.cancelRun(run.id, text.trim() || undefined);
+      return `Cancelled run ${run.id}.`;
+    });
+    await this.refresh();
+  }
+
   protected async deleteSession(run: Run): Promise<void> {
     if (!confirm(`Delete the session of run ${run.id}?`)) return;
     await this.act(async () => {
@@ -542,6 +559,7 @@ export class JobsPage {
   // A result in its row: its first 200 characters; the run's sub-row has
   // it whole.
   protected readonly folded = folded;
+  protected readonly working = working;
 
   // Edit: the form, open, with the job in it.
   protected edit(job: Job): void {

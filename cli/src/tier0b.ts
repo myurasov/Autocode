@@ -542,6 +542,23 @@ export async function job(args: Parsed): Promise<number> {
     print(args, res.run, () => `started run ${res.run.id}`)
     return 0
   }
+  // 1.6.8: a run is ended before its time
+  if (sub === "cancel") {
+    if (!name) usage("job cancel RUN [--text WHY]")
+    const res = await c.call(
+      "POST",
+      `/v1/runs/${enc(name)}/cancel`,
+      f.text ? { text: f.text } : {},
+    )
+    print(
+      args,
+      res.run,
+      () =>
+        `cancelled run ${res.run.id} ` +
+        `($${Number(res.run.cost ?? 0).toFixed(2)} so far)`,
+    )
+    return 0
+  }
   if (sub === "runs") {
     const res = await c.call(
       "GET",
@@ -580,5 +597,5 @@ export async function job(args: Parsed): Promise<number> {
     print(args, res, () => `deleted job ${name}`)
     return 0
   }
-  usage("job set|list|run|runs|delete|delete-session ...")
+  usage("job set|list|run|cancel|runs|delete|delete-session ...")
 }

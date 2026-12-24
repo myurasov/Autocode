@@ -1112,10 +1112,11 @@ export async function startServer(
       const keep = String(values["agent.run_keep_failed"])
       return keep === "forever" ? null : parseDuration(keep)
     },
+    unsend: (instruction) => hosts.cancel(instruction),
     // the owner (the inbox) and agents, a pattern or a list of both
-    tell: (to, subject, text) => {
+    tell: (to, subject, text, but) => {
       const parts = to.split(",").map((x) => x.trim())
-      if (parts.includes("owner"))
+      if (parts.includes("owner") && but !== "owner")
         inbox.open("alert", {
           title: subject.replace(/^./, (c) => c.toUpperCase()),
           body: text,
@@ -1126,7 +1127,7 @@ export async function startServer(
         .query("SELECT id FROM agents ORDER BY id")
         .all()
         .map((r: any) => r.id as string))
-        if (agentParts.some((part) => matchesPattern([part], id)))
+        if (id !== but && agentParts.some((p) => matchesPattern([p], id)))
           messages.notice(id, subject, text)
     },
     alert: (title, body) => inbox.open("alert", { title, body }),
@@ -1588,6 +1589,10 @@ export async function startServer(
       agent,
     })
     if (agent) locks.unregistered(agent)
+    // 1.6.8: a run whose session it was is over
+    try {
+      jobs.sessionGone(session)
+    } catch {}
   }
 
   // The server stops: a call that waits for a plugin's answer ends.
@@ -2045,6 +2050,20 @@ export async function startServer(
         "one run, with the prompt its session was sent (null for a run " +
         "from before 1.4.0)",
       handler: ({ params }) => ({ run: jobs.run(String(params.id)) }),
+    },
+    {
+      method: "POST",
+      path: "/v1/runs/:id/cancel",
+      access: ["admin", "session"],
+      summary:
+        "cancel a run that starts or works {text: why; an agent has to " +
+        "say}: it is over at once (state cancelled, no failure), and its " +
+        "session is interrupted; the owner any run, an agent one that it " +
+        "started or whose job it set (403 forbidden: another's; 409 " +
+        "run_over)",
+      handler: async ({ caller, params, body }) => ({
+        run: jobs.cancel(String(params.id), actor(caller), await body()),
+      }),
     },
     {
       method: "DELETE",

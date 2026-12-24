@@ -630,6 +630,50 @@ describe("owner commands", () => {
     expect((await cli(["job", "delete", "pool"], asAdmin())).code).toBe(0)
   })
 
+  // 1.6.8: a run is ended before its time
+  test("job cancel ends a run, with a reason or without; job runs says who and why", async () => {
+    const def = ["--host", "m:1", "--model", "fake/main", "--prompt", "Work."]
+    await cli(
+      [
+        "job",
+        "set",
+        "long",
+        ...def,
+        "--trigger",
+        "fire-only",
+        "--max-runs",
+        "2",
+      ],
+      asAdmin(),
+    )
+    const ids: string[] = []
+    for (const _ of [1, 2])
+      ids.push(
+        JSON.parse(
+          (await cli(["job", "run", "long", "--json"], asAdmin())).stdout,
+        ).id,
+      )
+    const one = await cli(
+      ["job", "cancel", ids[0]!, "--text", "the wrong brief"],
+      asAdmin(),
+    )
+    expect(one.code, one.stderr).toBe(0)
+    expect(one.stdout.trim()).toBe(`cancelled run ${ids[0]} ($0.00 so far)`)
+    const two = await cli(["job", "cancel", ids[1]!, "--json"], asAdmin())
+    expect(JSON.parse(two.stdout)).toMatchObject({
+      id: ids[1],
+      state: "cancelled",
+      reason: "by the owner",
+    })
+    const list = (await cli(["job", "runs", "long"], asAdmin())).stdout
+    expect(list).toMatch(/ cancelled .* by the owner: the wrong brief/)
+    const again = await cli(["job", "cancel", ids[1]!], asAdmin())
+    expect(again.code).toBe(1)
+    expect(again.stderr).toContain(`the run ${ids[1]} is over`)
+    expect((await cli(["job", "cancel"], asAdmin())).code).toBe(2)
+    expect((await cli(["job", "delete", "long"], asAdmin())).code).toBe(0)
+  })
+
   // 1.6.7: this host's plugin (0.1.0) cannot say which efforts a model has
   test("job set --variant: an effort that nobody could check is set, and the line and --json say so", async () => {
     const words = (variant: string) => [

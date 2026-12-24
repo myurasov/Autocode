@@ -62,6 +62,12 @@ const SPAWN_GRACE = 120_000
 // (1.6.6)
 const STOP_AGAIN = 60_000
 const STOP_AGAIN_MAX = 3_600_000
+
+// A run's states once it is over, as SQL has them (skipped: it never was).
+const ENDED = "('succeeded', 'failed', 'cancelled')"
+
+// Why a run is cancelled that nobody cancelled (1.6.8).
+const SESSION_GONE = "its session was deleted in OpenCode"
 // the deletion of a failed run's session that got no answer, or failed, is
 // asked again this much later (1.6.7)
 const DROP_AGAIN = 3_600_000
@@ -102,12 +108,15 @@ export interface JobsDeps {
   // the prompts and the compactions that wait for a session's host are not
   // sent any more
   takeBack: (session: string) => void
+  // an instruction that its host has not fetched is not sent any more
+  unsend: (instruction: string) => void
   // agent.run_keep_failed for a run's ID, in milliseconds; null: forever
   keepFailed: (run: string) => number | null
   // a session is at work though its turn's start was not heard
   atWork: (session: string) => void
-  // a message from autocode to an agent, or an inbox item for the owner
-  tell: (to: string, subject: string, text: string) => void
+  // a message from autocode to an agent, or an inbox item for the owner;
+  // `but`: who of them is not told (the owner or an agent: it did it)
+  tell: (to: string, subject: string, text: string, but?: string | null) => void
   alert: (title: string, body: string) => void
   // the run's spend so far, all its days
   spent: (agent: string) => number
@@ -1081,8 +1090,18 @@ export class Jobs {
         this.fail(run, "the session could not start: the host did not answer")
     }
     for (const run of this.db
-      .query("SELECT * FROM runs WHERE state = 'running'")
+      .query(
+        "SELECT r.*, s.deleted_at AS session_gone FROM runs r " +
+          "LEFT JOIN sessions s ON s.id = r.session_id " +
+          "WHERE r.state = 'running'",
+      )
       .all() as any[]) {
+      // (as an upgrade from 1.6.7 finds it; else it ended at the plugin's
+      // word of the deletion)
+      if (run.session_gone) {
+        this.cancelled(run, null, SESSION_GONE)
+        continue
+      }
       const job = this.row(run.job)
       const limit = this.limits(run, job).timeout
       if (now - run.started_at >= limit) {
@@ -1114,13 +1133,14 @@ export class Jobs {
       } catch {}
     }
     /*
-     * A spawn that answered after its run failed: the session it made is
-     * removed (nothing else knows it).
+     * A spawn that answered after its run failed or was cancelled: the
+     * session it made is removed (nothing else knows it).
      */
     for (const run of this.db
       .query(
-        "SELECT * FROM runs WHERE state = 'failed' AND session_id IS NULL " +
-          "AND instruction_id IS NOT NULL AND removed = 0",
+        "SELECT * FROM runs WHERE state IN ('failed', 'cancelled') " +
+          "AND session_id IS NULL AND instruction_id IS NOT NULL " +
+          "AND removed = 0",
       )
       .all() as any[]) {
       const done = this.d.instruction(run.instruction_id)
@@ -1328,7 +1348,7 @@ export class Jobs {
     const run = this.db
       .query(
         "SELECT * FROM runs WHERE session_id = ? " +
-          "AND state IN ('succeeded', 'failed') AND removed = 0",
+          `AND state IN ${ENDED} AND removed = 0`,
       )
       .get(session) as any
     if (!run) return
@@ -1448,7 +1468,7 @@ export class Jobs {
         this.db
           .query(
             "SELECT id FROM runs WHERE session_id = ? AND turn_open = 1 " +
-              "AND state IN ('succeeded', 'failed')",
+              `AND state IN ${ENDED}`,
           )
           .get(session) as { id: string } | null
       )?.id ?? undefined
@@ -1684,6 +1704,129 @@ export class Jobs {
               `it on the Jobs page or ${by}.`,
     )
     this.end(run, keep === 0, stopped)
+  }
+
+  /*
+   * Cancels a run that starts or works (1.6.8; the owner, 2026-12-23:
+   * "message autocode engineer to implement that", of "a way to end a run
+   * without waiting out its time limit"). The owner cancels any; an agent
+   * (`by`) one that it started, and one whose cost counts for it: a run of
+   * a job that it set, whoever started that. An agent says why.
+   */
+  cancel(id: string, by: string, body: any) {
+    const b = body ?? {}
+    if (typeof b !== "object" || Array.isArray(b))
+      throw new AutocodeError("bad_request", "the body must be an object")
+    onlyFields(b, ["text"])
+    if (b.text !== undefined && typeof b.text !== "string")
+      throw new AutocodeError("bad_request", "text must be a string")
+    // (an agent may name a run of its own job by the job's short name)
+    const run =
+      this.runRow(id) ?? (by === "owner" ? null : this.runRow(`${by}:${id}`))
+    if (!run) throw new AutocodeError("no_run", `no run ${id}`, 404)
+    if (by !== "owner") {
+      if (run.id === by)
+        throw new AutocodeError(
+          "forbidden",
+          "this is your own run: end it with finish",
+          403,
+        )
+      const started = (run.how ?? "agent") === "agent" && run.started_by === by
+      if (!started && run.bill_to !== by)
+        throw new AutocodeError(
+          "forbidden",
+          `the run ${run.id} is none of yours: an agent cancels the runs ` +
+            "that it started, and those of the jobs that it set",
+          403,
+        )
+    }
+    const why = String(b.text ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500)
+    if (!why && by !== "owner")
+      throw new AutocodeError(
+        "bad_request",
+        "say why the run is cancelled (text)",
+      )
+    if (run.state !== "starting" && run.state !== "running") {
+      const how = run.state === "succeeded" || run.state === "failed"
+      const at = localTime(run.ended_at ?? run.started_at, this.d.tz())
+      throw new AutocodeError(
+        "run_over",
+        `the run ${run.id} is over: it ${how ? "" : "was "}${run.state} at ` +
+          `${at}${run.reason ? ` (${run.reason})` : ""}`,
+        409,
+      )
+    }
+    this.cancelled(run, by, why)
+    return this.runView(this.runRow(run.id))
+  }
+
+  /*
+   * A session was deleted in OpenCode: the run that worked in it is over
+   * (1.6.8; through 1.6.7 it counted as working until its time limit, held
+   * one of its job's places, and failed then), and the record of a run that
+   * had ended has no session any more.
+   */
+  sessionGone(session: string) {
+    for (const run of this.db
+      .query("SELECT * FROM runs WHERE session_id = ? AND removed = 0")
+      .all(session) as any[]) {
+      if (run.state === "running") {
+        this.cancelled(run, null, SESSION_GONE)
+        continue
+      }
+      if (run.turn_open) this.lastTurnEnded(run, true)
+      this.gone(run.id)
+    }
+  }
+
+  /*
+   * A run is over before its time: the owner or an agent (`by`) cancelled
+   * it, or its session was deleted in OpenCode (`by` null). That is no
+   * failure: nobody is alerted, and nothing is kept to be looked into. Its
+   * destination is told, but for the one who cancelled it. The session of
+   * a cancelled run is interrupted, its Subagents first, and then goes as a
+   * succeeded run's does (`end`); a session that its host has not been
+   * asked for, or not fetched the word of, is not made.
+   */
+  private cancelled(run: any, by: string | null, why: string) {
+    const job = this.row(run.job)
+    const cost = this.d.spent(run.id)
+    const now = this.d.now()
+    const who = by === "owner" ? "the owner" : by
+    const reason = who ? `by ${who}${why ? `: ${why}` : ""}` : why
+    // (stopped_at: a later stop of its session is told to nobody)
+    this.db
+      .query(
+        "UPDATE runs SET state = 'cancelled', reason = ?, ended_at = ?, " +
+          "cost = ?, stopped_at = ? WHERE id = ?",
+      )
+      .run(reason, now, cost, now, run.id)
+    this.d.history.record("run.cancelled", {
+      data: { id: run.id, job: run.job, by, reason: why || null },
+    })
+    const said = who
+      ? `${by === "owner" ? "The owner" : `Agent ${by}`} cancelled it` +
+        (why ? `: ${why.replace(/\.$/, "")}` : "")
+      : "Its session was deleted in OpenCode"
+    try {
+      this.d.tell(
+        this.dest(run, job),
+        `run ${run.id} was cancelled`,
+        `${said}. It cost $${cost.toFixed(2)} so far.`,
+        by,
+      )
+    } catch {}
+    if (!run.session_id && run.instruction_id) this.d.unsend(run.instruction_id)
+    const host = this.hostOf(run, job)
+    // (one that the host does not take within the minute is dropped, and
+    // sent again when a turn still runs there: lastTurns)
+    if (by && host && run.session_id)
+      this.d.enqueue(host, "interrupt", { session: run.session_id }, STOP_AGAIN)
+    this.end(run, !!by && this.deletes(run, job), !!by)
+    if (!by) this.gone(run.id)
   }
 
   /*

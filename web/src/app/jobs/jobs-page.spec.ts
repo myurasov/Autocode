@@ -6,7 +6,8 @@
  * form (collapsed; its fields, defaults, the body it sends, the server's
  * error), filled by Edit; a job's sub-row (1.4.0: its prompt, and its runs,
  * newest first: who started them, state, times, cost, result folded at 200
- * characters, reason) with Delete Session for a failed run's kept session;
+ * characters, reason) with Cancel Run for one that works (1.6.8) and Delete
+ * Session for a failed run's kept session;
  * a run's sub-row (the prompt it was sent, its whole result); the deleted
  * jobs' row; "Updated" in the footer; and the 10 s refresh (one at a time).
  */
@@ -1245,6 +1246,79 @@ describe('JobsPage', () => {
       expect(page.querySelector('tr[data-job="mail"]')).toBeNull();
     } finally {
       confirm.mockRestore();
+    }
+  });
+
+  // 1.6.8 (the owner, 2026-12-23: a way to end a run, "implement that").
+  it('Cancel Run asks for the reason, then ends a run that starts or works', async () => {
+    const id = 'team:nightly:2026-11-08T03:00';
+    const works: Run = {
+      ...RUNS[1]!,
+      id,
+      state: 'running',
+      reason: null,
+      ended: null,
+      session_kept: false,
+    };
+    const runs = [
+      { ...works, id: 'team:nightly:2026-11-08T04:00', state: 'starting' },
+      works,
+      RUNS[1]!,
+    ] as Run[];
+    const page = await open(jobs(), runs);
+    await show(page, 'team:nightly', runs);
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null);
+    try {
+      // one that has ended has no such button, one that starts has it
+      expect(button(run(page, RUNS[1]!.id), 'Cancel Run')).toBeUndefined();
+      expect(button(run(page, runs[0]!.id), 'Cancel Run')).toBeDefined();
+      button(run(page, id), 'Cancel Run')!.click();
+      expect(prompt).toHaveBeenCalledWith(
+        `Cancel run ${id}?\n\nOK ends it now: its turn is interrupted, and ` +
+          'no result comes. Its session is deleted, unless the job keeps ' +
+          'its sessions.\n\nWhy (optional):',
+        '',
+      );
+      http.expectNone((r) => r.url.endsWith('/cancel'));
+      prompt.mockReturnValue(' the wrong brief ');
+      button(run(page, id), 'Cancel Run')!.click();
+      const post = http.expectOne(
+        '/v1/runs/team%3Anightly%3A2026-11-08T03%3A00/cancel',
+      );
+      expect(post.request.method).toBe('POST');
+      expect(post.request.body).toEqual({ text: 'the wrong brief' });
+      const over = {
+        ...works,
+        state: 'cancelled',
+        reason: 'by the owner: the wrong brief',
+        ended: '2026-11-08T03:10:00.000Z',
+      } as Run;
+      post.flush({ run: over });
+      await settle(fixture);
+      load(jobs(), [runs[0]!, over, RUNS[1]!], 'team:nightly');
+      await settle(fixture);
+      expect(notice(page)).toBe(`Cancelled run ${id}.`);
+      const row = run(page, id);
+      expect(text(row.querySelector('.state'))).toBe('Cancelled');
+      expect(text(row.querySelector('.reason'))).toBe(
+        'by the owner: the wrong brief',
+      );
+      expect(button(row, 'Cancel Run')).toBeUndefined();
+      // the button's click did not open the run
+      expect(page.querySelector('tr.run-detail')).toBeNull();
+      // nothing typed: no text is sent
+      prompt.mockReturnValue('  ');
+      button(run(page, runs[0]!.id), 'Cancel Run')!.click();
+      const bare = http.expectOne((r) => r.url.endsWith('/cancel'));
+      expect(bare.request.body).toEqual({});
+      // it ended meanwhile: the server's words are shown
+      apiError(bare, 409, 'run_over', 'the run is over: it succeeded');
+      await settle(fixture);
+      load(jobs(), runs, 'team:nightly');
+      await settle(fixture);
+      expect(text(page)).toContain('the run is over: it succeeded');
+    } finally {
+      prompt.mockRestore();
     }
   });
 

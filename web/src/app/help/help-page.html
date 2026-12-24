@@ -2304,12 +2304,18 @@ autocode job set daily-report --host HOST --model MODEL \
         The runs. The columns: Run, Started By, Model with its effort (what
         the run started with: a job set again later does not change them),
         State, Started, Ended, Cost, Result and Reason (why a run failed or
-        was skipped).
+        was skipped; who cancelled it, and why).
       </li>
       <li>
         A click on a run's row opens it: the prompt that the run was sent,
         whole, and its whole result. A run from before 1.4.0 has no prompt
         kept.
+      </li>
+      <li>
+        Cancel Run, in the row of a run that is starting or running, ends it
+        at once, with no result: its turn is interrupted, and its place in
+        the job is free. It asks why (optional). A run also counts as
+        cancelled when its session is deleted in OpenCode.
       </li>
       <li>
         A failed run's session is kept for a day; Delete Session in its row
@@ -3505,6 +3511,10 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
         <tr>
           <td><code>autocode job run NAME [--text T]</code></td>
           <td>start a run now, with text added to its prompt</td>
+        </tr>
+        <tr>
+          <td><code>autocode job cancel RUN [--text WHY]</code></td>
+          <td>end a run now, with no result</td>
         </tr>
         <tr>
           <td><code>autocode job runs [NAME]</code></td>

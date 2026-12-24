@@ -597,6 +597,7 @@ describe('HelpPage', () => {
       'autocode settings unset KEY [--agent ID | --match PATTERN]',
       'autocode token rotate AGENT',
       'autocode token rotate --admin / --consumer',
+      'autocode job cancel RUN [--text WHY]',
       'autocode job delete-session RUN',
       'autocode messages read ID',
     ])

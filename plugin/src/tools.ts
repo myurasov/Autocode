@@ -31,6 +31,7 @@ export interface MeInput {
     | "compact"
     | "jobs"
     | "run"
+    | "cancel"
     | "finish"
     | "job_show"
     | "job_set"
@@ -80,7 +81,9 @@ export const ME_TOOL = {
     "your session after this turn), jobs (the jobs you can run), " +
     "job_show (job: one whole, with every setting, its prompt, and when " +
     "and by whom it was last changed), run (job, " +
-    "text: start a run; its result comes to you), finish (result: a run of " +
+    "text: start a run; its result comes to you), cancel (id: a run that " +
+    "you started, or one of a job of yours; text: why): it ends at once, " +
+    "with no result; finish (result: a run of " +
     "a job ends with it), job_set (job, model, prompt, trigger, run_usd; " +
     "optional host, to, timeout, variant, opencode_agent, keep_session, " +
     "max_runs, description: set a job of your own, <your ID>:<job>; of " +
@@ -104,6 +107,7 @@ export const ME_TOOL = {
           "compact",
           "jobs",
           "run",
+          "cancel",
           "finish",
           "job_show",
           "job_set",
@@ -174,7 +178,9 @@ export const ME_TOOL = {
       },
       text: {
         type: "string",
-        description: "run: added to the job's prompt, marked as yours",
+        description:
+          "run: added to the job's prompt, marked as yours; cancel: why, in " +
+          "a line",
       },
       result: {
         type: "string",
@@ -184,7 +190,7 @@ export const ME_TOOL = {
         type: "string",
         description:
           "register: your agent ID, like project:role:name (letters, " +
-          "digits, - _ . :); rename: your new ID",
+          "digits, - _ . :); rename: your new ID; cancel: the run's ID",
       },
       description: {
         type: "string",
@@ -647,6 +653,27 @@ export async function runMe(
         "from autocode (result of run ...)."
       )
     }
+    // 1.6.8: a run that is not wanted any more
+    case "cancel": {
+      const id = input.id?.trim()
+      const text = input.text?.trim()
+      if (!id)
+        return (
+          "error: cancel needs id, the run's ID (action=status lists your " +
+          "runs of today)"
+        )
+      if (!text) return "error: cancel needs text: why, in a line"
+      const { run } = await call(
+        "POST",
+        `/v1/runs/${encodeURIComponent(id)}/cancel`,
+        { text },
+      )
+      return (
+        `Cancelled run ${run.id}: its place is free, its session is ` +
+        "stopped, and no result of it comes. It cost " +
+        `$${Number(run.cost ?? 0).toFixed(2)} so far.`
+      )
+    }
     case "job_show": {
       if (!input.job) return "error: job_show needs the job's name"
       const res = await call("GET", `/v1/jobs/${encodeURIComponent(input.job)}`)
@@ -765,8 +792,8 @@ export async function runMe(
     default:
       return (
         "error: action must be register, unregister, status, discover, " +
-        "help, compact, jobs, run, finish, job_set, job_delete, rename or " +
-        "model"
+        "help, compact, jobs, run, cancel, finish, job_show, job_set, " +
+        "job_delete, rename or model"
       )
   }
 }

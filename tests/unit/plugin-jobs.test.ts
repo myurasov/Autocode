@@ -341,6 +341,66 @@ describe("autocode_me jobs, run and finish", () => {
 })
 
 // The owner, 2026-11-09 (rc2): agents set jobs of their own.
+/*
+ * 1.6.8 (the owner, 2026-12-23: "message autocode engineer to implement
+ * that", of a way to end a run without waiting out its time limit).
+ */
+describe("autocode_me cancel", () => {
+  test("is described, with the run's ID and why", () => {
+    const { action, id, text } = ME_TOOL.input.properties as any
+    expect(action.enum).toContain("cancel")
+    expect(ME_TOOL.description).toContain(
+      "cancel (id: a run that you started, or one of a job of yours; text: " +
+        "why): it ends at once, with no result",
+    )
+    expect(id.description).toContain("cancel: the run's ID")
+    expect(text.description).toContain("cancel: why, in a line")
+  })
+
+  test("cancels a run by its ID, with why; the answer says what it cost", async () => {
+    const calls: any[] = []
+    const id = "team:lead:review:2026-10-28T12:00.2"
+    const call = (async (method: string, path: string, body?: unknown) => {
+      calls.push([method, path, body])
+      return { run: { id, state: "cancelled", cost: 1.234 } }
+    }) as any
+    expect(
+      await runMe(
+        { action: "cancel", id: ` ${id} `, text: " moved to b7 " } as any,
+        call,
+      ),
+    ).toBe(
+      `Cancelled run ${id}: its place is free, its session is stopped, and ` +
+        "no result of it comes. It cost $1.23 so far.",
+    )
+    expect(calls).toEqual([
+      [
+        "POST",
+        "/v1/runs/team%3Alead%3Areview%3A2026-10-28T12%3A00.2/cancel",
+        { text: "moved to b7" },
+      ],
+    ])
+  })
+
+  test("without the ID or the reason it says what is missing", async () => {
+    const none = (async () => {
+      throw new Error("no call")
+    }) as any
+    expect(await runMe({ action: "cancel", text: "x" } as any, none)).toBe(
+      "error: cancel needs id, the run's ID (action=status lists your runs " +
+        "of today)",
+    )
+    // a run's ID in `job`, where the other actions have the job's name
+    expect(
+      await runMe({ action: "cancel", job: "mail", text: "x" } as any, none),
+    ).toContain("error: cancel needs id")
+    for (const text of [undefined, "", "  "])
+      expect(
+        await runMe({ action: "cancel", id: "mail:1", text } as any, none),
+      ).toBe("error: cancel needs text: why, in a line")
+  })
+})
+
 describe("autocode_me job_set and job_delete", () => {
   const call = (answers: Record<string, unknown>, calls: any[] = []) =>
     (async (method: string, path: string, body?: unknown) => {

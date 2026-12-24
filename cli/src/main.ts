@@ -152,6 +152,8 @@ Jobs
                              its runs may work at the same time; 1)
   job list                   the jobs, with their next and last runs
   job run NAME [--text TEXT]
+  job cancel RUN [--text WHY]
+                             end a run now, with no result
                              start a run now
   job runs [NAME]            the runs: who started each, state, cost, result
   job delete NAME            delete a job

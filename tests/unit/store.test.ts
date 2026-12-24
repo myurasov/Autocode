@@ -1634,9 +1634,8 @@ describe("store", () => {
     run("heir", "mail", { session: "ses_heir" })
     old.close()
 
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 43))
     expect(schemaVersion(db)).toBe(43)
-    expect(MIGRATIONS.length).toBe(43)
     expect(
       db.query("SELECT name, changed_by FROM jobs ORDER BY name").all(),
     ).toEqual([
@@ -1699,6 +1698,82 @@ describe("store", () => {
         .all() as { detail: string }[]
     ).map((step) => step.detail)
     expect(plan.join(" ")).toContain("runs_drop")
+    db.close()
+  })
+
+  /*
+   * 44 (1.6.8; the owner, 2026-12-23: "message autocode engineer to
+   * implement that", of a way to end a run): the table is built anew, since
+   * SQLite cannot change its CHECK in place.
+   */
+  test("migration 44: a run may be cancelled; every run stays as it was, with its row ID, and so do the indexes", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 43))
+    const columns = (db: ReturnType<typeof openStore>) =>
+      (db.query("PRAGMA table_info(runs)").all() as any[]).map(
+        ({ cid: _, ...column }) => column,
+      )
+    const indexes = (db: ReturnType<typeof openStore>) =>
+      db
+        .query(
+          "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'runs' " +
+            "AND type = 'index' AND sql IS NOT NULL ORDER BY name",
+        )
+        .all()
+    const before = columns(old)
+    const wanted = indexes(old)
+    expect(wanted.length).toBeGreaterThan(5)
+    // each column with a value of its own; the rows not in their IDs' order
+    const names = before.map((c) => c.name as string)
+    const states = ["running", "succeeded", "failed", "skipped", "starting"]
+    states.forEach((state, n) => {
+      const row = before.map((c, i) =>
+        c.name === "state"
+          ? state
+          : c.name === "id"
+            ? `job:${9 - n}`
+            : c.type === "TEXT"
+              ? `${c.name} ${n}`
+              : c.type === "REAL"
+                ? n + i / 100
+                : n * 100 + i,
+      )
+      old.run(
+        `INSERT INTO runs (rowid, ${names.join(", ")}) ` +
+          `VALUES (${n * 7 + 1}, ${names.map(() => "?").join(", ")})`,
+        row as any[],
+      )
+    })
+    // and one with nothing but what it must have
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('bare', 'job', 'owner', 'failed', 5)",
+    )
+    const rows = (db: ReturnType<typeof openStore>) =>
+      db.query("SELECT rowid, * FROM runs ORDER BY rowid").all()
+    const kept = rows(old)
+    expect(kept).toHaveLength(6)
+    const cancel = "UPDATE runs SET state = 'cancelled' WHERE id = 'job:9'"
+    expect(() => old.run(cancel)).toThrow("CHECK")
+    old.close()
+
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(44)
+    expect(MIGRATIONS.length).toBe(44)
+    expect(rows(db)).toEqual(kept)
+    expect(columns(db)).toEqual(before)
+    expect(indexes(db)).toEqual(wanted)
+    db.run(cancel)
+    expect(() =>
+      db.run("UPDATE runs SET state = 'stopped' WHERE id = 'job:8'"),
+    ).toThrow("CHECK")
+    expect(
+      db
+        .query(
+          "SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%_new'",
+        )
+        .get(),
+    ).toEqual({ n: 0 })
     db.close()
   })
 

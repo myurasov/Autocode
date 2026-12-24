@@ -101,8 +101,11 @@ describe("the version", () => {
     // information about our jobs.", and "yes" to building and releasing
     // it): an agent reads its job whole, a job changes only in what is
     // named, the owner's edits are not lost
-    expect(RELEASE).toBe("1.6.7")
-    expect(versionOf(RELEASE, "164")).toBe("1.6.7-build164")
+    // 1.6.8 (the owner, 2026-12-23: "message autocode engineer to
+    // implement that", of a way to end a run): a run can be cancelled,
+    // and one whose session was deleted ends at once
+    expect(RELEASE).toBe("1.6.8")
+    expect(versionOf(RELEASE, "165")).toBe("1.6.8-build165")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

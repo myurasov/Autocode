@@ -437,8 +437,15 @@ export interface Run {
   model_name?: string | null;
   variant?: string | null;
   session: string | null;
-  state: 'starting' | 'running' | 'succeeded' | 'failed' | 'skipped';
-  // why it failed or was skipped
+  // cancelled (1.6.8): somebody ended it, or deleted its session
+  state:
+    | 'starting'
+    | 'running'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | 'skipped';
+  // why it failed or was skipped; who cancelled it, and why
   reason: string | null;
   result: string | null;
   cost: number;
@@ -918,6 +925,18 @@ export class Api {
   async run(id: string): Promise<RunDetail> {
     return (
       await this.call(this.http.get<{ run: RunDetail }>(`/v1/runs/${path(id)}`))
+    ).run;
+  }
+
+  // Ends a run now, with no result (1.6.8); `text`: why.
+  async cancelRun(id: string, text?: string): Promise<Run> {
+    return (
+      await this.call(
+        this.http.post<{ run: Run }>(
+          `/v1/runs/${path(id)}/cancel`,
+          text ? { text } : {},
+        ),
+      )
     ).run;
   }
 

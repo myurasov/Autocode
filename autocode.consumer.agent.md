@@ -545,6 +545,12 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   and of which cap when the job has one);
   `autocode me --json` has them as `cost.runs_today`, the 200 newest at
   most.
+- `action=cancel id=RUN text=WHY` ends a run that you started, or one of
+  a job of yours, when you do not want it any more: its place in the job
+  is free at once, its session is stopped, and no result of it comes. It
+  does not count as failed. Do not delete a run's session for that, and
+  do not raise `max_runs` to get past runs that nobody wants.
+  `action=status` lists your runs of today with their IDs.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
   model=... prompt=... trigger=... run_usd=...` (optional `host`, your own
   folder by default; `to`, you by default; `timeout`, `variant`,

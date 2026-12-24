@@ -818,9 +818,9 @@ test("the reference has the operator's procedures and one answer each", () => {
   expect(text).not.toMatch(/Unregistered by[^.]*when its session is deleted/)
   // an older binary refuses a newer database: the backup is needed
   expect(text).toContain("newer than this autocode knows")
-  // no command stops one agent's turn or one run
+  // no command stops one agent's turn; one run is cancelled (1.6.8)
   expect(text).toContain("No Autocode command interrupts the turn of one agent")
-  expect(text).toContain("No command stops one run")
+  expect(text).toContain("**To end one run now,** cancel it")
   // the web UI has tabs, not pages
   expect(text).not.toMatch(
     /\b(Agents|Hosts|Wakes|Jobs|Locks|Messages|Settings) page\b/,
@@ -1685,6 +1685,40 @@ test("the reference says how an agent reads and changes a job, what the owner's 
       "proposal of it.",
     "A `job_set` that would undo an edit you have not seen is refused " +
       "(`job_changed`) and says what the owner set",
+  ])
+    expect(guide, part).toContain(part)
+})
+
+/*
+ * 1.6.8 (the owner, 2026-12-23: "message autocode engineer to implement
+ * that", of a way to end a run without waiting out its time limit).
+ */
+test("the reference and the guide say how a run is cancelled, what comes of it, and what a deleted session means", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**A run can be cancelled** (1.6.8), also before its session has " +
+      "started: **Cancel Run** on the Jobs tab, or `autocode job cancel " +
+      "RUN [--text WHY]`. An agent cancels a run that it started, or one " +
+      "of a job that it set, with `autocode_me action=cancel id=RUN " +
+      "text=WHY`.",
+    "It does not count as failed, so you get no alert.",
+    "The one that waits for the result gets `run ID was cancelled`, with " +
+      "who did it, why, and what the run cost.",
+    "Runs that the cancelled run had started go on.",
+    "**When you delete the session of a run in OpenCode while it works, " +
+      "the run is cancelled as well.**",
+    "**To end one run now,** cancel it",
+    "`run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`)",
+    "| `run_over` | `job cancel`, or `action=cancel`: the run has ended " +
+      "already.",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("No command stops one run")
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "`action=cancel id=RUN text=WHY` ends a run that you started, or one " +
+      "of a job of yours, when you do not want it any more",
+    "Do not delete a run's session for that",
   ])
     expect(guide, part).toContain(part)
 })

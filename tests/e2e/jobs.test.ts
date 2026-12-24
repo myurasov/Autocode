@@ -13,7 +13,9 @@
  * Since 1.6.7 an agent reads its job whole, changes only what it names, does
  * not undo an edit of the owner's unseen, and is refused an effort that
  * OpenCode does not list for the model; a failed run's session is deleted
- * after agent.run_keep_failed, unless somebody typed into it.
+ * after agent.run_keep_failed, unless somebody typed into it. Since 1.6.8 an
+ * agent cancels a run in the middle of its work, and a run whose session
+ * somebody deletes is over.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -61,6 +63,7 @@ afterAll(async () => {
     `${job}-asks`,
     `${job}-effort`,
     `${job}-failed`,
+    `${job}-cancel`,
     `${starter?.id}:own-${run}`,
     `${starter?.id}:edits-${run}`,
   ])
@@ -803,6 +806,110 @@ describe("jobs across machines", () => {
       `Job ${full} is changed:\n- run_usd: 5, now 1\n- max_runs: 2, now 3\n`,
     )
   }, 300_000)
+
+  /*
+   * 1.6.8 (the owner, 2026-12-23: "message autocode engineer to implement
+   * that", of a way to end a run without waiting out its time limit).
+   */
+  test("an agent cancels a run in the middle of a command: it stops, and its session goes; a run whose session somebody deletes ends at once, and its starter is told", async () => {
+    const name = `${job}-cancel`
+    const oc = new OpenCode(nodes.at(-1)!)
+    const there = (session: string) =>
+      oc.getSession(session).catch(() => undefined)
+    const me = (args: Record<string, unknown>) =>
+      callTool(starter.oc, starter.session, "autocode_me", args)
+    const recorded = async (id: string) =>
+      (await admin("GET", `/v1/runs/${enc(id)}`)).run as any
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Hold ${run}.`,
+      trigger: "fire-only",
+      max_runs: 2,
+    })
+    // a run whose turn runs a command that would take a minute
+    const working = async () => {
+      await new FakeModel(oc.node).script(
+        [
+          {
+            match: `Hold ${run}.`,
+            tool_calls: [
+              {
+                name: "shell",
+                arguments: { command: "sleep 60", description: "hold" },
+              },
+            ],
+          },
+        ],
+        true,
+      )
+      const said = await me({ action: "run", job: name })
+      const id = /Started run (\S+);/.exec(said)?.[1] ?? said
+      return until(
+        async () => {
+          const r = await recorded(id)
+          if (r.state !== "running" || !r.session) return undefined
+          const said = await oc.messages(r.session)
+          return JSON.stringify(said).includes("sleep 60") ? r : undefined
+        },
+        { timeoutMs: 60_000, intervalMs: 300, what: `${id} to work` },
+      )
+    }
+
+    const one = await working()
+    expect(await me({ action: "cancel", id: one.id })).toContain(
+      "error: cancel needs text",
+    )
+    const at = Date.now()
+    expect(
+      await me({ action: "cancel", id: one.id, text: "not needed" }),
+    ).toContain(`Cancelled run ${one.id}: its place is free`)
+    expect(await recorded(one.id)).toMatchObject({
+      state: "cancelled",
+      reason: `by ${starter.id}: not needed`,
+      result: null,
+    })
+    await until(async () => !(await there(one.session)), {
+      timeoutMs: 30_000,
+      intervalMs: 300,
+      what: "the cancelled run's session deleted",
+    })
+    // not at the end of the command
+    expect(Date.now() - at).toBeLessThan(45_000)
+    expect(await me({ action: "cancel", id: one.id, text: "again" })).toContain(
+      "run_over",
+    )
+
+    const two = await working()
+    await oc.deleteSession(two.session)
+    const over = await until(
+      async () => {
+        const r = await recorded(two.id)
+        return r.state === "running" ? undefined : r
+      },
+      { timeoutMs: 15_000, intervalMs: 200, what: `${two.id} to end` },
+    )
+    expect(over).toMatchObject({
+      state: "cancelled",
+      reason: "its session was deleted in OpenCode",
+    })
+    const told = async () =>
+      (
+        (
+          await admin(
+            "GET",
+            `/v1/history?kind=injection.sent&agent=${enc(starter.id)}`,
+          )
+        ).history as any[]
+      ).some((h) =>
+        JSON.stringify(h.data.header).includes(`run ${two.id} was cancelled`),
+      )
+    await until(told, { timeoutMs: 30_000, what: "the starter to be told" })
+    // neither is a failure: no alert names them
+    const items = (await admin("GET", "/v1/inbox")).items as any[]
+    for (const r of [one, two])
+      expect(items.filter((i) => i.title.includes(r.id))).toEqual([])
+  }, 240_000)
 
   /*
    * 1.6.7 (the owner, 2026-12-23: "yes" to one day in place of "until the

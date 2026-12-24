@@ -1251,6 +1251,69 @@ export const MIGRATIONS: string[] = [
   WHERE state IN ('starting', 'running');
   CREATE INDEX runs_drop ON runs (drop_at) WHERE drop_at IS NOT NULL;
   `,
+  /*
+   * 44 (1.6.8; the owner, 2026-12-23: "message autocode engineer to
+   * implement that", of a way to end a run): runs.state may be `cancelled`,
+   * a run that somebody ended before its time, or whose session was deleted
+   * in OpenCode. SQLite cannot change a CHECK in place: the table is built
+   * anew, with its rows, their row IDs (the lists go by them) and indexes.
+   */
+  `
+  CREATE TABLE runs_new (
+    id TEXT PRIMARY KEY,
+    job TEXT NOT NULL,
+    started_by TEXT NOT NULL,
+    extra TEXT,
+    session_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('starting', 'running',
+      'succeeded', 'failed', 'cancelled', 'skipped')),
+    reason TEXT,
+    result TEXT,
+    cost REAL NOT NULL DEFAULT 0,
+    instruction_id TEXT,
+    ask_id TEXT,
+    removed INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    how TEXT,
+    spawn_host TEXT,
+    spawned_at INTEGER,
+    remove_pending INTEGER NOT NULL DEFAULT 0,
+    bill_to TEXT,
+    timeout_ms INTEGER,
+    run_usd REAL,
+    model TEXT,
+    variant TEXT,
+    prompt TEXT,
+    turn_open INTEGER NOT NULL DEFAULT 0,
+    stopped_at INTEGER,
+    stop_tries INTEGER NOT NULL DEFAULT 0,
+    stop_tried_at INTEGER,
+    drop_at INTEGER,
+    delete_session INTEGER
+  );
+  INSERT INTO runs_new (
+    rowid, id, job, started_by, extra, session_id, state, reason, result,
+    cost, instruction_id, ask_id, removed, started_at, ended_at, how,
+    spawn_host, spawned_at, remove_pending, bill_to, timeout_ms, run_usd,
+    model, variant, prompt, turn_open, stopped_at, stop_tries, stop_tried_at,
+    drop_at, delete_session
+  ) SELECT
+    rowid, id, job, started_by, extra, session_id, state, reason, result,
+    cost, instruction_id, ask_id, removed, started_at, ended_at, how,
+    spawn_host, spawned_at, remove_pending, bill_to, timeout_ms, run_usd,
+    model, variant, prompt, turn_open, stopped_at, stop_tries, stop_tried_at,
+    drop_at, delete_session
+  FROM runs;
+  DROP TABLE runs;
+  ALTER TABLE runs_new RENAME TO runs;
+  CREATE INDEX runs_job ON runs (job, started_at);
+  CREATE INDEX runs_state ON runs (state);
+  CREATE INDEX runs_bill_to ON runs (bill_to);
+  CREATE INDEX runs_turn_open ON runs (turn_open) WHERE turn_open = 1;
+  CREATE INDEX runs_session ON runs (session_id);
+  CREATE INDEX runs_drop ON runs (drop_at) WHERE drop_at IS NOT NULL;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

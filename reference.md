@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.7-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.8-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.7/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.7-build1` runs the release `v1.6.7`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.8/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.8-build1` runs the release `v1.6.8`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.7-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.8-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -362,7 +362,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.7-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.8-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -391,7 +391,7 @@ Each tool takes an `action`.
 
 | Tool | Actions, with their parameters |
 |---|---|
-| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
+| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
 | `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
@@ -1994,7 +1994,7 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
   job's prompt which files are a run's own, for example by the run's ID, which the prompt's last line names; or
   let the runs take a lock (`autocode_lock`) around what they share.
 - **A lower `--max-runs` ends nothing.** When more runs are running than the job now allows, they go on, and no
-  new one starts until fewer are.
+  new one starts until fewer are. To end one, cancel it: see [How a Run Ends](#how-a-run-ends).
 - **An agent reads both numbers** since 1.6.2: `autocode_me action=jobs` lists each job with how many runs it may
   have at a time and how many are running, like `build: Builds a lane (runs at a time: 3; running now: 2)`. A
   run that is starting counts as running. The list has nothing else of a job but its name and description:
@@ -2046,6 +2046,21 @@ turn. That turn is the run's last turn, and it should end right away: the tool's
 - While its last turn runs, the session cannot register itself, and its tools answer that the run has ended.
 - Set the time for one job's runs with a rule for their IDs: `autocode settings set agent.run_stop_after 20s --match
   'JOB:*'`. `0` stops the last turn at once. No agent is told when this setting changes: it is read for runs only.
+
+**A run can be cancelled** (1.6.8), also before its session has started: **Cancel Run** on the Jobs tab, or `autocode
+job cancel RUN [--text WHY]`. An agent cancels a run that it started, or one of a job that it set, with
+`autocode_me action=cancel id=RUN text=WHY`.
+
+- The run ends at once, in the state `cancelled`, and its place in the job is free. It has no result. It does not
+  count as failed, so you get no alert.
+- Its session is interrupted, its Subagents first, and that stop is checked like the one above. Then the session is
+  deleted, unless the job has `--keep-session`.
+- The one that waits for the result gets `run ID was cancelled`, with who did it, why, and what the run cost. Who
+  cancelled it is not told. The list of runs has who and why as the reason.
+- Runs that the cancelled run had started go on. Cancel them too if they are not wanted.
+- **When you delete the session of a run in OpenCode while it works, the run is cancelled as well.** The reason is `its
+  session was deleted in OpenCode`. Through 1.6.7 such a run counted as running until its time limit, and then
+  failed with an alert.
 
 **A kept session is yours, not the run's.** The session of a failed run is kept for a day, and a job with
 `--keep-session` keeps every session. After the run's end Autocode leaves alone what you do there: a turn that you
@@ -2375,6 +2390,7 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode job set NAME --host HOST --model PROVIDER/MODEL --prompt TEXT --trigger TRIGGER [OPTIONS]` | set or replace a job. `OPTIONS` are the other flags of [Define a Job](#define-a-job) |
 | `autocode job list` | the jobs: name, where, model, trigger, next run, last run, who set it |
 | `autocode job run NAME [--text TEXT]` | start a run now |
+| `autocode job cancel RUN [--text WHY]` | end a run now, with no result (1.6.8) |
 | `autocode job runs [NAME]` | the runs: ID, who started each, state, start, the model it started with (its effort in parentheses), cost, and the result or the reason of a failure |
 | `autocode job delete NAME` | delete a job. The history of its runs stays |
 | `autocode job delete-session RUN` | delete the session that an ended run left |
@@ -2483,6 +2499,7 @@ by one kind, or by a group such as `wake.*`.
 | `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7). With a consumer token: a prompt's length alone |
 | `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7; with a consumer token its prompt's length alone) |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
+| `run.cancelled` | a run was cancelled (1.6.8). `by`: `owner` or the agent; empty when its session was deleted in OpenCode. `reason`: why |
 | `run.stopped` | Autocode interrupted the session of a run that had ended (`after`: how long after the run's end). `why`: its last turn worked on (`agent.run_stop_after`, `time limit`, `stop-all`), or a turn began by itself (`after its end`). `tries`: an earlier stop did not take; with `removed`, the session was removed then |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the kept session of a run was deleted, by the owner or, with `by: agent.run_keep_failed`, after its time |
 | `scheduler.error` | the server hit an error while it delivered to an agent; the data says which |
@@ -2530,6 +2547,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_job`, `no_run` | there is no job or run of that name |
 | `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
+| `run_over` | `job cancel`, or `action=cancel`: the run has ended already. The reason says how and when |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
 | `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken, once the agent could have read this |
 | `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
@@ -2777,8 +2795,9 @@ and Graph tabs are days in the server's zone.
 - **A click on a job's row opens it:** a row under it shows the job's prompt and its runs, newest first. One job is
   open at a time, and the page remembers which.
 - The runs: who started it, the model with the effort it started with, state, times, its own cost, result, and
-  why one failed or was skipped. A job set again later does not change what its earlier runs say. **Delete
-  Session** removes the kept session of a failed run.
+  why one failed, was skipped or was cancelled. A job set again later does not change what its earlier runs say.
+  **Cancel Run** ends one that is starting or running, and asks why (optional). **Delete Session** removes the kept
+  session of a failed run.
 - **A click on a run's row opens it:** the prompt that the run was sent, whole, and its whole result. A run from
   before 1.4.0 has no prompt kept.
 - The runs of jobs that were deleted since are under **Deleted jobs**, at the end.
@@ -3379,15 +3398,16 @@ No command recovers it: the database holds only its hash.
 
 For a run of a job:
 
-- **No command stops one run** by its ID. A run stops at its time limit, or when a turn ends past its cost cap.
-- **To end a run now,** make its job's time limit shorter than the run's age. On the Jobs tab, **Edit** the job and
-  set its Time Limit to `1m`. Within seconds the run fails as past its time limit, and its turn is interrupted.
-  Then set the limit back.
+- **To end one run now,** cancel it: **Cancel Run** on the Jobs tab, or `autocode job cancel RUN` (1.6.8). Its turn is
+  interrupted, and its place in the job is free: see [How a Run Ends](#how-a-run-ends).
+- **To end all runs of a job that are older than some time,** make the job's time limit shorter than that. On the Jobs
+  tab, **Edit** the job and set its Time Limit, for example to `20m`. Within seconds these runs fail as past their
+  time limit. Then set the limit back.
 - **To stop new runs** of a job, set it again with another trigger, or delete it: `autocode job delete NAME`.
   Deleting does not stop a run that is running: it goes on, with the time limit and the cost cap it started with.
 - **Stop All** also pauses runs and interrupts their turns. An interrupted run is not finished. It keeps its job
   busy until its time limit, so scheduled runs are recorded as `skipped` meanwhile, unless a later turn finishes it
-  or you end it as above.
+  or you cancel it.
   It also stops the last turn of a run that has called `finish` and still works.
 
 Stop All interrupts turns, those of Subagents too. It does not look for commands that agents left running in the

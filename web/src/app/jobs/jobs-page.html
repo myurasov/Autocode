@@ -4,10 +4,10 @@
   run, model, trigger, next run, destination, last run; Run Now with its text,
   Edit, Delete). A click on a job's row opens a row under it (1.4.0): the
   job's prompt and its runs, newest first (who started each, state, times,
-  cost, result, reason; Delete Session for a failed run's kept session); a
-  click on a run's row opens that run: the prompt it was sent and its whole
-  result. The runs of deleted jobs have a row of their own at the end. And
-  when the lists last loaded.
+  cost, result, reason; Cancel Run for one that works, 1.6.8; Delete Session
+  for a failed run's kept session); a click on a run's row opens that run: the
+  prompt it was sent and its whole result. The runs of deleted jobs have a row
+  of their own at the end. And when the lists last loaded.
 -->
 
 <div class="toolbar">
@@ -507,6 +507,16 @@
             }
           </td>
           <td class="actions">
+            @if (working(r)) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                (click)="cancelRun(r)"
+                title="End this run now, with no result"
+              >
+                Cancel Run
+              </button>
+            }
             @if (r.session_kept) {
               <button
                 type="button"
