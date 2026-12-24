@@ -1314,6 +1314,22 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX runs_session ON runs (session_id);
   CREATE INDEX runs_drop ON runs (drop_at) WHERE drop_at IS NOT NULL;
   `,
+  /*
+   * 45 (1.6.9; seen live on 2026-12-24: the owner went on in an ended run's
+   * session, and two turns of theirs were stopped as the run's work):
+   * runs.taken_at, when somebody first typed into the run's session after
+   * the run's end. The session is theirs from then on. The kept sessions
+   * whose last turn is somebody's were taken by then.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN taken_at INTEGER;
+  UPDATE runs SET taken_at = (
+    SELECT s.turn_started_at FROM sessions s
+    WHERE s.id = runs.session_id AND s.turn_kind = 'owner'
+      AND s.turn_started_at > runs.ended_at)
+  WHERE removed = 0 AND ended_at IS NOT NULL AND session_id IS NOT NULL
+    AND state IN ('succeeded', 'failed', 'cancelled');
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

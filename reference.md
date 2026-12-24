@@ -2071,12 +2071,20 @@ job cancel RUN [--text WHY]`. An agent cancels a run that it started, or one of 
   session was deleted in OpenCode`. Through 1.6.7 such a run counted as running until its time limit, and then
   failed with an alert.
 
-**A kept session is yours, not the run's.** The session of a failed run is kept for a day, and a job with
-`--keep-session` keeps every session. After the run's end Autocode leaves alone what you do there: a turn that you
-start by typing, a goal that you set (`/goal`), and a compaction that you ask for. A turn that begins there in any
-other way is the run's work going on by itself, for example when a command that the run left in the background ends,
-or when a Subagent's result comes. Autocode stops such a turn at once, and History has `run.stopped` with
-`why: after its end`. A session that you register as an agent is that agent's from then on.
+**What you type into a run's session while it works is part of the run.** The run ends with the turn that answers you,
+unless something of it still works in the background, and that answer is its result.
+
+**A kept session is yours once you type there after the run's end.** The session of a failed run is kept for a day, and
+a job with `--keep-session` keeps every session.
+
+- **Until then, what begins there by itself is the run's work going on:** for example when a command that the run left
+  in the background ends, or when a Subagent's result comes. Autocode stops such a turn at once, and History has
+  `run.stopped` with `why: after its end`.
+- **From your first prompt on, Autocode stops nothing there any more** (1.6.9), also not the turns that begin by
+  themselves later, such as with the result of a Subagent that you had it start. Nor is the session deleted after its
+  day. A goal that you set (`/goal`) and a compaction that you ask for count as typed. `autocode job runs NAME --json`
+  has the time as `taken`. Through 1.6.8 the turns that began by themselves were stopped all the same.
+- A session that you register as an agent is that agent's from then on.
 
 **A run fails** in one of four ways:
 

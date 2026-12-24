@@ -1605,11 +1605,16 @@ test("the reference says that a run which works on after finish is stopped, how 
     "autocode settings set agent.run_stop_after 20s --match 'JOB:*'",
     "No agent is told when this setting changes: it is read for runs only.",
     // the review: a kept session after its run's end
-    "**A kept session is yours, not the run's.**",
-    "A turn that begins there in any other way is the run's work going on " +
-      "by itself",
+    "**Until then, what begins there by itself is the run's work going " +
+      "on:**",
     "Autocode stops such a turn at once, and History has `run.stopped` " +
       "with `why: after its end`.",
+    // 1.6.9: it is somebody's from the first prompt that they type there
+    "**What you type into a run's session while it works is part of the " +
+      "run.**",
+    "**A kept session is yours once you type there after the run's end.**",
+    "**From your first prompt on, Autocode stops nothing there any more** " +
+      "(1.6.9), also not the turns that begin by themselves later",
     "| `agent.run_stop_after` | `1m` |",
     "| `run.stopped` | Autocode interrupted the session of a run that had " +
       "ended",
@@ -1772,8 +1777,8 @@ test("the reference says how long a failed run's session is kept, how to keep on
       "with a message that the plugin cannot tell to be the run's own.",
     'On a host that is marked "no shell values" the plugin cannot look ' +
       "into the session, so it stays",
-    "a turn that you start by typing, a goal that you set (`/goal`), and a " +
-      "compaction that you ask for.",
+    "Nor is the session deleted after its day. A goal that you set " +
+      "(`/goal`) and a compaction that you ask for count as typed.",
     "also a goal (`/goal`) and each round of it (1.6.7) |",
     "A job with `--keep-session` keeps the sessions of its failed runs too.",
     "**At the upgrade to 1.6.7** the sessions of runs that failed more " +

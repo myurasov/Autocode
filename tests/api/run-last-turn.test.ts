@@ -684,6 +684,99 @@ describe("a kept session after its run's end", () => {
     expect(await history("run.stopped")).toEqual([])
   })
 
+  /*
+   * 1.6.9, seen live on 2026-12-24: the owner went on in the kept session
+   * of a run and had it start four Subagents. The first one's result began
+   * a turn by itself, which was stopped, the other three with it. The
+   * notices of those waited there when the owner typed "continue": that
+   * turn was stopped too ("why you keep stopping?").
+   */
+  test("from the first turn that somebody typed there the session is theirs: a turn that begins by itself after it is left alone, whatever started it", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    await turnEnds("succeeded")
+    // a Subagent's result, a turn that OpenCode resumed, and one that the
+    // plugin finds at work when it comes back
+    for (const start of [{ by: "notice", ref: "ses_sub" }, {}]) {
+      t.clock.advance(4 * MIN)
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_run1", ...start },
+      ])
+      t.clock.advance(20 * MIN)
+      expect(of(await sent(), "interrupt")).toEqual([])
+      await turnEnds("succeeded")
+    }
+    await hello(t, HOST, { active: ["ses_run1"] })
+    t.clock.advance(20 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect(await history("run.stopped")).toEqual([])
+    const run = await run_()
+    expect(run.stopped).toBe(null)
+    // it says since when: 10 minutes after the run's end
+    expect(Date.parse(run.taken) - Date.parse(run.ended)).toBe(10 * MIN)
+    expect(
+      (await alerts()).filter((i: any) => i.title.includes("stop")),
+    ).toEqual([])
+  })
+
+  test("a prompt that somebody typed behind OpenCode's notices, which waited there: the turn is theirs, and so is the session", async () => {
+    await kept()
+    await report(t, HOST, [
+      {
+        type: "turn.started",
+        session: "ses_run1",
+        by: "notice",
+        ref: "ses_sub",
+        typed: true,
+      },
+    ])
+    t.clock.advance(20 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    await turnEnds("succeeded")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect(await history("run.stopped")).toEqual([])
+  })
+
+  test("a turn that was stopped before somebody typed there stays stopped; what follows the typed one is theirs", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    await turnEnds()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    await turnEnds("succeeded")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    t.clock.advance(20 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect((await history("run.stopped")).length).toBe(1)
+  })
+
+  test("what somebody typed while the run still worked does not make the session theirs: the run's work after its end is stopped", async () => {
+    await working({ delete_session: false })
+    await turnEnds("interrupted")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    await finished()
+    t.clock.advance(1 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    await turnEnds()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+  })
+
   test("a failed run's kept session: a turn that begins by itself after the time limit is stopped at once", async () => {
     await working({ timeout: "5m" })
     t.clock.advance(5 * MIN)

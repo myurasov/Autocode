@@ -835,6 +835,9 @@ export class Hosts {
     // the ID of the typed prompt that started it, when the plugin says it
     // (1.1.0-rc7)
     prompt?: unknown,
+    // somebody's prompt goes into it, though another input started it: it
+    // waited behind notices of OpenCode's (1.6.9)
+    withTyped?: unknown,
   ) {
     if (!this.fresh(session, at, "started")) return
     /*
@@ -956,7 +959,8 @@ export class Hosts {
     // (a run's own first prompt is no injection, and typed by nobody: one
     // that comes after the run's end, as its host was away, 1.6.7)
     const typed =
-      by === "user" && prompted === null && !isAutocodePrompt(prompt)
+      withTyped === true ||
+      (by === "user" && prompted === null && !isAutocodePrompt(prompt))
     try {
       this.onTurnStarted(session, cause, kind, typed || by === "compaction")
     } catch {}
@@ -1334,6 +1338,7 @@ export class Hosts {
           event.ref,
           typeof event.model === "string" ? event : undefined,
           event.prompt,
+          event.typed,
         )
       } else if (event.type === "work.started") {
         try {

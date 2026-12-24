@@ -214,6 +214,40 @@ describe("what started a turn", () => {
     expect(inputs.starter("ses_b")).toBeUndefined()
   })
 
+  /*
+   * 1.6.9: the notices of stopped Subagents waited in a run's session, and
+   * the owner typed "continue" behind them. The turn counted as one that a
+   * notice started, and was stopped as work of a run that is over.
+   */
+  test("whether somebody typed one of the inputs that wait, behind others too; Autocode's own prompt and a compaction are nobody's", () => {
+    const inputs = new Inputs()
+    const theirs = "msg_01a21e50bc9fABCDefgh123456"
+    expect(inputs.typed("ses_a")).toBe(false)
+    inputs.enqueued("ses_a", "in_1", SUBAGENT)
+    inputs.enqueued("ses_a", "msg_019ac5d1f2e0a1b2c3d4e5f6", USER)
+    inputs.enqueued("ses_a", "in_2", {
+      type: "compaction",
+      payload: {},
+      delivery: "queue",
+    })
+    expect(inputs.typed("ses_a")).toBe(false)
+    inputs.enqueued("ses_a", theirs, USER)
+    expect(inputs.typed("ses_a")).toBe(true)
+    // the starter is named as before: the costs go by it
+    expect(inputs.starter("ses_a")).toEqual({ by: "notice", ref: "ses_c" })
+    expect(inputs.typed("ses_b")).toBe(false)
+    inputs.settled("ses_a", theirs)
+    expect(inputs.typed("ses_a")).toBe(false)
+    // a goal that somebody set is theirs too
+    inputs.enqueued("ses_b", "in_3", SHELL)
+    inputs.enqueued("ses_b", "in_4", {
+      type: "synthetic",
+      payload: { text: "g", metadata: { source: "goal" } },
+      delivery: "queue",
+    })
+    expect(inputs.typed("ses_b")).toBe(true)
+  })
+
   test("a deleted session is forgotten; a lost event stream forgets all; a session's list stays short", () => {
     const inputs = new Inputs()
     inputs.enqueued("ses_a", "in_1", USER)

@@ -1814,6 +1814,9 @@ export default {
                 continue
               if (event.type === "session.inbox.enqueued") {
                 inputs.enqueued(session, data.inboxID, data.item)
+                // what is typed after a stop is no end of a stopped
+                // Subagent's: that turn goes on (1.6.9)
+                if (data.item?.type === "user") stopping.forget(session)
                 continue
               }
               const input = inputs.take(session, data.inboxID)
@@ -1850,6 +1853,7 @@ export default {
                   session,
                   at: Number(event.created) || Date.now(),
                   ...input,
+                  ...(inputs.typed(session) ? { typed: true } : {}),
                 })
               continue
             }
@@ -1908,6 +1912,8 @@ export default {
               // OpenCode's own, a Subagent's result or a shell's end)
               const starter =
                 outcome === "started" ? inputs.starter(session) : undefined
+              // and whether somebody's prompt goes into it, behind another
+              const typed = outcome === "started" && inputs.typed(session)
               // a Subagent's turn is part of its session's turn
               if ((await tokens.root(session).catch(() => session)) !== session)
                 continue
@@ -1985,6 +1991,7 @@ export default {
                       session,
                       at,
                       ...(starter ?? {}),
+                      ...(typed ? { typed } : {}),
                       ...(now?.model
                         ? {
                             model: now.model,

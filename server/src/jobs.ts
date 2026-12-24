@@ -350,6 +350,9 @@ export class Jobs {
       // when Autocode stopped its session, which worked on after the run's
       // end (1.6.6)
       stopped: iso(r.stopped_at),
+      // when somebody went on in its session after the run's end: it is
+      // theirs from then on (1.6.9)
+      ...(r.taken_at ? { taken: iso(r.taken_at) } : {}),
       ...(r.result && r.result.length > MAX_RESULT ? { cut: true } : {}),
       ...(r.ask_id ? { ask: r.ask_id } : {}),
       // whom its cost counts for (the owner, 2026-11-09)
@@ -1418,6 +1421,10 @@ export class Jobs {
    * - a turn that somebody typed (`typed`: a prompt that is not
    *   Autocode's, or a compaction asked for) is theirs. A last turn that
    *   still counted as running ended without its end being said.
+   * - from then on the session is theirs (runs.taken_at, 1.6.9): a turn
+   *   that begins by itself later is their work going on, and is left
+   *   alone. Through 1.6.8 it was stopped, with the Subagents that they
+   *   had started.
    * - any other turn is the run's work going on by itself: the end of a
    *   command it left in the background, a Subagent's result, a turn that
    *   OpenCode resumed, a prompt of Autocode's that was on its way. It is
@@ -1432,12 +1439,18 @@ export class Jobs {
       .get(session) as any
     if (!run) return
     if (typed) {
-      // it is theirs from here on: it is not deleted by itself (1.6.7)
-      if (run.drop_at !== null)
-        this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
+      // it is theirs from here on: nor is it deleted by itself (1.6.7)
+      if (run.drop_at !== null || run.taken_at === null)
+        this.db
+          .query(
+            "UPDATE runs SET drop_at = NULL, " +
+              "taken_at = COALESCE(taken_at, ?) WHERE id = ?",
+          )
+          .run(this.d.now(), run.id)
       if (run.turn_open) this.lastTurnEnded(run)
       return
     }
+    if (run.taken_at !== null) return
     // the last turn itself, found again (its start said twice): watched on
     if (run.turn_open || this.d.agentOf(session)) return
     this.db.query("UPDATE runs SET turn_open = 1 WHERE id = ?").run(run.id)

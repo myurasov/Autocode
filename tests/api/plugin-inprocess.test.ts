@@ -407,9 +407,10 @@ async function startPlugin(
       remove: async (input: any) => {
         calls.push({ kind: "remove", input })
       },
+      // top-level sessions, or a session's Subagents
       list: async (input: {
         directory?: string
-        parentID?: null
+        parentID?: string | null
         limit?: number
       }) => ({
         data: sessions
@@ -417,7 +418,7 @@ async function startPlugin(
             (s) =>
               (input.directory === undefined ||
                 s.directory === input.directory) &&
-              !s.parentID,
+              (s.parentID ?? null) === (input.parentID ?? null),
           )
           .slice(0, input.limit ?? 50)
           .map((s) => ({ id: s.id, location: { directory: s.directory } })),
@@ -1086,6 +1087,97 @@ describe("the plugin in-process, tier 0b", () => {
       kind: "interrupt",
       input: { sessionID: "ses_inj", resume: false },
     })
+  })
+
+  /*
+   * 1.6.9, seen live on 2026-12-24: the owner went on in the kept session
+   * of a run that had ended. Its Subagents had been stopped, their notices
+   * waited there, and the owner's "continue" came behind them: the plugin
+   * named the oldest notice as what started the turn, and it was stopped.
+   */
+  test("a prompt that somebody typed is seen as theirs: behind notices that wait, and soon after the session's Subagents were stopped", async () => {
+    const dir = join(root, "work-169-typed")
+    const fake = await connected(() =>
+      startPlugin(dir, [
+        { id: "ses_kept", directory: dir },
+        { id: "ses_kept_sub", directory: dir, parentID: "ses_kept" },
+        { id: "ses_all", directory: dir },
+        { id: "ses_all_sub", directory: dir, parentID: "ses_all" },
+      ]),
+    )
+    const host = await hostOf(dir)
+    const event = (type: string, session: string, data = {}) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: session, ...data },
+    })
+    let n = 0
+    const input = (session: string, type: "user" | "synthetic") => {
+      const inboxID = `msg_01a21e50bc9fABCDefgh${100000 + ++n}`
+      const item = {
+        type,
+        payload: { text: "x", metadata: { childID: `${session}_sub` } },
+        delivery: "steer",
+      }
+      fake.emit(event("session.inbox.enqueued", session, { inboxID, item }))
+    }
+    const starts = (s: string) =>
+      fake.emit(event("session.execution.started", s))
+    const ends = (s: string) =>
+      fake.emit(event("session.execution.interrupted", s))
+    const cuts = (session: string) =>
+      fake.calls.filter(
+        (c) => c.kind === "interrupt" && c.input.sessionID === session,
+      ).length
+    // the session is interrupted once more; then nothing is on its way
+    const cut = async (session: string, starts: () => void) => {
+      const before = cuts(session)
+      starts()
+      await until(() => cuts(session) > before, {
+        what: `an interrupt of ${session}`,
+      })
+      await Bun.sleep(300)
+    }
+
+    // the session of a run that is over, kept: a turn by itself is stopped
+    // by the server, with the Subagents
+    t.server.db.run(
+      `INSERT INTO runs (id, job, started_by, session_id, state, started_at,
+         ended_at) VALUES ('kept:1', 'kept', 'owner', 'ses_kept', 'succeeded',
+         1, 2)`,
+    )
+    await cut("ses_kept", () => {
+      input("ses_kept", "synthetic")
+      starts("ses_kept")
+    })
+    ends("ses_kept")
+    // a stopped Subagent says so: a turn that this begins is stopped too
+    await cut("ses_kept", () => {
+      input("ses_kept", "synthetic")
+      starts("ses_kept")
+    })
+    ends("ses_kept")
+    // the owner types behind the notices that wait: that turn is theirs
+    let before = cuts("ses_kept")
+    input("ses_kept", "user")
+    starts("ses_kept")
+    await Bun.sleep(700)
+    expect(cuts("ses_kept")).toBe(before)
+
+    // Stop All: the same in any other session
+    await instruct(host, "interrupt", { session: "ses_all" })
+    expect(cuts("ses_all_sub")).toBe(1)
+    expect(cuts("ses_all")).toBe(1)
+    await cut("ses_all", () => {
+      input("ses_all", "synthetic")
+      starts("ses_all")
+    })
+    ends("ses_all")
+    before = cuts("ses_all")
+    input("ses_all", "user")
+    starts("ses_all")
+    await Bun.sleep(700)
+    expect(cuts("ses_all")).toBe(before)
   })
 
   /*

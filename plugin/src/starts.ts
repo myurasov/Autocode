@@ -18,6 +18,8 @@
  * its session's turn end.
  */
 
+import { isAutocodePrompt } from "@autocode/shared"
+
 // The most inputs kept for one session (their deliveries were never seen).
 const KEPT = 50
 
@@ -121,6 +123,18 @@ export class Inputs {
   // What starts the turn that starts now: the oldest input that waits.
   starter(session: string): Starter | undefined {
     return this.waiting.get(session)?.values().next().value
+  }
+
+  /*
+   * Whether somebody typed one of the inputs that wait (1.6.9): a prompt
+   * that is not Autocode's, or a goal. The turn takes them all: notices of
+   * stopped Subagents wait until somebody goes on in their session, and
+   * are older than what is typed then.
+   */
+  typed(session: string): boolean {
+    for (const input of this.waiting.get(session)?.values() ?? [])
+      if (input.by === "user" && !isAutocodePrompt(input.prompt)) return true
+    return false
   }
 
   forget(session: string) {

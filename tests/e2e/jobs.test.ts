@@ -16,7 +16,8 @@
  * after agent.run_keep_failed, unless somebody typed into it. Since 1.6.8 an
  * agent cancels a run in the middle of its work, and a run whose session
  * somebody deletes is over; one whose session is another agent's by then
- * is cancelled without a touch to that agent.
+ * is cancelled without a touch to that agent. Since 1.6.9 the kept session of
+ * a run is somebody's from the first prompt that they type there.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -65,6 +66,7 @@ afterAll(async () => {
     `${job}-effort`,
     `${job}-failed`,
     `${job}-cancel`,
+    `${job}-theirs`,
     `${starter?.id}:own-${run}`,
     `${starter?.id}:edits-${run}`,
   ])
@@ -930,6 +932,131 @@ describe("jobs across machines", () => {
     const items = (await admin("GET", "/v1/inbox")).items as any[]
     for (const r of [one, two, three])
       expect(items.filter((i) => i.title.includes(r.id))).toEqual([])
+  }, 240_000)
+
+  /*
+   * 1.6.9, seen live on 2026-12-24: the owner went on in the kept session of
+   * a run that had ended, and had it start Subagents. The turn that the
+   * first one's result began was stopped as the run's work, the other
+   * Subagents with it; then also the turn of the owner's "continue", which
+   * came behind the notices of the stopped ones.
+   */
+  test("the owner goes on in an ended run's session: what they type behind the notices of its stopped Subagents runs to its end, and so does a turn that begins by itself after it", async () => {
+    const name = `${job}-theirs`
+    const mark = `THEIRS-${run}`
+    const oc = new OpenCode(nodes.at(-1)!)
+    const fake = new FakeModel(oc.node)
+    const helper = (work: string) => ({
+      name: "subagent",
+      arguments: {
+        agent: "general",
+        description: work,
+        prompt: `${mark} ${work}`,
+      },
+    })
+    const sleeps = (seconds: number) => ({
+      name: "shell",
+      arguments: { command: `sleep ${seconds}; echo ok`, description: "w" },
+    })
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Split ${mark}.`,
+      trigger: "fire-only",
+      to: "owner",
+      delete_session: false,
+    })
+    // the run starts four Subagents and is over while they work
+    await fake.script(
+      [
+        {
+          match: SUBAGENT_RESULT,
+          reply: `by itself ${mark}`,
+          delay_ms: 20_000,
+        },
+        { match: "is working in the background", reply: `launched ${mark}` },
+        { match: `${mark} quick`, tool_calls: [sleeps(4)] },
+        { match: `${mark} quick`, reply: "quick done" },
+        ...[1, 2, 3].map((n) => ({
+          match: `${mark} long ${n}`,
+          tool_calls: [sleeps(200)],
+        })),
+        {
+          match: `Split ${mark}.`,
+          tool_calls: [
+            helper("quick"),
+            helper("long 1"),
+            helper("long 2"),
+            helper("long 3"),
+            {
+              name: "autocode_me",
+              arguments: { action: "finish", result: `split ${mark}` },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await runOf(name, "succeeded")
+    const session = done.session as string
+    const stops = async () =>
+      (
+        (await admin("GET", "/v1/history?kind=run.stopped&limit=200"))
+          .history as any[]
+      ).filter((h) => h.data?.id === done.id)
+    const said = async () => JSON.stringify(await oc.messages(session))
+    try {
+      // the run's own work after its end is stopped, as before
+      await until(async () => (await stops()).length > 0, {
+        timeoutMs: 60_000,
+        intervalMs: 300,
+        what: "the stop of the turn that a Subagent's result began",
+      })
+      expect((await stops())[0].data.why).toBe("after its end")
+      await idle(oc, session)
+      expect(await said()).not.toContain(`by itself ${mark}`)
+      // the notices of the three that were stopped with it wait there
+      const waiting = await until(
+        async () => {
+          const inputs = await oc.api("GET", `/api/session/${session}/inbox`)
+          return inputs.length ? inputs : undefined
+        },
+        { timeoutMs: 10_000, intervalMs: 200, what: "a notice that waits" },
+      )
+      expect(waiting[0].type).toBe("synthetic")
+
+      // the owner types there, seconds after that stop
+      const before = (await stops()).length
+      await fake.script(
+        [{ session, reply: `went on ${mark}`, delay_ms: 5000 }],
+        true,
+      )
+      const typed = await oc.run(session, `Go on with ${mark}.`)
+      expect(typed.outcome).toBe("succeeded")
+      expect(await said()).toContain(`went on ${mark}`)
+
+      // it starts a Subagent, whose result begins a turn by itself
+      await fake.script(
+        [
+          { session, tool_calls: [helper("third")] },
+          { session, reply: `asked ${mark}` },
+          { session, reply: `heard ${mark}`, delay_ms: 5000 },
+          { match: `${mark} third`, tool_calls: [sleeps(4)] },
+          { match: `${mark} third`, reply: "third done" },
+        ],
+        true,
+      )
+      await oc.run(session, `Ask a third about ${mark}.`)
+      await until(async () => (await said()).includes(`heard ${mark}`), {
+        timeoutMs: 60_000,
+        intervalMs: 500,
+        what: "the turn that began by itself to run to its end",
+      })
+      expect((await stops()).length).toBe(before)
+    } finally {
+      await oc.deleteSession(session).catch(() => {})
+    }
   }, 240_000)
 
   /*
