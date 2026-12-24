@@ -99,7 +99,8 @@ export interface JobsDeps {
   agentOf: (session: string) => string | undefined
   // agent.run_stop_after for a run's ID, in milliseconds
   stopAfter: (run: string) => number
-  // the prompts that wait to be typed into a session are not sent any more
+  // the prompts and the compactions that wait for a session's host are not
+  // sent any more
   takeBack: (session: string) => void
   // agent.run_keep_failed for a run's ID, in milliseconds; null: forever
   keepFailed: (run: string) => number | null
@@ -198,6 +199,10 @@ export function settingsOf(def: JobDef): Record<JobSetting, unknown> {
     to: def.to,
   }
 }
+
+// Whether two definitions have the same effort for the same model and host.
+export const sameEffort = (a: JobDef, b: JobDef | undefined): boolean =>
+  !!b && a.variant === b.variant && a.model === b.model && a.host === b.host
 
 // What differs between a job and another definition of it.
 export function changesOf(was: JobDef, def: JobDef): JobChange[] {
@@ -610,13 +615,8 @@ export class Jobs {
     const before = this.row(name)
     this.store(def, agent)
     this.edits?.seen(agent, name, given)
-    const checked = [proposal, before && defOf(before)].some(
-      (d) =>
-        d &&
-        d.variant === def.variant &&
-        d.model === def.model &&
-        d.host === def.host,
-    )
+    const checked =
+      sameEffort(def, proposal) || sameEffort(def, before && defOf(before))
     return !def.variant || checked
       ? undefined
       : `Its effort ${def.variant} was not checked with the model ` +
@@ -1266,6 +1266,7 @@ export class Jobs {
             {
               session: run.session_id,
               unused_since: Math.max(run.ended_at ?? 0, s.turn_event_at ?? 0),
+              ended: run.ended_at ?? 0,
             },
             STOP_AGAIN,
           )
@@ -1722,7 +1723,7 @@ export class Jobs {
       } catch {}
     }
     if (!r?.session_id) return
-    // its prompt may still wait for its host (1.6.7)
+    // its prompt, or a compaction, may still wait for its host (1.6.7)
     this.d.takeBack(r.session_id)
     if (busy) {
       const now = this.d.now()

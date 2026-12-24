@@ -333,6 +333,18 @@ describe("a job that is set again changes only in what is named", () => {
     expect((await history("job.set")).length).toBe(records)
   })
 
+  test("its name: the short one, or the full one with the agent's ID before it once", async () => {
+    for (const [given, name] of [
+      ["review", NAME],
+      [NAME, NAME],
+      ["team:lead:team:lead:x", "team:lead:team:lead:x"],
+      ["team:other:x", "team:lead:team:other:x"],
+    ] as const) {
+      const res = await setJob({ ...DEF, name: given })
+      expect(res.body.name, given).toBe(name)
+    }
+  })
+
   test("a field it does not know is refused; so is another agent's job", async () => {
     await setJob(DEF)
     expect((await setJob({ max_run: 3 })).status).toBe(400)
@@ -512,6 +524,52 @@ describe("in mode ask", () => {
   })
 
   // one of 1.6.6, open at the upgrade, has every setting of the job
+  // agents delete their jobs and set them anew from their notes: the owner
+  // would take the approval for a plain new job
+  test("a job that the agent deleted, with edits of the owner's that it had not seen: the approval says them", async () => {
+    await edit({ max_runs: 10, run_usd: 2 })
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    await setJob({ ...DEF, run_usd: 2 })
+    const { text } = await approval()
+    expect(text.split("\n")).toContainEqual(
+      expect.stringMatching(
+        new RegExp(
+          "^You had changed this job on \\S+ \\S+ \\w+, before the agent " +
+            "deleted it: max_runs was 10, and would be 14\\.$",
+        ),
+      ),
+    )
+    await approve()
+    // said once: the job is the agent's again
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    await setJob(DEF)
+    expect((await approval()).text).not.toContain("You had changed")
+  })
+
+  test("a job that the owner deleted: the approval of the same one says so", async () => {
+    await owner("DELETE", `/v1/jobs/${NAME}`)
+    await setJob(DEF)
+    expect((await approval()).text.split("\n")).toContainEqual(
+      expect.stringMatching(
+        /^You deleted a job of this name on \S+ \S+ \w+\.$/,
+      ),
+    )
+  })
+
+  test("the agent deletes its job: what it had proposed for it is taken back, and a new job of that name has nothing of it", async () => {
+    await setJob({ max_runs: 20, timeout: "6h" })
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    expect(await approval()).toBeUndefined()
+    await setJob({
+      model: "fake/main",
+      prompt: "New.",
+      trigger: "fire-only",
+      run_usd: 1,
+    })
+    await approve()
+    expect(await show()).toMatchObject({ max_runs: 1, timeout: "1h" })
+  })
+
   test("an open proposal from before 1.6.7 counts whole", async () => {
     await setJob({ max_runs: 20 })
     const row = t.server.db
@@ -859,6 +917,27 @@ describe("no edit of the owner's is overwritten unseen", () => {
     expect(last.body.error.message).toContain("max_runs is 8, you gave 14")
   })
 
+  // (the second look) each refusal wiped out the one before: an agent that
+  // sent one setting a call was refused for ever
+  test("two settings, a call for each: each call is refused once, whatever comes between", async () => {
+    await edit({ max_runs: 10, run_usd: 9 })
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    later()
+    expect((await setJob({ run_usd: 5 })).status).toBe(409)
+    later()
+    expect((await setJob({ max_runs: 14 })).status).toBe(200)
+    expect((await setJob({ run_usd: 5 })).status).toBe(200)
+  })
+
+  test("a call that is repeated at once is taken half a second after its first refusal", async () => {
+    await edit({ max_runs: 10 })
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    t.clock.advance(300)
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    t.clock.advance(300)
+    expect((await setJob({ max_runs: 14 })).status).toBe(200)
+  })
+
   test("a refusal names one setting: another one that the owner changed is refused after it", async () => {
     await edit({ max_runs: 10, run_usd: 9 })
     expect((await setJob({ max_runs: 14 })).status).toBe(409)
@@ -1142,6 +1221,19 @@ describe("the effort is checked when a job is set", () => {
     expect(next.text).not.toContain("not checked")
   })
 
+  test("an effort of the agent's open proposal that the owner's new model lacks: the refusal says whose it is", async () => {
+    await withModels(setJob({ ...DEF, variant: "high" }))
+    await mode("ask")
+    await withModels(setJob({ variant: "max" }))
+    await edit({ model: "fake/plain", variant: "" })
+    const res = await withModels(setJob({ timeout: "3h" }))
+    expect(res.status).toBe(409)
+    expect(res.body.error.message).toBe(
+      "the model fake/plain does not offer the effort max, which your open " +
+        "proposal has, on m; it offers none",
+    )
+  })
+
   test("approved on another model than it was checked with: set, and the agent is told that it was not checked", async () => {
     await withModels(setJob({ ...DEF, variant: "high" }))
     await mode("ask")
@@ -1269,6 +1361,19 @@ describe("while the plugin is asked", () => {
       run_usd: 7,
       variant: "low",
     })
+  })
+
+  test("the owner gives the job another model: its effort was checked with the old one, and the answer says so", async () => {
+    await setJob({ ...DEF, variant: null })
+    await quiet()
+    const res = await during(setJob({ variant: "low" }), () =>
+      edit({ model: "fake/plain" }),
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.unchecked).toBe(
+      "the job was changed while OpenCode was asked",
+    )
+    expect(await show()).toMatchObject({ model: "fake/plain", variant: "low" })
   })
 
   // the caller is gone when the refusal comes: nobody has read it

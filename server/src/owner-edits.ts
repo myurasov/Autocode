@@ -27,9 +27,13 @@ import {
   jobChangeLine,
 } from "@autocode/shared"
 
-// How long after a refusal a call counts as made with it read: the calls of
-// one step of a model come in together, its next step's later.
-const READ_MS = 1000
+/*
+ * How long after a refusal a call counts as made with it read: the calls that
+ * a model makes together come in within milliseconds, its next step's later
+ * than this. (Which step a call is of OpenCode says only by the message, and
+ * with the Claude Agent provider a whole turn is one.)
+ */
+const READ_MS = 500
 
 interface Edited {
   // the value the agent was last told (none: not on record); of a prompt
@@ -50,8 +54,9 @@ interface Held {
   // the agent deleted it: the settings that it had not seen since the owner
   // changed them, as the owner had set them
   own?: Partial<Record<JobSetting, unknown>>
-  // the last refusal: when, and which settings it named
-  refused?: { at: number; named: string[] }
+  // when each setting was first named in a refusal since the owner changed
+  // it ("deleted": the owner's deletion of the job)
+  refused?: Record<string, number>
 }
 
 // What a job_set of the agent's would undo unseen.
@@ -150,9 +155,8 @@ export class OwnerEdits {
         held.fields[c.setting] = { was, told: false, ...(under && { under }) }
     }
     // a refusal from before does not name these edits
-    const edited = changes.map((c) => c.setting as string)
-    const named = before?.refused?.named.filter((s) => !edited.includes(s))
-    if (named?.length) held.refused = { at: before!.refused!.at, named }
+    if (before?.refused) held.refused = before.refused
+    for (const c of changes) delete held.refused?.[c.setting]
     all[job] = held
     this.keep(agent, all)
     if (this.d.isActive(agent)) this.tell(agent, true)
@@ -249,8 +253,11 @@ export class OwnerEdits {
    * it gives the value it has.
    *
    * A call that undoes something is refused once, and the refusal says what.
-   * It counts as read for a call that came in a second after it, not for one
-   * of the same step, nor when its caller was gone (`cut`).
+   * It counts as read for a call that came in half a second after it, not for
+   * one that was made together with it, nor when its caller was gone (`cut`).
+   * Each setting has
+   * the time of its own first refusal, which later ones do not move: a call
+   * for another setting, or one that is repeated at once, puts nothing off.
    */
   unseen(
     agent: string,
@@ -283,13 +290,14 @@ export class OwnerEdits {
           (s) => owns(s) !== undefined && !same(owns(s), known(s, to[s])),
         )
     const names: string[] = held.deleted ? ["deleted"] : clash
-    const read =
-      !!held.refused &&
-      call.at >= held.refused.at + READ_MS &&
-      names.every((s) => held.refused!.named.includes(s))
+    const refused = held.refused ?? {}
+    const read = names.every(
+      (s) => s in refused && call.at >= refused[s]! + READ_MS,
+    )
     if (names.length && !read) {
       if (!call.cut) {
-        held.refused = { at: this.now(), named: names }
+        for (const s of names) refused[s] ??= this.now()
+        held.refused = refused
         this.keep(agent, all)
       }
       return {
@@ -337,6 +345,27 @@ export class OwnerEdits {
     this.keep(agent, all)
   }
 
+  /*
+   * What the owner of an approval should know of a job that is not there any
+   * more: that he deleted it, or what he had set of it that the agent had
+   * not seen when it deleted the job itself, where the new one (`to`) has
+   * something else.
+   */
+  before(
+    agent: string,
+    job: string,
+    to: Record<JobSetting, unknown>,
+  ): Unseen | undefined {
+    const held = this.read(agent)[job]
+    if (held?.deleted) return { at: held.at, job: "deleted", changes: [] }
+    const own = held?.own
+    if (!own) return undefined
+    const changes = JOB_SETTINGS.filter(
+      (s) => s in own && !same(own[s], known(s, to[s])),
+    ).map((setting) => this.change(setting, (s) => own[s], to))
+    return changes.length ? { at: held.at, job: "dropped", changes } : undefined
+  }
+
   // The agent deletes its job, with these settings: what the owner had
   // changed and it has not seen is held against the next job of that name.
   dropped(agent: string, job: string, is: Record<JobSetting, unknown>) {
@@ -349,7 +378,8 @@ export class OwnerEdits {
         known(s as JobSetting, is[s as JobSetting]),
       ]),
     )
-    all[job] = { at: held.at, fields: {}, own }
+    if (Object.keys(own).length) all[job] = { at: held.at, fields: {}, own }
+    else delete all[job]
     this.keep(agent, all)
   }
 }

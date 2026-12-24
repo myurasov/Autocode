@@ -49,7 +49,6 @@ import {
   Stopping,
   spawnInput,
   subagentSessions,
-  typedInto,
   usedSince,
 } from "./jobs.ts"
 import {
@@ -74,7 +73,7 @@ import {
   sessionModel,
   setting,
 } from "./models.ts"
-import { account, compactionSteps } from "./past.ts"
+import { account, compactionSteps, typedThere } from "./past.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { CompactionRuns, Inputs, Shells, Steered } from "./starts.ts"
 import {
@@ -968,8 +967,15 @@ export default {
                 throw err
               })
             if (info === null) return { removed: session, gone: true }
-            const said = await ctx.session.context({ sessionID: session })
-            if (typedInto(said) || usedSince(info, p.unused_since)) {
+            if (!api) throw new Error("OpenCode's records cannot be read here")
+            if (
+              usedSince(info, p.unused_since) ||
+              (await typedThere(
+                (path) => localGet(api, path, 5000),
+                session,
+                Number(p.ended),
+              ))
+            ) {
               log(`not removed ${session}: somebody used it`)
               return { removed: null, used: true }
             }

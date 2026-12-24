@@ -12,7 +12,7 @@
  * says that the effort was not checked, and why.
  */
 import { AutocodeError, pluginSince } from "@autocode/shared"
-import type { JobDef } from "./jobs.ts"
+import { type JobDef, sameEffort } from "./jobs.ts"
 import { askHost, listed, type OwnerModelDeps } from "./owner-model.ts"
 
 // How long the plugin has for its answer: less than the 10 seconds that a
@@ -22,24 +22,18 @@ const WAIT_MS = 6000
 /*
  * Refuses an effort that the job's model does not offer. Returns why it was
  * not checked, or undefined when it was, or when there is nothing to check.
- * `was`: the job as it is now; `named`: whether the call gives the effort
- * (else it is the job's own, and a new model does not have it).
+ * `was`: the job as it is now; `whose`: who has the effort when the call does
+ * not give it, in words ("the job has": a new model does not have it).
  */
 export async function checkEffort(
   d: OwnerModelDeps,
   def: JobDef,
   was: JobDef | undefined,
-  named: boolean,
+  whose: string | undefined,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   if (!def.variant) return undefined
-  if (
-    was &&
-    was.variant === def.variant &&
-    was.model === def.model &&
-    was.host === def.host
-  )
-    return undefined
+  if (sameEffort(def, was)) return undefined
   const host = d.db
     .query("SELECT machine, online, plugin_version FROM hosts WHERE id = ?")
     .get(def.host) as {
@@ -65,7 +59,7 @@ export async function checkEffort(
   throw new AutocodeError(
     "effort_refused",
     `the model ${def.model} does not offer the effort ${def.variant}` +
-      `${named ? "" : ", which the job has,"} on ${machine}; it offers` +
+      `${whose ? `, which ${whose},` : ""} on ${machine}; it offers` +
       (model.efforts.length ? `: ${model.efforts.join(", ")}` : " none"),
     409,
   )

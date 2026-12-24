@@ -144,7 +144,7 @@ describe("a failed run's session", () => {
     // with the time of the last thing known of it, for the plugin's look:
     // the run's end (its turn had ended before)
     expect(removed(await sent())).toEqual([
-      { session: "ses_run1", unused_since: FAILED_AT },
+      { session: "ses_run1", unused_since: FAILED_AT, ended: FAILED_AT },
     ])
     await sent()
     expect(await run_()).toMatchObject({
@@ -353,7 +353,7 @@ describe("what the plugin is told for its look", () => {
     t.clock.advance(26 * HOUR)
     await hello(t, HOST, { ...PLUGIN, active: [], sessions: ["ses_run1"] })
     expect(removed(await sent())).toEqual([
-      { session: "ses_run1", unused_since: FAILED_AT },
+      { session: "ses_run1", unused_since: FAILED_AT, ended: FAILED_AT },
     ])
   })
 
@@ -367,7 +367,11 @@ describe("what the plugin is told for its look", () => {
     t.clock.advance(2 * HOUR)
     t.clock.advance(21 * HOUR)
     expect(removed(await sent())).toEqual([
-      { session: "ses_run1", unused_since: FAILED_AT + HOUR + 3000 },
+      {
+        session: "ses_run1",
+        unused_since: FAILED_AT + HOUR + 3000,
+        ended: FAILED_AT,
+      },
     ])
   })
 })
@@ -396,6 +400,28 @@ describe("a run's own prompt that comes after its end", () => {
   test("is taken back: it is not typed any more", async () => {
     await late(false)
     expect((await sent()).map((i) => i.type)).not.toContain("inject")
+  })
+
+  // (the second look) a compaction that Autocode had asked for ran after
+  // the run's end, and counted as somebody's
+  test("so is a compaction of Autocode's that waits; what is for another session is not", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await sent()
+    await sent()
+    await turn("started")
+    t.server.db.query("UPDATE hosts SET online = 0").run()
+    for (const session of ["ses_run1", "ses_other"])
+      t.server.enqueue(HOST, "compact", { session })
+    t.clock.advance(5 * MIN)
+    t.server.tick()
+    expect((await run_()).state).toBe("failed")
+    await hello(t, HOST, { ...PLUGIN, active: [] })
+    expect(
+      (await sent())
+        .filter((i) => i.type === "compact")
+        .map((i) => i.payload.session),
+    ).toEqual(["ses_other"])
   })
 
   test("typed all the same, as the plugin had it already: its turn is stopped, and the session goes when its day is over", async () => {

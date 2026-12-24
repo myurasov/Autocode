@@ -7,8 +7,10 @@
  * sessions (GET /api/session?parentID=). The plugin reads them when the
  * server asks it to account for a session that registered, and reads a
  * compaction's cost when the compaction's turn ends (OpenCode ends one with
- * no session.step.ended).
+ * no session.step.ended). Since 1.6.7 also: whether somebody typed into a
+ * job run's session (typedThere).
  */
+import { isAutocodePrompt } from "@autocode/shared"
 
 // A step: its message's ID, when it ended (ms), its dollars.
 export type PastStep = [id: string, at: number, usd: number]
@@ -55,12 +57,14 @@ async function pages(
 
 /*
  * The sessions under a session: its Subagents' and theirs, at most five
- * levels and 5,000 sessions; a list that fails counts as none.
+ * levels and 5,000 sessions; a list that fails counts as none, or with
+ * `strict` throws.
  */
 export async function childSessions(
   get: Get,
   session: string,
   limit = 200,
+  strict = false,
 ): Promise<string[]> {
   const out: string[] = []
   const seen = new Set([session])
@@ -77,7 +81,9 @@ export async function childSessions(
             if (typeof item?.id === "string") own.push(item.id)
         },
       )
-    } catch {}
+    } catch (err) {
+      if (strict) throw err
+    }
     for (const child of own) {
       if (seen.has(child) || seen.size > 5000) continue
       seen.add(child)
@@ -87,6 +93,48 @@ export async function childSessions(
   }
   await under(session, 1)
   return out
+}
+
+/*
+ * Whether somebody typed into a job run's session (1.6.7: it is not deleted
+ * then), by OpenCode's records, every page of them: what the model has of a
+ * session begins at its last compaction (the review's second look).
+ *
+ * In the run's own session every prompt that is none of Autocode's, by its
+ * ID, is somebody's, and so is a command that somebody ran there with "!",
+ * whenever that was. In its Subagents' sessions the run's agent wrote the
+ * prompts, under IDs of OpenCode's: there one from after the run's end
+ * (`ended`) is somebody's.
+ *
+ * What cannot be read throws: what may be somebody's is not deleted.
+ */
+export async function typedThere(
+  get: Get,
+  session: string,
+  ended: number,
+  limit = 200,
+): Promise<boolean> {
+  const any = async (id: string, somebody: (message: any) => boolean) => {
+    let found = false
+    for (const type of ["user", "shell"])
+      await pages(
+        get,
+        `/api/session/${enc(id)}/message?type=${type}`,
+        limit,
+        (items) => {
+          if (items.some(somebody)) found = true
+        },
+      )
+    return found
+  }
+  if (
+    await any(session, (m) => m?.type === "shell" || !isAutocodePrompt(m?.id))
+  )
+    return true
+  for (const child of await childSessions(get, session, limit, true))
+    if (await any(child, (m) => !(Number(m?.time?.created) <= ended)))
+      return true
+  return false
 }
 
 /*

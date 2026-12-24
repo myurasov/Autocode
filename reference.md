@@ -2081,7 +2081,8 @@ stayed until you deleted it):
 - **To keep one session for good, type into it.** A session that somebody types into, or asks a compaction of, or
   registers as an agent, is not deleted. Right before Autocode deletes a session, its plugin looks into it once more:
   when somebody typed a prompt or a `!` command there, also while the run still worked, or when the session changed
-  after the last thing that the server heard of it, it stays. What cannot be read stays too.
+  after the last thing that the server heard of it, it stays. So does one when somebody typed into the session of
+  one of its Subagents after the run's end. What cannot be read stays too.
 - A job with `--keep-session` keeps the sessions of its failed runs too. Autocode never deletes those. Delete them
   within `server.history_days`: after that the run's record is gone, and the session can only be deleted in
   OpenCode. The command also deletes the session that such a job kept after a run that succeeded; the Jobs tab has
@@ -2157,8 +2158,8 @@ For a new job, `job_set` takes `job`, `model`, `prompt`, `trigger` and `run_usd`
   counts. When both together change nothing, the open approval is closed.
 - **Who set it.** The job records its creator: **Set By** on the Jobs tab, SET BY in `autocode job list`. All its
   runs count for the creator.
-- **Deleting.** `job_delete` deletes one of the agent's own jobs. All of them go when the creator unregisters. You
-  can edit or delete them like any job.
+- **Deleting.** `job_delete` deletes one of the agent's own jobs, and takes back what the agent had proposed for it.
+  All of them go when the creator unregisters. You can edit or delete them like any job.
 
 **An agent reads a job whole** (1.6.7): `autocode_me action=job_show job=NAME` shows every setting under the name that
 `job_set` has for it, the prompt, the next and the last run, what its runs spent today, who set the job, and when and
@@ -2187,10 +2188,11 @@ One that is not is not woken: its next turn has it, several edits in one notice.
 **An agent does not overwrite an edit of yours that it has not seen** (1.6.7). When its `job_set` would give a setting
 that you changed another value, the call is refused (`job_changed`), with what you set and what the agent gave.
 Nothing is changed then. The agent has seen the edit from there on: the same call again is taken, once the agent
-could read the refusal (a second later). Reading the job with `job_show` counts as seen too; the notice alone does
-not. In the same way, a job that you deleted is not set again without the agent being told first. When the agent
-deletes its job and sets it anew, what you had changed and it had not seen is refused once too. This holds with
-`allow`; with `ask` you decide on the approval.
+could have read the refusal. Reading the job with `job_show` counts as seen too; the notice alone does not. In the
+same way, a job that you deleted is not set again without the agent being told first. When the agent deletes its job
+and sets it anew, what you had changed and it had not seen is refused once too. This holds with `allow`. With `ask`
+you decide on the approval, and an approval of a job that you or the agent had deleted says so, with what you had
+changed of it.
 
 ## Injected Prompts
 
@@ -2526,7 +2528,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
-| `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again, a second later or more, is taken |
+| `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken, once the agent could have read this |
 | `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
 | `run_ended` | the calling session was a run of a job that has ended, and a turn of it still runs: it should end its turn |

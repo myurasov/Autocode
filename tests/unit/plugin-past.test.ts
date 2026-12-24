@@ -3,7 +3,8 @@
  * (spec, Costs and Caps: Before a session registered): the assistant and
  * compaction messages of the session and of its Subagents' sessions, page by
  * page through OpenCode's local API, reported in batches; and a compaction's
- * cost when its turn ends.
+ * cost when its turn ends. Since 1.6.7 also whether somebody typed into a
+ * job run's session, before it is deleted.
  */
 import { describe, expect, test } from "bun:test"
 import {
@@ -11,6 +12,7 @@ import {
   childSessions,
   compactionSteps,
   stepsOf,
+  typedThere,
 } from "../../plugin/src/past.ts"
 
 // A message of OpenCode 2.3.0, as GET /api/session/{id}/message gives it.
@@ -130,6 +132,71 @@ describe("a session's Subagents", () => {
       throw new Error("500")
     }
     expect(await childSessions(get, "ses_top")).toEqual([])
+  })
+})
+
+/*
+ * 1.6.7: a failed run's session is deleted once its day is over, unless
+ * somebody typed there. Looked for in OpenCode's records, every page of
+ * them: a session's context has only what follows its last compaction.
+ */
+describe("whether somebody typed into a run's session", () => {
+  const ENDED = 1_000_000
+  const OWN = "msg_019b51c40a0f43b45feaa595"
+  const user = (id: string, created = 1) => ({
+    id,
+    type: "user",
+    time: { created },
+  })
+  const theirs = "msg_01a21e50bc9fABCDefgh123456"
+  const top = (...messages: any[]) => ({ ses_top: { messages } })
+  const sub = (...messages: any[]) => ({
+    ses_top: { messages: [user(OWN)] },
+    ses_sub: { parent: "ses_top", messages: [] as any[] },
+    ses_deep: { parent: "ses_sub", messages },
+  })
+  const look = (sessions: any, limit?: number) =>
+    typedThere(opencode(sessions).get, "ses_top", ENDED, limit)
+
+  test("Autocode's own prompts are nobody's; a prompt under another ID is somebody's, whenever it was; so is a ! command", async () => {
+    expect(await look(top(user(OWN), assistant("msg_a", 5)))).toBe(false)
+    expect(await look(top())).toBe(false)
+    expect(await look(top(user(OWN), user(theirs)))).toBe(true)
+    expect(await look(top(user(OWN), { id: "msg_s", type: "shell" }))).toBe(
+      true,
+    )
+    expect(await look(top({ type: "user" }))).toBe(true)
+  })
+
+  test("on any page: also what came before a compaction", async () => {
+    const many = Array.from({ length: 9 }, () => user(OWN, 50))
+    const messages = [user(theirs), compaction("msg_c", 10, 0.1), ...many]
+    expect(await look(top(...messages), 2)).toBe(true)
+  })
+
+  test("in a Subagent's session the run's agent wrote the prompts: only one from after the run's end is somebody's", async () => {
+    expect(await look(sub(user(theirs, ENDED - 1)))).toBe(false)
+    expect(await look(sub(user(theirs, ENDED)))).toBe(false)
+    expect(await look(sub(user(theirs, ENDED + 1)))).toBe(true)
+    // one that says no time may be from any
+    expect(await look(sub({ id: theirs, type: "user" }))).toBe(true)
+  })
+
+  test("what cannot be read is not taken for unused", async () => {
+    const oc = opencode(sub(user(theirs, 1)))
+    for (const broken of [
+      "/api/session/ses_top/message",
+      "/api/session?parentID=ses_top",
+      "/api/session/ses_deep/message",
+    ]) {
+      const get = async (path: string) => {
+        if (path.startsWith(broken)) throw new Error("500")
+        return oc.get(path)
+      }
+      await expect(typedThere(get, "ses_top", ENDED), broken).rejects.toThrow(
+        "500",
+      )
+    }
   })
 })
 

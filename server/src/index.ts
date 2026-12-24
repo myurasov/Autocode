@@ -48,6 +48,7 @@ import {
   defOf,
   Jobs,
   type ProposedJob,
+  sameEffort,
   settingsOf,
 } from "./jobs.ts"
 import { Links } from "./links.ts"
@@ -60,7 +61,7 @@ import {
 } from "./loader.ts"
 import { formatTtl, type LockNotice, Locks } from "./locks.ts"
 import { Inbox, Messages } from "./messages.ts"
-import { OwnerEdits } from "./owner-edits.ts"
+import { OwnerEdits, type Unseen } from "./owner-edits.ts"
 import {
   MODEL_SUBJECT,
   type ModelChange,
@@ -1421,14 +1422,23 @@ export async function startServer(
       }
     }
     const first = plan()
-    const unchecked = await checkEffort(
+    const proposed =
+      first.open && (first.open.given?.includes("variant") ?? true)
+    let unchecked = await checkEffort(
       { db, hosts, now, closing: () => closing },
       first.def,
       first.was,
-      !!body.variant,
+      body.variant
+        ? undefined
+        : proposed
+          ? "your open proposal has"
+          : "the job has",
       how.signal,
     )
     const { agent, name, ask, was, def, open } = plan()
+    // the owner gave it another model or host meanwhile
+    if (def.variant && !sameEffort(def, first.def) && !sameEffort(def, was))
+      unchecked = "the job was changed while OpenCode was asked"
     const told = unchecked ? { unchecked } : {}
     const changes = was ? changesOf(was, def) : undefined
     if (agent && ask && (!changes || changes.length)) {
@@ -1441,7 +1451,12 @@ export async function startServer(
         how.session!,
         name,
         !!was,
-        jobs.describeDef(def, was, unchecked),
+        [
+          ...jobs.describeDef(def, was, unchecked),
+          ...hadBefore(
+            was ? undefined : ownerEdits.before(agent, name, settingsOf(def)),
+          ),
+        ],
         { ...def, ...(given ? { given } : {}) },
         changes?.find((c) => c.setting === "prompt")?.from_chars,
       )
@@ -1478,6 +1493,29 @@ export async function startServer(
       },
     }
   }
+  // "max_runs is 10, you gave 14; run_usd is 2, you gave 5"
+  const unseenText = (unseen: Unseen, is: string, gave: string) =>
+    unseen.changes
+      .map(
+        (c) =>
+          `${jobSettingName(c.setting)} ${is} ` +
+          `${jobSettingText(c.setting, c.from, c.from_chars)}, ${gave} ` +
+          jobSettingText(c.setting, c.to, c.to_chars),
+      )
+      .join("; ")
+  // What the owner reads in an approval of a job that was there before: with
+  // agent.job_mode ask nothing is refused, he decides (1.6.7).
+  const hadBefore = (had: Unseen | undefined): string[] => {
+    if (!had) return []
+    const on = localTime(had.at, tz())
+    return [
+      "",
+      had.job === "deleted"
+        ? `You deleted a job of this name on ${on}.`
+        : `You had changed this job on ${on}, before the agent deleted it: ` +
+          `${unseenText(had, "was", "and would be")}.`,
+    ]
+  }
   // An agent does not undo an edit of the owner's that it has not seen: the
   // refusal shows it, so the same call again is taken (owner-edits.ts).
   const refusesUnseen = (
@@ -1488,15 +1526,7 @@ export async function startServer(
     const unseen = ownerEdits.unseen(agent, name, call)
     if (!unseen) return
     const on = localTime(unseen.at, tz())
-    const said = (is: string, gave: string) =>
-      unseen.changes
-        .map(
-          (c) =>
-            `${jobSettingName(c.setting)} ${is} ` +
-            `${jobSettingText(c.setting, c.from, c.from_chars)}, ${gave} ` +
-            jobSettingText(c.setting, c.to, c.to_chars),
-        )
-        .join("; ")
+    const said = (is: string, gave: string) => unseenText(unseen, is, gave)
     const why = {
       there:
         `the owner changed the job ${name} on ${on}, and you have not seen ` +
@@ -2059,8 +2089,7 @@ export async function startServer(
           const own = given.startsWith(`${id}:`)
             ? given.slice(id.length + 1)
             : given
-          const name = own.startsWith(`${agent}:`) ? own : `${agent}:${own}`
-          return { agent, name, ask: mode !== "allow" }
+          return { agent, name: `${agent}:${own}`, ask: mode !== "allow" }
         }
         const res = await setsJob(who, fields, {
           whole: false,
@@ -2082,6 +2111,9 @@ export async function startServer(
         const row = jobs.row(name)
         if (!row || row.created_by !== agent)
           throw new AutocodeError("no_job", `no job ${name} of yours`, 404)
+        // what it had proposed for it goes too (1.6.7): approved later it
+        // would bring the job back
+        asks.withdrawJob(agent, name)
         return jobs.remove(name, agent)
       },
     },

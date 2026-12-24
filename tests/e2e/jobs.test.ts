@@ -796,7 +796,9 @@ describe("jobs across machines", () => {
       max_runs: 2,
       changed_by: "owner",
     })
-    // it has seen the edit now: the same call is taken
+    // it has seen the edit now: the same call is taken (a real model takes
+    // longer to its next step than the fake one, which answers at once)
+    await Bun.sleep(1000)
     expect(await me(again)).toContain(
       `Job ${full} is changed:\n- run_usd: 5, now 1\n- max_runs: 2, now 3\n`,
     )

@@ -4,9 +4,9 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { sessionIsGone } from "../../plugin/src/errors.ts"
-import { typedInto } from "../../plugin/src/jobs.ts"
+import { typedThere } from "../../plugin/src/past.ts"
 import { dockerExec } from "../helpers/docker.ts"
-import { nodes, opencode23 } from "../helpers/env.ts"
+import { nodes, opencode23, opencodePassword } from "../helpers/env.ts"
 import { FakeModel, toolResults } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { events, probe } from "../helpers/probe.ts"
@@ -14,6 +14,8 @@ import { until } from "../helpers/wait.ts"
 
 const oc = new OpenCode(nodes[0]!)
 const fake = new FakeModel(nodes[0]!)
+// (a compaction's summary has to have OpenCode's headings)
+const SUMMARY = "## Objective\n- the spike's own summary\n"
 
 // A prompt's ID as Autocode's server makes it (server/src/delivery.ts).
 function promptId(now: number): string {
@@ -626,28 +628,36 @@ describe("the plugin's check for a deleted session, against real OpenCode", () =
 /*
  * 1.6.7: a failed run's session is deleted once its day is over, unless
  * somebody typed there. The plugin tells a prompt that somebody typed from
- * Autocode's by the message's ID, which OpenCode does not document: these
- * keep that look honest against the real thing.
+ * Autocode's by the message's ID, which OpenCode does not document, and
+ * reads every page of the session's messages and its Subagents' sessions:
+ * these keep that look honest against the real thing.
  */
 describe("the plugin's look at a run's session before it is deleted, against real OpenCode", () => {
+  // a GET whose answer comes whole, as the plugin's own
+  const get = async (path: string) => {
+    const res = await fetch(`${oc.url}${path}`, {
+      headers: {
+        authorization: `Basic ${btoa(`opencode:${opencodePassword}`)}`,
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) throw new Error(`${res.status} to ${path}`)
+    return res.json()
+  }
   // a run's session: a prompt under an ID of Autocode's, and its turn
-  async function ran() {
+  async function ran(text = "The job's own prompt.") {
     const s = await oc.createSession({})
     const sent = await probe.call("session.prompt", {
       sessionID: s.id,
       id: promptId(Date.now()),
-      text: "The job's own prompt.",
+      text,
     })
     expect(sent.ok).toBe(true)
     await ended(s.id)
     return s.id
   }
-  const typed = async (sessionID: string) => {
-    const got = await probe.call("session.context", { sessionID })
-    expect(got.ok).toBe(true)
-    expect(got.result.length).toBeGreaterThan(0)
-    return typedInto(got.result)
-  }
+  // (pages of two: every page counts)
+  const typed = (id: string, at = Date.now()) => typedThere(get, id, at, 2)
   const changed = async (sessionID: string) =>
     (await probe.call("session.get", { sessionID })).result.time.updated
 
@@ -662,12 +672,74 @@ describe("the plugin's look at a run's session before it is deleted, against rea
     expect(await changed(id)).toBeGreaterThan(before)
   })
 
+  test("also when a compaction came after it: the model's context has it no more, the records have", async () => {
+    const id = await ran()
+    const first = await oc.run(id, "Go on with the second part.")
+    await fake.script(
+      [{ session: id, kind: "compaction", reply: SUMMARY }],
+      true,
+    )
+    const res = await probe.call("session.compact", {
+      sessionID: id,
+      delivery: "queue",
+    })
+    expect(res.ok).toBe(true)
+    await until(
+      async () => {
+        const s = await oc.getSession(id)
+        return s?.time?.idle > first.time.idle && s.outcome ? s : undefined
+      },
+      { timeoutMs: 30_000, what: "the compaction to end" },
+    )
+    const context = await probe.call("session.context", { sessionID: id })
+    const kinds = context.result.map((m: any) => m.type)
+    expect(kinds).toContain("compaction")
+    expect(kinds).not.toContain("user")
+    expect(await typed(id)).toBe(true)
+  })
+
   test("a command that somebody runs there with ! is somebody's too", async () => {
     const id = await ran()
     await oc.api("POST", `/api/session/${id}/shell`, { command: "echo here" })
-    await until(async () => typed(id), {
+    await until(() => typed(id), {
       timeoutMs: 20_000,
       what: "the command among the session's messages",
     })
+  })
+
+  test("in its Subagent's session the run's agent wrote the prompt; what comes after the run's end is somebody's", async () => {
+    const marker = `LOOKSUB-${crypto.randomUUID().slice(0, 6)}`
+    await fake.script(
+      [
+        {
+          match: `${marker} delegate`,
+          tool_calls: [
+            {
+              name: "subagent",
+              arguments: {
+                agent: "general",
+                description: "helper",
+                prompt: `${marker} helper work`,
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    const id = await ran(`${marker} delegate`)
+    const child = (await until(
+      async () => {
+        const list = (await get(`/api/session?parentID=${id}`)).data
+        return list[0] && (await oc.getSession(list[0].id)).outcome
+          ? list[0].id
+          : undefined
+      },
+      { timeoutMs: 30_000, what: "the Subagent's session" },
+    )) as string
+    const end = Date.now()
+    expect(await typed(id, end)).toBe(false)
+    await oc.run(child, "And one more thing.")
+    expect(await typed(id, end)).toBe(true)
   })
 })

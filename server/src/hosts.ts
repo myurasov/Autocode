@@ -1397,13 +1397,15 @@ export class Hosts {
     return instructionId
   }
 
-  // What waits to be typed into a session is not sent any more (1.6.7: the
-  // run that it was for has ended).
+  // What waits to be typed into a session, or to compact it, is not sent any
+  // more (1.6.7: the run that it was for has ended, and nothing of Autocode's
+  // begins a turn there after that).
   takeBack(session: string) {
     this.db
       .query(
-        "UPDATE instructions SET expires_at = ? WHERE type = 'inject' " +
-          "AND acked_at IS NULL AND json_extract(payload, '$.session') = ?",
+        "UPDATE instructions SET expires_at = ? " +
+          "WHERE type IN ('inject', 'compact') AND acked_at IS NULL " +
+          "AND json_extract(payload, '$.session') = ?",
       )
       .run(this.now(), session)
   }

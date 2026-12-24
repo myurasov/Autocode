@@ -1644,6 +1644,8 @@ test("the reference says how an agent reads and changes a job, what the owner's 
       "job, so an edit of yours in between stays.",
     "When the agent deletes its job and sets it anew, what you had changed " +
       "and it had not seen is refused once too.",
+    "an approval of a job that you or the agent had deleted says so, with " +
+      "what you had changed of it.",
     "`default` is no effort of its own: it takes the job's effort away.",
     "With a consumer token: a prompt's length alone |",
     "A new proposal of the same job takes the place of the open one and " +
@@ -1698,7 +1700,9 @@ test("the reference says how long a failed run's session is kept, how to keep on
     "**To keep one session for good, type into it.**",
     "when somebody typed a prompt or a `!` command there, also while the " +
       "run still worked, or when the session changed after the last thing " +
-      "that the server heard of it, it stays. What cannot be read stays too.",
+      "that the server heard of it, it stays. So does one when somebody " +
+      "typed into the session of one of its Subagents after the run's end. " +
+      "What cannot be read stays too.",
     "A job with `--keep-session` keeps the sessions of its failed runs too.",
     "**At the upgrade to 1.6.7** the sessions of runs that failed more " +
       "than a day before are deleted, for the jobs that delete their " +
