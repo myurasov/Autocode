@@ -183,6 +183,8 @@ describe("whether somebody typed into a run's session", () => {
     note({ source: "generate_video", path: "/work/x.mp4" }),
     note({ source: "codemode", jobID: "job_1" }),
     note({ source: "durable", jobID: "job_2" }),
+    // a push or a pull request of the session's, watched for it
+    note({ source: "console.watch", events: ["e_1"] }),
     note({ notice: "restart" }),
     note({ instruction: { paths: ["/work/sub/AGENTS.md"] } }),
     note(

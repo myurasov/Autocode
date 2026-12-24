@@ -109,7 +109,9 @@ export async function childSessions(
  */
 export const SAID = ["user", "synthetic", "skill", "shell"]
 
-// What ended in the background, by the `source` that OpenCode names.
+// What comes of the session's own work, by the `source` that OpenCode names:
+// what ended in the background, and what OpenCode Console says of a push or
+// a pull request that it watches for the session.
 const WORK = new Set([
   "shell",
   "subagent",
@@ -117,11 +119,12 @@ const WORK = new Set([
   "generate_video",
   "codemode",
   "durable",
+  "console.watch",
 ])
 
 /*
  * A synthetic message that OpenCode wrote by itself (all that 2.4.5 has):
- * work that ended in the background, a folder's instructions, its word after
+ * what comes of the session's work, a folder's instructions, its word after
  * a restart, and after a reply that was cut at its length. Any other is
  * taken for somebody's: a goal (/goal), work that somebody moved to the
  * background, the editor's file; and one that is not known here.
