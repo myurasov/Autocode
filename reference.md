@@ -3536,8 +3536,8 @@ If the tools exist but answer `error: the Autocode server is not reachable`, the
 If the tools answer that the operation timed out, though `autocode info` on that machine answers at once, look at how
 many folders that OpenCode has loaded (`autocode hosts`). Through 1.6.8, more than about 250 of them left it no room for
 other requests, its calls to models included: this happens when a script works in a new temp folder each time. Update
-Autocode: since 1.6.9 all folders of an OpenCode share one connection to the server. OpenCode still keeps each folder in
-memory for an hour after its last use, so let such a script use the same few folders again.
+Autocode: since 1.6.9 all folders of an OpenCode share one waiting request to the server. OpenCode still keeps each
+folder in memory for an hour after its last use, so let such a script use the same few folders again.
 
 ### A Host Is Marked "too old"
 

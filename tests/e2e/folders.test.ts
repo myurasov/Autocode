@@ -15,6 +15,7 @@ import { until } from "../helpers/wait.ts"
 
 const node = nodes[0]!
 const PORT = 4097
+const TWIN = 4098
 const ROOM = 20
 const FOLDERS = 60
 const HOME = "/home/dev/many"
@@ -34,7 +35,8 @@ afterAll(async () => {
   await admin("DELETE", `/v1/agents/${encodeURIComponent(agent)}`).catch(
     () => {},
   )
-  await dockerExec(node, ["pkill", "-f", `port ${PORT}`])
+  for (const port of [PORT, TWIN])
+    await dockerExec(node, ["pkill", "-f", `port ${port}`])
 })
 
 // The temp folders of this machine that are online on the server.
@@ -73,6 +75,15 @@ test("an OpenCode with room for 20 requests serves 60 open folders, and its agen
     timeoutMs: 60_000,
     what: "the second OpenCode",
   })
+  // (the first folder makes the line of all: the agent's is another one)
+  const before = `${TEMP}/first`
+  await sh(`mkdir -p ${before}`)
+  await oc.loadLocation(before)
+  await until(async () => (await online()).includes(before), {
+    timeoutMs: 30_000,
+    intervalMs: 200,
+    what: "the first folder to be online",
+  })
   await oc.loadLocation(HOME)
   session = (await oc.createSession({ location: { directory: HOME } })).id
   const said = await callTool(oc, session, "autocode_me", {
@@ -85,7 +96,7 @@ test("an OpenCode with room for 20 requests serves 60 open folders, and its agen
     await sh(`mkdir -p ${TEMP}/${i}`)
     await oc.loadLocation(`${TEMP}/${i}`)
   }
-  await until(async () => (await online()).length === FOLDERS, {
+  await until(async () => (await online()).length === FOLDERS + 1, {
     timeoutMs: 60_000,
     intervalMs: 500,
     what: `${FOLDERS} folders to be online`,
@@ -131,7 +142,7 @@ test.skipIf(opencode23)(
     const left = await until(
       async () => {
         const now = await online()
-        return now.length <= 5 ? now : undefined
+        return now.length <= 6 ? now : undefined
       },
       {
         timeoutMs: 120_000,
@@ -139,10 +150,66 @@ test.skipIf(opencode23)(
         what: "the unloaded ones to go offline",
       },
     )
-    expect(left.sort()).toEqual([0, 1, 2, 3, 4].map((i) => `${TEMP}/${i}`))
+    expect(left.sort()).toEqual(
+      [0, 1, 2, 3, 4, "first"].map((i) => `${TEMP}/${i}`),
+    )
     expect(
       await callTool(oc, session, "autocode_me", { action: "status" }),
     ).toContain(agent)
   },
   240_000,
 )
+
+/*
+ * The review before 1.6.9: OpenCode evaluates the plugin's file anew for every
+ * folder, and only the first folder of a process knew the server's
+ * "superseded" for what it is. Any other folder that was open in two OpenCodes
+ * of the same user went from the one to the other every few seconds, its
+ * turns taken for cut.
+ */
+test("a folder that is open in two OpenCodes stays with the one that opened it last", async () => {
+  const both = "/home/dev/both"
+  const holder = async (directory = both): Promise<number | undefined> =>
+    (await admin("GET", "/v1/hosts")).hosts.find(
+      (h: any) => h.machine === node && h.directory === directory && h.online,
+    )?.process_pid
+  // one folder after the other: the first makes the process's line
+  const opens = async (on: OpenCode, directory: string, other?: number) => {
+    await sh(`mkdir -p ${directory}`)
+    await on.loadLocation(directory)
+    return until(
+      async () => {
+        const pid = await holder(directory)
+        return pid && pid !== other ? pid : undefined
+      },
+      { timeoutMs: 30_000, intervalMs: 100, what: `${directory} to be online` },
+    )
+  }
+  const own = new OpenCode(node)
+  await opens(own, "/home/dev/one-first")
+  const first = await opens(own, both)
+
+  const twin = new OpenCode(node, `http://${node}:${TWIN}`)
+  const started = await docker([
+    "exec",
+    "-d",
+    containerName(node),
+    "sh",
+    "-c",
+    `cd /tmp && exec opencode serve --hostname 0.0.0.0 --port ${TWIN} ` +
+      ">/tmp/many/twin.log 2>&1",
+  ])
+  expect(started.code).toBe(0)
+  await until(() => twin.info().catch(() => undefined), {
+    timeoutMs: 60_000,
+    what: "the twin of the first OpenCode",
+  })
+  await opens(twin, "/home/dev/two-first")
+  const last = await opens(twin, both, first)
+  const seen: (number | undefined)[] = []
+  for (let i = 0; i < 60; i++) {
+    seen.push(await holder())
+    await Bun.sleep(250)
+  }
+  expect([...new Set(seen)]).toEqual([last])
+}, 180_000)

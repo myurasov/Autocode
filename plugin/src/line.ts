@@ -12,7 +12,13 @@
  * poll, the line's. Each stays a host of its own, with its own hello, events
  * and errors (channel.ts). When a folder comes or goes, a new poll asks for
  * all of them, and the server ends the older one: a poll that may be answered
- * at that moment is never cut off, so no instruction is lost with it.
+ * at that moment is not cut off, so no instruction is lost with it. Only when
+ * the newest poll fails, or the last folder leaves, are the ones that are
+ * still open cut off: nobody would read their answers any more.
+ *
+ * OpenCode evaluates the plugin's file anew for every folder (2.4.5). The
+ * folders find each other's line on globalThis, and it is made of the code of
+ * the one that made it: nothing here or of it may be judged by its class.
  */
 
 import { VERSION } from "@autocode/shared"
@@ -34,6 +40,7 @@ export interface Folder {
 }
 
 interface Poll {
+  // The folders it asks for.
   seats: Map<string, Seat>
   abort: AbortController
   // When its request has ended, however it did.
@@ -42,6 +49,9 @@ interface Poll {
 
 const keyOf = (f: { host: string; instance: string }) =>
   `${f.instance} ${f.host}`
+
+const isObject = (v: unknown): v is Record<string, any> =>
+  typeof v === "object" && v !== null
 
 /*
  * A folder's place in the line, from its hello until it leaves or fails: an
@@ -102,6 +112,9 @@ export class Line {
   private seq = 0
   private wait = 50
   private newest?: Poll
+  // Those whose request has not ended: the newest, and older ones that the
+  // server has not ended yet.
+  private readonly open = new Set<Poll>()
   private timer?: ReturnType<typeof setTimeout>
 
   constructor(
@@ -126,13 +139,19 @@ export class Line {
   }
 
   private async close() {
-    const last = this.newest
     clearTimeout(this.timer)
     this.timer = undefined
     this.newest = undefined
     this.closed()
-    last?.abort.abort()
-    await last?.over
+    await this.cut()
+  }
+
+  // Cuts off the polls that are open: one left at the server would take the
+  // folders' next instructions, and nobody would read them.
+  private async cut() {
+    const open = [...this.open]
+    for (const poll of open) poll.abort.abort()
+    await Promise.all(open.map((poll) => poll.over))
   }
 
   // A new poll for all, with those that come or go until then.
@@ -147,6 +166,34 @@ export class Line {
     if (this.seats.delete(seat)) seat.fail(err)
   }
 
+  /*
+   * What an answer has for a folder: its instructions, or an error. What is
+   * nothing of the kind is passed over, and instructions that the folder
+   * cannot take end its place: it says hello again. The line goes on.
+   */
+  private give(mine: Poll, entry: unknown) {
+    if (!isObject(entry)) return
+    const { host, instance, instructions, error } = entry
+    const seat = mine.seats.get(keyOf({ host, instance }))
+    // (one that left meanwhile: its instructions come again to the next)
+    if (!seat || !this.seats.has(seat)) return
+    if (error)
+      return this.drop(
+        seat,
+        new ServerError(
+          Number(error.status),
+          String(error.code),
+          String(error.message),
+        ),
+      )
+    if (!Array.isArray(instructions)) return
+    try {
+      seat.folder.take(instructions)
+    } catch (err) {
+      this.drop(seat, err as Error)
+    }
+  }
+
   private poll() {
     const mine: Poll = {
       seats: new Map([...this.seats].map((s) => [keyOf(s.folder), s])),
@@ -154,12 +201,13 @@ export class Line {
       over: Promise.resolve(),
     }
     this.newest = mine
+    this.open.add(mine)
     mine.over = this.ask(mine)
   }
 
   private async ask(mine: Poll) {
     const started = performance.now()
-    let entries: any[]
+    let entries: unknown[]
     try {
       const answer = await request(
         this.url,
@@ -180,29 +228,17 @@ export class Line {
       )
       entries = Array.isArray(answer?.hosts) ? answer.hosts : []
     } catch (err) {
+      this.open.delete(mine)
       // (an older poll's failure says nothing: the newer one asks for all)
       if (this.newest !== mine) return
       this.newest = undefined
       for (const seat of mine.seats.values()) this.drop(seat, err as Error)
+      void this.cut()
       if (!this.seats.size) void this.close()
       return
     }
-    for (const entry of entries) {
-      const seat = mine.seats.get(keyOf(entry))
-      // (one that left meanwhile: its instructions come again to the next)
-      if (!seat || !this.seats.has(seat)) continue
-      if (entry.error)
-        this.drop(
-          seat,
-          new ServerError(
-            Number(entry.error.status),
-            String(entry.error.code),
-            String(entry.error.message),
-          ),
-        )
-      else if (Array.isArray(entry.instructions))
-        seat.folder.take(entry.instructions)
-    }
+    this.open.delete(mine)
+    for (const entry of entries) this.give(mine, entry)
     if (this.newest !== mine) return
     this.newest = undefined
     for (const seat of mine.seats.values()) seat.done()

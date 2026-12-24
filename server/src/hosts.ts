@@ -1266,16 +1266,19 @@ export class Hosts {
   /*
    * A sign of life of a line's folders, written only where it says something
    * new: for one that was offline, or was last seen longer ago than a
-   * quarter of the offline time (10 seconds at most). One poll stands for
-   * hundreds of folders, and ends with each instruction for any of them.
+   * quarter of the offline time (10 seconds at most), or later than now (the
+   * clock was set back). One poll stands for hundreds of folders, and ends
+   * with each instruction for any of them.
    */
   private seen(folders: Iterable<[string, string]>) {
-    const since = this.now() - Math.min(10_000, this.options.offlineAfter * 250)
+    const now = this.now()
+    const since = now - Math.min(10_000, this.options.offlineAfter * 250)
     this.db.transaction(() => {
       for (const [id, instance] of folders) {
         const row = this.row(id)
         if (row?.instance !== instance) continue
-        if (row.online && row.last_seen > since) continue
+        if (row.online && row.last_seen > since && row.last_seen <= now)
+          continue
         this.markOnline(id, !!row.online)
       }
     })()

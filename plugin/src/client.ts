@@ -12,6 +12,19 @@ export class ServerError extends Error {
   }
 }
 
+/*
+ * What the server said, when an error is its refusal. Judged by what it says
+ * and not by its class: OpenCode evaluates the plugin's file anew for every
+ * folder, and an error of the line that the folders share (line.ts) is of
+ * the class of the copy that made the line (1.6.9, the review).
+ */
+export function refusalOf(err: unknown): ServerError | undefined {
+  const e = err as Partial<ServerError> | null | undefined
+  return typeof e?.status === "number" && typeof e.code === "string"
+    ? (e as ServerError)
+    : undefined
+}
+
 export async function request(
   url: string,
   token: string | undefined,

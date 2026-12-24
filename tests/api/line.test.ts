@@ -235,6 +235,20 @@ describe("one poll for the folders of a process", () => {
     await rest
   })
 
+  // The review before 1.6.9: "seen a moment ago" was judged by a time that
+  // lay ahead, and nothing was written until the clock had passed it.
+  test("the server's clock is set back: a folder that the line left goes offline in its time", async () => {
+    const t = await start({ offlineAfter: 3 })
+    for (const h of ["m:1", "m:2"]) await hello(t, h)
+    await poll(t, 1, ["m:1", "m:2"], 0)
+    t.clock.advance(-3_600_000)
+    await poll(t, 2, ["m:1", "m:2"], 0)
+    t.clock.advance(5000)
+    await poll(t, 3, ["m:1"], 0)
+    t.server.maintenance()
+    expect(await hostsOf(t)).toEqual({ "m:1": true, "m:2": false })
+  })
+
   test("an older instance does not take a folder back while the line polls for it", async () => {
     const t = await start({ takeoverGraceMs: 0 })
     await hello(t, "m:1", { instance: "older" })

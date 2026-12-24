@@ -4,7 +4,7 @@
  */
 
 import { VERSION } from "@autocode/shared"
-import { request, ServerError } from "./client.ts"
+import { refusalOf, request } from "./client.ts"
 import type { ClientConfig } from "./config.ts"
 import { lineFor } from "./line.ts"
 
@@ -221,7 +221,7 @@ export class Channel {
           size = BATCH
           this.dropped = 0
         } catch (err) {
-          if (err instanceof ServerError && err.status === 413) {
+          if (refusalOf(err)?.status === 413) {
             if (events.length > 1) {
               this.outbox.unshift(...events)
               size = Math.ceil(events.length / 2)
@@ -415,10 +415,8 @@ export class Channel {
         }
       } catch (err) {
         if (this.abort.signal.aborted) break
-        if (
-          err instanceof ServerError &&
-          (err.code === "superseded" || err.code === "host_busy")
-        ) {
+        const refused = refusalOf(err)
+        if (refused?.code === "superseded" || refused?.code === "host_busy") {
           this.state = "superseded"
           this.takeover = false
           this.log("superseded by a newer instance of this host; waiting")
@@ -430,10 +428,10 @@ export class Channel {
          * 2026-11-17): the reason is kept for the tools, and the hello is
          * tried again later (the server lists the host with it).
          */
-        if (err instanceof ServerError && err.code === "opencode_too_old") {
+        if (refused?.code === "opencode_too_old") {
           this.state = "unsupported"
-          this.refused = err.message
-          this.log(`refused: ${err.message}`)
+          this.refused = refused.message
+          this.log(`refused: ${refused.message}`)
           await this.sleep(this.options.unsupportedWaitMs ?? 600_000)
           continue
         }
@@ -445,7 +443,7 @@ export class Channel {
          * so that a running OpenCode goes on without a restart once the
          * config has the new one.
          */
-        if (err instanceof ServerError && err.status === 401) {
+        if (refused?.status === 401) {
           const fresh = this.options.reloadToken?.()
           if (fresh && fresh !== this.token) {
             this.token = fresh

@@ -151,19 +151,52 @@ describe("plugin channel against the server", () => {
    * in which a send ended was taken for sent, and waited for the end of the
    * next poll (up to 50 seconds).
    */
-  test("an instruction that is carried out at once is acknowledged at once, not at the end of the next poll", async () => {
+  test("an instruction that is carried out at once is acknowledged at once, not at the end of the next poll: on the shared poll, and on a folder's own", async () => {
     const t = await start({ pollWait: 8 })
-    const c = channel(t.url)
-    expect(await c.whenConnected(5000)).toBe(true)
-    for (let i = 0; i < 10; i++) {
-      const id = t.server.enqueue("m:work:00000001", "ping", {})
-      await until(() => t.server.instruction(id)?.acked, {
-        timeoutMs: 1500,
-        what: `the acknowledgement of instruction ${i + 1}`,
-      })
-      await Bun.sleep(i % 3)
+    // a server from before 1.6.9 says nothing of a shared poll
+    const older = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 60,
+      fetch: async (req) => {
+        const u = new URL(req.url)
+        const res = await fetch(`${t.url}${u.pathname}${u.search}`, {
+          method: req.method,
+          headers: req.headers,
+          body: req.method === "GET" ? undefined : await req.text(),
+          signal: req.signal,
+        })
+        const said = (await res.json()) as any
+        if (said.poll) delete said.poll.shared
+        return Response.json(said, { status: res.status })
+      },
+    })
+    try {
+      for (const url of [t.url, `http://127.0.0.1:${older.port}`]) {
+        // it is over after so many steps: one of them meets the moment
+        let steps = 0
+        const c = channel(url, {
+          onInstruction: async () => {
+            for (let k = 0; k < steps; k++) await null
+            return { done: true }
+          },
+        })
+        expect(await c.whenConnected(5000)).toBe(true)
+        for (let i = 0; i < 40; i++) {
+          steps = i
+          const id = t.server.enqueue("m:work:00000001", "ping", {})
+          await until(() => t.server.instruction(id)?.acked, {
+            timeoutMs: 1500,
+            what: `the acknowledgement of instruction ${i + 1} (${url})`,
+          })
+          await Bun.sleep(i % 3)
+        }
+        await c.stop()
+      }
+    } finally {
+      older.stop(true)
     }
-  })
+  }, 30_000)
 
   test("a long instruction does not stop the polls, and one that comes again while it runs is run once", async () => {
     const t = await start({ pollWait: 1 })

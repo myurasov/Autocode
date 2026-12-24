@@ -4,6 +4,9 @@
  * (Bun): 320 folders with a poll each left none for anything else.
  */
 import { afterEach, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Channel, type ChannelOptions } from "../../plugin/src/channel.ts"
 import {
   call,
@@ -16,10 +19,14 @@ import { until } from "../helpers/wait.ts"
 
 const running: TestServer[] = []
 const channels: Channel[] = []
+const doors: { stop: (now: boolean) => unknown }[] = []
+const dirs: string[] = []
 const real = globalThis.fetch
 afterEach(async () => {
   await Promise.all(channels.splice(0).map((c) => c.stop()))
+  for (const d of doors.splice(0)) d.stop(true)
   for (const t of running.splice(0)) await t.stop()
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
   globalThis.fetch = real
 })
 
@@ -33,8 +40,10 @@ function channel(
   url: string,
   host: string,
   overrides: Partial<ChannelOptions> = {},
+  // the class of another copy of the plugin's file (copies)
+  Made: typeof Channel = Channel,
 ) {
-  const c = new Channel({
+  const c = new Made({
     config: { url, consumer_token: PRESET_CONSUMER },
     host,
     instance: `inst-${host}`,
@@ -50,6 +59,68 @@ function channel(
   c.start()
   return c
 }
+
+/*
+ * The plugin's channel as OpenCode has it: it evaluates the plugin's file
+ * anew for every folder (2.4.5), so each folder has classes and module state
+ * of its own, and the line they share is made by one of them.
+ */
+async function copies(
+  n: number,
+  define: Record<string, string> = {},
+): Promise<(typeof Channel)[]> {
+  const outdir = mkdtempSync(join(tmpdir(), "autocode-copies-"))
+  dirs.push(outdir)
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../../plugin/src/channel.ts")],
+    target: "bun",
+    outdir,
+    define,
+  })
+  expect(built.success).toBe(true)
+  const file = built.outputs[0]!.path
+  const made: (typeof Channel)[] = []
+  for (let i = 0; i < n; i++)
+    made.push((await import(`${file}?copy=${i}`)).Channel)
+  expect(new Set(made).size).toBe(n)
+  return made
+}
+
+// What stands between the plugin and its server: `poll` sees each shared
+// poll first, by its number, and may answer it in the server's place.
+function door(
+  target: string,
+  poll: (n: number, body: any) => Promise<Response | undefined>,
+): string {
+  let n = 0
+  const it = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 60,
+    fetch: async (req) => {
+      const u = new URL(req.url)
+      const body = req.method === "GET" ? undefined : await req.text()
+      if (u.pathname === "/v1/hosts/next") {
+        const own = await poll(++n, JSON.parse(body!))
+        if (own) return own
+      }
+      return real(`${target}${u.pathname}${u.search}`, {
+        method: req.method,
+        headers: req.headers,
+        body,
+        signal: req.signal,
+      }).catch(() => new Response("away", { status: 502 }))
+    },
+  })
+  doors.push(it)
+  return `http://127.0.0.1:${it.port}`
+}
+
+const connected = (all: Channel[], timeoutMs = 10_000) =>
+  until(() => all.every((c) => c.state === "connected"), {
+    timeoutMs,
+    what: `${all.length} folders to connect`,
+  })
 
 const folders = (n: number) =>
   Array.from({ length: n }, (_, i) => `m:f${i}:0000`)
@@ -308,5 +379,251 @@ describe("one poll for the folders of an OpenCode process", () => {
     } finally {
       older.stop(true)
     }
+  }, 20_000)
+})
+
+/*
+ * The review before 1.6.9, its worst finding: the line belongs to the copy
+ * of the plugin's file that made it, and its errors are of that copy's class.
+ * A folder with another copy did not know "superseded" for what it is, and
+ * took its folder back a second later; two OpenCodes with the same folder
+ * took it from each other for ever.
+ */
+describe("each folder has its own copy of the plugin's file", () => {
+  test("a folder that another instance took waits, whichever folder's copy made the line", async () => {
+    const t = await start({ pollWait: 4 })
+    const [A, B] = await copies(2)
+    const long = { supersededWaitMs: 60_000 }
+    const a = channel(t.url, "m:a:0", long, A)
+    await connected([a])
+    const b = channel(t.url, "m:b:0", long, B)
+    await connected([b])
+    await Bun.sleep(200)
+    await hello(t, "m:b:0", { instance: "another" })
+    await until(() => b.state !== "connected", {
+      timeoutMs: 3000,
+      what: "the taken folder to hear it",
+    })
+    expect(b.state).toBe("superseded")
+    await Bun.sleep(1000)
+    expect(b.state).toBe("superseded")
+    expect(
+      t.server.db.query("SELECT instance FROM hosts WHERE id = 'm:b:0'").get(),
+    ).toEqual({ instance: "another" })
+    expect(a.state).toBe("connected")
+  }, 20_000)
+
+  test("the consumer token is replaced: every folder is back with the new one, and gets its instructions", async () => {
+    const t = await start({ pollWait: 4 })
+    let token = PRESET_CONSUMER
+    const made = await copies(4)
+    const all = made.map((copy, i) =>
+      channel(t.url, `m:f${i}:0`, { reloadToken: () => token }, copy),
+    )
+    await connected(all)
+    await Bun.sleep(200)
+    const answer = await call(
+      t.url,
+      t.admin,
+      "POST",
+      "/v1/tokens/consumer/rotate",
+    )
+    expect(answer.status).toBe(200)
+    token = answer.body.token
+    await until(() => all.some((c) => c.state !== "connected"), {
+      timeoutMs: 3000,
+      what: "the folders to be refused",
+    }).catch(() => {})
+    await connected(all, 5000)
+    for (let i = 0; i < all.length; i++) {
+      const id = t.server.enqueue(`m:f${i}:0`, "ping", {})
+      await until(() => t.server.instruction(id)?.acked, {
+        timeoutMs: 3000,
+        what: `the instruction of folder ${i}`,
+      })
+    }
+  }, 20_000)
+
+  test("while an update is loaded, the folders with the older version and those with the newer have a line each", async () => {
+    const t = await start({ pollWait: 8 })
+    const polls = countPolls()
+    const [older] = await copies(1, { AUTOCODE_BUILD: '"7"' })
+    const [newer] = await copies(1, { AUTOCODE_BUILD: '"8"' })
+    const all = [older, newer, older, newer].map((copy, i) =>
+      channel(t.url, `m:f${i}:0`, {}, copy),
+    )
+    await connected(all)
+    await Bun.sleep(500)
+    expect(polls.open).toBe(2)
+  }, 20_000)
+})
+
+/*
+ * The same review: what else can go wrong with a poll that many share.
+ */
+describe("a shared poll that fails, or is answered with something odd", () => {
+  test("the newest poll fails while an older one is open: that one is ended too, and no instruction goes into it", async () => {
+    const t = await start({ pollWait: 20 })
+    const polls = countPolls()
+    let fail = false
+    const url = door(t.url, async () => {
+      if (!fail) return undefined
+      fail = false
+      return new Response("bad gateway", { status: 502 })
+    })
+    const a = channel(url, "m:a:0")
+    await connected([a])
+    await until(() => polls.open === 1, { timeoutMs: 3000, what: "its poll" })
+    await Bun.sleep(200)
+    fail = true
+    const b = channel(url, "m:b:0")
+    await until(() => !fail, { timeoutMs: 3000, what: "a poll to fail" })
+    await Bun.sleep(600)
+    await connected([a, b])
+    expect(polls.open).toBe(1)
+    const id = t.server.enqueue("m:a:0", "ping", {})
+    await until(() => t.server.instruction(id)?.acked, {
+      timeoutMs: 3000,
+      what: "the instruction that comes next",
+    })
+  }, 30_000)
+
+  test("an older poll fails while the newest is open: nobody is dropped", async () => {
+    let hellos = 0
+    const cut: (() => void)[] = []
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 60,
+      fetch: async (req) => {
+        if (new URL(req.url).pathname.endsWith("/hello")) {
+          hellos++
+          return Response.json({
+            server: { id: "s" },
+            poll: { wait: 20, shared: true },
+          })
+        }
+        const { seq } = (await req.json()) as any
+        if (seq > 1) cut.shift()?.()
+        await new Promise<void>((resolve) => cut.push(resolve))
+        return new Response("bad gateway", { status: 502 })
+      },
+    })
+    doors.push(other)
+    const url = `http://127.0.0.1:${other.port}`
+    const a = channel(url, "a")
+    await connected([a])
+    await until(() => cut.length === 1, { timeoutMs: 3000, what: "its poll" })
+    const b = channel(url, "b")
+    await connected([b])
+    await Bun.sleep(1000)
+    expect([a.state, b.state]).toEqual(["connected", "connected"])
+    expect(hellos).toBe(2)
+  }, 20_000)
+
+  test("two folders that leave one after the other leave no poll open, though the server never saw the newest", async () => {
+    const t = await start({ pollWait: 20 })
+    const polls = countPolls()
+    let hold = false
+    const url = door(t.url, async () => {
+      if (hold) await Bun.sleep(1500)
+      return undefined
+    })
+    const [a, b] = ["m:a:0", "m:b:0"].map((h) => channel(url, h))
+    await connected([a!, b!])
+    await Bun.sleep(300)
+    expect(polls.open).toBe(1)
+    hold = true
+    const asked = polls.shared
+    await b!.stop()
+    await until(() => polls.shared > asked, {
+      timeoutMs: 3000,
+      what: "the poll without the folder that left",
+    })
+    await a!.stop()
+    expect(polls.open).toBe(0)
+    // (the server hears of it through the door)
+    await Bun.sleep(300)
+    t.clock.advance(120_000)
+    t.server.maintenance()
+    expect(await online(t)).toEqual([])
+  }, 20_000)
+
+  test("an answer that is none of ours does not stop the line: the next instruction comes", async () => {
+    const entry = (host: string, instructions: unknown) => ({
+      host,
+      instance: `inst-${host}`,
+      instructions,
+    })
+    // each poll's answer; then one instruction, once
+    const odd: unknown[] = [
+      { hosts: [null, 7, "x", []] },
+      { hosts: "none" },
+      null,
+      { hosts: [entry("a", [null])] },
+      { hosts: [entry("a", { not: "a list" }), entry("nobody", [])] },
+      { hosts: [{ host: "a", instance: "inst-a", error: "down" }] },
+      { hosts: [entry("a", [{ id: "in_1", type: "ping", payload: {} }])] },
+    ]
+    let hellos = 0
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 60,
+      fetch: async (req) => {
+        const path = new URL(req.url).pathname
+        if (path.endsWith("/hello")) {
+          hellos++
+          return Response.json({
+            server: { id: "s" },
+            poll: { wait: 1, shared: true },
+          })
+        }
+        if (path.endsWith("/events")) return Response.json({})
+        await Bun.sleep(120)
+        if (odd.length) return Response.json(odd.shift())
+        await Bun.sleep(500)
+        return Response.json({ hosts: [] })
+      },
+    })
+    doors.push(other)
+    const got: string[] = []
+    const c = channel(`http://127.0.0.1:${other.port}`, "a", {
+      onInstruction: async (i) => {
+        got.push(i.id)
+        return {}
+      },
+    })
+    await until(() => got.length === 1, {
+      timeoutMs: 8000,
+      what: "the instruction after the odd answers",
+    })
+    expect(got).toEqual(["in_1"])
+    await until(() => c.state === "connected", { timeoutMs: 3000, what: "it" })
+    // some of them end the folder's place: it says hello again
+    expect(hellos).toBeLessThanOrEqual(4)
+  }, 20_000)
+
+  test("a server that answers every poll at once, with nothing, is not asked again at once", async () => {
+    let asked = 0
+    const other = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        if (new URL(req.url).pathname.endsWith("/hello"))
+          return Response.json({
+            server: { id: "s" },
+            poll: { wait: 20, shared: true },
+          })
+        asked++
+        return Response.json({ hosts: [] })
+      },
+    })
+    doors.push(other)
+    const c = channel(`http://127.0.0.1:${other.port}`, "a")
+    await connected([c])
+    await Bun.sleep(2500)
+    expect(asked).toBeGreaterThanOrEqual(2)
+    expect(asked).toBeLessThanOrEqual(4)
   }, 20_000)
 })
