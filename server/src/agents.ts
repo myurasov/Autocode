@@ -443,7 +443,12 @@ export class Agents {
    * it then): it goes on reporting the turn's steps, and Autocode's line
    * stays in the system text, so the provider's cache is not missed.
    */
-  unregister(id: string, by: "self" | "owner" | "expired", quiet = false) {
+  unregister(
+    id: string,
+    // "autocode": its run has ended (1.6.10; "owner" was said before)
+    by: "self" | "owner" | "expired" | "autocode",
+    quiet = false,
+  ) {
     const row = this.byId(id)
     if (!row) throw new AutocodeError("not_registered", `no agent ${id}`, 404)
     this.db.query("DELETE FROM agents WHERE id = ?").run(id)

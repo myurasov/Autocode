@@ -1090,6 +1090,154 @@ describe("the plugin in-process, tier 0b", () => {
   })
 
   /*
+   * 1.6.10, the review: OpenCode says that a step failed, with its cost,
+   * when the call to the model was over and the turn was stopped while its
+   * tools ran, and when a filter cut the answer. The plugin heard only of
+   * the steps that ended.
+   */
+  test("a step that failed with a cost counts like one that ended, once; one without a cost is no step", async () => {
+    const dir = join(root, "work-1610-failed-step")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_fs", directory: dir }]),
+    )
+    await register(fake, "ses_fs", "inproc:failed-step")
+    const step = (end: "ended" | "failed", id: string, cost?: number) => ({
+      type: `session.step.${end}`,
+      location: { directory: dir },
+      data: {
+        sessionID: "ses_fs",
+        assistantMessageID: id,
+        ...(cost === undefined
+          ? {}
+          : { cost, tokens: { input: 1000, output: 10 } }),
+        ...(end === "failed"
+          ? { error: { type: "aborted", message: "Step interrupted" } }
+          : {}),
+      },
+    })
+    fake.emit(step("ended", "msg_fs_1", 0.25))
+    fake.emit(step("failed", "msg_fs_2", 2.5))
+    fake.emit(step("failed", "msg_fs_3"))
+    fake.emit(step("failed", "msg_fs_2", 2.5))
+    // one for which no usage came says nothing of the context either (the
+    // second review: it was 0 until the next step)
+    const none = step("failed", "msg_fs_4", 0)
+    none.data.tokens = { input: 0, output: 0 }
+    fake.emit(none)
+    await until(
+      async () =>
+        (await agentOf("inproc:failed-step")).cost?.today_usd === 2.75,
+      { what: "both steps' cost" },
+    )
+    await Bun.sleep(300)
+    const { cost } = await agentOf("inproc:failed-step")
+    expect(cost.today_usd).toBe(2.75)
+    expect(cost.context).toBe(1000)
+  })
+
+  /*
+   * 1.6.10 (the owner, 2026-12-24: "yes" to an alert when a call fails and
+   * starts again three times in a row in one turn): only the calls that had
+   * begun to answer count, by OpenCode's message of the failed one.
+   */
+  test("the third call in a row that failed after it had begun to answer is reported, a Subagent's too; one without an answer does not count, and a step that ends starts anew", async () => {
+    const dir = join(root, "work-1610-failing")
+    const fake = await connected(() =>
+      startPlugin(dir, [
+        { id: "ses_fl", directory: dir },
+        { id: "ses_fl_sub", directory: dir, parentID: "ses_fl" },
+        { id: "ses_nobody", directory: dir },
+      ]),
+    )
+    await register(fake, "ses_fl", "inproc:failing")
+    const event = (type: string, session: string, data = {}) => ({
+      type,
+      location: { directory: dir },
+      data: { sessionID: session, ...data },
+    })
+    let n = 0
+    // OpenCode announces the retry of the call that has just failed
+    const fails = async (session: string, answered = true) => {
+      const id = `msg_${session}_${++n}`
+      records.set(session, [
+        {
+          id,
+          type: "assistant",
+          model: { providerID: "cursor", id: "gpt-6.3-astra" },
+          error: { type: "provider.unknown", message: "Cursor run stalled" },
+          time: {
+            created: 1000,
+            ...(answered ? { firstToken: 2000 } : {}),
+            completed: 21_000,
+          },
+        },
+      ])
+      fake.emit(
+        event("session.retry.scheduled", session, {
+          assistantMessageID: id,
+          attempt: n,
+          at: Date.now() + 5000,
+          error: { type: "provider.unknown", message: "Cursor run stalled" },
+        }),
+      )
+      await Bun.sleep(60)
+    }
+    const step = (session: string) =>
+      fake.emit(
+        event("session.step.ended", session, {
+          cost: 0.01,
+          tokens: { input: 10 },
+          assistantMessageID: `msg_${session}_ok${++n}`,
+        }),
+      )
+    const seen = async () =>
+      (
+        await call(t.url, t.admin, "GET", "/v1/history?kind=call.failing")
+      ).body.history
+        .filter((h: any) => h.agent === "inproc:failing")
+        // (each names the failed call's message)
+        .map(({ data: { step, ...data } }: any) => {
+          expect(step).toStartWith("msg_ses_fl")
+          return data
+        })
+        .reverse()
+    fake.emit(event("session.execution.started", "ses_fl"))
+    await fails("ses_fl")
+    await fails("ses_fl")
+    await fails("ses_fl", false)
+    step("ses_fl")
+    await Bun.sleep(60)
+    await fails("ses_fl")
+    await fails("ses_fl")
+    await fails("ses_fl", false)
+    expect(await seen()).toEqual([])
+    await fails("ses_fl")
+    const report = {
+      calls: 3,
+      ms: 60_000,
+      model: "cursor/gpt-6.3-astra",
+      error: "provider.unknown",
+      message: "Cursor run stalled",
+    }
+    await until(async () => (await seen()).length === 1, {
+      what: "the report of the third",
+    })
+    expect(await seen()).toEqual([report])
+    // the fourth and the fifth say nothing new; a Subagent's are its own
+    await fails("ses_fl")
+    await fails("ses_fl")
+    for (let i = 0; i < 3; i++) await fails("ses_fl_sub")
+    // a session that is no agent's is nobody's to tell of
+    for (let i = 0; i < 3; i++) await fails("ses_nobody")
+    await until(async () => (await seen()).length === 2, {
+      what: "the report of the Subagent's third",
+    })
+    await Bun.sleep(300)
+    expect(await seen()).toEqual([report, { ...report, sub: "ses_fl_sub" }])
+    for (const s of ["ses_fl", "ses_fl_sub", "ses_nobody"]) records.delete(s)
+  })
+
+  /*
    * 1.6.9, seen live on 2026-12-24: the owner went on in the kept session
    * of a run that had ended. Its Subagents had been stopped, their notices
    * waited there, and the owner's "continue" came behind them: the plugin

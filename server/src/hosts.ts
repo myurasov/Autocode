@@ -218,6 +218,9 @@ export class Hosts {
   onInputDelivered: (session: string, prompt: string) => void = () => {}
   onInputCancelled: (session: string, prompt: string) => void = () => {}
   onInputsUnknown: (host: string) => void = () => {}
+  // Calls to a model that failed after they had begun to answer, and start
+  // again, several in a row (1.6.10).
+  onCallFailing: (event: any) => void = () => {}
   // What a prompt of Autocode's (an injection) gives the turn it starts,
   // and what started the turn that started a known work (1.1.0-rc7).
   // The session's model, said with a turn's start; and which model
@@ -1401,6 +1404,14 @@ export class Hosts {
       ) {
         try {
           this.onInputCancelled(event.session, event.prompt.slice(0, 200))
+        } catch {}
+      } else if (
+        event.type === "call.failing" &&
+        typeof event.session === "string"
+      ) {
+        // 1.6.10: calls that failed after they had begun to answer
+        try {
+          this.onCallFailing(event)
         } catch {}
       } else if (event.type === "inputs.unknown") {
         // the plugin missed events of OpenCode's: it will not report

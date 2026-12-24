@@ -552,7 +552,8 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   do not raise `max_runs` to get past runs that nobody wants.
   `action=status` lists your runs of today with their IDs, those that
   work first, and names the runs at work that you started of others'
-  jobs.
+  jobs. The notice `the calls of run ID fail and start again` is about
+  money that no cap sees: cancel that run unless it is worth it.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
   model=... prompt=... trigger=... run_usd=...` (optional `host`, your own
   folder by default; `to`, you by default; `timeout`, `variant`,

@@ -219,10 +219,30 @@ export function renameAgent(
       from,
     )
     run("DELETE FROM cost_parts WHERE agent_id = ?", from)
+    // and its steps on models without a price, and what the owner was told
+    // of its failing calls (1.6.10)
+    run(
+      `INSERT INTO unpriced
+         (day, machine, model, agent_id, steps, tokens, last_at)
+         SELECT day, machine, model, ?, steps, tokens, last_at FROM unpriced
+         WHERE agent_id = ?
+       ON CONFLICT (day, machine, model, agent_id) DO UPDATE SET
+         steps = steps + excluded.steps, tokens = tokens + excluded.tokens,
+         last_at = MAX(last_at, excluded.last_at)`,
+      to,
+      from,
+    )
+    run("DELETE FROM unpriced WHERE agent_id = ?", from)
+    run("UPDATE OR REPLACE failing_told SET who = ? WHERE who = ?", to, from)
     // the jobs it set, their runs' records, and where results go
     for (const j of jobs) {
       if (j.new === j.old) continue
       run("UPDATE jobs SET name = ? WHERE name = ?", j.new, j.old)
+      run(
+        "UPDATE OR REPLACE failing_told SET who = ? WHERE who = ?",
+        `job:${j.new}`,
+        `job:${j.old}`,
+      )
       run("UPDATE runs SET job = ? WHERE job = ?", j.new, j.old)
       run(
         "UPDATE runs SET bill_to = ? WHERE bill_to = ?",

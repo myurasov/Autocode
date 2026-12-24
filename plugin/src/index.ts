@@ -32,6 +32,7 @@ import {
 } from "./config.ts"
 import { costEvent, type Kinds, nameOf, ratesOf, windowOf } from "./costs.ts"
 import { sessionIsGone } from "./errors.ts"
+import { Failing, failedCall } from "./failing.ts"
 import {
   agentLine,
   type GuideFacts,
@@ -773,6 +774,9 @@ export default {
      * pages), until a step of the session ends or its turn does.
      */
     const retrying = new Set<string>()
+    // The calls that failed after they had begun to answer, by session
+    // (1.6.10).
+    const failing = new Failing()
     // Who waits for a session's turn to end: called once its end is
     // reported.
     const turnEnds = new Map<string, Set<() => void>>()
@@ -1511,6 +1515,14 @@ export default {
       // the step's own session's model: a Subagent's for its step
       const report = costEvent(session, data, (await modelOf(raw)) ?? {}, raw)
       if (!report) return
+      // a call that failed with no usage: nothing to count, and the context
+      // is not 0 (1.6.10)
+      if (
+        event.type === "session.step.failed" &&
+        !report.usd &&
+        !report.context
+      )
+        return
       // a Subagent's context is not its parent's
       if (session !== raw) report.context = undefined as any
       channel.report(report)
@@ -1528,6 +1540,44 @@ export default {
     const onPing = async (session: string, ping: Ping) => {
       const rates = (await modelOf(session).catch(() => undefined))?.rates
       channel.report(pingEvent(session, ping, rates))
+    }
+    /*
+     * OpenCode starts a failed call again (1.6.10; spec, Costs That No Cap
+     * Sees). One of an agent, a run or their Subagents that had begun to
+     * answer is counted, since the provider may charge for it and nothing
+     * records what it cost; the third in a row is reported, or an earlier
+     * one when they ran long.
+     */
+    const onRetry = async (sid: string, data: any) => {
+      if (!api) return
+      try {
+        const root = await tokens.root(sid)
+        if (!registered.has(root)) return
+        const call = await failedCall(
+          (path) => localGet(api, path, 5000),
+          sid,
+          data?.assistantMessageID,
+        )
+        // (its step, or its turn, may have ended well meanwhile)
+        if (!call || !retrying.has(sid)) return
+        const many = failing.failed(sid, call.ms)
+        if (!many) return
+        channel.report({
+          type: "call.failing",
+          session: root,
+          // the failed call's message: a report that is sent again is one
+          step: data.assistantMessageID,
+          ...(sid === root ? {} : { sub: sid }),
+          ...(call.model ? { model: call.model } : {}),
+          ...many,
+          ...(typeof data?.error?.type === "string"
+            ? { error: data.error.type.slice(0, 200) }
+            : {}),
+          ...failureText("failed", data?.error?.message),
+        })
+      } catch (err) {
+        log(`a failed call of ${sid}: ${(err as Error).message}`)
+      }
     }
     /*
      * The model that answered (1.1.0-rc7): for a session on the
@@ -1685,6 +1735,7 @@ export default {
         compactionInputs.clear()
         steered.clear()
         retrying.clear()
+        failing.clear()
         try {
           const types = [
             "session.created",
@@ -1694,6 +1745,7 @@ export default {
             ...INBOX_EVENTS,
             ...SHELL_EVENTS,
             "session.step.ended",
+            "session.step.failed",
             "session.retry.scheduled",
             "session.usage.updated",
             ...Object.keys(COMPACTION_EVENTS),
@@ -1711,13 +1763,22 @@ export default {
               // OpenCode asks the provider again: the turn retries
               const sid = String(data?.sessionID ?? "")
               if (sid) retrying.add(sid)
+              if (sid && ours(event, sid)) void onRetry(sid, data)
               continue
             }
-            if (event.type === "session.step.ended") {
+            if (
+              event.type === "session.step.ended" ||
+              // 1.6.10: with a cost when its call was over (its tools were
+              // stopped, or a filter cut the answer): that counts too
+              event.type === "session.step.failed"
+            ) {
               // in order per session; a turn's end waits for its steps
               const sid = String(data?.sessionID ?? "")
               // a step ended: the retries before it are over
-              retrying.delete(sid)
+              if (event.type === "session.step.ended") {
+                retrying.delete(sid)
+                failing.over(sid)
+              }
               // a turn runs there: its totals' rises are its own
               if (mine.has(sid)) outside.step(sid)
               const prev = steps.get(sid) ?? Promise.resolve()
@@ -1898,6 +1959,7 @@ export default {
                 TURN_EVENTS[event.type as keyof typeof TURN_EVENTS]
               // a turn's start and its end: no retries of it wait
               retrying.delete(session)
+              failing.over(session)
               // before anything is awaited: the totals that follow are
               // read against it (the sessions whose totals are followed)
               if (mine.has(session))

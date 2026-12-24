@@ -1326,6 +1326,41 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN taken_at INTEGER;
   `,
+  /*
+   * 46 (1.6.10; the owner, 2026-12-24: "yes" to an alert once a day for
+   * each model whose calls use tokens and have no price, and one for calls
+   * that fail and start again): the steps with tokens and $0 by day,
+   * machine (each has its own prices), model and the one they count for,
+   * with the time of the last; the day on which the owner was last told of
+   * a model on a machine, with that alert; and of the failing calls of a
+   * job (job:NAME) or an agent on a model.
+   */
+  `
+  CREATE TABLE unpriced (
+    day TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    steps INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    last_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, machine, model, agent_id)
+  );
+  CREATE TABLE unpriced_told (
+    machine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    day TEXT NOT NULL,
+    alert TEXT NOT NULL,
+    PRIMARY KEY (machine, model)
+  );
+  CREATE TABLE failing_told (
+    who TEXT NOT NULL,
+    model TEXT NOT NULL,
+    day TEXT NOT NULL,
+    alert TEXT NOT NULL,
+    PRIMARY KEY (who, model)
+  );
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

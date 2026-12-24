@@ -1798,3 +1798,40 @@ test("the reference says how long a failed run's session is kept, how to keep on
   expect(ref).not.toContain("Its session is kept until you delete it")
   expect(ref).not.toContain("Autocode never removes it by itself")
 })
+
+/*
+ * 1.6.10 (the owner, 2026-12-24: "yes" to two alerts): the spending that is
+ * in none of OpenCode's records.
+ */
+test("the reference says which costs no cap sees, how the owner is told, and what to do", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "Two kinds of spending are not in those records, so no daily cap and no " +
+      "run cap acts on them.",
+    "It does not estimate the amount, and it stops nothing by itself.",
+    "`MODEL: its calls count as $0 on MACHINE`, when such calls of a model " +
+      "pass 1,000,000 tokens on one day.",
+    "It comes once a day for each model and machine while it goes on",
+    "The alert closes by itself with the first call that has a price, a " +
+      "day or more after the last one at $0; you can close it yourself " +
+      "before.",
+    "**When the provider said $0,** the alert says so.",
+    "The setting is the whole list, so keep what is there",
+    "`Job NAME: its calls to MODEL fail and start again`",
+    "when three such calls failed in a row in one turn, or fewer that ran " +
+      "for 30 minutes in all.",
+    "The agent that started the run, or else the one whose job it is, gets " +
+      "a notice too, at most once an hour " +
+      "for a job and model, and can cancel the run.",
+    "A call that failed before any answer does not count: a rate limit, an " +
+      "outage, a refused connection.",
+    "| `call.failing` | calls to a model failed in a row after they had " +
+      "begun to answer",
+    `| \`server.free_models\` | \`${SETTINGS["server.free_models"]!.default}\``,
+  ])
+    expect(ref, part).toContain(part)
+  expect(flat("autocode.consumer.agent.md")).toContain(
+    "The notice `the calls of run ID fail and start again` is about money " +
+      "that no cap sees: cancel that run unless it is worth it.",
+  )
+})

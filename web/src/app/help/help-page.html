@@ -549,6 +549,22 @@
       </li>
     </ul>
     <p>
+      Two kinds of spending are in no cap, because OpenCode does not record
+      them. Autocode tells you in the Inbox when it meets one:
+    </p>
+    <ul>
+      <li>
+        A model whose calls count as $0, mostly since OpenCode's config has no
+        price for it: set the price there. If the model is free, add it to
+        <code>server.free_models</code> on the Settings tab.
+      </li>
+      <li>
+        Calls that fail after they had begun to answer, three in a row or for
+        30 minutes in all: OpenCode starts each again, and the provider may
+        charge for each. The alert says how to end the run.
+      </li>
+    </ul>
+    <p>
       Most of what a long-lived agent spends is not its answers. Each model
       step reads the whole conversation again, and a turn that starts after
       the provider's cache has expired writes it to the cache again. The

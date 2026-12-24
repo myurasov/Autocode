@@ -144,6 +144,14 @@ describe("a finished run's last turn", () => {
     ).toBe(1)
   })
 
+  // 1.6.10: it said "owner" for every run that ended.
+  test("the run's agent is unregistered by Autocode, and History says so", async () => {
+    await working()
+    await finished()
+    const [last] = await history("agent.unregistered")
+    expect(last).toMatchObject({ agent: RUN, data: { by: "autocode" } })
+  })
+
   test("a run that an agent started: the agent is told of the stop", async () => {
     await working({}, lead)
     await finished()

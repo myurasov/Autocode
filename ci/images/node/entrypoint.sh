@@ -41,6 +41,10 @@ cat > "$cfgdir/opencode.json" <<EOF
             "output": 2,
             "cache": { "read": 0.1, "write": 1.25 }
           }
+        },
+        "unpriced": {
+          "name": "Fake without a price",
+          "limit": { "context": 2000000, "output": 8192 }
         }
       }
     }

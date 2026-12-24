@@ -52,6 +52,8 @@ const NAMES = [
   "server.timezone",
   "server.listen",
   "server.history_days",
+  // 1.6.10 (the owner, 2026-12-24): a model without a price is told of
+  "server.free_models",
   "server.host_expire_after",
   "server.report_close_after",
   "server.active_threshold",
@@ -264,6 +266,7 @@ describe("a name from before 1.3.0", () => {
       "agent.overflow_recovery",
       "agent.run_stop_after",
       "agent.run_keep_failed",
+      "server.free_models",
     ]
     for (const name of NAMES) {
       const old = name.slice(name.indexOf(".") + 1)

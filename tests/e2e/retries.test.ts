@@ -98,6 +98,13 @@ test("a provider that fails, then answers again: the error state, a retry, recov
         error: "provider.internal",
         retries: 1,
       })
+      // 1.6.10: none of the failed calls had begun to answer, so they cost
+      // nothing that has to be told of
+      const costly = await admin(
+        "GET",
+        `/v1/history?kind=call.failing&agent=${id}`,
+      )
+      expect(costly.history, node).toEqual([])
     }),
   )
 }, 300_000)

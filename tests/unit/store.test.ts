@@ -1792,10 +1792,29 @@ describe("store", () => {
     old.close()
     const db = openStore(path, MIGRATIONS.slice(0, 45))
     expect(schemaVersion(db)).toBe(45)
-    expect(MIGRATIONS.length).toBe(45)
     expect(db.query("SELECT id, taken_at FROM runs").all()).toEqual([
       { id: "over", taken_at: null },
     ])
+    db.close()
+  })
+
+  /*
+   * 46 (1.6.10; the owner, 2026-12-24: "yes" to an alert once a day for
+   * each model whose calls use tokens and have no price).
+   */
+  test("migration 46: the steps without a price by day, machine, model and payer; what the owner was told of a model there, and of failing calls", () => {
+    const db = openStore(tempDb())
+    expect(schemaVersion(db)).toBe(46)
+    expect(MIGRATIONS.length).toBe(46)
+    const row = "INSERT INTO unpriced VALUES ('d', 'm', 'x/y', 'a', 1, 5, 9)"
+    db.run(row)
+    expect(() => db.run(row)).toThrow("UNIQUE")
+    const told = "INSERT INTO unpriced_told VALUES ('m', 'x/y', 'd', 'ib_1')"
+    db.run(told)
+    expect(() => db.run(told)).toThrow("UNIQUE")
+    const failing = "INSERT INTO failing_told VALUES ('a', 'x/y', 'd', 'ib_1')"
+    db.run(failing)
+    expect(() => db.run(failing)).toThrow("UNIQUE")
     db.close()
   })
 

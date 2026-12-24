@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.9-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.10-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.9/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.9-build1` runs the release `v1.6.9`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.10/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.10-build1` runs the release `v1.6.10`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.9-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.10-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -362,7 +362,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.9-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.10-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1694,6 +1694,42 @@ Autocode counts each agent's spend, can cap it per day, and compacts long sessio
 To cap one agent at $20 a day: `autocode settings set agent.daily_usd 20 --agent kaggle:lead`. To stop an agent that
 spends too much right now, see [Stop an Agent That Overspends](#stop-an-agent-that-overspends).
 
+### Costs That No Cap Sees
+
+Autocode counts what OpenCode records that a step cost. Two kinds of spending are not in those records, so no daily
+cap and no run cap acts on them. Since 1.6.10 Autocode tells you when it meets one, in the calls of agents, of runs,
+and of their Subagents. It does not estimate the amount, and it stops nothing by itself.
+
+**A model whose calls count as $0.** OpenCode takes what the provider says that a call cost, else the price in its
+config. With neither, the call costs $0, whatever it used.
+
+- You get an Inbox alert, `MODEL: its calls count as $0 on MACHINE`, when such calls of a model pass 1,000,000 tokens
+  on one day. A few test calls do not get there; work does within minutes. It comes once a day for each model and
+  machine while it goes on, and says which agents and jobs used the model.
+- **When OpenCode has no price,** set it in the OpenCode config of that machine (`cost`, in dollars per million
+  tokens). Each machine has a config of its own, and a folder can have one too. The alert closes by itself with the
+  first call that has a price, a day or more after the last one at $0; you can close it yourself before.
+- **When the provider said $0,** the alert says so. Look at what the provider says of these calls in your account
+  there: a price in the config changes nothing.
+- **If the model is free,** or paid by a plan, add it to `server.free_models`: a comma list of model IDs, with `*` for
+  any characters. Local models and OpenCode's own free ones are in it from the start. The setting is the whole list,
+  so keep what is there; the alert has the full command.
+
+**A call that fails after it had begun to answer, and starts again.** When a call to a model fails, OpenCode sends it
+again by itself, from the prompt. It does not record what the failed calls cost, but a provider may charge for each
+one that had begun to answer.
+
+- You get an Inbox alert, `Job NAME: its calls to MODEL fail and start again`, or one with the agent's ID, when three
+  such calls failed in a row in one turn, or fewer that ran for 30 minutes in all. It says how long they ran, the last
+  error, and how to end the run. It comes once a day for each job (or agent) and model, in place of the one before.
+  History has every case, as `call.failing`.
+- The agent that started the run, or else the one whose job it is, gets a notice too, at most once an hour for a job
+  and model, and can cancel the run.
+- A call that failed before any answer does not count: a rate limit, an outage, a refused connection. For those see
+  [When Things Fail](#when-things-fail).
+- It needs an OpenCode whose shells get Autocode's values (see [A Host Is Marked "no shell
+  values"](#a-host-is-marked-no-shell-values)).
+
 ### Where the Money Goes
 
 Most of what a long-lived agent spends is not its answers. Each model step reads the whole conversation again,
@@ -2478,7 +2514,7 @@ by one kind, or by a group such as `wake.*`.
 | `agent.renamed` | an agent was renamed in place. The data has its old ID (`from`), its new one (`to`) and who did it (`by`: `owner` or `self`) |
 | `agent.model` | an agent's model or effort became another than the last one known (`model`, `effort`, `was_model`, `was_effort`); when it was set from outside the session, the data also has `by` (`owner`: you set it, see [Changing an Agent's Model](#changing-an-agents-model); `recovery`: Autocode did, because the effort was no longer offered, with the `error`, or set that effort back once the model offered it again, with `back`; `fallback`: Autocode moved the agent to its model's substitute, with its `home` model and the `error`, or back to its own model, with `back`); or, for a session of the `claude-agent` provider, the model that answered became another or is not the one asked for (`answered`, `requested`, `was_answered`) |
 | `agent.automations` | the plugin paused OpenCode automations of an agent's session: at its registration (`why` is `registration`) or when the agent was paused (`pause`). The data lists them (`automations`: each `id` and `name`) |
-| `agent.unregistered`, `agent.expired` | an agent was unregistered, and the data says by whom; `agent.expire_after` passed, and the agent was unregistered |
+| `agent.unregistered`, `agent.expired` | an agent was unregistered (`by`: `self`, `owner`, `expired`, or `autocode` for a run that has ended); `agent.expire_after` passed, and the agent was unregistered |
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |
 | `agent.error`, `agent.recovered` | a turn failed and the agent went into `error` (`error`: its type; `message`: what OpenCode said, for the admin token); a turn succeeded again |
@@ -2516,6 +2552,7 @@ by one kind, or by a group such as `wake.*`.
 | `lock.renewed`, `lock.released` | a hold was renewed; it was released |
 | `lock.left`, `lock.expired` | an agent left a queue; a hold ran out |
 | `cap.warned`, `cap.reached`, `cap.lifted` | the cost warning was sent; the agent was paused by its cap; that pause ended |
+| `call.failing` | calls to a model failed in a row after they had begun to answer, and OpenCode started each again (1.6.10): three, or fewer that ran for 30 minutes. `calls`, `ms`: how many and how long they ran in all; `model`, `error`, `message`; `step`: the last one's message; `sub`: the Subagent's session, when they were a Subagent's |
 | `cost.before` | what a session spent before it registered was counted. The data says the steps, the dollars and the days, and how much of it is older than the days kept; or why nothing could be counted |
 | `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next (`again`: 1 to 3, the notice said again to a turn that went on; 1.6.4); the agent asked for one |
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
@@ -2942,6 +2979,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 |---|---|---|
 | `server.timezone` | the server machine's zone | the days of caps and costs, and the zone of `at` and `cron` triggers without one. A `cron` wake keeps the zone it was set with |
 | `server.listen` | `localhost,tailscale:4848` | the addresses and the port the server answers on. A change takes effect at the next start. The `--listen` flag wins over it |
+| `server.free_models` | `ollama/*, lmstudio/*, llama.cpp/*, vllm/*, opencode/*-free, *:free` | models that are free on purpose: a comma list of model IDs with `*` wildcards. You are not told that their calls have no price (see [Costs That No Cap Sees](#costs-that-no-cap-sees)). `none`: no model |
 | `server.history_days` | `30` | how many days history is kept, at least 1 (see [What the Database Keeps](#what-the-database-keeps)) |
 | `server.host_expire_after` | `1d` | forget a host this long after it was last heard from, once it is offline and nothing needs it. `0`: never (see [What the Database Keeps](#what-the-database-keeps)) |
 | `server.report_close_after` | `7d` | close a report in the Inbox this long after it came. `0`: never (see [Reports](#reports)) |

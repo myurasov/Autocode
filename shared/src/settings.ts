@@ -43,6 +43,7 @@ type Kind =
   | "bool"
   | "timezone"
   | "listen"
+  | "models"
 
 export interface SettingDef {
   kind: Kind
@@ -362,6 +363,18 @@ export const SETTINGS: Record<string, SettingDef> = {
     min: 1,
     help: "days of history kept",
   },
+  // 1.6.10 (the owner, 2026-12-24: "yes" to an alert for a model whose
+  // calls have no price): the ones that cost nothing, or are paid otherwise.
+  "server.free_models": {
+    kind: "models",
+    scope: "server",
+    default:
+      "ollama/*, lmstudio/*, llama.cpp/*, vllm/*, opencode/*-free, *:free",
+    help:
+      "models that are free on purpose, a comma list of model IDs with * " +
+      "wildcards (none: no model): you are not told that their calls have " +
+      "no price",
+  },
   // 1.0.1 (the owner, 2026-11-19: "fix for stale host records"): a server
   // held 299 host records, 4 online.
   "server.host_expire_after": {
@@ -633,6 +646,19 @@ export function compactFor(
   return plain(first)
 }
 
+/*
+ * Whether a model is free on purpose, by a server.free_models value: one of
+ * its patterns matches the whole ID (case-sensitive, * for any run of
+ * characters).
+ */
+export function isFreeModel(setting: SettingValue, model: string): boolean {
+  const list = String(setting)
+  return (
+    list !== "none" &&
+    list.split(",").some((part) => matchesGlob(part.trim(), model))
+  )
+}
+
 export function normalizeSetting(key: string, value: unknown): SettingValue {
   const def = settingDef(key)
   if (!def) {
@@ -685,6 +711,27 @@ export function normalizeSetting(key: string, value: unknown): SettingValue {
       if (typeof text !== "string" || !text || text.length > 2000)
         fail(key, "expected text of 1 to 2000 characters")
       return text
+    case "models": {
+      if (text === "none") return "none"
+      const parts =
+        typeof text === "string"
+          ? text
+              .split(",")
+              .map((part) => part.trim())
+              .filter((part) => part)
+          : []
+      if (
+        !parts.length ||
+        String(text).length > 2000 ||
+        parts.some((part) => /[\s=]/.test(part))
+      )
+        fail(
+          key,
+          "expected models' IDs (provider/model), with * wildcards and " +
+            `commas between them, or none (got ${JSON.stringify(value)})`,
+        )
+      return [...new Set(parts)].join(", ")
+    }
     case "usd": {
       if (text === "off") return "off"
       const n =

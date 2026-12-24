@@ -36,6 +36,7 @@ import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
 import { Costs } from "./costs.ts"
 import { Delivery } from "./delivery.ts"
 import { EffortBack } from "./effort-back.ts"
+import { FailingCalls } from "./failing.ts"
 import { Fallbacks } from "./fallback.ts"
 import { graphView } from "./graph.ts"
 import { History } from "./history.ts"
@@ -82,6 +83,7 @@ import {
   touchToken,
 } from "./tokens.ts"
 import { TurnWork } from "./turn-work.ts"
+import { Unpriced } from "./unpriced.ts"
 import { WakeStats } from "./wake-stats.ts"
 import { notRegistered, Wakes } from "./wakes.ts"
 import { type WebFiles, webHandler } from "./web.ts"
@@ -516,6 +518,14 @@ export async function startServer(
    * turns and steps are the cause `run` of the agent it counts for.
    */
   const costParts = new CostParts(db, (at) => costs.day(at), now)
+  // models whose calls have tokens and cost $0 (1.6.10)
+  const unpriced = new Unpriced(
+    db,
+    inbox,
+    () => String(settings.value("server.free_models")),
+    now,
+    () => costs.day(),
+  )
   /*
    * The run whose session this is: while the run works, whoever is
    * registered there (a run that registers under another ID stays its
@@ -920,6 +930,18 @@ export async function startServer(
       })
       // an agent's own turn: the step is its prompt's wakes' too (1.1.0)
       if (!run) wakeStats.step(session, counted, event.sub, reload)
+      // tokens at $0: no cap sees it (1.6.10)
+      try {
+        unpriced.step(
+          session,
+          costs.billTo(agent) ?? agent,
+          event,
+          counted,
+          tokens,
+        )
+      } catch (err) {
+        log(`a step without a price: ${(err as Error).message}`)
+      }
     }
     if (run)
       db.query("UPDATE runs SET cost = ? WHERE id = ?").run(
@@ -927,6 +949,20 @@ export async function startServer(
         run,
       )
   }
+  // what calls that failed after they had begun to answer cost is in no
+  // record and stops at no cap: the owner is told (1.6.10)
+  const failingCalls = new FailingCalls({
+    db,
+    history,
+    inbox,
+    now,
+    day: () => costs.day(),
+    runOf,
+    agentOf: (session) => agents.agentOfSession(session),
+    billTo: (run) => costs.billTo(run),
+    notice: (agent, subject, text) => messages.notice(agent, subject, text),
+  })
+  hosts.onCallFailing = (event) => failingCalls.report(event)
   /*
    * A session's cost from before it registered (1.1.0-rc3): the first time
    * a session becomes an agent's, its plugin is asked for its earlier steps
@@ -1095,7 +1131,8 @@ export async function startServer(
         session,
         description,
       }),
-    unregister: (agentId, quiet) => agents.unregister(agentId, "owner", quiet),
+    unregister: (agentId, quiet) =>
+      agents.unregister(agentId, "autocode", quiet),
     agentOf: (session) => agents.agentOfSession(session),
     // read for the run's ID: a rule for JOB:* sets it for a job's runs
     stopAfter: (runId) =>
@@ -3225,6 +3262,7 @@ export async function startServer(
     costParts.trim(days)
     wakeStats.trim(days)
     turnWork.trim(days)
+    unpriced.trim(costs.day(now() - Math.max(days, 31) * 86_400_000))
     trimAliases(db, now() - days * 86_400_000)
     jobs.trim(days)
     // agents past agent.expire_after since their last turn (tier 0e)
