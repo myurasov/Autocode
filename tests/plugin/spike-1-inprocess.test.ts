@@ -4,6 +4,7 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { sessionIsGone } from "../../plugin/src/errors.ts"
+import { typedInto } from "../../plugin/src/jobs.ts"
 import { dockerExec } from "../helpers/docker.ts"
 import { nodes, opencode23 } from "../helpers/env.ts"
 import { FakeModel, toolResults } from "../helpers/fake.ts"
@@ -619,5 +620,54 @@ describe("the plugin's check for a deleted session, against real OpenCode", () =
     // a malformed ID is refused by OpenCode, but that is not "deleted"
     const bad = await gotError("not-a-session-id")
     expect(bad === undefined || !sessionIsGone(bad)).toBe(true)
+  })
+})
+
+/*
+ * 1.6.7: a failed run's session is deleted once its day is over, unless
+ * somebody typed there. The plugin tells a prompt that somebody typed from
+ * Autocode's by the message's ID, which OpenCode does not document: these
+ * keep that look honest against the real thing.
+ */
+describe("the plugin's look at a run's session before it is deleted, against real OpenCode", () => {
+  // a run's session: a prompt under an ID of Autocode's, and its turn
+  async function ran() {
+    const s = await oc.createSession({})
+    const sent = await probe.call("session.prompt", {
+      sessionID: s.id,
+      id: promptId(Date.now()),
+      text: "The job's own prompt.",
+    })
+    expect(sent.ok).toBe(true)
+    await ended(s.id)
+    return s.id
+  }
+  const typed = async (sessionID: string) => {
+    const got = await probe.call("session.context", { sessionID })
+    expect(got.ok).toBe(true)
+    expect(got.result.length).toBeGreaterThan(0)
+    return typedInto(got.result)
+  }
+  const changed = async (sessionID: string) =>
+    (await probe.call("session.get", { sessionID })).result.time.updated
+
+  test("a run's own prompt is not somebody's; one that somebody types is, and the session's time moves with it", async () => {
+    const id = await ran()
+    expect(await typed(id)).toBe(false)
+    const before = await changed(id)
+    expect(before).toBeNumber()
+    expect(Math.abs(Date.now() - before)).toBeLessThan(60_000)
+    await oc.run(id, "What went wrong?")
+    expect(await typed(id)).toBe(true)
+    expect(await changed(id)).toBeGreaterThan(before)
+  })
+
+  test("a command that somebody runs there with ! is somebody's too", async () => {
+    const id = await ran()
+    await oc.api("POST", `/api/session/${id}/shell`, { command: "echo here" })
+    await until(async () => typed(id), {
+      timeoutMs: 20_000,
+      what: "the command among the session's messages",
+    })
   })
 })

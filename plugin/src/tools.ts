@@ -674,8 +674,12 @@ export async function runMe(
             ? "it stays as it is until then"
             : "it exists once approved") +
           ", and a notice tells you (approval " +
-          `"Job ${res.name}" approved or rejected). Go on with your work.` +
-          note
+          `"Job ${res.name}" approved or rejected). ` +
+          (res.joined
+            ? "What you proposed for it before, and was still open, is part " +
+              "of this approval. "
+            : "") +
+          `Go on with your work.${note}`
         )
       // a job that was there (1.6.7): what of it changed
       if (Array.isArray(res.changed))

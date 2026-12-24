@@ -1640,8 +1640,15 @@ test("the reference says how an agent reads and changes a job, what the owner's 
     "**`job_set` on a job that exists changes only the settings that are " +
       "given** (1.6.7); the others stay as they are.",
     "`variant=default` takes the effort away",
-    "Once approved, only the settings that the agent gave are put on the " +
+    "Once approved, only the settings that were to change are put on the " +
       "job, so an edit of yours in between stays.",
+    "When the agent deletes its job and sets it anew, what you had changed " +
+      "and it had not seen is refused once too.",
+    "`default` is no effort of its own: it takes the job's effort away.",
+    "With a consumer token: a prompt's length alone |",
+    "A new proposal of the same job takes the place of the open one and " +
+      "has what that one proposed too (1.6.7), so two changes in a row do " +
+      "not lose the first; the later word counts.",
     "**When you change or delete an agent's job, the agent is told** " +
       "(1.6.7): a notice, `your job NAME changed`",
     "**An agent does not overwrite an edit of yours that it has not " +
@@ -1671,6 +1678,8 @@ test("the reference says how an agent reads and changes a job, what the owner's 
       "more: `action=job_set job=NAME max_runs=12`.",
     "If you keep your jobs in notes or a file, put the owner's values " +
       "there.",
+    "What you proposed for a job and is still open is part of your next " +
+      "proposal of it.",
     "A `job_set` that would undo an edit you have not seen is refused " +
       "(`job_changed`) and says what the owner set",
   ])
@@ -1687,10 +1696,17 @@ test("the reference says how long a failed run's session is kept, how to keep on
     "`0` deletes it at once. `forever` keeps it until you delete it.",
     "autocode settings set agent.run_keep_failed 3d --match 'JOB:*'",
     "**To keep one session for good, type into it.**",
+    "when somebody typed a prompt or a `!` command there, also while the " +
+      "run still worked, or when the session changed after the last thing " +
+      "that the server heard of it, it stays. What cannot be read stays too.",
     "A job with `--keep-session` keeps the sessions of its failed runs too.",
     "**At the upgrade to 1.6.7** the sessions of runs that failed more " +
       "than a day before are deleted, for the jobs that delete their " +
-      "sessions.",
+      "sessions. For a job that is gone, its other runs decide: the " +
+      "session goes when theirs were deleted. To keep one, type into it " +
+      "before you update.",
+    "When you delete a job while one of its runs works, that run goes by " +
+      "what the job said when the run started.",
     "| `agent.run_keep_failed` | `1d` | a failed run's session is kept " +
       "this long",
   ])

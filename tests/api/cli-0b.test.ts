@@ -630,6 +630,41 @@ describe("owner commands", () => {
     expect((await cli(["job", "delete", "pool"], asAdmin())).code).toBe(0)
   })
 
+  // 1.6.7: this host's plugin (0.1.0) cannot say which efforts a model has
+  test("job set --variant: an effort that nobody could check is set, and the line and --json say so", async () => {
+    const words = (variant: string) => [
+      "job",
+      "set",
+      "hard",
+      "--host",
+      "m:1",
+      "--model",
+      "fake/main",
+      "--prompt",
+      "Think.",
+      "--trigger",
+      "fire-only",
+      "--variant",
+      variant,
+    ]
+    const why = "the plugin on m is older than 1.6.7"
+    const set = await cli(words("high"), asAdmin())
+    expect(set.code, set.stderr).toBe(0)
+    expect(set.stdout.trim()).toBe(
+      `job hard set: fire-only on m:1; its effort was not checked: ${why}`,
+    )
+    const json = await cli([...words("low"), "--json"], asAdmin())
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      name: "hard",
+      variant: "low",
+      unchecked: why,
+    })
+    // OpenCode's word for none: there is nothing to check
+    const none = await cli(words("default"), asAdmin())
+    expect(none.stdout.trim()).toBe("job hard set: fire-only on m:1")
+    expect((await cli(["job", "delete", "hard"], asAdmin())).code).toBe(0)
+  })
+
   test("job set, list, run, runs and delete", async () => {
     const set = await cli(
       [

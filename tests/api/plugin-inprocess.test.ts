@@ -22,6 +22,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promptId } from "../../server/src/delivery.ts"
 import {
   call,
   PRESET_CONSUMER,
@@ -274,6 +275,10 @@ interface Session {
   directory: string
   // its own model (else OpenCode's default one)
   model?: { providerID: string; id: string; variant?: string }
+  // when it last changed, as OpenCode says it (none: it does not say)
+  updated?: number
+  // its messages (none: they cannot be read)
+  messages?: any[]
 }
 
 // OpenCode's models, the second its default; and sessions whose read fails,
@@ -371,7 +376,16 @@ async function startPlugin(
           ...((modelsSet.get(s.id) ?? s.model)
             ? { model: modelsSet.get(s.id) ?? s.model }
             : {}),
+          ...(s.updated === undefined ? {} : { time: { updated: s.updated } }),
         }
+      },
+      remove: async (input: any) => {
+        calls.push({ kind: "remove", input })
+      },
+      context: async ({ sessionID }: { sessionID: string }) => {
+        const s = sessions.find((x) => x.id === sessionID)
+        if (!s?.messages) throw new Error("no messages")
+        return s.messages
       },
       list: async (input: {
         directory?: string
@@ -1052,6 +1066,85 @@ describe("the plugin in-process, tier 0b", () => {
       kind: "interrupt",
       input: { sessionID: "ses_inj", resume: false },
     })
+  })
+
+  /*
+   * 1.6.7 (the owner, 2026-12-23: "yes" to one day for the sessions of
+   * failed runs): with such a deletion the server says the time of the last
+   * thing it knows of in the session. OpenCode's own time of the session's
+   * last change, more than 5 minutes later, means that somebody used it
+   * while the server did not hear; what cannot be read counts as used.
+   */
+  test("remove: a session whose time is over goes only when OpenCode says that nobody typed there or used it since; any other deletion goes at once", async () => {
+    const dir = join(root, "work-remove")
+    const since = 1_000_000_000_000
+    // the run's own prompt, under an ID of the server's, and its answer
+    const own = [
+      { id: promptId(since - 60_000), type: "user", text: "Summarize." },
+      { id: "msg_a", type: "assistant", content: [] },
+      { id: "msg_b", type: "synthetic", text: "A command ended." },
+      { id: "msg_c", type: "idle", outcome: "interrupted" },
+    ]
+    const typed = {
+      id: "msg_01a21e50bc9fABCDefgh123456",
+      type: "user",
+      text: "What went wrong?",
+    }
+    const at = (id: string, updated?: number, messages?: any[]) => ({
+      id,
+      directory: dir,
+      ...(updated === undefined ? {} : { updated }),
+      ...(messages ? { messages } : {}),
+    })
+    const fake = await connected(() =>
+      startPlugin(dir, [
+        at("ses_idle", since + 300_000, own),
+        at("ses_used", since + 300_001, own),
+        at("ses_dark", undefined, own),
+        at("ses_mute", since, own),
+        // somebody typed there, whatever the clocks say
+        at("ses_typed", since - 1, [...own, typed]),
+        at("ses_shell", since, [...own, { id: "msg_d", type: "shell" }]),
+        at("ses_empty", since, []),
+        at("ses_unread", since),
+      ]),
+    )
+    const host = await hostOf(dir)
+    const remove = async (session: string, unused_since?: number) => {
+      const got = await instruct(host, "remove", {
+        session,
+        ...(unused_since === undefined ? {} : { unused_since }),
+      })
+      return got.ok ? got.result : got.error
+    }
+    expect(await remove("ses_idle", since)).toEqual({ removed: "ses_idle" })
+    expect(await remove("ses_used", since)).toEqual({
+      removed: null,
+      used: true,
+    })
+    for (const kept of ["ses_dark", "ses_typed", "ses_shell", "ses_empty"])
+      expect(await remove(kept, since), kept).toEqual({
+        removed: null,
+        used: true,
+      })
+    // its messages cannot be read: not deleted, and the server hears
+    expect(await remove("ses_unread", since)).toBe("no messages")
+    expect(await remove("ses_none", since)).toEqual({
+      removed: "ses_none",
+      gone: true,
+    })
+    // OpenCode does not answer about it: not deleted, and the server hears
+    unreadable.add("ses_mute")
+    try {
+      expect(await remove("ses_mute", since)).toBe("busy")
+    } finally {
+      unreadable.delete("ses_mute")
+    }
+    // a succeeded run's, or the owner's Delete Session
+    expect(await remove("ses_used")).toEqual({ removed: "ses_used" })
+    expect(
+      fake.calls.filter((c) => c.kind === "remove").map((c) => c.input),
+    ).toEqual([{ sessionID: "ses_idle" }, { sessionID: "ses_used" }])
   })
 
   /*

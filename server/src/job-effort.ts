@@ -11,23 +11,13 @@
  * or the host is new. Where nobody can say, the job is set, and the answer
  * says that the effort was not checked, and why.
  */
-import { AutocodeError } from "@autocode/shared"
+import { AutocodeError, pluginSince } from "@autocode/shared"
 import type { JobDef } from "./jobs.ts"
 import { askHost, listed, type OwnerModelDeps } from "./owner-model.ts"
 
 // How long the plugin has for its answer: less than the 10 seconds that a
 // tool's call waits for the server.
 const WAIT_MS = 6000
-
-// The first plugin that lists a folder's models without a session.
-function lists(version: string | null | undefined): boolean {
-  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")
-  if (!m) return false
-  const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])]
-  if (major !== 1) return major > 1
-  if (minor !== 6) return minor > 6
-  return patch >= 7
-}
 
 /*
  * Refuses an effort that the job's model does not offer. Returns why it was
@@ -59,7 +49,8 @@ export async function checkEffort(
   } | null
   const machine = host?.machine ?? def.host
   if (!host?.online) return `${machine} is offline`
-  if (!lists(host.plugin_version))
+  // (an older plugin lists models for a session only)
+  if (!pluginSince(host.plugin_version, "1.6.7"))
     return `the plugin on ${machine} is older than 1.6.7`
   const asked = await askHost(d, def.host, "models", {}, WAIT_MS, signal)
   if ("none" in asked)

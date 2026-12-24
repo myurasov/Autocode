@@ -18,6 +18,22 @@ export interface HistoryFields {
 // The kinds whose data may hold a failed turn's text (`message`).
 const ERROR_KINDS = new Set(["agent.error", "turn.ended"])
 
+// The kinds whose data may hold a job's prompt (1.6.7).
+const JOB_KINDS = new Set(["job.set", "job.deleted"])
+
+// The same without the prompts' texts: how long each is stays.
+function withoutPrompts(data: any) {
+  for (const c of Array.isArray(data.changes) ? data.changes : [])
+    if (c?.setting === "prompt") {
+      delete c.from
+      delete c.to
+    }
+  if (typeof data.was?.prompt === "string") {
+    data.was.prompt_chars = data.was.prompt.length
+    delete data.was.prompt
+  }
+}
+
 export interface HistoryEntry {
   id: number
   at: string
@@ -75,9 +91,10 @@ export class History {
 
   /*
    * `texts`: with what OpenCode said of a failed turn (`message` in
-   * agent.error and turn.ended, 1.6.0): the owner's read. Without it the
-   * entries are the same but for that text, which Autocode gives to no
-   * agent.
+   * agent.error and turn.ended, 1.6.0), and with the prompts of the jobs
+   * that were changed or deleted (1.6.7): the owner's read. Without it the
+   * entries are the same but for those texts. (An agent reads a job's
+   * prompt with the job; a consumer token does not.)
    */
   list(filter: HistoryFilter, texts = true): HistoryEntry[] {
     const where: string[] = []
@@ -147,6 +164,7 @@ export class History {
     return rows.map((r) => {
       const data = JSON.parse(r.data)
       if (!texts && ERROR_KINDS.has(r.kind)) delete data.message
+      if (!texts && JOB_KINDS.has(r.kind)) withoutPrompts(data)
       const entry: HistoryEntry = {
         id: r.id,
         at: new Date(r.at).toISOString(),

@@ -40,6 +40,7 @@ import {
   parseDuration,
   parsePattern,
   parseTrigger,
+  pluginSince,
   type Trigger,
   triggerEnd,
 } from "@autocode/shared"
@@ -98,6 +99,8 @@ export interface JobsDeps {
   agentOf: (session: string) => string | undefined
   // agent.run_stop_after for a run's ID, in milliseconds
   stopAfter: (run: string) => number
+  // the prompts that wait to be typed into a session are not sent any more
+  takeBack: (session: string) => void
   // agent.run_keep_failed for a run's ID, in milliseconds; null: forever
   keepFailed: (run: string) => number | null
   // a session is at work though its turn's start was not heard
@@ -400,9 +403,10 @@ export class Jobs {
         "bad_request",
         "the model is provider/model, like openai/gpt-5",
       )
+    // ("default" is OpenCode's own word for a model without a variant)
     const variant = stays("variant")
       ? was!.variant
-      : text(body.variant, "a variant", 100)
+      : text(body.variant === "default" ? null : body.variant, "a variant", 100)
     const agent = stays("agent")
       ? was!.agent
       : text(body.agent, "an OpenCode agent", 100)
@@ -580,21 +584,43 @@ export class Jobs {
   }
 
   /*
-   * An agent's proposal that the owner approved (agent.job_mode ask). Of a
-   * job that is there only the settings that the agent gave are changed
-   * (1.6.7): what the owner edited while the approval waited stays.
+   * What a proposal makes of its job now (1.6.7): of one that is there only
+   * the settings that the agent gave change; what the owner edited while
+   * the approval waited stays.
    */
-  approved(proposed: ProposedJob, agent: string) {
-    const { given, ...def } = proposed
+  proposed(proposal: ProposedJob): JobDef {
+    const { given, ...def } = proposal
     const row = this.row(def.name)
-    const out: any = row && given ? defOf(row) : def
-    if (row && given)
-      for (const setting of given)
-        out[PLACE[setting]] = (def as any)[PLACE[setting]]
-    const res = this.store(out, agent)
-    this.edits?.gone(agent, def.name)
-    this.edits?.unseen(agent, def.name, given ?? [...JOB_SETTINGS], [])
-    return res
+    if (!row || !given) return def
+    const out: any = defOf(row)
+    for (const setting of given)
+      out[PLACE[setting]] = (def as any)[PLACE[setting]]
+    return out
+  }
+
+  /*
+   * An agent's proposal that the owner approved (agent.job_mode ask).
+   * Returns what the agent is told beside that its job is set: its effort
+   * was checked with the model and the host that it was proposed for; the
+   * owner may have given the job others while it waited.
+   */
+  approved(proposal: ProposedJob, agent: string): string | undefined {
+    const { name, given } = proposal
+    const def = this.proposed(proposal)
+    const before = this.row(name)
+    this.store(def, agent)
+    this.edits?.seen(agent, name, given)
+    const checked = [proposal, before && defOf(before)].some(
+      (d) =>
+        d &&
+        d.variant === def.variant &&
+        d.model === def.model &&
+        d.host === def.host,
+    )
+    return !def.variant || checked
+      ? undefined
+      : `Its effort ${def.variant} was not checked with the model ` +
+          `${def.model}: the job was changed while the approval waited.`
   }
 
   list() {
@@ -651,7 +677,7 @@ export class Jobs {
     })
     if (row.created_by && !why) {
       if (by === "owner") this.edits?.deleted(row.created_by, name)
-      else this.edits?.seen(by, name)
+      else this.edits?.dropped(by, name, was)
     }
     return { deleted: name }
   }
@@ -665,10 +691,14 @@ export class Jobs {
     ).map((r) => r.name)
   }
 
-  // A job's definition in words, for the owner's approval of an agent's
-  // (`was`: the job as it is now, when the approval changes one: a line
-  // that would change says what the job has).
-  describeDef(def: JobDef, was?: JobDef): string[] {
+  /*
+   * A job's definition in words, for the owner's approval of an agent's.
+   * `was`: the job as it is now, when the approval changes one: a line that
+   * would change says what the job has. `unchecked`: why nobody could say
+   * whether the model has the effort (1.6.7). Each setting is one line: an
+   * agent's text, with line breaks or without, makes none of its own.
+   */
+  describeDef(def: JobDef, was?: JobDef, unchecked?: string): string[] {
     const usd = (n: number | null) => (n === null ? "off" : `$${n.toFixed(2)}`)
     const words = (d: JobDef) => ({
       host: d.host,
@@ -690,7 +720,7 @@ export class Jobs {
       "runs at a time": "1",
       description: "none",
     }
-    return Object.entries(words(def))
+    const lines = Object.entries(words(def))
       .filter(
         ([label, value]) =>
           value !== plain[label] || (has && has[label] !== value),
@@ -706,6 +736,9 @@ export class Jobs {
               : ` (it has ${now} now)`)
         )
       })
+    if (unchecked)
+      lines.push(`- effort: ${def.variant} was not checked (${unchecked})`)
+    return lines.map((line) => line.replace(/\s+/g, " "))
   }
 
   // One run, with the prompt it was sent (1.4.0; null for a run from
@@ -834,8 +867,9 @@ export class Jobs {
     this.db
       .query(
         `INSERT INTO runs (id, job, started_by, how, extra, state,
-           started_at, ask_id, bill_to, timeout_ms, run_usd, model, variant)
-         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?)`,
+           started_at, ask_id, bill_to, timeout_ms, run_usd, delete_session,
+           model, variant)
+         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -846,9 +880,11 @@ export class Jobs {
         now,
         ask ?? null,
         this.billTo(job, how, by, ask),
-        // its limits, should its job be deleted under it
+        // its limits, and whether its session goes (1.6.7), should its
+        // job be deleted under it
         job.timeout_ms,
         job.run_usd,
+        job.delete_session,
         // what it runs with, should its job be set again later
         job.model,
         job.variant ?? null,
@@ -940,6 +976,13 @@ export class Jobs {
       timeout: from?.timeout_ms ?? DEFAULT_TIMEOUT,
       usd: from?.run_usd ?? null,
     }
+  }
+
+  // Whether the run's session is deleted after it: as the job says now, or
+  // said at the run's start when it is gone (1.6.7: through 1.6.6 the
+  // session of a run whose job was deleted under it stayed for ever).
+  private deletes(run: any, job: any): boolean {
+    return !!(job ?? run)?.delete_session
   }
 
   // Where a run's result goes: the starting agent, else the job's.
@@ -1180,9 +1223,15 @@ export class Jobs {
    * somebody typed into does (turnStartedIn). One whose host is offline, or
    * in which a turn still runs, waits.
    *
-   * The plugin looks once more before it deletes the session: `unused_since`
-   * is the last thing the server knows of in it. An answer that does not
-   * come, and a deletion that failed, are asked again an hour later.
+   * The plugin looks once more before it deletes the session: whether
+   * somebody typed there, and whether it changed after `unused_since`, the
+   * last thing the server knows of in it: the run's end, or the last event
+   * of a turn there, by OpenCode's clock. Not the time at which the server
+   * found it idle or at work (the review: a host that came back after a day
+   * made that "now", and hid what had happened there meanwhile). A plugin
+   * from before 1.6.7 would delete without a look: the session waits for
+   * its update. An answer that does not come, and a deletion that failed,
+   * are asked again an hour later.
    */
   private dropSessions(now: number) {
     this.db.exec(
@@ -1192,14 +1241,14 @@ export class Jobs {
     for (const run of this.db
       .query(
         "SELECT * FROM runs WHERE drop_at IS NOT NULL AND drop_at <= ? " +
-          "AND removed = 0 AND turn_open = 0",
+          "AND removed = 0",
       )
       .all(now) as any[])
       try {
         const s = this.db
           .query(
-            `SELECT s.busy, s.deleted_at, s.idle_since, s.turn_event_at,
-                    s.turn_started_at, s.host_id, h.online
+            `SELECT s.busy, s.deleted_at, s.turn_event_at, s.host_id,
+                    h.online, h.plugin_version AS plugin
              FROM sessions s LEFT JOIN hosts h ON h.id = s.host_id
              WHERE s.id = ?`,
           )
@@ -1210,17 +1259,13 @@ export class Jobs {
           this.db
             .query("UPDATE runs SET drop_at = NULL WHERE id = ?")
             .run(run.id)
-        else if (s.online && !s.busy) {
+        else if (s.online && !s.busy && pluginSince(s.plugin, "1.6.7")) {
           this.d.enqueue(
             s.host_id,
             "remove",
             {
               session: run.session_id,
-              unused_since: Math.max(
-                s.turn_event_at ?? 0,
-                s.turn_started_at ?? 0,
-                s.idle_since ?? 0,
-              ),
+              unused_since: Math.max(run.ended_at ?? 0, s.turn_event_at ?? 0),
             },
             STOP_AGAIN,
           )
@@ -1590,7 +1635,7 @@ export class Jobs {
             : ""),
       )
     } catch {}
-    this.end(run, !!job?.delete_session)
+    this.end(run, this.deletes(run, job))
   }
 
   // `stopped`: its session was interrupted just now (the time limit)
@@ -1600,7 +1645,7 @@ export class Jobs {
     const now = this.d.now()
     // how long its session is kept, for the owner to look at (1.6.7); null:
     // until it is deleted by hand, as the job keeps its sessions
-    const keep = job?.delete_session ? this.d.keepFailed(run.id) : null
+    const keep = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
     const until = keep ? now + keep : null
     this.db
       .query(
@@ -1677,6 +1722,8 @@ export class Jobs {
       } catch {}
     }
     if (!r?.session_id) return
+    // its prompt may still wait for its host (1.6.7)
+    this.d.takeBack(r.session_id)
     if (busy) {
       const now = this.d.now()
       this.db
@@ -1730,9 +1777,13 @@ export class Jobs {
     )
   }
 
+  // (a run whose session is still to be deleted stays until then, 1.6.7)
   trim(days: number) {
     this.db
-      .query("DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < ?")
+      .query(
+        "DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < ? " +
+          "AND drop_at IS NULL",
+      )
       .run(this.d.now() - days * 86_400_000)
   }
 }

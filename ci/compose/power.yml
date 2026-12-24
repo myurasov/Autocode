@@ -24,6 +24,6 @@ services:
       MACHINE_CONTAINER: ${COMPOSE_PROJECT_NAME:-autocode-ci-power}-machine-1
       MACHINE_URL: http://machine:4848
       MACHINE_FAKE_MODEL_URL: http://fake-model:9000/machine/v1
-    command: ["bun", "test", "--timeout", "600000", "tests/power"]
+    command: ["bun", "test", "--timeout", "600000", "${CI_TESTS:-tests/power}"]
     depends_on:
       - machine

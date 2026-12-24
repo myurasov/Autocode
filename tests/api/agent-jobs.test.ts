@@ -410,7 +410,9 @@ describe("an agent's job with several runs at a time (1.6.0)", () => {
     expect(res.status).toBe(202)
     const item = await approvalOf()
     expect(item.text).toContain("- runs at a time: 1 (it has 3 now)")
+    await owner("POST", `/v1/asks/${item.id}/answer`, { text: "reject" })
     // and one that names none keeps them: the approval says the number alone
+    // (with that proposal still open, its number would hold: job-edits)
     const same = await as(lead, "POST", "/v1/me/jobs", { ...DEF, run_usd: 4 })
     expect(same.status).toBe(202)
     const again = await approvalOf()

@@ -7,6 +7,7 @@
  * registered session's title is its agent ID, but a run's.
  */
 
+import { isAutocodePrompt } from "@autocode/shared"
 import { fileRef } from "./starts.ts"
 
 /*
@@ -187,6 +188,22 @@ export function spawnInput(directory: string, p: any) {
       : {}),
     ...(p?.agent ? { agent: String(p.agent) } : {}),
   }
+}
+
+/*
+ * Whether somebody typed into a job run's session (1.6.7: it stays then,
+ * whenever that was): a prompt that is none of Autocode's, by its ID, or a
+ * command that somebody ran there with "!". The run's own prompt and what
+ * Autocode sent it later are Autocode's; OpenCode's notices are no prompts.
+ * No messages at all is not what a run's session has: that counts too, as
+ * what may be somebody's is not deleted.
+ */
+export function typedInto(messages: any): boolean {
+  if (!Array.isArray(messages) || !messages.length) return true
+  return messages.some(
+    (m) =>
+      m?.type === "shell" || (m?.type === "user" && !isAutocodePrompt(m.id)),
+  )
 }
 
 // What may still change in a session after its last turn's end was heard,

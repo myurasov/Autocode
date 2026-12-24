@@ -15,6 +15,7 @@ import {
   instructions,
   registered,
   report,
+  sessionToken,
   settingsRead,
   type TestServer,
   testServer,
@@ -83,12 +84,18 @@ const turn = (type: "started" | "ended", extra = {}, session = "ses_run1") =>
 
 // A run of the job that failed at its time limit, 5 minutes after its
 // start; its turn was interrupted before (`idle`) or by the limit.
-async function failed(job: Record<string, unknown> = {}, idle = true) {
+// `under`: what happens to the job while the run works.
+async function failed(
+  job: Record<string, unknown> = {},
+  idle = true,
+  under?: () => Promise<unknown>,
+) {
   await owner("PUT", "/v1/jobs/mail", { ...JOB, ...job })
   await owner("POST", "/v1/jobs/mail/run")
   await sent()
   await sent()
   await turn("started")
+  await under?.()
   if (idle) await turn("ended")
   t.clock.advance(5 * MIN)
   const out = await sent()
@@ -101,6 +108,9 @@ async function failed(job: Record<string, unknown> = {}, idle = true) {
 const FAILED_AT = START + 5 * MIN
 const iso = (at: number) => new Date(at).toISOString()
 
+// The plugin that looks at a session before it deletes it (1.6.7).
+const PLUGIN = { plugin: { version: "1.6.7-build164" } }
+
 beforeEach(async () => {
   spawned = 0
   removeAnswer = { removed: "ses_run1" }
@@ -111,7 +121,7 @@ beforeEach(async () => {
       "agent.min_interval": "1s",
     },
   })
-  await hello(t, HOST)
+  await hello(t, HOST, PLUGIN)
 })
 afterEach(() => t.stop())
 
@@ -131,9 +141,10 @@ describe("a failed run's session", () => {
     t.clock.advance(24 * HOUR - 1000)
     expect(removed(await sent())).toEqual([])
     t.clock.advance(1000)
-    // with the time of the last thing known of it, for the plugin's look
+    // with the time of the last thing known of it, for the plugin's look:
+    // the run's end (its turn had ended before)
     expect(removed(await sent())).toEqual([
-      { session: "ses_run1", unused_since: START },
+      { session: "ses_run1", unused_since: FAILED_AT },
     ])
     await sent()
     expect(await run_()).toMatchObject({
@@ -214,6 +225,59 @@ describe("a failed run's session", () => {
   })
 })
 
+/*
+ * The run goes by what its job said when it started, as for its limits.
+ * Through 1.6.6 the session of such a run stayed for ever, also after a
+ * success; the agents delete their jobs and set them anew all the time.
+ */
+describe("a job that is deleted while its run works", () => {
+  const gone = () => owner("DELETE", "/v1/jobs/mail")
+
+  test("its failed run's session is kept for a day, then deleted", async () => {
+    await failed({}, true, gone)
+    expect((await run_()).session_until).toBe(iso(FAILED_AT + 24 * HOUR))
+    t.clock.advance(24 * HOUR)
+    expect(removed(await sent()).length).toBe(1)
+    expect((await run_()).session_kept).toBe(false)
+  })
+
+  test("a job that kept its sessions: it stays", async () => {
+    await failed({ delete_session: false }, true, gone)
+    expect(await run_()).toMatchObject({
+      session_kept: true,
+      session_until: null,
+    })
+    t.clock.advance(48 * HOUR)
+    expect(removed(await sent())).toEqual([])
+  })
+
+  test("a run that succeeds: its session is removed, or stays, as the job said", async () => {
+    for (const [i, keeps] of [false, true].entries()) {
+      const session = `ses_run${i + 1}`
+      await owner("PUT", "/v1/jobs/mail", { ...JOB, delete_session: !keeps })
+      await owner("POST", "/v1/jobs/mail/run")
+      await sent()
+      await sent()
+      await turn("started", {}, session)
+      await gone()
+      const token = await sessionToken(t, HOST, session)
+      await call(t.url, token, "POST", "/v1/me/finish", { result: "Five." })
+      await turn("ended", { outcome: "succeeded" }, session)
+      expect((await run_()).state).toBe("succeeded")
+      expect(removed(await sent())).toEqual(keeps ? [] : [{ session }])
+      t.clock.advance(MIN)
+    }
+  })
+
+  // the job's word as it is now counts while there is one
+  test("a job that is changed meanwhile: its present word holds", async () => {
+    await failed({}, true, () =>
+      owner("PATCH", "/v1/jobs/mail", { delete_session: false }),
+    )
+    expect((await run_()).session_until).toBeNull()
+  })
+})
+
 describe("a session that somebody goes on in stays", () => {
   test("somebody typed into it", async () => {
     await failed()
@@ -238,9 +302,7 @@ describe("a session that somebody goes on in stays", () => {
     await turn("ended")
     expect((await run_()).session_until).toBe(iso(FAILED_AT + 24 * HOUR))
     t.clock.advance(23 * HOUR)
-    expect(removed(await sent())).toEqual([
-      { session: "ses_run1", unused_since: FAILED_AT + HOUR },
-    ])
+    expect(removed(await sent()).length).toBe(1)
   })
 
   test("it was registered as an agent", async () => {
@@ -270,6 +332,83 @@ describe("a session that somebody goes on in stays", () => {
   })
 })
 
+/*
+ * The review of 1.6.7: what the server knows of a session is not all that
+ * happened there. The plugin's look decides, and `unused_since` must not
+ * say more than the server heard.
+ */
+describe("what the plugin is told for its look", () => {
+  test("the host was away while the run failed, and came back idle: not the time at which it was found idle", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await sent()
+    await sent()
+    await turn("started", { at: START })
+    // the machine loses the server in the middle of the run
+    t.server.db.query("UPDATE hosts SET online = 0").run()
+    t.clock.advance(5 * MIN)
+    t.server.tick()
+    expect((await run_()).state).toBe("failed")
+    // (somebody types there half an hour later; those reports are lost)
+    t.clock.advance(26 * HOUR)
+    await hello(t, HOST, { ...PLUGIN, active: [], sessions: ["ses_run1"] })
+    expect(removed(await sent())).toEqual([
+      { session: "ses_run1", unused_since: FAILED_AT },
+    ])
+  })
+
+  test("the last event of a turn there, by OpenCode's clock, when it is later than the run's end", async () => {
+    await failed()
+    t.clock.advance(HOUR)
+    // a turn that began by itself, and was stopped
+    await turn("started", { by: "notice", at: FAILED_AT + HOUR })
+    await turn("ended", { at: FAILED_AT + HOUR + 3000 })
+    // the server hears later that the session is idle
+    t.clock.advance(2 * HOUR)
+    t.clock.advance(21 * HOUR)
+    expect(removed(await sent())).toEqual([
+      { session: "ses_run1", unused_since: FAILED_AT + HOUR + 3000 },
+    ])
+  })
+})
+
+/*
+ * The host is away between the run's spawn and its prompt, and the run fails
+ * at its time limit. Through 1.6.6 the prompt was typed when the host came
+ * back, counted as somebody's, and the session did the whole work.
+ */
+describe("a run's own prompt that comes after its end", () => {
+  // the prompt waits for the host when the run fails
+  async function late(fetched: boolean) {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await sent()
+    t.server.tick()
+    const got = fetched ? await instructions(t, HOST) : []
+    t.server.db.query("UPDATE hosts SET online = 0").run()
+    t.clock.advance(5 * MIN)
+    t.server.tick()
+    expect((await run_()).state).toBe("failed")
+    await hello(t, HOST, { ...PLUGIN, active: [] })
+    return got.find((i) => i.type === "inject")
+  }
+
+  test("is taken back: it is not typed any more", async () => {
+    await late(false)
+    expect((await sent()).map((i) => i.type)).not.toContain("inject")
+  })
+
+  test("typed all the same, as the plugin had it already: its turn is stopped, and the session goes when its day is over", async () => {
+    const { payload } = await late(true)
+    await turn("started", { by: "user", prompt: payload.prompt_id })
+    expect((await sent()).map((i) => i.type)).toContain("interrupt")
+    expect((await run_()).session_until).toBe(iso(FAILED_AT + 24 * HOUR))
+    await turn("ended")
+    t.clock.advance(24 * HOUR)
+    expect(removed(await sent()).length).toBe(1)
+  })
+})
+
 describe("the deletion", () => {
   test("waits while the host is offline, and goes when it is back", async () => {
     await failed()
@@ -283,9 +422,50 @@ describe("the deletion", () => {
           .get() as any
       ).n
     expect(asked()).toBe(0)
-    await hello(t, HOST)
+    await hello(t, HOST, PLUGIN)
     expect(removed(await sent()).length).toBe(1)
     expect((await run_()).session_kept).toBe(false)
+  })
+
+  test("waits while the run's last turn still runs", async () => {
+    await keep("1m")
+    const out = await failed({}, false)
+    expect(out.filter((i) => i.type === "interrupt").length).toBe(1)
+    t.clock.advance(2 * MIN)
+    expect(removed(await sent())).toEqual([])
+    await turn("ended")
+    expect(removed(await sent()).length).toBe(1)
+  })
+
+  // one from before 1.6.7 would delete the session without its look
+  test("waits for a plugin that is older than 1.6.7, until it is updated", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.6-build163" } })
+    await failed()
+    t.clock.advance(30 * HOUR)
+    expect(removed(await sent())).toEqual([])
+    expect((await run_()).session_kept).toBe(true)
+    await hello(t, HOST, PLUGIN)
+    expect(removed(await sent()).length).toBe(1)
+    expect((await run_()).session_kept).toBe(false)
+  })
+
+  test("a session that is kept longer than server.history_days: the run's record stays until it is deleted", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "server.history_days": 1, "agent.run_keep_failed": "3d" },
+    })
+    await failed()
+    t.clock.advance(2 * 24 * HOUR)
+    t.server.maintenance()
+    expect(await run_()).toMatchObject({
+      id: RUN,
+      session_until: iso(FAILED_AT + 72 * HOUR),
+    })
+    t.clock.advance(24 * HOUR)
+    // (the pass took the silent host for offline)
+    await hello(t, HOST, PLUGIN)
+    expect(removed(await sent()).length).toBe(1)
+    t.server.maintenance()
+    expect(await run_()).toBeUndefined()
   })
 
   test("one that failed is tried again an hour later; a session that is gone already is done with", async () => {

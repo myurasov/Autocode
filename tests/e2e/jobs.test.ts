@@ -10,6 +10,10 @@
  * including approving/answering/permitting with jobs"): a question, a
  * permission prompt and an approval of the starter are each answered by a run
  * of the job, with autocode_message, and the answer reaches the starter.
+ * Since 1.6.7 an agent reads its job whole, changes only what it names, does
+ * not undo an edit of the owner's unseen, and is refused an effort that
+ * OpenCode does not list for the model; a failed run's session is deleted
+ * after agent.run_keep_failed, unless somebody typed into it.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -55,7 +59,10 @@ afterAll(async () => {
     `${job}-on`,
     `${job}-sub`,
     `${job}-asks`,
+    `${job}-effort`,
+    `${job}-failed`,
     `${starter?.id}:own-${run}`,
+    `${starter?.id}:edits-${run}`,
   ])
     await admin("DELETE", `/v1/jobs/${enc(name)}`).catch(() => {})
   await admin("PATCH", "/v1/settings", {
@@ -687,5 +694,206 @@ describe("jobs across machines", () => {
       (a: any) => a.agent,
     )
     expect(ids).not.toContain(done.id)
+  }, 300_000)
+
+  /*
+   * 1.6.7 (the owner, 2026-12-23: "we should be able to see all information
+   * about our jobs.", and "yes" to what goes with it). Which efforts a model
+   * offers OpenCode itself says here, on the job's machine.
+   */
+  test("an agent reads its job whole and changes only what it names; an effort the model lacks is refused; the owner's edit is told, and not undone unseen", async () => {
+    const own = `edits-${run}`
+    const full = `${starter.id}:${own}`
+    const machine = nodes.at(-1)!
+    const me = (args: Record<string, unknown>) =>
+      callTool(starter.oc, starter.session, "autocode_me", args)
+    const now = async () =>
+      (await admin("GET", `/v1/jobs/${enc(full)}`)).job as any
+    await admin("PATCH", "/v1/settings", {
+      agents: { [starter.id]: { "agent.job_mode": "allow" } },
+    })
+    await settingsTold(starter.id, starter.oc, starter.session)
+    const notes = {
+      action: "job_set",
+      job: own,
+      model: "fake/main",
+      prompt: `Edit ${run}.\nTwice.`,
+      trigger: "fire-only",
+      run_usd: 1,
+      max_runs: 3,
+      host: jobHost,
+    }
+
+    // the effort, by OpenCode's list: the agent's set and the owner's
+    const offers =
+      "the model fake/main does not offer the effort xhigh on " +
+      `${machine}; it offers: high`
+    expect(await me({ ...notes, variant: "xhigh" })).toContain(offers)
+    const refused = await admin("PUT", `/v1/jobs/${job}-effort`, {
+      host: jobHost,
+      model: "fake/main",
+      variant: "xhigh",
+      prompt: "x",
+      trigger: "fire-only",
+    }).catch((err) => err)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toEqual({
+      code: "effort_refused",
+      message: offers,
+    })
+    const names = (await admin("GET", "/v1/jobs")).jobs.map((j: any) => j.name)
+    expect(names).not.toContain(full)
+    expect(names).not.toContain(`${job}-effort`)
+    const set = await me({ ...notes, variant: "high" })
+    expect(set).toContain(`Job ${full} is set.`)
+    expect(set).not.toContain("not checked")
+
+    // read whole, by its short name
+    const shown = await me({ action: "job_show", job: own })
+    for (const part of [
+      `Job ${full}, set by ${starter.id}; last changed `,
+      ` by ${starter.id}:`,
+      "- variant: high",
+      "- run_usd: 1",
+      "- max_runs: 3",
+      `- host: ${jobHost} (${machine}, `,
+      `\n> Edit ${run}.\n> Twice.`,
+    ])
+      expect(shown).toContain(part)
+
+    // one setting named: the others stay
+    expect(await me({ action: "job_set", job: own, max_runs: 4 })).toContain(
+      `Job ${full} is changed:\n- max_runs: 3, now 4\n`,
+    )
+    expect(await now()).toMatchObject({
+      variant: "high",
+      run_usd: 1,
+      max_runs: 4,
+      prompt: notes.prompt,
+      changed_by: starter.id,
+    })
+
+    // the owner edits it: a notice in the agent's session
+    await admin("PATCH", `/v1/jobs/${enc(full)}`, { max_runs: 2, run_usd: 5 })
+    await settingsTold(
+      starter.id,
+      starter.oc,
+      starter.session,
+      `your job ${full} changed`,
+    )
+    const told = await seen(starter.node, starter.session)
+    expect(told).toContain(`[autocode] your job ${full} changed`)
+    expect(told).toContain("- run_usd: 1, now 5\n- max_runs: 4, now 2\n")
+
+    // its own notes would undo that: refused, and nothing is changed
+    const again = { ...notes, variant: "high" }
+    expect(await me(again)).toContain(
+      "and you have not seen it since: run_usd is 5, you gave 1; max_runs " +
+        "is 2, you gave 3. Nothing was set.",
+    )
+    expect(await now()).toMatchObject({
+      run_usd: 5,
+      max_runs: 2,
+      changed_by: "owner",
+    })
+    // it has seen the edit now: the same call is taken
+    expect(await me(again)).toContain(
+      `Job ${full} is changed:\n- run_usd: 5, now 1\n- max_runs: 2, now 3\n`,
+    )
+  }, 300_000)
+
+  /*
+   * 1.6.7 (the owner, 2026-12-23: "yes" to one day in place of "until the
+   * owner deletes it"): here 20 seconds, for this job's runs.
+   */
+  test("a failed run's session is deleted after agent.run_keep_failed; one that somebody typed into stays", async () => {
+    const name = `${job}-failed`
+    const oc = new OpenCode(nodes.at(-1)!)
+    const there = (session: string) =>
+      oc.getSession(session).catch(() => undefined)
+    const recorded = async (id: string) =>
+      (await admin("GET", `/v1/runs?job=${name}`)).runs.find(
+        (x: any) => x.id === id,
+      )
+    const rules = ((await admin("GET", "/v1/settings")).rules ?? []) as any[]
+    await admin("PATCH", "/v1/settings", {
+      rules: [
+        ...rules,
+        { match: `${name}:*`, settings: { "agent.run_keep_failed": "20s" } },
+      ],
+    })
+    let typed: any
+    try {
+      // two runs of one minute; each step costs more than a run may
+      await admin("PUT", `/v1/jobs/${name}`, {
+        host: jobHost,
+        model: "fake/main",
+        prompt: `Overspend ${run}.`,
+        trigger: "fire-only",
+        run_usd: 0.0005,
+        max_runs: 2,
+      })
+      const usage = { prompt_tokens: 1000, completion_tokens: 10 }
+      const step = { match: `Overspend ${run}.`, reply: "spent", usage }
+      await new FakeModel(oc.node).script([step, step], true)
+      const failed = async () => {
+        const { id } = (await admin("POST", `/v1/jobs/${name}/run`)).run
+        const r = await until(
+          async () => {
+            const x = await recorded(id)
+            return x?.state === "failed" ? x : undefined
+          },
+          { timeoutMs: 120_000, intervalMs: 300, what: `${id} to fail` },
+        )
+        expect(r.reason).toContain("run cap")
+        expect(r.session_kept).toBe(true)
+        expect(Date.parse(r.session_until) - Date.parse(r.ended)).toBe(20_000)
+        return r
+      }
+
+      typed = await failed()
+      const before = (await there(typed.session)).time.updated
+      await oc.run(typed.session, `What went wrong with ${run}?`)
+      // the plugin's look before a deletion goes by this time of OpenCode's:
+      // it moves when somebody uses the session
+      expect(before).toBeNumber()
+      expect((await there(typed.session)).time.updated).toBeGreaterThan(before)
+
+      const alone = await failed()
+      expect(await there(alone.session)).toBeDefined()
+      await until(async () => !(await there(alone.session)), {
+        timeoutMs: 90_000,
+        intervalMs: 1000,
+        what: "the failed run's session deleted",
+      })
+      await until(
+        async () =>
+          (
+            (await admin("GET", "/v1/history?kind=run.session_deleted"))
+              .history as any[]
+          ).some(
+            (h) =>
+              h.data?.id === alone.id && h.data.by === "agent.run_keep_failed",
+          ),
+        { timeoutMs: 15_000, intervalMs: 500, what: "its deletion in History" },
+      )
+      expect(await recorded(alone.id)).toMatchObject({
+        state: "failed",
+        session_kept: false,
+        session_until: null,
+      })
+      // the other one's time was over before: somebody went on in it
+      expect(await there(typed.session)).toBeDefined()
+      expect(await recorded(typed.id)).toMatchObject({
+        session_kept: true,
+        session_until: null,
+      })
+    } finally {
+      await admin("PATCH", "/v1/settings", { rules })
+      if (typed)
+        await admin("DELETE", `/v1/runs/${enc(typed.id)}/session`).catch(
+          () => {},
+        )
+    }
   }, 300_000)
 })

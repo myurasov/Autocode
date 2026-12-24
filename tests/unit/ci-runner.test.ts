@@ -25,6 +25,25 @@ test("ci/run.sh refuses CI_PARALLEL 0 or words, at once", () => {
   }
 })
 
+// 1.6.7: one test file of a Docker suite, in place of the whole folder.
+test("CI_TESTS names the tests of each Docker suite that runs a folder", () => {
+  const folder: Record<string, string> = { one: "e2e", two: "e2e" }
+  for (const suite of [
+    "api",
+    "plugin",
+    "one",
+    "two",
+    "links",
+    "restart",
+    "power",
+    "install",
+  ])
+    expect(
+      readFileSync(join(root, `ci/compose/${suite}.yml`), "utf8"),
+      suite,
+    ).toContain(`"\${CI_TESTS:-tests/${folder[suite] ?? suite}}"`)
+})
+
 // Needs the owner's OpenCode config (the provider block) on the host; the
 // run's start then stops at the SIGTERM before any model call.
 const config = join(process.env.HOME ?? "", ".config/opencode/opencode.jsonc")

@@ -5506,7 +5506,7 @@ test("Jobs: Runs at a Time lets a job have several runs at once; its row says ho
     await expect(most).toHaveValue("1")
     await most.fill("2")
     await form.getByRole("button", { name: "Set Job", exact: true }).click()
-    await expect(form.locator(".notice")).toHaveText(`Set job ${name}.`)
+    await expect(form.locator(".notice")).toHaveText(`Changed job ${name}.`)
     await expect(places).toHaveText("0 of 2 running")
     // under the last run's cell, in the muted color
     await expect(places).toHaveCSS("display", "block")
@@ -5545,7 +5545,7 @@ test("Jobs: Runs at a Time lets a job have several runs at once; its row says ho
     await expect(most).toHaveValue("2")
     await most.fill("1")
     await form.getByRole("button", { name: "Set Job", exact: true }).click()
-    await expect(form.locator(".notice")).toHaveText(`Set job ${name}.`)
+    await expect(form.locator(".notice")).toHaveText(`Changed job ${name}.`)
     await expect(places).toHaveText("2 of 1 running")
   } finally {
     await deleteJob(api, name)
@@ -5553,9 +5553,15 @@ test("Jobs: Runs at a Time lets a job have several runs at once; its row says ho
   }
 })
 
-// Edit fills the Set a Job form with the job; Set Job replaces it. Delete
-// asks first, then the job is gone.
-test("Jobs: Edit fills the form; Delete asks first", async ({ page }) => {
+/*
+ * Edit fills the Set a Job form with the job; Set Job sets what was changed
+ * in the form and nothing else (1.6.7: an agent that changes its job while
+ * the form is open does not lose that). The job's row, once open, says when
+ * it was last changed, and by whom. Delete asks first, then the job is gone.
+ */
+test("Jobs: Edit fills the form and sets only what was changed in it; Delete asks first", async ({
+  page,
+}) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
   const name = `smoke-edit-${Date.now()}`
   try {
@@ -5583,10 +5589,34 @@ test("Jobs: Edit fills the form; Delete asks first", async ({ page }) => {
     )
     await expect(page.getByLabel("Run Cap", { exact: true })).toHaveValue("3")
     await expect(page.getByLabel("Delete Session")).not.toBeChecked()
+    await expect(form.locator(".buttons span.muted")).toHaveText(
+      `Only what you change is set; the rest of ${name} stays as it is.`,
+    )
+    // the job changes elsewhere while the form is open
+    const meanwhile = await api.patch(`/v1/jobs/${name}`, {
+      headers: bearer(admin),
+      data: { timeout: "45m", run_usd: 4 },
+    })
+    expect(meanwhile.status()).toBe(200)
     await page.getByLabel("Trigger", { exact: true }).fill("every 3h")
     await form.getByRole("button", { name: "Set Job", exact: true }).click()
-    await expect(form.locator(".notice")).toHaveText(`Set job ${name}.`)
+    await expect(form.locator(".notice")).toHaveText(`Changed job ${name}.`)
     await expect(row.locator("td.trigger")).toHaveText("every 3h")
+    const one = await api.get(`/v1/jobs/${name}`, { headers: bearer(admin) })
+    expect((await one.json()).job).toMatchObject({
+      trigger: "every 3h",
+      timeout: "45m",
+      run_usd: 4,
+      description: "Edited by the smoke test",
+      delete_session: false,
+      changed_by: "owner",
+    })
+    await row.locator("td.trigger").click()
+    await expect(
+      page.locator(`table.jobs tr[data-detail="${name}"] p.changed`),
+    ).toHaveText(
+      /^Last changed \d\d-\w{3}-\d\d \d\d:\d\d:\d\d \S+ by the owner\.$/,
+    )
     const asked: string[] = []
     page.once("dialog", (dialog) => {
       asked.push(dialog.message())

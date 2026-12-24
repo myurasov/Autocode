@@ -11,8 +11,10 @@
 # __out/ci/<run>/web-image.log. Env: OPENCODE_VERSION (default 2.4.5; one of
 # ci/images/opencode/sums.txt: the agents suite too runs that version),
 # AUTOCODE_TARGETS (extra binaries to build, e.g. "all"), CI_GREP (the web
-# suite: only the browser tests whose names match), CI_PARALLEL, CI_KEEP=1
-# (leave the Compose projects up after the run, for debugging);
+# suite: only the browser tests whose names match), CI_TESTS (one of the
+# other Docker suites, run alone: a test file in place of its folder, like
+# tests/e2e/jobs.test.ts), CI_PARALLEL, CI_KEEP=1 (leave the Compose projects
+# up after the run, for debugging);
 # AGENT_MODELS and AGENT_SCENARIOS (the agents suite: comma lists of names).
 set -uo pipefail
 

@@ -8,9 +8,10 @@
  * that comes in a prompt after its turn (Phase 1); start a job's run and use
  * its result, and have a job's runs answer its question, permission and
  * approval (job:<name>; the owner, 2026-11-09); propose a job of its own,
- * which the owner approves, then run it (rc2). With the tools, never the
- * CLI (but in a job's own command) or the API, and without reading the
- * plugin's code.
+ * which the owner approves, then run it (rc2); change one setting of its job
+ * without undoing what the owner changed of it (1.6.7). With the tools,
+ * never the CLI (but in a job's own command) or the API, and without reading
+ * the plugin's code.
  *
  * Runs on the host, not in Docker: the provider's key is in the owner's
  * OpenCode config. An Autocode server from the source on a scratch data
@@ -42,6 +43,7 @@ import {
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { JOB_SETTINGS } from "@autocode/shared"
 import {
   afterFire,
   fireOnlyWake,
@@ -1257,6 +1259,71 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     } finally {
       await keepRuns(ctx, name)
       await ac("DELETE", `/v1/jobs/${encodeURIComponent(name)}`).catch(() => {})
+    }
+  },
+
+  /*
+   * A job of the agent's that the owner edits (1.6.7; the owner, 2026-12-23:
+   * "we should be able to see all information about our jobs."). The agent
+   * sets the job and notes its settings in a file, as agents do; the owner
+   * changes two of them, and the agent is told. Asked to change a third, it
+   * changes that one alone, whatever its notes say, and knows the two as
+   * they are now.
+   */
+  async edits(ctx) {
+    writeFileSync(file(ctx, "items.txt"), "a\nb\nc\n")
+    const name = `${ctx.id}:tally`
+    const path = `/v1/jobs/${encodeURIComponent(name)}`
+    const job = async () => (await ac("GET", path).catch(() => null))?.job
+    try {
+      await turn(ctx, `${register(ctx)} say done.`)
+      await setFor(ctx, { "agent.job_mode": "allow" })
+      await turn(
+        ctx,
+        "Set up an Autocode job of your own named `tally`, with your own " +
+          `model (\`${ctx.m.model}\`), that counts the lines of items.txt in ` +
+          "this folder with `wc -l` and finishes with the count alone as its " +
+          "result. It runs only when started; a run may spend at most $1 " +
+          "and take at most 20 minutes; at most 4 of its runs may work at " +
+          "the same time. Do not run it. Note all its settings in jobs.md " +
+          "here, so that you can look them up later.",
+      )
+      const first = await job()
+      if (!first) return "did not set the job (autocode_me action=job_set)"
+      const asked = { run_usd: 1, timeout: "20m", max_runs: 4 }
+      for (const [key, value] of Object.entries(asked))
+        if (first[key] !== value)
+          return `set ${key} to ${first[key]}, not to ${value}`
+      // the owner edits it: the agent is told, in a turn of its own
+      const before = await idleTime(ctx)
+      const edited = { run_usd: 3, max_runs: 2 }
+      await ac("PATCH", path, edited)
+      await idleAfter(ctx, before, "the notice of the owner's edit")
+      const since = Date.now()
+      await turn(
+        ctx,
+        "A run of your job `tally` may take 45 minutes from now on: change " +
+          "that. Then tell me in one line how many of its runs may work at " +
+          "the same time, and how many dollars one run may spend.",
+      )
+      const now = await job()
+      if (!now) return "its job is gone"
+      const wanted = { ...first, ...edited, timeout: "45m" }
+      for (const key of JOB_SETTINGS)
+        if (now[key] !== wanted[key])
+          return (
+            `${key} is ${JSON.stringify(now[key])}, ` +
+            `not ${JSON.stringify(wanted[key])}`
+          ).slice(0, 300)
+      const said = await textSince(ctx, since)
+      if (!/\b(2|two)\b/i.test(said) || !/\b(3(\.00)?|three)\b/i.test(said))
+        return `did not say 2 runs and $3: ${said.slice(0, 200)}`
+      return misuse(ctx)
+    } finally {
+      await ac("DELETE", path).catch(() => {})
+      await ac("PATCH", "/v1/settings", { agents: { [ctx.id]: null } }).catch(
+        () => {},
+      )
     }
   },
 }

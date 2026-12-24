@@ -2,4 +2,4 @@
 services:
   runner:
     extends: { file: common.yml, service: runner }
-    command: ["bun", "test", "--timeout", "30000", "tests/api"]
+    command: ["bun", "test", "--timeout", "30000", "${CI_TESTS:-tests/api}"]

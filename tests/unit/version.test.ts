@@ -12,6 +12,7 @@ import { join, resolve } from "node:path"
 import {
   MIN_OPENCODE,
   opencodeTooOld,
+  pluginSince,
   RELEASE,
   shownVersion,
   VERSION,
@@ -131,6 +132,31 @@ describe("the version", () => {
       "2.2.0-beta-1",
     ])
       expect(opencodeTooOld(v), v).toBe(false)
+  })
+
+  // 1.6.7: a plugin that would delete a session without its look, or that
+  // lists models for a session only, is not asked
+  test("a plugin's is a release or a later one; one that says none is older", () => {
+    for (const version of [
+      "1.6.7",
+      "1.6.7-build164",
+      "1.6.7-dev",
+      "1.6.10",
+      "1.7.0-alpha1-build200",
+      "2.0.0",
+    ])
+      expect(pluginSince(version, "1.6.7"), version).toBe(true)
+    for (const version of [
+      "1.6.6-build163",
+      "1.5.9",
+      "0.9.9",
+      "0.1.0",
+      "",
+      "local",
+      null,
+      undefined,
+    ])
+      expect(pluginSince(version, "1.6.7"), String(version)).toBe(false)
   })
 
   test("is shown with a v; a name or nothing stays as it is", () => {

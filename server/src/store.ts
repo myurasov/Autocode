@@ -1202,15 +1202,21 @@ export const MIGRATIONS: string[] = [
    *   owner changed before is not on record: a job of an agent's that the
    *   owner set last counts as edited in every setting, so that the agent's
    *   next job_set does not undo that unseen. Nothing is told of it.
+   * - runs.delete_session: whether the job deleted its sessions when the
+   *   run started, for a job that is deleted under its run; the runs that
+   *   work get it from their job as it is now.
    * - runs.drop_at: when the session of a failed run is deleted. The
    *   sessions that are still kept, of jobs that delete theirs, get the
    *   run's end plus a day; not one in which a turn began after the run's
-   *   end, nor one that is an agent's.
+   *   end, nor one that is an agent's. For a job that is gone its other
+   *   runs say it: one that succeeded and whose session was removed, and
+   *   none whose session was kept.
    */
   `
   ALTER TABLE jobs ADD COLUMN changed_by TEXT;
   ALTER TABLE agents ADD COLUMN owner_edits TEXT;
   ALTER TABLE runs ADD COLUMN drop_at INTEGER;
+  ALTER TABLE runs ADD COLUMN delete_session INTEGER;
   UPDATE jobs SET changed_by = (
     SELECT COALESCE(json_extract(h.data, '$.by'), 'owner') FROM history h
     WHERE h.kind = 'job.set' AND json_extract(h.data, '$.name') = jobs.name
@@ -1229,12 +1235,20 @@ export const MIGRATIONS: string[] = [
   UPDATE runs SET drop_at = ended_at + 86400000
   WHERE state = 'failed' AND removed = 0 AND session_id IS NOT NULL
     AND ended_at IS NOT NULL
-    AND EXISTS (SELECT 1 FROM jobs j
-      WHERE j.name = runs.job AND j.delete_session = 1)
+    AND (EXISTS (SELECT 1 FROM jobs j
+        WHERE j.name = runs.job AND j.delete_session = 1)
+      OR (NOT EXISTS (SELECT 1 FROM jobs j WHERE j.name = runs.job)
+        AND EXISTS (SELECT 1 FROM runs o WHERE o.job = runs.job
+          AND o.state = 'succeeded' AND o.removed = 1)
+        AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.job = runs.job
+          AND o.state = 'succeeded' AND o.removed = 0)))
     AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = runs.session_id
       AND (s.deleted_at IS NOT NULL OR s.turn_started_at > runs.ended_at))
     AND NOT EXISTS (SELECT 1 FROM agents a
       WHERE a.session_id = runs.session_id);
+  UPDATE runs SET delete_session = (
+    SELECT j.delete_session FROM jobs j WHERE j.name = runs.job)
+  WHERE state IN ('starting', 'running');
   CREATE INDEX runs_drop ON runs (drop_at) WHERE drop_at IS NOT NULL;
   `,
 ]

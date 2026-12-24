@@ -555,7 +555,9 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   Unless the owner lets you set jobs at once (`agent.job_mode`), the owner
   approves it first: the answer comes as a notice (`[autocode] approval
   "Job ..." approved` or rejected), and meanwhile you go on with your
-  work. Every run of your jobs counts for you, scheduled ones too.
+  work. What you proposed for a job and is still open is part of your
+  next proposal of it. Every run of your jobs counts for you, scheduled
+  ones too.
   `action=job_delete job=NAME` deletes one of yours; they all go when you
   unregister.
 - `job_set` on a job of yours that exists changes only the settings you

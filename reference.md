@@ -1968,8 +1968,9 @@ form.
   effort that the model does not offer. So Autocode asks OpenCode on the job's machine for the model's efforts, and
   refuses another one (`effort_refused`), with the ones it offers. When nobody can say, the job is set, and the
   answer tells you that the effort was not checked, and why: the machine is offline, its plugin is older than
-  1.6.7, no list came within 6 seconds, or OpenCode does not list the model. An edit that leaves the model, the
-  effort and the host as they are is never held up by this.
+  1.6.7, no list came within 6 seconds, or OpenCode does not list the model. An approval of an agent's job says it
+  too. An edit that leaves the model, the effort and the host as they are is never held up by this. `default` is no
+  effort of its own: it takes the job's effort away.
 - **When a job was last changed, and by whom,** is in its row on the Jobs tab, once you open it.
 
 ### Start Runs
@@ -2078,15 +2079,19 @@ stayed until you deleted it):
 - Set it for one job's runs with a rule for their IDs: `autocode settings set agent.run_keep_failed 3d --match
   'JOB:*'`. It is read when the run fails, so a change holds for the runs that fail after it.
 - **To keep one session for good, type into it.** A session that somebody types into, or asks a compaction of, or
-  registers as an agent, is not deleted. Autocode also asks OpenCode when the session last changed, right before it
-  deletes it, and leaves a session that was used while the server did not hear of it.
+  registers as an agent, is not deleted. Right before Autocode deletes a session, its plugin looks into it once more:
+  when somebody typed a prompt or a `!` command there, also while the run still worked, or when the session changed
+  after the last thing that the server heard of it, it stays. What cannot be read stays too.
 - A job with `--keep-session` keeps the sessions of its failed runs too. Autocode never deletes those. Delete them
   within `server.history_days`: after that the run's record is gone, and the session can only be deleted in
   OpenCode. The command also deletes the session that such a job kept after a run that succeeded; the Jobs tab has
   the button for failed runs only.
-- While the session's machine is offline, the deletion waits for it.
+- While the session's machine is offline, the deletion waits for it. It also waits while the plugin there is older
+  than 1.6.7: that one would delete the session without asking OpenCode first.
+- When you delete a job while one of its runs works, that run goes by what the job said when the run started.
 - **At the upgrade to 1.6.7** the sessions of runs that failed more than a day before are deleted, for the jobs that
-  delete their sessions.
+  delete their sessions. For a job that is gone, its other runs decide: the session goes when theirs were deleted. To
+  keep one, type into it before you update.
 
 ### Whom a Run's Cost Counts For
 
@@ -2147,7 +2152,9 @@ For a new job, `job_set` takes `job`, `model`, `prompt`, `trigger` and `run_usd`
   - `allow`: the job is set at once.
   - `deny`: the job is refused.
 - **Meanwhile** the agent goes on with its work: a proposed job does not make it `waiting`. It is told by a notice,
-  `[autocode] approval "Job kaggle:lead:digest" approved`. A new proposal of the same job replaces the old one.
+  `[autocode] approval "Job kaggle:lead:digest" approved`. A new proposal of the same job takes the place of the open
+  one and has what that one proposed too (1.6.7), so two changes in a row do not lose the first; the later word
+  counts. When both together change nothing, the open approval is closed.
 - **Who set it.** The job records its creator: **Set By** on the Jobs tab, SET BY in `autocode job list`. All its
   runs count for the creator.
 - **Deleting.** `job_delete` deletes one of the agent's own jobs. All of them go when the creator unregisters. You
@@ -2167,8 +2174,9 @@ answer names each change, like `max_runs: 14, now 12`.
 - A trigger that is not given, or is the one the job has, keeps its next run.
 - When nothing differs, nothing is stored, and you are not asked.
 - **With `ask`** the job stays as it is until you approve. The approval shows the whole definition as it would be,
-  and each line that changes says what the job has now. Once approved, only the settings that the agent gave are put
-  on the job, so an edit of yours in between stays.
+  and each line that changes says what the job has now. Once approved, only the settings that were to change are put
+  on the job, so an edit of yours in between stays. (An approval that an agent of 1.6.6 asked for is put on the job
+  whole, as before.)
 - Before 1.6.7 `job_set` replaced the whole job, and a setting that was left out went back to its default without a
   word.
 
@@ -2178,9 +2186,11 @@ One that is not is not woken: its next turn has it, several edits in one notice.
 
 **An agent does not overwrite an edit of yours that it has not seen** (1.6.7). When its `job_set` would give a setting
 that you changed another value, the call is refused (`job_changed`), with what you set and what the agent gave.
-Nothing is changed then. The agent has seen the edit from there on: the same call again is taken. Reading the job
-with `job_show` counts as seen too; the notice alone does not. In the same way, a job that you deleted is not set
-again without the agent being told first. This holds with `allow`; with `ask` you decide on the approval.
+Nothing is changed then. The agent has seen the edit from there on: the same call again is taken, once the agent
+could read the refusal (a second later). Reading the job with `job_show` counts as seen too; the notice alone does
+not. In the same way, a job that you deleted is not set again without the agent being told first. When the agent
+deletes its job and sets it anew, what you had changed and it had not seen is refused once too. This holds with
+`allow`; with `ask` you decide on the approval.
 
 ## Injected Prompts
 
@@ -2465,8 +2475,8 @@ by one kind, or by a group such as `wake.*`.
 | `cost.before` | what a session spent before it registered was counted. The data says the steps, the dollars and the days, and how much of it is older than the days kept; or why nothing could be counted |
 | `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next (`again`: 1 to 3, the notice said again to a turn that went on; 1.6.4); the agent asked for one |
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
-| `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7) |
-| `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7) |
+| `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7). With a consumer token: a prompt's length alone |
+| `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7; with a consumer token its prompt's length alone) |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
 | `run.stopped` | Autocode interrupted the session of a run that had ended (`after`: how long after the run's end). `why`: its last turn worked on (`agent.run_stop_after`, `time limit`, `stop-all`), or a turn began by itself (`after its end`). `tries`: an earlier stop did not take; with `removed`, the session was removed then |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the kept session of a run was deleted, by the owner or, with `by: agent.run_keep_failed`, after its time |
@@ -2516,7 +2526,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
 | `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
-| `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken |
+| `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again, a second later or more, is taken |
 | `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
 | `run_ended` | the calling session was a run of a job that has ended, and a turn of it still runs: it should end its turn |

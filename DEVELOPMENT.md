@@ -183,6 +183,7 @@ How `ci/run.sh` runs them:
 | `OPENCODE_VERSION` | the OpenCode version the suites run against, one of `ci/images/opencode/sums.txt` | `2.4.5` |
 | `CI_PARALLEL` | how many suites run at a time | `4` |
 | `CI_GREP` | the `web` suite: only the browser tests whose names match | all |
+| `CI_TESTS` | another Docker suite, run alone: one test file in place of its folder, like `CI_TESTS=tests/e2e/jobs.test.ts ci/run.sh one` | the suite's folder |
 | `CI_KEEP=1` | leave the Compose projects up after the run, for debugging | removed |
 | `AUTOCODE_TARGETS` | extra binaries to build, as for `ci/dist.sh` | none |
 | `AGENT_MODELS`, `AGENT_SCENARIOS` | the `agents` suite: comma lists of the models and scenarios to run | all |

@@ -10,6 +10,7 @@ import {
   AutocodeError,
   checkId,
   errorText,
+  isAutocodePrompt,
   MIN_OPENCODE,
   opencodeTooOld,
   opencodeTooOldText,
@@ -898,13 +899,12 @@ export class Hosts {
       try {
         this.onTurnModel(model)
       } catch {}
+    // (a run's own first prompt is no injection, and typed by nobody: one
+    // that comes after the run's end, as its host was away, 1.6.7)
+    const typed =
+      by === "user" && prompted === null && !isAutocodePrompt(prompt)
     try {
-      this.onTurnStarted(
-        session,
-        cause,
-        kind,
-        (by === "user" && prompted === null) || by === "compaction",
-      )
+      this.onTurnStarted(session, cause, kind, typed || by === "compaction")
     } catch {}
   }
 
@@ -1395,6 +1395,17 @@ export class Hosts {
       )
     this.wake(id)
     return instructionId
+  }
+
+  // What waits to be typed into a session is not sent any more (1.6.7: the
+  // run that it was for has ended).
+  takeBack(session: string) {
+    this.db
+      .query(
+        "UPDATE instructions SET expires_at = ? WHERE type = 'inject' " +
+          "AND acked_at IS NULL AND json_extract(payload, '$.session') = ?",
+      )
+      .run(this.now(), session)
   }
 
   /*

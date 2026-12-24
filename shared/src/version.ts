@@ -48,6 +48,24 @@ export function opencodeTooOld(
   return false
 }
 
+/*
+ * Whether a plugin's version ("1.6.7-build164") is a release or a later one
+ * (1.6.7): what an older plugin does not know is not asked of it. One that
+ * says no version counts as older.
+ */
+export function pluginSince(
+  version: string | null | undefined,
+  release: string,
+): boolean {
+  const parts = (v: string) =>
+    /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number)
+  const a = parts(version ?? "")
+  const b = parts(release)
+  if (!a || !b) return false
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! > b[i]!
+  return true
+}
+
 // What a machine with an older OpenCode is told.
 export function opencodeTooOldText(version: string): string {
   return (

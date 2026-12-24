@@ -13,7 +13,6 @@ import {
   AutocodeError,
   checkId,
   JOB_SETTINGS,
-  type JobChange,
   jobSettingName,
   jobSettingText,
   localTime,
@@ -47,9 +46,9 @@ import {
   changesOf,
   cutChanges,
   defOf,
-  type JobDef,
   Jobs,
   type ProposedJob,
+  settingsOf,
 } from "./jobs.ts"
 import { Links } from "./links.ts"
 import {
@@ -1106,6 +1105,7 @@ export async function startServer(
           ],
         ),
       ),
+    takeBack: (session) => hosts.takeBack(session),
     keepFailed: (runId) => {
       const { values } = resolveSettings(settings.layers(), runId)
       const keep = String(values["agent.run_keep_failed"])
@@ -1341,25 +1341,27 @@ export async function startServer(
     return agents.get(b.agent).id
   }
   /*
-   * A job is set, by the owner (`by`: "owner") or by the agent whose own it
-   * is (1.6.7). `whole`: the fields are a definition (PUT); else they are
-   * changes of the job when it is there, and of a new one everything it
-   * needs. `ask`: agent.job_mode is ask, and the owner approves it first.
+   * A job is set, by the owner or by the agent whose own it is (1.6.7).
+   * `who` says who calls and which job that is; `ask`: agent.job_mode is
+   * ask, and the owner approves it first. It is asked again once the plugin
+   * was waited for (the effort's check): the agent may be gone by then, or
+   * have another ID, and the owner may have switched the mode.
+   *
+   * `whole`: the fields are a definition (PUT); else they are changes of the
+   * job when it is there, and of a new one everything it needs. What the
+   * agent proposed before and is still open is what its next proposal
+   * changes, so that two changes in a row do not lose the first.
    */
   const setsJob = async (
-    by: string,
-    name: string,
+    who: () => { agent?: string; name: string; ask?: boolean },
     body: any,
-    how: {
-      whole: boolean
-      ask?: boolean
-      session?: string
-      signal?: AbortSignal
-    },
+    how: { whole: boolean; session?: string; signal?: AbortSignal },
   ): Promise<{ status: number; body: any }> => {
-    const agent = by === "owner" ? undefined : by
-    // the job as it is, and as the call would have it
+    const came = now()
+    // who calls, the job as it is, and as the call would have it
     const plan = () => {
+      const caller = who()
+      const { agent, name } = caller
       const row = jobs.row(name)
       if (agent && row && row.created_by !== agent)
         throw new AutocodeError(
@@ -1371,10 +1373,19 @@ export async function startServer(
         throw new AutocodeError("no_job", `no job ${name}`, 404)
       const was = row ? defOf(row) : undefined
       if (!agent)
-        return { was, def: jobs.check(name, body, how.whole ? undefined : was) }
+        return {
+          ...caller,
+          was,
+          open: undefined,
+          def: jobs.check(name, body, how.whole ? undefined : was),
+        }
+      const open: ProposedJob | undefined = caller.ask
+        ? asks.openJob(agent, name)
+        : undefined
+      const from = open ? jobs.proposed(open) : was
       // an agent's job has a cap, its own folder and itself by default
       if (
-        (!was && body.run_usd === undefined) ||
+        (!from && body.run_usd === undefined) ||
         body.run_usd === null ||
         body.run_usd === "off"
       )
@@ -1383,11 +1394,13 @@ export async function startServer(
           "run_usd is required for an agent's job: its most dollars a run",
         )
       const own = (key: "host" | "to", value: () => unknown) =>
-        body[key] === null || (!was && body[key] === undefined)
+        body[key] === null || (!from && body[key] === undefined)
           ? { [key]: value() }
           : {}
       return {
+        ...caller,
         was,
+        open,
         def: jobs.check(
           name,
           {
@@ -1403,31 +1416,33 @@ export async function startServer(
             ),
             ...own("to", () => agent),
           },
-          was,
+          from,
         ),
       }
     }
-    let { was, def } = plan()
+    const first = plan()
     const unchecked = await checkEffort(
       { db, hosts, now, closing: () => closing },
-      def,
-      was,
+      first.def,
+      first.was,
       !!body.variant,
       how.signal,
     )
-    // the check may have waited for the plugin: the job as it is now
-    ;({ was, def } = plan())
+    const { agent, name, ask, was, def, open } = plan()
     const told = unchecked ? { unchecked } : {}
     const changes = was ? changesOf(was, def) : undefined
-    const given = JOB_SETTINGS.filter((s) => body[s] !== undefined)
-    if (agent && how.ask && (!changes || changes.length)) {
+    if (agent && ask && (!changes || changes.length)) {
+      // what would change is what the approval is for: a setting that was
+      // sent as the job has it is none of it, and an edit of the owner's
+      // while it waits stays
+      const given = changes?.map((c) => c.setting)
       const approval = asks.proposeJob(
         agent,
         how.session!,
         name,
         !!was,
-        jobs.describeDef(def, was),
-        { ...def, ...(was ? { given } : {}) },
+        jobs.describeDef(def, was, unchecked),
+        { ...def, ...(given ? { given } : {}) },
         changes?.find((c) => c.setting === "prompt")?.from_chars,
       )
       return {
@@ -1437,12 +1452,22 @@ export async function startServer(
           name,
           approval: approval.id,
           ...(was ? { change: true } : {}),
+          ...(open ? { joined: true } : {}),
           ...told,
         },
       }
     }
-    if (agent && !how.ask) refusesUnseen(agent, name, was, given, changes ?? [])
-    const res = jobs.store(def, by)
+    // (with what waited it changes nothing: the agent took that back)
+    if (agent && ask) asks.withdrawJob(agent, name)
+    if (agent && !ask)
+      refusesUnseen(agent, name, {
+        at: came,
+        cut: !!how.signal?.aborted,
+        is: was && settingsOf(was),
+        to: settingsOf(def),
+        given: JOB_SETTINGS.filter((s) => body[s] !== undefined),
+      })
+    const res = jobs.store(def, agent ?? "owner")
     return {
       status: res.status,
       body: {
@@ -1458,33 +1483,38 @@ export async function startServer(
   const refusesUnseen = (
     agent: string,
     name: string,
-    was: JobDef | undefined,
-    given: string[],
-    changes: JobChange[],
+    call: Parameters<OwnerEdits["unseen"]>[2],
   ) => {
-    const again = "The same call again sets it as you gave it."
-    const at = was ? undefined : ownerEdits.gone(agent, name)
-    if (at !== undefined)
-      throw new AutocodeError(
-        "job_changed",
-        `the owner deleted the job ${name} on ${localTime(at, tz())}, and ` +
-          `you have not set it since. Nothing was set. ${again}`,
-        409,
-      )
-    const unseen = was && ownerEdits.unseen(agent, name, given, changes)
+    const unseen = ownerEdits.unseen(agent, name, call)
     if (!unseen) return
-    const said = unseen.changes.map(
-      (c) =>
-        `${jobSettingName(c.setting)} is ` +
-        `${jobSettingText(c.setting, c.from, c.from_chars)}, you gave ` +
-        jobSettingText(c.setting, c.to, c.to_chars),
-    )
+    const on = localTime(unseen.at, tz())
+    const said = (is: string, gave: string) =>
+      unseen.changes
+        .map(
+          (c) =>
+            `${jobSettingName(c.setting)} ${is} ` +
+            `${jobSettingText(c.setting, c.from, c.from_chars)}, ${gave} ` +
+            jobSettingText(c.setting, c.to, c.to_chars),
+        )
+        .join("; ")
+    const why = {
+      there:
+        `the owner changed the job ${name} on ${on}, and you have not seen ` +
+        `it since: ${said("is", "you gave")}. Nothing was set. To keep what ` +
+        "the owner set, leave those settings out: job_set changes only what " +
+        "you give.",
+      deleted:
+        `the owner deleted the job ${name} on ${on}, and you have not set ` +
+        "it since. Nothing was set.",
+      dropped:
+        `the owner changed the job ${name} on ${on}, before you deleted it, ` +
+        `and you have not seen that: ${said("was", "and would be")}. ` +
+        "Nothing was set. To keep what the owner set, give those settings " +
+        "so.",
+    }[unseen.job]
     throw new AutocodeError(
       "job_changed",
-      `the owner changed the job ${name} on ${localTime(unseen.at, tz())}, ` +
-        `and you have not seen it since: ${said.join("; ")}. Nothing was ` +
-        "set. To keep what the owner set, leave those settings out: " +
-        `job_set changes only what you give. ${again}`,
+      `${why} The same call again sets it as you gave it.`,
       409,
     )
   }
@@ -1896,7 +1926,8 @@ export async function startServer(
         "same time, 1 to 20, default 1}; 409 effort_refused when the " +
         "model does not offer the variant",
       handler: async ({ params, body, req }) => {
-        const res = await setsJob("owner", String(params.name), await body(), {
+        const name = String(params.name)
+        const res = await setsJob(() => ({ name }), await body(), {
           whole: true,
           signal: req.signal,
         })
@@ -1911,7 +1942,8 @@ export async function startServer(
         "change the given settings of a job, the others stay (those of " +
         "PUT; null or an empty text empties one); answers what changed",
       handler: async ({ params, body, req }) => {
-        const res = await setsJob("owner", String(params.name), await body(), {
+        const name = String(params.name)
+        const res = await setsJob(() => ({ name }), await body(), {
           whole: false,
           signal: req.signal,
         })
@@ -2002,28 +2034,36 @@ export async function startServer(
         "owner approves first); 409 job_changed when it would undo an " +
         "edit of the owner's that the agent has not seen",
       handler: async ({ caller, body, req }) => {
-        const agent = me(caller)
+        const id = me(caller)
         const b = (await body()) as any
         if (!b || typeof b !== "object")
           throw new AutocodeError("bad_request", "the body must be an object")
-        // the default (ask) is the setting's own; a stored value that is
-        // none of its values asks the owner too
-        const mode = String(
-          resolveSettings(settings.layers(), agent).values["agent.job_mode"],
-        )
-        if (mode === "deny")
-          throw new AutocodeError(
-            "forbidden",
-            "you cannot set jobs: agent.job_mode is deny (the owner's setting)",
-            403,
-          )
         const { name: given, ...fields } = b
-        if (typeof given !== "string" || !given)
-          throw new AutocodeError("bad_request", "a job needs a name")
-        const name = given.startsWith(`${agent}:`) ? given : `${agent}:${given}`
-        const res = await setsJob(agent, name, fields, {
+        const who = () => {
+          const agent = me(caller)
+          // the default (ask) is the setting's own; a stored value that is
+          // none of its values asks the owner too
+          const mode = String(
+            resolveSettings(settings.layers(), agent).values["agent.job_mode"],
+          )
+          if (mode === "deny")
+            throw new AutocodeError(
+              "forbidden",
+              "you cannot set jobs: agent.job_mode is deny (the owner's " +
+                "setting)",
+              403,
+            )
+          if (typeof given !== "string" || !given)
+            throw new AutocodeError("bad_request", "a job needs a name")
+          // by either name; the ID is the one it has now
+          const own = given.startsWith(`${id}:`)
+            ? given.slice(id.length + 1)
+            : given
+          const name = own.startsWith(`${agent}:`) ? own : `${agent}:${own}`
+          return { agent, name, ask: mode !== "allow" }
+        }
+        const res = await setsJob(who, fields, {
           whole: false,
-          ask: mode !== "allow",
           session: caller!.session!,
           signal: req.signal,
         })

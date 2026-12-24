@@ -124,8 +124,9 @@ export class Asks {
    */
   jobIdle: (job: string) => boolean = () => false
   startJob: (job: string, ask: string) => string | null = () => null
-  // an approved job of an agent's (the owner, 2026-11-09): it is set
-  setJob: (def: unknown, agent: string) => void = () => {}
+  // an approved job of an agent's (the owner, 2026-11-09): it is set; what
+  // the agent is told beside that, if anything (1.6.7)
+  setJob: (def: unknown, agent: string) => string | undefined = () => undefined
   // an approved periodic wake of an agent's (agent.wake_mode, 1.1.0-rc5)
   setWake: (def: unknown, agent: string) => void = () => {}
 
@@ -260,6 +261,29 @@ export class Asks {
    * goes to the owner alone, never expires, and does not make the agent
    * wait. A new proposal of the same job replaces an open one.
    */
+  // The agent's proposal of a job that waits for the owner (1.6.7).
+  openJob(agent: string, name: string): any {
+    return this.openJobs(agent, name).map((ask) => JSON.parse(ask.job_def))[0]
+  }
+
+  // It is taken back: another takes its place, or the agent wants the job
+  // as it is.
+  withdrawJob(agent: string, name: string) {
+    for (const ask of this.openJobs(agent, name))
+      this.finish(ask, "gone", null, null, true)
+  }
+
+  private openJobs(agent: string, name: string): any[] {
+    return (
+      this.db
+        .query(
+          "SELECT * FROM asks WHERE agent_id = ? AND state = 'open' " +
+            "AND job_def IS NOT NULL",
+        )
+        .all(agent) as any[]
+    ).filter((ask) => JSON.parse(ask.job_def).name === name)
+  }
+
   proposeJob(
     agent: string,
     session: string,
@@ -271,14 +295,7 @@ export class Asks {
     // one (1.6.7)
     promptWas?: number,
   ): AskView {
-    for (const old of this.db
-      .query(
-        "SELECT * FROM asks WHERE agent_id = ? AND state = 'open' " +
-          "AND job_def IS NOT NULL",
-      )
-      .all(agent) as any[])
-      if (JSON.parse(old.job_def).name === name)
-        this.finish(old, "gone", null, null, true)
+    this.withdrawJob(agent, name)
     const text = [
       `${agent} asks to ${change ? "change" : "set"} the job ${name}:`,
       ...lines,
@@ -1030,8 +1047,8 @@ export class Asks {
         if (a?.decision === "approve") {
           const def = JSON.parse(row.job_def)
           try {
-            this.setJob(def, row.agent_id)
-            setNote = `The job ${def.name} is set.`
+            const note = this.setJob(def, row.agent_id)
+            setNote = `The job ${def.name} is set.${note ? ` ${note}` : ""}`
           } catch (err) {
             setNote =
               `The job ${def.name} could not be set: ` +

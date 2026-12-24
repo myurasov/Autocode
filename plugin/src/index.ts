@@ -49,6 +49,7 @@ import {
   Stopping,
   spawnInput,
   subagentSessions,
+  typedInto,
   usedSince,
 } from "./jobs.ts"
 import {
@@ -957,7 +958,8 @@ export default {
         case "remove":
           // a finished run's session (delete_session), or a failed one that
           // the owner deleted, or whose time is over (1.6.7: that one only
-          // when nobody used it since the server last heard of it)
+          // when nobody typed there, and nothing changed there since the
+          // server last heard of it)
           if (typeof p.unused_since === "number") {
             const info = await ctx.session
               .get({ sessionID: session })
@@ -966,8 +968,9 @@ export default {
                 throw err
               })
             if (info === null) return { removed: session, gone: true }
-            if (usedSince(info, p.unused_since)) {
-              log(`not removed ${session}: it was used since`)
+            const said = await ctx.session.context({ sessionID: session })
+            if (typedInto(said) || usedSince(info, p.unused_since)) {
+              log(`not removed ${session}: somebody used it`)
               return { removed: null, used: true }
             }
           }

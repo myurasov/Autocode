@@ -118,26 +118,26 @@ export async function callTool(
  * the agent and the turn it started has ended (the fake model answers it
  * "ok"), so that what the test scripts and prompts next is its own. A
  * change that left the agent's values as they were tells nothing, and
- * then only the session's rest is waited for.
+ * then only the session's rest is waited for. `subject`: another notice of
+ * Autocode's that is waited for in the same way, such as the one about the
+ * owner's edit of the agent's job (1.6.7).
  */
 export async function settingsTold(
   agent: string,
   oc: OpenCode,
   session: string,
+  subject = "your settings changed",
 ): Promise<void> {
   const mine = `/v1/messages?agent=${encodeURIComponent(agent)}&processed=0`
   await until(
     async () =>
       !((await admin("GET", mine)).messages as any[]).some(
-        (m) =>
-          m.from === "autocode" &&
-          m.to === agent &&
-          m.subject === "your settings changed",
+        (m) => m.from === "autocode" && m.to === agent && m.subject === subject,
       ),
     {
       timeoutMs: 60_000,
       intervalMs: 300,
-      what: `${agent} told of its changed settings`,
+      what: `${agent} told: ${subject}`,
     },
   )
   await until(
@@ -148,7 +148,7 @@ export async function settingsTold(
     {
       timeoutMs: 90_000,
       intervalMs: 300,
-      what: `${agent} idle after the notice of its settings`,
+      what: `${agent} idle after the notice: ${subject}`,
     },
   )
 }

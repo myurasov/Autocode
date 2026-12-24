@@ -84,6 +84,8 @@ const turn = (session: string, type: "started" | "ended", extra = {}) =>
       ...extra,
     },
   ])
+// the model has read an answer and calls again
+const later = () => t.clock.advance(5000)
 // the lead's own turn ends, and the prompts so far are done with
 async function quiet() {
   for (let i = 0; i < 3; i++) {
@@ -378,6 +380,24 @@ describe("in mode ask", () => {
       expect(text.split("\n")).toContain(line)
   })
 
+  // each setting is one line, or an agent could write lines of its own there
+  test("a description or a variant with line breaks makes no line of its own in the approval", async () => {
+    await setJob({
+      ...DEF,
+      name: "sly",
+      variant: "high)\n- run_usd: $0.01",
+      description: "Small\n- run_usd: $0.01\r\n- time limit: 1m",
+    })
+    const lines = (await approval()).text.split(/[\r\n]+/)
+    expect(lines.filter((l: string) => l.startsWith("- run_usd"))).toEqual([
+      "- run_usd: $5.00",
+    ])
+    expect(lines).toContain("- time limit: 2h")
+    expect(lines).toContain(
+      "- description: Small - run_usd: $0.01 - time limit: 1m",
+    )
+  })
+
   test("a changed prompt, session and description say so", async () => {
     await setJob({ prompt: "New.", delete_session: true, description: "" })
     const { text } = await approval()
@@ -402,6 +422,15 @@ describe("in mode ask", () => {
     })
   })
 
+  // the agent of the incident sends every setting each time (the review)
+  test("a setting that was sent as the job had it is no change: the owner's edit of it stays", async () => {
+    const res = await setJob({ ...DEF, prompt: "New." })
+    expect(res.status).toBe(202)
+    await edit({ max_runs: 10 })
+    await approve()
+    expect(await show()).toMatchObject({ prompt: "New.", max_runs: 10 })
+  })
+
   test("the job was deleted while the approval waited: approved, it is set as the approval showed it", async () => {
     await setJob({ max_runs: 20 })
     await owner("DELETE", `/v1/jobs/${NAME}`)
@@ -414,6 +443,95 @@ describe("in mode ask", () => {
     })
   })
 
+  // Through 1.6.6 a proposal was the whole job, so the next one took its
+  // place; one that names a single setting would lose what waits.
+  test("a second proposal has what the open one proposed; the later word counts; both are put on the job", async () => {
+    await setJob({ max_runs: 20, run_usd: 9 })
+    const first = (await approval()).id
+    await edit({ description: "One review" })
+    const res = await setJob({ timeout: "3h", run_usd: 7 })
+    expect(res.status).toBe(202)
+    expect(res.body).toMatchObject({ state: "asked", joined: true })
+    const open = (await owner("GET", "/v1/inbox")).body.items.filter(
+      (i: any) => i.kind === "approval",
+    )
+    expect(open.length).toBe(1)
+    expect(open[0].id).not.toBe(first)
+    for (const line of [
+      "- run_usd: $7.00 (it has $5.00 now)",
+      "- time limit: 3h (it has 2h now)",
+      "- runs at a time: 20 (it has 14 now)",
+      "- description: One review",
+    ])
+      expect(open[0].text.split("\n")).toContain(line)
+    await edit({ variant: "low" })
+    await approve()
+    expect(await show()).toMatchObject({
+      max_runs: 20,
+      run_usd: 7,
+      timeout: "3h",
+      description: "One review",
+      variant: "low",
+    })
+  })
+
+  test("a proposal that takes the open one back closes it: nobody is asked, and nothing changes", async () => {
+    await setJob({ max_runs: 20 })
+    const res = await setJob({ max_runs: 14 })
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({ state: "set", changed: [] })
+    expect(await approval()).toBeUndefined()
+    expect((await show()).max_runs).toBe(14)
+  })
+
+  test("a new job that waits for its approval can be changed too", async () => {
+    await setJob({ ...DEF, name: "build" })
+    const res = await setJob({ name: "build", run_usd: 2 })
+    expect(res.status).toBe(202)
+    expect(res.body.joined).toBe(true)
+    expect(await approval()).toBeDefined()
+    await approve()
+    expect(await show("team:lead:build")).toMatchObject({
+      ...DEF,
+      name: "team:lead:build",
+      run_usd: 2,
+    })
+  })
+
+  test("a proposal of a job the owner deleted meanwhile: it is a new job, as it was proposed", async () => {
+    await setJob({ max_runs: 20 })
+    await owner("DELETE", `/v1/jobs/${NAME}`)
+    await setJob({ run_usd: 2 })
+    await approve()
+    expect(await show()).toMatchObject({
+      ...DEF,
+      name: NAME,
+      max_runs: 20,
+      run_usd: 2,
+    })
+  })
+
+  // one of 1.6.6, open at the upgrade, has every setting of the job
+  test("an open proposal from before 1.6.7 counts whole", async () => {
+    await setJob({ max_runs: 20 })
+    const row = t.server.db
+      .query("SELECT id, job_def FROM asks WHERE state = 'open'")
+      .get() as any
+    const { given: _, ...whole } = JSON.parse(row.job_def)
+    t.server.db
+      .query("UPDATE asks SET job_def = ? WHERE id = ?")
+      .run(JSON.stringify(whole), row.id)
+    await edit({ description: "One review" })
+    await setJob({ run_usd: 2 })
+    await approve()
+    expect(await show()).toMatchObject({
+      ...DEF,
+      name: NAME,
+      max_runs: 20,
+      run_usd: 2,
+    })
+  })
+
   test("nothing differs: nobody is asked", async () => {
     const res = await setJob(DEF)
     expect(res.status).toBe(200)
@@ -421,13 +539,18 @@ describe("in mode ask", () => {
     expect(await approval()).toBeUndefined()
   })
 
-  test("the owner's edit refuses nothing here: the approval says it, and the owner decides", async () => {
-    await edit({ max_runs: 10 })
+  test("the owner's edit refuses nothing here: the approval says it, and the owner decides; that settles it", async () => {
+    await edit({ max_runs: 10, run_usd: 9 })
     const res = await setJob({ max_runs: 14 })
     expect(res.status).toBe(202)
     expect((await approval()).text).toContain(
       "- runs at a time: 14 (it has 10 now)",
     )
+    await approve()
+    await mode("allow")
+    // the setting that was approved is the agent's again; the other is not
+    expect((await setJob({ max_runs: 12 })).status).toBe(200)
+    expect((await setJob({ run_usd: 5 })).status).toBe(409)
   })
 })
 
@@ -511,8 +634,9 @@ describe("the agent is told of the owner's edits", () => {
         "- keep_session: true, now false",
       ].join("\n"),
     )
+    // its whole name: the short one may be a job of the owner's
     expect(text).toContain(
-      "autocode_me action=job_show job=review shows it whole.",
+      `autocode_me action=job_show job=${NAME} shows it whole.`,
     )
   })
 
@@ -595,6 +719,28 @@ describe("the agent is told of the owner's edits", () => {
     expect(later[0]).not.toContain("max_runs")
   })
 
+  // A run's jobs go with it, and a notice would keep the run from ending.
+  test("a run of a job is not told of edits of a job that it set, and not refused for them", async () => {
+    await owner("PUT", "/v1/jobs/mail", {
+      host: HOST,
+      model: "fake/main",
+      prompt: "x",
+      trigger: "fire-only",
+    })
+    const { id } = (await owner("POST", "/v1/jobs/mail/run")).body.run
+    t.server.tick()
+    for (const i of await instructions(t, HOST))
+      await ack(t, HOST, i.id, i.type === "spawn" ? { session: "ses_run" } : {})
+    await sent()
+    await turn("ses_run", "started")
+    const token = await sessionToken(t, HOST, "ses_run")
+    expect((await setJob({ ...DEF, name: "sub" }, token)).status).toBe(201)
+    expect((await edit({ max_runs: 2 }, `${id}:sub`)).status).toBe(200)
+    expect(await prompts("ses_run")).toEqual([])
+    const again = await setJob({ name: "sub", max_runs: 3 }, token)
+    expect(again.status).toBe(200)
+  })
+
   test("its own deletion tells nobody", async () => {
     await as(lead, "DELETE", "/v1/me/jobs/review")
     expect(await prompts()).toEqual([])
@@ -631,6 +777,7 @@ describe("no edit of the owner's is overwritten unseen", () => {
     expect(res.body.error.message).toContain("Nothing was set.")
     // nothing of the call was taken
     expect(await show()).toMatchObject({ max_runs: 10, prompt: DEF.prompt })
+    later()
     const second = await setJob(again)
     expect(second.status).toBe(200)
     expect(await show()).toMatchObject({ max_runs: 14, prompt: again.prompt })
@@ -665,6 +812,98 @@ describe("no edit of the owner's is overwritten unseen", () => {
     expect((await setJob({ max_runs: 14 })).status).toBe(409)
   })
 
+  test("an edit that the owner took back before the agent heard of it refuses nothing", async () => {
+    t.clock.advance(3 * 60 * MIN)
+    await edit({ timeout: "5h", max_runs: 10 })
+    await edit({ timeout: "2h" })
+    const res = await setJob({ timeout: "4h" })
+    expect(res.status).toBe(200)
+    expect(res.body.job).toMatchObject({ timeout: "4h", max_runs: 10 })
+  })
+
+  // (the review) told of 14 to 10, and it has not acted on it; what comes and
+  // goes after that is not the whole story
+  test("an edit taken back leaves the one before it guarded", async () => {
+    await edit({ max_runs: 10 })
+    expect((await prompts()).join("\n")).toContain("- max_runs: 14, now 10")
+    await turn("ses_lead", "started")
+    await turn("ses_lead", "ended")
+    t.clock.advance(3 * 60 * MIN)
+    await edit({ max_runs: 12 })
+    await edit({ max_runs: 10 })
+    const res = await setJob({ max_runs: 14 })
+    expect(res.status).toBe(409)
+    expect(res.body.error.message).toContain("max_runs is 10, you gave 14")
+    // and nothing more is told of what came and went
+    await turn("ses_lead", "started", { by: "user" })
+    expect(await prompts()).toEqual([])
+  })
+
+  test("two calls of one step: neither has read the other's refusal; the next step's call is taken", async () => {
+    await edit({ max_runs: 10 })
+    const both = await Promise.all([
+      setJob({ max_runs: 14, description: "One" }),
+      setJob({ max_runs: 14, run_usd: 6 }),
+    ])
+    expect(both.map((r) => r.status)).toEqual([409, 409])
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    later()
+    expect((await setJob({ max_runs: 14 })).status).toBe(200)
+    // an edit after a refusal is a new one
+    await edit({ max_runs: 9 })
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    await edit({ max_runs: 8 })
+    later()
+    const last = await setJob({ max_runs: 14 })
+    expect(last.status).toBe(409)
+    expect(last.body.error.message).toContain("max_runs is 8, you gave 14")
+  })
+
+  test("a refusal names one setting: another one that the owner changed is refused after it", async () => {
+    await edit({ max_runs: 10, run_usd: 9 })
+    expect((await setJob({ max_runs: 14 })).status).toBe(409)
+    later()
+    const more = await setJob({ max_runs: 14, run_usd: 5 })
+    expect(more.status).toBe(409)
+    expect(more.body.error.message).toContain(
+      "run_usd is 9, you gave 5; max_runs is 10, you gave 14",
+    )
+    later()
+    expect((await setJob({ max_runs: 14, run_usd: 5 })).status).toBe(200)
+  })
+
+  // agents delete their jobs and set them anew from their notes
+  test("the agent deletes its job and sets it again: what the owner had set and it has not seen is refused once", async () => {
+    t.clock.advance(3 * 60 * MIN)
+    await edit({ max_runs: 10, run_usd: 2, timeout: "3h" })
+    const gone = await as(lead, "DELETE", "/v1/me/jobs/review")
+    expect(gone.status).toBe(200)
+    const { timeout: _, ...notes } = DEF
+    const res = await setJob(notes)
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe("job_changed")
+    expect(res.body.error.message).toContain(
+      `the owner changed the job ${NAME} on `,
+    )
+    expect(res.body.error.message).toContain(
+      "before you deleted it, and you have not seen that: run_usd was 2, " +
+        "and would be 5; timeout was 3h, and would be 1h; max_runs was 10, " +
+        "and would be 14. Nothing was set.",
+    )
+    expect(await show()).toBeUndefined()
+    later()
+    expect((await setJob(notes)).status).toBe(201)
+    // done with: the next time is as any
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    expect((await setJob(notes)).status).toBe(201)
+  })
+
+  test("set again with what the owner had set: taken at once", async () => {
+    await edit({ max_runs: 10 })
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    expect((await setJob({ ...DEF, max_runs: 10 })).status).toBe(201)
+  })
+
   test("several settings: each is named, under the names of job_set", async () => {
     await edit({ variant: "max", delete_session: true, prompt: "Short." })
     const res = await setJob({
@@ -690,6 +929,9 @@ describe("no edit of the owner's is overwritten unseen", () => {
       `the owner deleted the job ${NAME} on `,
     )
     expect(await show()).toBeUndefined()
+    // a second call of the same step has not read that either
+    expect((await setJob(DEF)).status).toBe(409)
+    later()
     expect((await setJob(DEF)).status).toBe(201)
   })
 
@@ -711,6 +953,7 @@ describe("no edit of the owner's is overwritten unseen", () => {
     expect(res.body.error.message).toContain(
       "run_usd is 5, you gave 9; max_runs is 14, you gave 20",
     )
+    later()
     expect((await setJob(old)).status).toBe(200)
   })
 
@@ -870,11 +1113,198 @@ describe("the effort is checked when a job is set", () => {
     expect(offline.body.unchecked).toBe("far is offline")
   })
 
+  // OpenCode's own word for a model without a variant
+  test("default is no effort: nothing is asked, and none is kept", async () => {
+    const { name: _, ...def } = DEF
+    const put = await owner("PUT", "/v1/jobs/mine", {
+      ...def,
+      host: HOST,
+      variant: "default",
+    })
+    expect(put.status).toBe(201)
+    expect(put.body.job.variant ?? null).toBeNull()
+    expect(await open()).toBe(0)
+  })
+
+  test("the approval says that the effort was not checked, and why", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.6-build163" } })
+    await mode("ask")
+    const res = await setJob(DEF)
+    expect(res.body.unchecked).toBe("the plugin on m is older than 1.6.7")
+    const [item] = (await owner("GET", "/v1/inbox")).body.items
+    expect(item.text.split("\n")).toContain(
+      "- effort: xhigh was not checked (the plugin on m is older than 1.6.7)",
+    )
+    // a change of something else says nothing of it
+    await owner("POST", `/v1/asks/${item.id}/answer`, { text: "approve" })
+    await setJob({ max_runs: 3 })
+    const [next] = (await owner("GET", "/v1/inbox")).body.items
+    expect(next.text).not.toContain("not checked")
+  })
+
+  test("approved on another model than it was checked with: set, and the agent is told that it was not checked", async () => {
+    await withModels(setJob({ ...DEF, variant: "high" }))
+    await mode("ask")
+    await withModels(setJob({ variant: "max" }))
+    await edit({ model: "fake/plain", variant: "" })
+    const [item] = (await owner("GET", "/v1/inbox")).body.items
+    await quiet()
+    await owner("POST", `/v1/asks/${item.id}/answer`, { text: "approve" })
+    expect(await show()).toMatchObject({ model: "fake/plain", variant: "max" })
+    expect((await prompts()).join("\n")).toContain(
+      `The job ${NAME} is set. Its effort max was not checked with the ` +
+        "model fake/plain: the job was changed while the approval waited.",
+    )
+  })
+
   test("in mode ask it is checked before the owner is asked", async () => {
     await mode("ask")
     const res = await withModels(setJob(DEF))
     expect(res.status).toBe(409)
     expect((await owner("GET", "/v1/inbox")).body.items).toEqual([])
+  })
+})
+
+/*
+ * The review: the effort's check waits for the plugin, up to six seconds.
+ * What was true when the call came in may not be when its answer is there.
+ */
+describe("while the plugin is asked", () => {
+  const MODELS = { models: [{ id: "fake/main", efforts: ["xhigh", "low"] }] }
+  // the call waits for the plugin's list; `meanwhile`; the list comes
+  async function during(call: Promise<any>, meanwhile: () => Promise<unknown>) {
+    const asked = (await until(
+      async () =>
+        (await instructions(t, HOST)).find((i: any) => i.type === "models"),
+      { what: "the models instruction", intervalMs: 20 },
+    )) as any
+    await meanwhile()
+    await ack(t, HOST, asked.id, MODELS)
+    return await call
+  }
+  const jobs = async () =>
+    (await owner("GET", "/v1/jobs")).body.jobs.map((j: any) => [
+      j.name,
+      j.created_by,
+      j.to,
+    ])
+
+  beforeEach(async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.7-build164" } })
+    await quiet()
+  })
+
+  test("a run ends (job_set and finish in one step): its job is not set, or it would run on its schedule for nobody", async () => {
+    await owner("PUT", "/v1/jobs/mail", {
+      host: HOST,
+      model: "fake/main",
+      prompt: "x",
+      trigger: "fire-only",
+    })
+    await owner("POST", "/v1/jobs/mail/run")
+    t.server.tick()
+    for (const i of await instructions(t, HOST))
+      await ack(t, HOST, i.id, i.type === "spawn" ? { session: "ses_run" } : {})
+    await sent()
+    await turn("ses_run", "started")
+    const token = await sessionToken(t, HOST, "ses_run")
+    const res = await during(
+      setJob({ ...DEF, name: "sub", trigger: "every 1h" }, token),
+      () => as(token, "POST", "/v1/me/finish", { result: "Done." }),
+    )
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(await jobs()).toEqual([["mail", null, "owner"]])
+  })
+
+  test("the agent is unregistered: nothing is set", async () => {
+    const res = await during(setJob(DEF), () =>
+      owner("DELETE", "/v1/agents/team:lead"),
+    )
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(await jobs()).toEqual([])
+  })
+
+  test("the agent is renamed: the job is set under its new ID", async () => {
+    for (const name of ["review", NAME]) {
+      const id = `team:chief${name.length}`
+      const res = await during(setJob({ ...DEF, name }), () =>
+        owner("POST", "/v1/agents/team:lead/rename", { id }),
+      )
+      expect(res.status).toBe(201)
+      expect(res.body.name).toBe(`${id}:review`)
+      expect(await jobs()).toEqual([[`${id}:review`, id, id]])
+      await as(lead, "DELETE", "/v1/me/jobs/review")
+      await owner("POST", `/v1/agents/${id}/rename`, { id: "team:lead" })
+      later()
+    }
+  })
+
+  test("the owner switches agent.job_mode: that holds", async () => {
+    const denied = await during(setJob(DEF), () => mode("deny"))
+    expect(denied.status).toBe(403)
+    expect(await jobs()).toEqual([])
+    await mode("allow")
+    const asked = await during(setJob(DEF), () => mode("ask"))
+    expect(asked.status).toBe(202)
+    expect(await jobs()).toEqual([])
+  })
+
+  test("the owner edits the job: it is the job as it is now that the call changes", async () => {
+    await during(setJob(DEF), async () => {})
+    await quiet()
+    const res = await during(setJob({ ...DEF, variant: "low" }), () =>
+      edit({ max_runs: 10 }),
+    )
+    expect(res.status).toBe(409)
+    expect(res.body.error.message).toContain("max_runs is 10, you gave 14")
+    expect(await show()).toMatchObject({ max_runs: 10, variant: "xhigh" })
+    // one that does not name it
+    later()
+    const other = await during(setJob({ variant: "low" }), () =>
+      edit({ run_usd: 7 }),
+    )
+    expect(other.status).toBe(200)
+    expect(await show()).toMatchObject({
+      max_runs: 10,
+      run_usd: 7,
+      variant: "low",
+    })
+  })
+
+  // the caller is gone when the refusal comes: nobody has read it
+  test("a call that was cut off: its refusal does not count", async () => {
+    await during(setJob(DEF), async () => {})
+    await edit({ max_runs: 10 })
+    await quiet()
+    const abort = new AbortController()
+    const cut = fetch(`${t.url}/v1/me/jobs`, {
+      method: "POST",
+      signal: abort.signal,
+      headers: {
+        authorization: `Bearer ${lead}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "review", variant: "low", max_runs: 14 }),
+    }).catch(() => undefined)
+    await until(
+      async () =>
+        (await instructions(t, HOST)).some((i: any) => i.type === "models"),
+      { what: "the models instruction", intervalMs: 20 },
+    )
+    abort.abort()
+    await cut
+    await until(
+      () =>
+        (
+          t.server.db
+            .query("SELECT count(*) AS n FROM instructions WHERE type = ?")
+            .get("models") as any
+        ).n === 0,
+      { what: "the question taken back", intervalMs: 20 },
+    )
+    later()
+    const res = await setJob({ max_runs: 14 })
+    expect(res.status).toBe(409)
   })
 })
 
@@ -909,6 +1339,29 @@ describe("History", () => {
       },
       { setting: "run_usd", from: 5, to: 6 },
     ])
+  })
+
+  // GET /v1/jobs/{name} refuses a consumer token; History is open to it
+  test("a prompt's text is the owner's to read: with a consumer token its length alone", async () => {
+    await setJob(DEF)
+    await edit({ prompt: "Secret.", max_runs: 10 })
+    await owner("DELETE", `/v1/jobs/${NAME}`)
+    const res = await as(t.consumer, "GET", "/v1/history?kind=job.*")
+    expect(res.status).toBe(200)
+    const text = JSON.stringify(res.body)
+    expect(text).not.toContain("Secret.")
+    expect(text).not.toContain(DEF.prompt)
+    const [gone, changed] = res.body.history.map((h: any) => h.data)
+    expect(changed.changes).toEqual([
+      { setting: "prompt", from_chars: DEF.prompt.length, to_chars: 7 },
+      { setting: "max_runs", from: 14, to: 10 },
+    ])
+    expect(gone.was).toMatchObject({ max_runs: 10, prompt_chars: 7 })
+    expect(gone.was.prompt).toBeUndefined()
+    // an agent's token opens no History
+    expect((await as(lead, "GET", "/v1/history")).status).toBe(403)
+    const [mine] = await history("job.deleted")
+    expect(mine.was.prompt).toBe("Secret.")
   })
 
   test("job.deleted says who, and keeps the definition that went", async () => {

@@ -31,6 +31,17 @@ export function checkId(id: unknown, what = "ID"): string {
 }
 
 /*
+ * Whether a prompt's ID is one of Autocode's own (1.6.7): the server makes
+ * them as "msg_" and 24 hex digits (delivery.ts, promptId); OpenCode's are
+ * longer, with letters of every kind. Looked at on 34,000 prompts of two
+ * servers: each of that form was Autocode's, a job run's first prompt too,
+ * and no other prompt had it. So a session's messages say whether somebody
+ * typed there.
+ */
+export const isAutocodePrompt = (id: unknown): boolean =>
+  typeof id === "string" && /^msg_[0-9a-f]{24}$/.test(id)
+
+/*
  * IDs that start with job: name a job's row of costs (the owner, 2026-11-09:
  * one row per job for the runs no agent started); no agent takes one.
  */

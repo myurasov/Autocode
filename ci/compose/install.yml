@@ -17,6 +17,7 @@ services:
     extends: { file: common.yml, service: runner }
     environment:
       INSTALL_CONTAINER: ${COMPOSE_PROJECT_NAME:-autocode-ci-install}-host-1
-    command: ["bun", "test", "--timeout", "300000", "tests/install"]
+    command:
+      ["bun", "test", "--timeout", "300000", "${CI_TESTS:-tests/install}"]
     depends_on:
       - host

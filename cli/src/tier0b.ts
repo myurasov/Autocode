@@ -486,13 +486,16 @@ export async function job(args: Parsed): Promise<number> {
       ...(args.switches.has("keep-session") ? { delete_session: false } : {}),
     })
     const j = res.job
+    // (1.6.7: whether the model has the effort could not be asked)
+    const { unchecked } = res
     print(
       args,
-      j,
+      unchecked ? { ...j, unchecked } : j,
       () =>
         `job ${j.name} set: ${j.trigger} on ${j.host}` +
         (j.next ? `; next ${local(j.next)}` : "") +
-        (j.max_runs > 1 ? `; up to ${j.max_runs} runs at a time` : ""),
+        (j.max_runs > 1 ? `; up to ${j.max_runs} runs at a time` : "") +
+        (unchecked ? `; its effort was not checked: ${unchecked}` : ""),
     )
     return 0
   }

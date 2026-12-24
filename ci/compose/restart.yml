@@ -17,7 +17,8 @@ services:
     extends: { file: common.yml, service: runner }
     environment:
       NODES: node-a
-    command: ["bun", "test", "--timeout", "300000", "tests/restart"]
+    command:
+      ["bun", "test", "--timeout", "300000", "${CI_TESTS:-tests/restart}"]
     depends_on:
       node-a: { condition: service_healthy }
 

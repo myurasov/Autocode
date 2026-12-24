@@ -1615,7 +1615,21 @@ describe("store", () => {
     run("gone", "mail", { removed: 1 })
     run("fine", "mail", { state: "succeeded" })
     run("keeps", "team:lead:build", {})
+    // of a job that is gone its other runs say whether it deleted its
+    // sessions: one that succeeded and lost its session, and none that
+    // succeeded and kept it
     run("jobless", "nowhere", {})
+    run("past", "gone:deleted", {})
+    run("past-ok", "gone:deleted", { state: "succeeded", removed: 1 })
+    run("past-kept", "gone:kept", {})
+    run("past-kept-ok", "gone:kept", { state: "succeeded" })
+    run("past-both", "gone:both", {})
+    run("past-both-ok", "gone:both", { state: "succeeded", removed: 1 })
+    run("past-both-kept", "gone:both", { state: "succeeded" })
+    // what works at the upgrade: the job as it is now
+    run("works", "mail", { state: "running" })
+    run("works-kept", "team:lead:build", { state: "starting" })
+    run("works-jobless", "nowhere", { state: "running" })
     run("used", "mail", { turn: 501 })
     run("heir", "mail", { session: "ses_heir" })
     old.close()
@@ -1655,8 +1669,26 @@ describe("store", () => {
       ["team:other", null],
     ])
     expect(
-      db.query("SELECT id, drop_at FROM runs WHERE drop_at IS NOT NULL").all(),
-    ).toEqual([{ id: "kept", drop_at: 500 + DAY }])
+      db
+        .query(
+          "SELECT id, drop_at FROM runs WHERE drop_at IS NOT NULL ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { id: "kept", drop_at: 500 + DAY },
+      { id: "past", drop_at: 500 + DAY },
+    ])
+    expect(
+      db
+        .query(
+          "SELECT id, delete_session FROM runs " +
+            "WHERE delete_session IS NOT NULL ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { id: "works", delete_session: 1 },
+      { id: "works-kept", delete_session: 0 },
+    ])
     // the scheduler's pass reads them from an index
     const plan = (
       db
