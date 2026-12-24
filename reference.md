@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.10-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.11-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.10/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.10-build1` runs the release `v1.6.10`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.11/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.11-build1` runs the release `v1.6.11`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.10-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.11-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -338,6 +338,15 @@ autocode plugin install --url http://127.0.0.1:4848 --server-id home \
 What `plugin install` does:
 
 - It checks that the server answers, that its ID is the one you gave, and that the token is a consumer token.
+- **With more than 50 folders open in this machine's OpenCode it asks first.** When the plugin changes, OpenCode loads
+  it again in every open folder at once, and other plugins with it, and answers nothing until that is done. With a
+  large plugin among them that took about a second for 50 folders and 43 seconds for 300. It can cut turns that are
+  running. On a terminal the command asks; in a script it changes nothing and ends with exit code 1. `--yes` goes on
+  without asking. Better is to restart OpenCode first, which leaves few folders open, or to wait: OpenCode closes a
+  folder an hour after its last use. `autocode hosts` lists the open ones. At a first install, and with the address of
+  another server, Autocode cannot know them.
+- **When the plugin and its server are the same as before,** it leaves the plugin's file alone and asks nothing. It
+  writes only the client config; the plugin reads a new token by itself.
 - It writes the plugin to `plugins/autocode/index.js` in OpenCode's config folder. That folder is
   `--opencode-config-dir`, else `$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`.
   Run the command as the user that OpenCode runs as, so that both find the same folder.
@@ -352,6 +361,7 @@ What `plugin install` does:
 | `--server-id ID` | optional: refuse a server with another ID |
 | `--admin-token-file FILE` | optional: also save the admin token, so that you can run every owner command from this machine. Only a machine other than the server needs it. `--admin-token TOKEN` takes the token itself |
 | `--opencode-config-dir DIR` | optional: OpenCode's config folder, when it is not the default |
+| `--yes` | do not ask when more than 50 folders are open |
 
 OpenCode loads the plugin with each folder, when the folder is first used. It unloads a folder after an hour without
 use, and the host is then offline: see
@@ -362,7 +372,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.10-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.11-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -2400,8 +2410,8 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode serve [--id ID] [--listen ADDRESSES] [--data DIR]` | run the server in the foreground |
 | `autocode install [--id ID] [--listen ADDRESSES] [--data DIR]` | install the server as a systemd user service and start it, or update it (see [Install the Server](#install-the-server)) |
 | `autocode uninstall` | remove the service. The binary and the data stay |
-| `autocode plugin install --url URL --consumer-token-file FILE [--admin-token-file FILE] [--server-id ID] [--opencode-config-dir DIR]` | connect this machine's OpenCode: the plugin, the client config and the binary (see [Connect Each Machine](#connect-each-machine)) |
-| `autocode plugin uninstall [--opencode-config-dir DIR]` | remove the plugin. The client config stays |
+| `autocode plugin install --url URL --consumer-token-file FILE [--admin-token-file FILE] [--server-id ID] [--opencode-config-dir DIR] [--yes]` | connect this machine's OpenCode: the plugin, the client config and the binary (see [Connect Each Machine](#connect-each-machine)) |
+| `autocode plugin uninstall [--opencode-config-dir DIR] [--yes]` | remove the plugin. The client config stays. With many folders open it asks first, as `plugin install` does |
 | `autocode version` | this binary's version. Also `--version` and `-v` |
 | `autocode help` | the list of commands. Also `--help` and `-h` |
 | **Look** | |
@@ -3241,11 +3251,13 @@ The server and the plugin come from one binary and are tested together: bring ev
    brings the database to its own schema when it starts.
 5. **Check:** `autocode info` shows the new version. A web UI page that is open reloads itself and shows it in its
    header, a page in front within seconds: see [Sign In and Behavior](#sign-in-and-behavior).
-6. **On the server machine,** run `autocode plugin install` as in [Connect Each Machine](#connect-each-machine),
-   then restart OpenCode. Do not repeat step 2 there: the binary is already the new one.
-7. **On each other connected machine:** keep the old binary as in step 2, download the same release's archive for
-   that machine, run `./autocode plugin install` with the same flags as before, then restart OpenCode.
-8. **Check:** `autocode hosts` shows the new version under PLUGIN, for each host that is online.
+6. **On the server machine,** run `autocode plugin install` as in [Connect Each Machine](#connect-each-machine).
+   OpenCode loads the new plugin by itself. If the command says that many folders are open, restart OpenCode first,
+   then run it again. Do not repeat step 2 there: the binary is already the new one.
+7. **On each other connected machine:** keep the old binary as in step 2, download the same release's archive for that
+   machine, run `./autocode plugin install` with the same flags as before. With many folders open, do as in step 6.
+8. **Check:** within a minute `autocode hosts` shows the new version under PLUGIN, for each host that is online. If
+   one still shows the old version, restart OpenCode on its machine.
 
 ### Roll Back
 
@@ -3284,9 +3296,10 @@ server machine.
    `consumer.token.backup` over `consumer.token`.
 4. Check: `autocode info` shows the old version, and `journalctl --user -u autocode -n 20` shows no error.
 5. On the server machine, run `autocode plugin install` as in [Connect Each Machine](#connect-each-machine): the
-   binary there is the old one again. On each other connected machine, run
-   `~/.autocode/bin/autocode-old plugin install` with the same flags as before. Then restart OpenCode on each.
-6. Check: `autocode hosts` shows the old version under PLUGIN.
+   binary there is the old one again. On each other connected machine, run `~/.autocode/bin/autocode-old plugin
+   install` with the same flags as before. With many folders open, do as in [Upgrade](#upgrade), step 6.
+6. Check: within a minute `autocode hosts` shows the old version under PLUGIN. If a host does not, restart OpenCode on
+   its machine.
 
 Without a backup from before the upgrade, a database that the newer version changed cannot go back: install the
 newer binary again. Without `autocode-old`, download that release's binary (see

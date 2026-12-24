@@ -63,14 +63,17 @@ Set Up
   uninstall                  remove the service; the binary and data stay
   plugin install --url URL --consumer-token-file FILE
       [--admin-token-file FILE] [--server-id ID] [--opencode-config-dir DIR]
-                             connect this machine's OpenCode: the plugin,
+      [--yes]                connect this machine's OpenCode: the plugin,
                              the client config, and the binary copied to
                              ~/.autocode/bin/autocode. --admin-token-file
                              is for the owner's commands on a machine other
                              than the server's. --consumer-token TOKEN and
-                             --admin-token TOKEN take a token itself.
-  plugin uninstall [--opencode-config-dir DIR]
-                             remove the plugin; the client config stays
+                             --admin-token TOKEN take a token itself. With
+                             more than 50 folders open in OpenCode it asks
+                             first, or needs --yes
+  plugin uninstall [--opencode-config-dir DIR] [--yes]
+                             remove the plugin; the client config stays.
+                             It asks first as plugin install does
   version                    this binary's version (also --version, -v)
   help                       this text (also --help, -h)
 

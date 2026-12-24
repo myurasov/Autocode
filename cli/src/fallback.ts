@@ -7,6 +7,7 @@
 
 import { toollessWarning } from "@autocode/shared"
 import { CliError, type Parsed } from "./args.ts"
+import { asks, canAsk } from "./asks.ts"
 import { local, table as table_ } from "./commands.ts"
 import { type Connection, connect } from "./connect.ts"
 import { type Offered, type Proposal, propose } from "./fallback-defaults.ts"
@@ -86,13 +87,6 @@ function whyText(p: Proposal): string {
 
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`
-
-// A yes or a no, typed at the terminal.
-async function asks(question: string): Promise<boolean> {
-  process.stdout.write(question)
-  for await (const line of console) return /^y(es)?$/i.test(line.trim())
-  return false
-}
 
 /*
  * `fallback defaults [--yes]` (the owner, 2026-12-12: "i want sensible
@@ -174,7 +168,7 @@ async function defaults(args: Parsed, c: Connection): Promise<number> {
   if (table.length) say(`Kept: the table's ${count(table.length, "row")}.`)
   for (const u of unasked) say(`Not asked: machine ${u.machine} (${u.reason}).`)
   let write = args.switches.has("yes")
-  if (proposed.length && !write && !json && process.stdin.isTTY)
+  if (proposed.length && !write && !json && canAsk())
     write = await asks(
       `\nWrite ${proposed.length === 1 ? "this row" : `these ${proposed.length} rows`}? [y/N] `,
     )

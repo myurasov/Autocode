@@ -125,6 +125,30 @@ test("an OpenCode with room for 20 requests serves 60 open folders, and its agen
   )
   // one poll for all of them (and those of the machine's other OpenCode)
   expect(await connections()).toBeLessThan(FOLDERS / 2)
+
+  /*
+   * 1.6.11: a change of the plugin makes OpenCode load it again in every
+   * open folder at once. So with so many open the plugin's own commands
+   * change nothing: one that would is refused, and an install of the same
+   * plugin leaves its file alone.
+   */
+  const files =
+    'sha256sum "$HOME/.config/opencode/plugins/autocode/index.js" ' +
+    '"$HOME/.autocode/client.json"; ' +
+    'stat -c %i:%Y "$HOME/.config/opencode/plugins/autocode/index.js"'
+  const was = await sh(files)
+  const again = await dockerExec(node, ["autocode", "plugin", "uninstall"])
+  expect(again.code).toBe(1)
+  const many = /OpenCode has (\d+) folders open on (\S+)\./.exec(again.stderr)
+  expect(Number(many?.[1])).toBeGreaterThan(FOLDERS)
+  expect(many?.[2]).toBe(node)
+  expect(again.stderr).toContain("Nothing is changed.")
+  const same = await sh(
+    'autocode plugin install --url "$AUTOCODE_URL" ' +
+      '--consumer-token "$AUTOCODE_CONSUMER_TOKEN"',
+  )
+  expect(same).toContain("(the same as before)")
+  expect(await sh(files)).toBe(was)
 }, 240_000)
 
 test.skipIf(opencode23)(

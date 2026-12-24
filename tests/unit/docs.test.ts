@@ -1835,3 +1835,31 @@ test("the reference says which costs no cap sees, how the owner is told, and wha
       "that no cap sees: cancel that run unless it is worth it.",
   )
 })
+
+/*
+ * 1.6.11 (the owner, 2026-12-24: "yes" to a warning): an update of the
+ * plugin with 309 open folders had frozen an OpenCode until it was replaced.
+ */
+test("the reference and the guide of the one who sets it up say what plugin install does with many folders open", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**With more than 50 folders open in this machine's OpenCode it asks " +
+      "first.**",
+    "in a script it changes nothing and ends with exit code 1.",
+    "`--yes` goes on without asking.",
+    "| `--yes` | do not ask when more than 50 folders are open |",
+    "[--opencode-config-dir DIR] [--yes]` | connect this machine's OpenCode",
+    "`autocode plugin uninstall [--opencode-config-dir DIR] [--yes]`",
+    "OpenCode loads the new plugin by itself. If the command says that many " +
+      "folders are open, restart OpenCode first, then run it again.",
+    "**When the plugin and its server are the same as before,** it leaves " +
+      "the plugin's file alone and asks nothing.",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.admin.agent.md")
+  expect(guide).toContain(
+    "If the command ends with `Nothing is changed`, many folders are open: " +
+      "ask the owner, run `opencode service restart`, then the same command " +
+      "again.",
+  )
+})

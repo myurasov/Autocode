@@ -63,7 +63,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
    ./autocode --version
    ```
 
-   It worked if the second line prints the release and its build, like `v1.6.10-build1`. `SHA256SUMS` beside the
+   It worked if the second line prints the release and its build, like `v1.6.11-build1`. `SHA256SUMS` beside the
    archives has their sums: `reference.md`, Get the Binary, says how to check a download. To build it from source
    instead, see [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
@@ -107,7 +107,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    - The first line takes the archive of `machine-b`'s own kind, as in step 1: a Mac takes
      `autocode-darwin-arm64.tar.gz`. Every machine runs the same release as the server: if the server is not the
-     newest release, write `download/v1.6.10` in place of `latest/download`, with the server's release: the
+     newest release, write `download/v1.6.11` in place of `latest/download`, with the server's release: the
      version that `autocode info` prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no
      binaries: upgrade the server first.
    - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `./autocode` afterwards.
@@ -128,7 +128,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
 | Run | It worked if |
 |---|---|
-| `autocode info` | it prints `server home, autocode v1.6.10-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
+| `autocode info` | it prints `server home, autocode v1.6.11-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
 | `systemctl --user status autocode` on `machine-a` | it says `active (running)` |
 | `autocode hosts`, after OpenCode has opened a project folder | that machine and folder are listed, with `yes` under ONLINE and the plugin's version under PLUGIN |
 | in an OpenCode session: "what is your Autocode status?" | the agent calls `autocode_me` and answers; it is not registered at first |
@@ -162,11 +162,15 @@ Logs: the server's with `journalctl --user -u autocode`, the plugin's in `~/.aut
 
    It replaces `~/.autocode/bin/autocode` and restarts the service. The data and the tokens stay, and the database
    is brought up to date at the start. It worked if `autocode info` prints the new version.
-4. On `machine-a`, run the same `autocode plugin install` command as in Install, step 3.
-5. On `machine-b`, keep the old binary the same way. Then download the same release's archive for `machine-b` and
-   run the same `./autocode plugin install` command as in Install, step 3: it replaces `~/.autocode/bin/autocode`.
-6. On every machine: `opencode service restart`. Ask the owner first: turns that run are cut, and Autocode resumes
-   them. It worked if `autocode hosts` shows the new version under PLUGIN for each host that is online.
+4. On `machine-a`, run the same `autocode plugin install` command as in Install, step 3. OpenCode loads the new plugin
+   by itself. If the command ends with `Nothing is changed`, many folders are open: ask the owner, run `opencode
+   service restart`, then the same command again.
+5. On `machine-b`, keep the old binary the same way. Then download the same release's archive for `machine-b` and run
+   the same `./autocode plugin install` command as in Install, step 3: it replaces `~/.autocode/bin/autocode`. With
+   many folders open, do as in step 4.
+6. It worked if within a minute `autocode hosts` shows the new version under PLUGIN for each host that is online. If
+   one still shows the old version, ask the owner, then run `opencode service restart` on its machine: turns that run
+   are cut, and Autocode resumes them.
 
 ## Roll Back
 
@@ -195,7 +199,8 @@ since.
    the start: copy `admin.token.backup` over `admin.token`, and `consumer.token.backup` over `consumer.token`.
    Without them, follow "The admin token is lost" below, then replace the consumer token.
 3. On every machine, install the plugin from the old binary: the command of Install, step 3, started as
-   `~/.autocode/bin/autocode-old plugin install` on `machine-b`. Then `opencode service restart`.
+   `~/.autocode/bin/autocode-old plugin install` on `machine-b`. With many folders open, do as in Upgrade, step 4.
+   Check as in Upgrade, step 6, for the old version.
 
 ## Replace a Leaked Token
 

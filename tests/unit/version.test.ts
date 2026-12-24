@@ -109,8 +109,10 @@ describe("the version", () => {
     // and an ended run's session is somebody's once they type there
     // 1.6.10 (the owner, 2026-12-24: "yes" to two alerts): the costs that no
     // cap sees are told of
-    expect(RELEASE).toBe("1.6.10")
-    expect(versionOf(RELEASE, "165")).toBe("1.6.10-build165")
+    // 1.6.11 (the owner, 2026-12-24: "yes" to a warning): the plugin changes
+    // on a machine with many open folders only on a yes
+    expect(RELEASE).toBe("1.6.11")
+    expect(versionOf(RELEASE, "165")).toBe("1.6.11-build165")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")

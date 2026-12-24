@@ -14,7 +14,7 @@ const SWITCHES = new Set([
   "consumer",
   // send owner TEXT --report
   "report",
-  // fallback defaults --yes
+  // fallback defaults --yes, plugin install --yes
   "yes",
 ])
 

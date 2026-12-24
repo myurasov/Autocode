@@ -44,7 +44,8 @@ export function readClientConfig(): ClientConfigFile {
   const path = clientConfigPath()
   if (!existsSync(path)) return {}
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as ClientConfigFile
+    // (a file may hold null)
+    return (JSON.parse(readFileSync(path, "utf8")) ?? {}) as ClientConfigFile
   } catch {
     return {}
   }

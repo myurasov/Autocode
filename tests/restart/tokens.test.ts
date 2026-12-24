@@ -6,11 +6,12 @@
  * on handing the one it held, or had kept in OpenCode's storage, to the
  * session's shells until an autocode tool call was refused, so `autocode
  * fire me` in a shell got a 401. Both ways a machine gets the new token:
- * `plugin install` again (OpenCode 2.3 then loads the plugin anew: the kept
- * token is the dead one), and the client config alone, as the rotation
- * itself writes it on its own machine (the running plugin reads it again:
- * the token it holds is the dead one). Last in this suite: the topology's
- * consumer token is another one afterwards.
+ * `plugin install` again, here with a plugin that OpenCode loads anew at
+ * once, as after an update (the kept token is the dead one), and the client
+ * config alone, as the rotation itself writes it on its own machine, and as
+ * `plugin install` does since 1.6.11 when the plugin is the same (the
+ * running plugin reads it again: the token it holds is the dead one). Last
+ * in this suite: the topology's consumer token is another one afterwards.
  */
 import { expect, test } from "bun:test"
 import {
@@ -18,6 +19,7 @@ import {
   callTool,
   hostSeenAfter,
   readySession,
+  WORK,
 } from "../helpers/autocode.ts"
 import { dockerExec } from "../helpers/docker.ts"
 import { autocodeUrl, nodes } from "../helpers/env.ts"
@@ -58,13 +60,21 @@ test("after a replaced consumer token, a session's next shell acts as its agent,
     first,
   ])
   expect(installed.code, installed.stderr).toBe(0)
-  await hostSeenAfter(node, Date.now(), 120_000)
+  // (the plugin is the same: 1.6.11 leaves its file alone. An update would
+  // have OpenCode load it anew now)
+  const anew = Date.now()
+  const where = new URLSearchParams({ "location[directory]": WORK })
+  await oc.api("POST", `/api/location/reload?${where}`, {})
+  await hostSeenAfter(node, anew, 120_000)
   const again = await me()
   expect(again).not.toContain("refused")
   expect(again).toContain(`${id}:`)
 
   // 2. on the rotation's own machine: only the client config changes, and
   // the running plugin reads it again when the server refuses its token
+  const taken = "the client config has a new consumer token"
+  const times = async () => (await log()).split(taken).length
+  const before = await times()
   const second = (await admin("POST", "/v1/tokens/consumer/rotate")).token
   const written = await dockerExec(node, [
     "sed",
@@ -73,11 +83,10 @@ test("after a replaced consumer token, a session's next shell acts as its agent,
     "/home/dev/.autocode/client.json",
   ])
   expect(written.code, written.stderr).toBe(0)
-  await until(
-    async () =>
-      (await log()).includes("the client config has a new consumer token"),
-    { timeoutMs: 120_000, what: "the plugin to take the new consumer token" },
-  )
+  await until(async () => (await times()) > before, {
+    timeoutMs: 120_000,
+    what: "the plugin to take the new consumer token",
+  })
   await hostSeenAfter(node, Date.now(), 120_000)
   const third = await me()
   expect(third).not.toContain("refused")
