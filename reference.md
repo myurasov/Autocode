@@ -1725,7 +1725,7 @@ spend three ways: by kind, by Subagents, and by what started the turn.
 |---|---|
 | `wake` | a prompt that carried a wake |
 | `message` | a prompt that carried a message, and no wake |
-| `owner` | something typed into the session: by you in the TUI, or by another program |
+| `owner` | something typed into the session: by you in the TUI, or by another program; also a goal (`/goal`) and each round of it (1.6.7) |
 | `compaction` | the notice before a compaction, or `compaction done`; a compaction's own cost counts here too |
 | `job` | the result or the failure of a job's run |
 | `ask` | an ask that was answered or closed, or an ask sent to the agent to answer |
@@ -2049,10 +2049,10 @@ turn. That turn is the run's last turn, and it should end right away: the tool's
 
 **A kept session is yours, not the run's.** The session of a failed run is kept for a day, and a job with
 `--keep-session` keeps every session. After the run's end Autocode leaves alone what you do there: a turn that you
-start by typing, and a compaction that you ask for. A turn that begins there in any other way is the run's work
-going on by itself, for example when a command that the run left in the background ends, or when a Subagent's
-result comes. Autocode stops such a turn at once, and History has `run.stopped` with `why: after its end`. A
-session that you register as an agent is that agent's from then on.
+start by typing, a goal that you set (`/goal`), and a compaction that you ask for. A turn that begins there in any
+other way is the run's work going on by itself, for example when a command that the run left in the background ends,
+or when a Subagent's result comes. Autocode stops such a turn at once, and History has `run.stopped` with
+`why: after its end`. A session that you register as an agent is that agent's from then on.
 
 **A run fails** in one of four ways:
 
@@ -2080,15 +2080,18 @@ stayed until you deleted it):
   'JOB:*'`. It is read when the run fails, so a change holds for the runs that fail after it.
 - **To keep one session for good, type into it.** A session that somebody types into, or asks a compaction of, or
   registers as an agent, is not deleted. Right before Autocode deletes a session, its plugin looks into it once more:
-  when somebody typed a prompt or a `!` command there, also while the run still worked, or when the session changed
-  after the last thing that the server heard of it, it stays. So does one when somebody typed into the session of
-  one of its Subagents after the run's end. What cannot be read stays too.
+  when somebody typed a prompt, a `/goal` or a `!` command there, also while the run still worked, or when the
+  session changed after the last thing that the server heard of it, it stays. So does one when somebody typed into
+  the session of one of its Subagents after the run's end. What cannot be read stays too, and so does a session with
+  a message that the plugin cannot tell to be the run's own.
 - A job with `--keep-session` keeps the sessions of its failed runs too. Autocode never deletes those. Delete them
   within `server.history_days`: after that the run's record is gone, and the session can only be deleted in
   OpenCode. The command also deletes the session that such a job kept after a run that succeeded; the Jobs tab has
   the button for failed runs only.
 - While the session's machine is offline, the deletion waits for it. It also waits while the plugin there is older
   than 1.6.7: that one would delete the session without asking OpenCode first.
+- On a host that is marked "no shell values" the plugin cannot look into the session, so it stays (see
+  [A Host Is Marked "no shell values"](#a-host-is-marked-no-shell-values)). Autocode tries again every hour.
 - When you delete a job while one of its runs works, that run goes by what the job said when the run started.
 - **At the upgrade to 1.6.7** the sessions of runs that failed more than a day before are deleted, for the jobs that
   delete their sessions. For a job that is gone, its other runs decide: the session goes when theirs were deleted. To
@@ -2191,8 +2194,8 @@ Nothing is changed then. The agent has seen the edit from there on: the same cal
 could have read the refusal. Reading the job with `job_show` counts as seen too; the notice alone does not. In the
 same way, a job that you deleted is not set again without the agent being told first. When the agent deletes its job
 and sets it anew, what you had changed and it had not seen is refused once too. This holds with `allow`. With `ask`
-you decide on the approval, and an approval of a job that you or the agent had deleted says so, with what you had
-changed of it.
+you decide on the approval. One of a job that you had deleted says so. One of a job that the agent had deleted lists
+what you had changed of it before, when the agent had not seen that.
 
 ## Injected Prompts
 

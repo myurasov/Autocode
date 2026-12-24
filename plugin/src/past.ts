@@ -35,18 +35,22 @@ export function stepsOf(items: unknown): PastStep[] {
   return out
 }
 
-// Every page of a list, newest first.
+// Every page of a list, newest first. An answer that is no list counts as an
+// empty one, or with `strict` throws.
 async function pages(
   get: Get,
   path: string,
   limit: number,
   each: (items: any[]) => void | Promise<void>,
+  strict = false,
   maxPages = 10_000,
 ) {
   const join = path.includes("?") ? "&" : "?"
   let query = `${join}limit=${limit}&order=desc`
   for (let page = 0; page < maxPages; page++) {
     const res = await get(`${path}${query}`)
+    if (strict && !Array.isArray(res?.data))
+      throw new Error(`no list came from OpenCode for ${path}`)
     const items = Array.isArray(res?.data) ? res.data : []
     await each(items)
     const next = res?.cursor?.next
@@ -80,6 +84,7 @@ export async function childSessions(
           for (const item of items)
             if (typeof item?.id === "string") own.push(item.id)
         },
+        strict,
       )
     } catch (err) {
       if (strict) throw err
@@ -96,15 +101,53 @@ export async function childSessions(
 }
 
 /*
+ * The kinds of messages in which somebody can have said something to a
+ * session: a prompt, a command run there with "!", a skill, and what
+ * OpenCode calls synthetic. The other kinds are the model's (`assistant`,
+ * `compaction`) and OpenCode's own (`system`, `idle` and the `-switched`
+ * ones); tests/plugin checks that OpenCode has no kind besides.
+ */
+export const SAID = ["user", "synthetic", "skill", "shell"]
+
+// What ended in the background, by the `source` that OpenCode names.
+const WORK = new Set([
+  "shell",
+  "subagent",
+  "generate_image",
+  "generate_video",
+  "codemode",
+  "durable",
+])
+
+/*
+ * A synthetic message that OpenCode wrote by itself (all that 2.4.5 has):
+ * work that ended in the background, a folder's instructions, its word after
+ * a restart, and after a reply that was cut at its length. Any other is
+ * taken for somebody's: a goal (/goal), work that somebody moved to the
+ * background, the editor's file; and one that is not known here.
+ */
+function byItself(message: any): boolean {
+  const meta = message?.metadata
+  return (
+    WORK.has(meta?.source) ||
+    meta?.notice === "restart" ||
+    !!meta?.instruction ||
+    String(message?.text).startsWith(
+      "Your last response hit the output token limit",
+    )
+  )
+}
+
+/*
  * Whether somebody typed into a job run's session (1.6.7: it is not deleted
  * then), by OpenCode's records, every page of them: what the model has of a
  * session begins at its last compaction (the review's second look).
  *
- * In the run's own session every prompt that is none of Autocode's, by its
- * ID, is somebody's, and so is a command that somebody ran there with "!",
- * whenever that was. In its Subagents' sessions the run's agent wrote the
- * prompts, under IDs of OpenCode's: there one from after the run's end
- * (`ended`) is somebody's.
+ * Whatever is not known to be the run's own is somebody's, whenever it was:
+ * in the run's session every prompt that is none of Autocode's, by its ID.
+ * In its Subagents' sessions the run's agent wrote the prompts, under IDs of
+ * OpenCode's: there a prompt from after the run's end (`ended`) is
+ * somebody's.
  *
  * What cannot be read throws: what may be somebody's is not deleted.
  */
@@ -114,25 +157,25 @@ export async function typedThere(
   ended: number,
   limit = 200,
 ): Promise<boolean> {
-  const any = async (id: string, somebody: (message: any) => boolean) => {
+  const any = async (id: string, prompt: (message: any) => boolean) => {
     let found = false
-    for (const type of ["user", "shell"])
+    const theirs = (m: any) =>
+      m?.type === "user" ? prompt(m) : m?.type !== "synthetic" || !byItself(m)
+    for (const type of SAID)
       await pages(
         get,
         `/api/session/${enc(id)}/message?type=${type}`,
         limit,
         (items) => {
-          if (items.some(somebody)) found = true
+          if (items.some(theirs)) found = true
         },
+        true,
       )
     return found
   }
-  if (
-    await any(session, (m) => m?.type === "shell" || !isAutocodePrompt(m?.id))
-  )
-    return true
+  if (await any(session, (m) => !isAutocodePrompt(m.id))) return true
   for (const child of await childSessions(get, session, limit, true))
-    if (await any(child, (m) => !(Number(m?.time?.created) <= ended)))
+    if (await any(child, (m) => !(Number(m.time?.created) <= ended)))
       return true
   return false
 }

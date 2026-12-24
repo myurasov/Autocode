@@ -1644,8 +1644,9 @@ test("the reference says how an agent reads and changes a job, what the owner's 
       "job, so an edit of yours in between stays.",
     "When the agent deletes its job and sets it anew, what you had changed " +
       "and it had not seen is refused once too.",
-    "an approval of a job that you or the agent had deleted says so, with " +
-      "what you had changed of it.",
+    "With `ask` you decide on the approval. One of a job that you had " +
+      "deleted says so. One of a job that the agent had deleted lists what " +
+      "you had changed of it before, when the agent had not seen that.",
     "`default` is no effort of its own: it takes the job's effort away.",
     "With a consumer token: a prompt's length alone |",
     "A new proposal of the same job takes the place of the open one and " +
@@ -1698,11 +1699,17 @@ test("the reference says how long a failed run's session is kept, how to keep on
     "`0` deletes it at once. `forever` keeps it until you delete it.",
     "autocode settings set agent.run_keep_failed 3d --match 'JOB:*'",
     "**To keep one session for good, type into it.**",
-    "when somebody typed a prompt or a `!` command there, also while the " +
-      "run still worked, or when the session changed after the last thing " +
-      "that the server heard of it, it stays. So does one when somebody " +
-      "typed into the session of one of its Subagents after the run's end. " +
-      "What cannot be read stays too.",
+    "when somebody typed a prompt, a `/goal` or a `!` command there, also " +
+      "while the run still worked, or when the session changed after the " +
+      "last thing that the server heard of it, it stays. So does one when " +
+      "somebody typed into the session of one of its Subagents after the " +
+      "run's end. What cannot be read stays too, and so does a session " +
+      "with a message that the plugin cannot tell to be the run's own.",
+    'On a host that is marked "no shell values" the plugin cannot look ' +
+      "into the session, so it stays",
+    "a turn that you start by typing, a goal that you set (`/goal`), and a " +
+      "compaction that you ask for.",
+    "also a goal (`/goal`) and each round of it (1.6.7) |",
     "A job with `--keep-session` keeps the sessions of its failed runs too.",
     "**At the upgrade to 1.6.7** the sessions of runs that failed more " +
       "than a day before are deleted, for the jobs that delete their " +

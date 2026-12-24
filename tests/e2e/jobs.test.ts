@@ -808,7 +808,7 @@ describe("jobs across machines", () => {
    * 1.6.7 (the owner, 2026-12-23: "yes" to one day in place of "until the
    * owner deletes it"): here 20 seconds, for this job's runs.
    */
-  test("a failed run's session is deleted after agent.run_keep_failed; one that somebody typed into stays", async () => {
+  test("a failed run's session is deleted after agent.run_keep_failed; one that somebody typed into, set a goal in or ran a skill in stays", async () => {
     const name = `${job}-failed`
     const oc = new OpenCode(nodes.at(-1)!)
     const there = (session: string) =>
@@ -824,20 +824,20 @@ describe("jobs across machines", () => {
         { match: `${name}:*`, settings: { "agent.run_keep_failed": "20s" } },
       ],
     })
-    let typed: any
+    const used: any[] = []
     try {
-      // two runs of one minute; each step costs more than a run may
+      // runs of one minute; each step costs more than a run may
       await admin("PUT", `/v1/jobs/${name}`, {
         host: jobHost,
         model: "fake/main",
         prompt: `Overspend ${run}.`,
         trigger: "fire-only",
         run_usd: 0.0005,
-        max_runs: 2,
+        max_runs: 4,
       })
       const usage = { prompt_tokens: 1000, completion_tokens: 10 }
       const step = { match: `Overspend ${run}.`, reply: "spent", usage }
-      await new FakeModel(oc.node).script([step, step], true)
+      await new FakeModel(oc.node).script([step, step, step, step], true)
       const failed = async () => {
         const { id } = (await admin("POST", `/v1/jobs/${name}/run`)).run
         const r = await until(
@@ -853,13 +853,28 @@ describe("jobs across machines", () => {
         return r
       }
 
-      typed = await failed()
+      const typed = await failed()
+      used.push(typed)
       const before = (await there(typed.session)).time.updated
       await oc.run(typed.session, `What went wrong with ${run}?`)
       // the plugin's look before a deletion goes by this time of OpenCode's:
       // it moves when somebody uses the session
       expect(before).toBeNumber()
       expect((await there(typed.session)).time.updated).toBeGreaterThan(before)
+
+      // a goal is somebody's too: its turn is not stopped
+      const goal = await failed()
+      used.push(goal)
+      await oc.api("POST", `/api/session/${goal.session}/command`, {
+        name: "goal",
+        text: `Say what went wrong with ${run}.`,
+      })
+      // and a skill that somebody runs there
+      const skill = await failed()
+      used.push(skill)
+      await oc.api("POST", `/api/experimental/session/${skill.session}/skill`, {
+        id: "autocode",
+      })
 
       const alone = await failed()
       expect(await there(alone.session)).toBeDefined()
@@ -884,18 +899,24 @@ describe("jobs across machines", () => {
         session_kept: false,
         session_until: null,
       })
-      // the other one's time was over before: somebody went on in it
-      expect(await there(typed.session)).toBeDefined()
-      expect(await recorded(typed.id)).toMatchObject({
-        session_kept: true,
-        session_until: null,
-      })
+      // the others' time was over before: somebody went on in them
+      for (const r of used) {
+        await until(async () => (await recorded(r.id)).session_until === null, {
+          timeoutMs: 15_000,
+          what: `${r.id} to have no end`,
+        })
+        expect(await there(r.session), r.id).toBeDefined()
+        expect((await recorded(r.id)).session_kept).toBe(true)
+      }
+      const stopped = (await admin("GET", "/v1/history?kind=run.stopped"))
+        .history as any[]
+      const ids = stopped.map((h) => h.data?.id)
+      expect(ids).not.toContain(typed.id)
+      expect(ids).not.toContain(goal.id)
     } finally {
       await admin("PATCH", "/v1/settings", { rules })
-      if (typed)
-        await admin("DELETE", `/v1/runs/${enc(typed.id)}/session`).catch(
-          () => {},
-        )
+      for (const r of used)
+        await admin("DELETE", `/v1/runs/${enc(r.id)}/session`).catch(() => {})
     }
   }, 300_000)
 })

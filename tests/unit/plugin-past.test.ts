@@ -168,6 +168,71 @@ describe("whether somebody typed into a run's session", () => {
     expect(await look(top({ type: "user" }))).toBe(true)
   })
 
+  // what OpenCode 2.4.5 writes into a session as a synthetic message
+  const note = (metadata?: unknown, text = "A note.", created = 5) => ({
+    id: "msg_01a21e50bc9fABCDefgh654321",
+    type: "synthetic",
+    text,
+    ...(metadata ? { metadata } : {}),
+    time: { created },
+  })
+  const BY_ITSELF = [
+    note({ source: "shell", shellID: "sh_1", jobID: "sh_1" }),
+    note({ source: "subagent", childID: "ses_c", agent: "general" }),
+    note({ source: "generate_image", path: "/work/x.png" }),
+    note({ source: "generate_video", path: "/work/x.mp4" }),
+    note({ source: "codemode", jobID: "job_1" }),
+    note({ source: "durable", jobID: "job_2" }),
+    note({ notice: "restart" }),
+    note({ instruction: { paths: ["/work/sub/AGENTS.md"] } }),
+    note(
+      undefined,
+      "Your last response hit the output token limit (stop reason: " +
+        "length). Do not apologize, recap, or repeat yourself.",
+    ),
+  ]
+  const BY_SOMEBODY = [
+    note({ source: "goal", goalID: "g_1" }),
+    note(
+      undefined,
+      "User requested that active blocking work be moved to the background.",
+    ),
+    // what is not known may be somebody's
+    note({ source: "not known" }),
+    note({ notice: "not known" }),
+    note({ instruction: null }),
+    note(),
+    { id: "msg_k", type: "skill", skill: "x", time: { created: 5 } },
+    // a command that somebody ran with !, whatever stands beside it
+    {
+      id: "msg_c",
+      type: "shell",
+      metadata: { source: "shell", background: true },
+      time: { created: 5 },
+    },
+  ]
+
+  test("what OpenCode writes there by itself is nobody's; a goal, a skill, work moved to the background and any note it does not know are somebody's", async () => {
+    for (const own of BY_ITSELF)
+      expect(await look(top(user(OWN), own)), JSON.stringify(own)).toBe(false)
+    for (const theirs of BY_SOMEBODY)
+      expect(await look(top(user(OWN), theirs)), JSON.stringify(theirs)).toBe(
+        true,
+      )
+  })
+
+  test("so in a Subagent's session, whenever it was", async () => {
+    for (const own of BY_ITSELF)
+      expect(await look(sub(user(theirs), own)), JSON.stringify(own)).toBe(
+        false,
+      )
+    for (const message of [
+      ...BY_SOMEBODY,
+      { id: "msg_s", type: "shell", time: { created: 5 } },
+    ])
+      expect(await look(sub(message)), JSON.stringify(message)).toBe(true)
+  })
+
   test("on any page: also what came before a compaction", async () => {
     const many = Array.from({ length: 9 }, () => user(OWN, 50))
     const messages = [user(theirs), compaction("msg_c", 10, 0.1), ...many]
@@ -197,6 +262,29 @@ describe("whether somebody typed into a run's session", () => {
         "500",
       )
     }
+  })
+})
+
+describe("an answer that is no list", () => {
+  test("is not taken for an empty one before a session is deleted", async () => {
+    const oc = opencode({
+      ses_top: { messages: [] },
+      ses_sub: { parent: "ses_top", messages: [] },
+    })
+    for (const path of [
+      "/api/session/ses_top/message",
+      "/api/session?parentID=ses_top",
+      "/api/session/ses_sub/message",
+    ])
+      for (const body of [{}, null, { data: {} }, { messages: [] }, "none"]) {
+        const get = async (asked: string) =>
+          asked.startsWith(path) ? body : oc.get(asked)
+        await expect(
+          typedThere(get, "ses_top", 1),
+          `${path}: ${JSON.stringify(body)}`,
+        ).rejects.toThrow("no list")
+      }
+    expect(await typedThere(oc.get, "ses_top", 1)).toBe(false)
   })
 })
 

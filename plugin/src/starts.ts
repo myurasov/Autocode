@@ -25,12 +25,18 @@ const KEPT = 50
  * An inbox item's kind, as the server is told: "user", "notice" (OpenCode's
  * synthetic input), "compaction", or the item's own type when it is another
  * short word; nothing for what is no item.
+ *
+ * Somebody's goal (/goal) is a synthetic input too, and so is each round
+ * that OpenCode goes on with it: it is "user" here (1.6.7). As a notice it
+ * was stopped in an ended run's session. No tool of an agent sets a goal.
  */
 export function inputKind(item: unknown): string | undefined {
   const type = (item as { type?: unknown } | null | undefined)?.type
   if (typeof type !== "string" || !/^[a-z][a-z-]{0,23}$/.test(type))
     return undefined
-  return type === "synthetic" ? "notice" : type
+  if (type !== "synthetic") return type
+  const source = (item as any).payload?.metadata?.source
+  return source === "goal" ? "user" : "notice"
 }
 
 // A name for a piece of work, as the server keeps it: a short string.

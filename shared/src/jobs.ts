@@ -53,7 +53,7 @@ export function jobSettingText(
   if (setting === "delete_session") return String(!value)
   return value === null || value === undefined || value === ""
     ? "not set"
-    : String(value)
+    : String(value).replace(/\s+/g, " ")
 }
 
 // "- max_runs: 14, now 10"

@@ -109,6 +109,31 @@ describe("what an input is", () => {
       expect(inputRef(bad)).toBeUndefined()
   })
 
+  /*
+   * 1.6.7 (the review's third look): OpenCode announces somebody's /goal,
+   * and each round that it goes on with it, as an input of its own. Taken
+   * for a notice, it was stopped in an ended run's session, and the session
+   * deleted. No tool of an agent sets a goal.
+   */
+  test("a goal is somebody's: it is user, under the input's own ID", () => {
+    const goal = notice({ source: "goal", goalID: "g_1" })
+    expect(inputKind(goal)).toBe("user")
+    expect(inputRef(goal)).toBeUndefined()
+    const inputs = new Inputs()
+    inputs.enqueued("ses_a", "msg_01a21e50bc9fABCDefgh123456", goal)
+    expect(inputs.starter("ses_a")).toEqual({
+      by: "user",
+      prompt: "msg_01a21e50bc9fABCDefgh123456",
+    })
+    for (const other of [
+      { type: "synthetic" },
+      { type: "synthetic", payload: null },
+      { type: "synthetic", payload: { metadata: null } },
+      notice({ source: "goals" }),
+    ])
+      expect(inputKind(other)).toBe("notice")
+  })
+
   test("OpenCode 2.4's other background work: a Code Mode program and a tool's job by the job's ID, a video and an image by their file", () => {
     expect(inputKind(CODEMODE)).toBe("notice")
     expect(inputRef(CODEMODE)).toBe("job_cm1")

@@ -1493,27 +1493,34 @@ export async function startServer(
       },
     }
   }
-  // "max_runs is 10, you gave 14; run_usd is 2, you gave 5"
-  const unseenText = (unseen: Unseen, is: string, gave: string) =>
-    unseen.changes
-      .map(
-        (c) =>
-          `${jobSettingName(c.setting)} ${is} ` +
-          `${jobSettingText(c.setting, c.from, c.from_chars)}, ${gave} ` +
-          jobSettingText(c.setting, c.to, c.to_chars),
-      )
-      .join("; ")
+  // The owner's edits that an agent has not seen, each in words of its own:
+  // the setting, what the owner set, what the agent gave.
+  const unseenTexts = (
+    unseen: Unseen,
+    say: (setting: string, owners: string, agents: string) => string,
+  ) =>
+    unseen.changes.map((c) =>
+      say(
+        jobSettingName(c.setting),
+        jobSettingText(c.setting, c.from, c.from_chars),
+        jobSettingText(c.setting, c.to, c.to_chars),
+      ),
+    )
   // What the owner reads in an approval of a job that was there before: with
-  // agent.job_mode ask nothing is refused, he decides (1.6.7).
+  // agent.job_mode ask nothing is refused, the owner decides (1.6.7).
   const hadBefore = (had: Unseen | undefined): string[] => {
     if (!had) return []
     const on = localTime(had.at, tz())
+    if (had.job === "deleted")
+      return ["", `You deleted a job of this name on ${on}.`]
     return [
       "",
-      had.job === "deleted"
-        ? `You deleted a job of this name on ${on}.`
-        : `You had changed this job on ${on}, before the agent deleted it: ` +
-          `${unseenText(had, "was", "and would be")}.`,
+      `You had changed this job on ${on}, before the agent deleted it:`,
+      ...unseenTexts(
+        had,
+        (setting, owners, agents) =>
+          `- ${setting}: ${owners} as you set it, ${agents} in this proposal`,
+      ),
     ]
   }
   // An agent does not undo an edit of the owner's that it has not seen: the
@@ -1526,7 +1533,13 @@ export async function startServer(
     const unseen = ownerEdits.unseen(agent, name, call)
     if (!unseen) return
     const on = localTime(unseen.at, tz())
-    const said = (is: string, gave: string) => unseenText(unseen, is, gave)
+    // "max_runs is 10, you gave 14; run_usd is 2, you gave 5"
+    const said = (is: string, gave: string) =>
+      unseenTexts(
+        unseen,
+        (setting, owners, agents) =>
+          `${setting} ${is} ${owners}, ${gave} ${agents}`,
+      ).join("; ")
     const why = {
       there:
         `the owner changed the job ${name} on ${on}, and you have not seen ` +

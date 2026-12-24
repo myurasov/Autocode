@@ -960,25 +960,35 @@ export default {
           // when nobody typed there, and nothing changed there since the
           // server last heard of it)
           if (typeof p.unused_since === "number") {
-            const info = await ctx.session
-              .get({ sessionID: session })
-              .catch((err: unknown) => {
+            const read = () =>
+              ctx.session.get({ sessionID: session }).catch((err: unknown) => {
                 if (sessionIsGone(err)) return null
                 throw err
               })
-            if (info === null) return { removed: session, gone: true }
-            if (!api) throw new Error("OpenCode's records cannot be read here")
-            if (
-              usedSince(info, p.unused_since) ||
-              (await typedThere(
-                (path) => localGet(api, path, 5000),
-                session,
-                Number(p.ended),
-              ))
-            ) {
-              log(`not removed ${session}: somebody used it`)
-              return { removed: null, used: true }
+            // until nothing changed there during a look: what somebody
+            // types meanwhile is not missed
+            let info = await read()
+            for (let looks = 1; info !== null; looks++) {
+              if (!api)
+                throw new Error("OpenCode's records cannot be read here")
+              if (
+                usedSince(info, p.unused_since) ||
+                (await typedThere(
+                  (path) => localGet(api, path, 5000),
+                  session,
+                  Number(p.ended),
+                ))
+              ) {
+                log(`not removed ${session}: somebody used it`)
+                return { removed: null, used: true }
+              }
+              const before = JSON.stringify(info.time)
+              info = await read()
+              if (JSON.stringify(info?.time) === before) break
+              if (looks === 3)
+                throw new Error("the session changes while it is looked into")
             }
+            if (info === null) return { removed: session, gone: true }
           }
           log(`remove ${session}`)
           await ctx.session.remove({ sessionID: session })

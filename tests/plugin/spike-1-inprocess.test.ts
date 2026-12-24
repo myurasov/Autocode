@@ -4,7 +4,7 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { sessionIsGone } from "../../plugin/src/errors.ts"
-import { typedThere } from "../../plugin/src/past.ts"
+import { SAID, typedThere } from "../../plugin/src/past.ts"
 import { dockerExec } from "../helpers/docker.ts"
 import { nodes, opencode23, opencodePassword } from "../helpers/env.ts"
 import { FakeModel, toolResults } from "../helpers/fake.ts"
@@ -670,6 +670,128 @@ describe("the plugin's look at a run's session before it is deleted, against rea
     await oc.run(id, "What went wrong?")
     expect(await typed(id)).toBe(true)
     expect(await changed(id)).toBeGreaterThan(before)
+  })
+
+  // the plugin looks again when this time moved during its look: so a
+  // prompt that somebody types meanwhile has to move it at once
+  test("the session's time moves as somebody's prompt comes in, not when its turn ends", async () => {
+    const id = await ran()
+    const time = async () =>
+      (await probe.call("session.get", { sessionID: id })).result.time
+    const before = await time()
+    await fake.script(
+      [{ session: id, delay_ms: 6000, reply: "a slow answer" }],
+      true,
+    )
+    await oc.prompt(id, "Are you there?")
+    expect(JSON.stringify(await time())).not.toBe(JSON.stringify(before))
+    expect(await typed(id)).toBe(true)
+    // (its turn has not ended yet)
+    expect((await time()).idle).toBe(before.idle)
+    await until(async () => (await time()).idle > before.idle, {
+      timeoutMs: 20_000,
+      what: "the slow turn to end",
+    })
+  })
+
+  test("a goal that somebody sets there is somebody's", async () => {
+    const id = await ran()
+    await oc.api("POST", `/api/session/${id}/command`, {
+      name: "goal",
+      text: "Say what went wrong.",
+    })
+    await until(() => typed(id), {
+      timeoutMs: 20_000,
+      what: "the goal among the session's messages",
+    })
+    // OpenCode has it as a note of its own, not as a prompt
+    const said = (await get(`/api/session/${id}/message?type=synthetic`)).data
+    expect(said.map((m: any) => m.metadata?.source)).toContain("goal")
+    expect(
+      (await get(`/api/session/${id}/message?type=user`)).data,
+    ).toHaveLength(1)
+  })
+
+  test("what OpenCode writes there by itself is nobody's: a command's end in the background, a folder's instructions", async () => {
+    const dir = `look-${crypto.randomUUID().slice(0, 6)}`
+    const other = await oc.createSession({})
+    await oc.api("POST", `/api/session/${other.id}/shell`, {
+      command:
+        `mkdir -p ${dir} && echo "Be brief." > ${dir}/AGENTS.md && ` +
+        `echo one > ${dir}/file.txt`,
+    })
+    await until(
+      async () =>
+        (await get(`/api/session/${other.id}/message?type=shell`)).data[0]
+          ?.status === "exited",
+      { timeoutMs: 20_000, what: "the folder" },
+    )
+    const marker = `LOOKNOTE-${crypto.randomUUID().slice(0, 6)}`
+    await fake.script(
+      [
+        {
+          match: `${marker} work`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: "sleep 1",
+                description: "a wait",
+                background: true,
+              },
+            },
+            { name: "read", arguments: { path: `${dir}/file.txt` } },
+          ],
+        },
+      ],
+      true,
+    )
+    const id = await ran(`${marker} work`)
+    const notes = async () =>
+      (await get(`/api/session/${id}/message?type=synthetic`)).data
+        .map((m: any) => m.metadata?.source ?? Object.keys(m.metadata ?? {})[0])
+        .sort()
+    await until(async () => (await notes()).length > 1, {
+      timeoutMs: 20_000,
+      what: "both notes",
+    })
+    expect(await notes()).toEqual(["instruction", "shell"])
+    expect(await typed(id)).toBe(false)
+  })
+
+  // a new one may hold what somebody says: then past.ts has to know it
+  test("OpenCode has no kind of message, and no kind of input, that the plugin does not know", async () => {
+    const api = await get("/openapi.json")
+    const words = (schema: any): string[] =>
+      typeof schema !== "object" || schema === null
+        ? []
+        : [
+            ...(Array.isArray(schema.enum) ? schema.enum : []),
+            ...(typeof schema.const === "string" ? [schema.const] : []),
+            ...Object.values(schema).flatMap(words),
+          ]
+    const asked = api.paths[
+      "/api/session/{sessionID}/message"
+    ].get.parameters.find((p: any) => p.name === "type")
+    const kinds = words(asked.schema)
+    const quiet = [
+      "assistant",
+      "compaction",
+      "system",
+      "idle",
+      "agent-switched",
+      "model-switched",
+      "location-switched",
+    ]
+    expect(kinds).toContain("user")
+    expect(kinds.filter((k) => ![...SAID, ...quiet].includes(k))).toEqual([])
+    const inputs = ["User", "Synthetic", "Compaction", "Move"].map(
+      (name) => `#/components/schemas/Session.Inbox.${name}`,
+    )
+    const refs = JSON.stringify(api.components.schemas["Session.Inbox.Info"])
+      .match(/#\/components\/schemas\/[A-Za-z.]+/g)!
+      .filter((ref) => !inputs.includes(ref))
+    expect(refs).toEqual([])
   })
 
   test("also when a compaction came after it: the model's context has it no more, the records have", async () => {

@@ -47,7 +47,9 @@ function setEnv(name: string, value: string | undefined) {
 
 // The messages that OpenCode has of a session (1.6.7), by the session; a
 // Subagent's session is named after its parent's, with "_" and a word.
-const records = new Map<string, any[] | "unreadable">()
+// What happens to a session while its messages are read (each time).
+const records = new Map<string, any[] | "unreadable" | "no list">()
+const meanwhile = new Map<string, () => void>()
 
 interface ApiRequest {
   method: string
@@ -127,13 +129,17 @@ function fakeApi(): FakeApi {
       const message = /^\/api\/session\/([^/]+)\/message$/.exec(url.pathname)
       // a run's session looked into before it is deleted (1.6.7): its
       // messages of a type, and its Subagents' sessions
-      const said = message && records.get(decodeURIComponent(message[1]!))
-      if (req.method === "GET" && said)
-        return said === "unreadable"
-          ? new Response("no", { status: 500 })
-          : Response.json({
-              data: said.filter((m) => m.type === url.searchParams.get("type")),
-            })
+      const of = message ? decodeURIComponent(message[1]!) : ""
+      const said = records.get(of)
+      if (req.method === "GET" && said) {
+        if (said === "unreadable") return new Response("no", { status: 500 })
+        if (said === "no list") return Response.json({ messages: [] })
+        const type = url.searchParams.get("type")
+        const data = said.filter((m) => m.type === type)
+        // (the prompts are read: what comes now is not among them)
+        if (type === "user") meanwhile.get(of)?.()
+        return Response.json({ data })
+      }
       if (req.method === "GET" && url.pathname === "/api/session")
         return Response.json({
           data: [...records.keys()]
@@ -1101,22 +1107,33 @@ describe("the plugin in-process, tier 0b", () => {
     const own = [user(promptId(since - 60_000), since - 60_000)]
     const typed = (created: number) =>
       user("msg_01a21e50bc9fABCDefgh123456", created)
-    const all: Record<string, [updated?: number, said?: any[] | "unreadable"]> =
-      {
-        ses_idle: [since + 300_000, own],
-        ses_used: [since + 300_001, own],
-        ses_dark: [undefined, own],
-        ses_mute: [since, own],
-        // its prompt was taken back: nothing was ever said there
-        ses_blank: [since, []],
-        // somebody typed there, whatever the clocks say
-        ses_typed: [since - 1, [...own, typed(since - 5000)]],
-        ses_shell: [since, [...own, { id: "msg_d", type: "shell" }]],
-        ses_unread: [since, "unreadable"],
-        // a Subagent's prompt is the run's own; one from after its end not
-        ses_calm: [since, own],
-        ses_late: [since, own],
-      }
+    const note = (metadata: any) => ({
+      id: "msg_n",
+      type: "synthetic",
+      metadata,
+    })
+    const all: Record<
+      string,
+      [updated?: number, said?: any[] | "unreadable" | "no list"]
+    > = {
+      ses_idle: [since + 300_000, own],
+      ses_used: [since + 300_001, own],
+      ses_dark: [undefined, own],
+      ses_mute: [since, own],
+      // its prompt was taken back: nothing was ever said there
+      ses_blank: [since, []],
+      // somebody typed there, whatever the clocks say
+      ses_typed: [since - 1, [...own, typed(since - 5000)]],
+      ses_shell: [since, [...own, { id: "msg_d", type: "shell" }]],
+      // a goal is somebody's; a command's end came by itself
+      ses_goal: [since, [...own, note({ source: "goal", goalID: "g" })]],
+      ses_ended: [since, [...own, note({ source: "shell", shellID: "s" })]],
+      ses_unread: [since, "unreadable"],
+      ses_other: [since, "no list"],
+      // a Subagent's prompt is the run's own; one from after its end not
+      ses_calm: [since, own],
+      ses_late: [since, own],
+    }
     records.set("ses_calm_sub", [typed(since)])
     records.set("ses_late_sub", [typed(since + 1)])
     for (const [id, [, said]] of Object.entries(all)) records.set(id, said!)
@@ -1140,7 +1157,7 @@ describe("the plugin in-process, tier 0b", () => {
       })
       return got.ok ? got.result : got.error
     }
-    const gone = ["ses_idle", "ses_blank", "ses_calm"]
+    const gone = ["ses_idle", "ses_blank", "ses_ended", "ses_calm"]
     for (const id of gone)
       expect(await remove(id, since), id).toEqual({ removed: id })
     for (const id of [
@@ -1148,6 +1165,7 @@ describe("the plugin in-process, tier 0b", () => {
       "ses_dark",
       "ses_typed",
       "ses_shell",
+      "ses_goal",
       "ses_late",
     ])
       expect(await remove(id, since), id).toEqual({ removed: null, used: true })
@@ -1158,6 +1176,7 @@ describe("the plugin in-process, tier 0b", () => {
     // OpenCode does not answer about it, or about its messages: not
     // deleted, and the server hears
     expect(await remove("ses_unread", since)).toContain("answered 500")
+    expect(await remove("ses_other", since)).toContain("no list")
     unreadable.add("ses_mute")
     try {
       expect(await remove("ses_mute", since)).toBe("busy")
@@ -1172,6 +1191,63 @@ describe("the plugin in-process, tier 0b", () => {
         .map((c) => c.input.sessionID),
     ).toEqual([...gone, "ses_used"])
     records.clear()
+  })
+
+  test("remove: what somebody types while the plugin looks is not missed; a session that goes on changing stays", async () => {
+    const dir = join(root, "work-remove-meanwhile")
+    const at = 1_000_000_000_000
+    const at_work = ["ses_now", "ses_once", "ses_restless", "ses_going"].map(
+      (id): Session => ({ id, directory: dir, updated: at }),
+    )
+    const [now, once, restless] = at_work as [Session, Session, Session]
+    for (const s of at_work) records.set(s.id, [])
+    // somebody types a prompt right after the prompts were read
+    meanwhile.set(now.id, () => {
+      now.updated = at + 1
+      records.set(now.id, [
+        { id: "msg_01a21e50bc9fABCDefgh123456", type: "user" },
+      ])
+    })
+    // something of OpenCode's own comes meanwhile, once
+    meanwhile.set(once.id, () => {
+      once.updated = at + 1
+    })
+    // it changes at each look
+    meanwhile.set(restless.id, () => {
+      restless.updated = (restless.updated ?? 0) + 1
+    })
+    // it is deleted meanwhile
+    meanwhile.set("ses_going", () => {
+      at_work.splice(3, 1)
+    })
+    const fake = await connected(() => startPlugin(dir, at_work))
+    const host = await hostOf(dir)
+    const remove = (session: string) =>
+      instruct(host, "remove", { session, unused_since: at, ended: at })
+    try {
+      expect((await remove(now.id)).result).toEqual({
+        removed: null,
+        used: true,
+      })
+      expect((await remove(once.id)).result).toEqual({ removed: once.id })
+      const got = await remove(restless.id)
+      expect(got.ok).toBe(false)
+      expect(got.error).toBe("the session changes while it is looked into")
+      // (three looks)
+      expect(restless.updated).toBe(at + 3)
+      expect((await remove("ses_going")).result).toEqual({
+        removed: "ses_going",
+        gone: true,
+      })
+    } finally {
+      meanwhile.clear()
+      records.clear()
+    }
+    expect(
+      fake.calls
+        .filter((c) => c.kind === "remove")
+        .map((c) => c.input.sessionID),
+    ).toEqual([once.id])
   })
 
   test("remove: where OpenCode's records cannot be asked for, a session whose time is over stays", async () => {

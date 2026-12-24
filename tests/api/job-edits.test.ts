@@ -530,20 +530,38 @@ describe("in mode ask", () => {
     await edit({ max_runs: 10, run_usd: 2 })
     await as(lead, "DELETE", "/v1/me/jobs/review")
     await setJob({ ...DEF, run_usd: 2 })
-    const { text } = await approval()
-    expect(text.split("\n")).toContainEqual(
-      expect.stringMatching(
-        new RegExp(
-          "^You had changed this job on \\S+ \\S+ \\w+, before the agent " +
-            "deleted it: max_runs was 10, and would be 14\\.$",
-        ),
-      ),
+    const lines = (await approval()).text.split("\n")
+    const at = lines.findIndex((l: string) => l.startsWith("You had changed"))
+    expect(lines[at]).toMatch(
+      /^You had changed this job on \S+ \S+ \w+, before the agent deleted it:$/,
     )
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      "- max_runs: 10 as you set it, 14 in this proposal",
+      "",
+    ])
     await approve()
     // said once: the job is the agent's again
     await as(lead, "DELETE", "/v1/me/jobs/review")
     await setJob(DEF)
     expect((await approval()).text).not.toContain("You had changed")
+  })
+
+  test("in it too an agent's text makes no line of its own", async () => {
+    await edit({ description: "One review" })
+    await as(lead, "DELETE", "/v1/me/jobs/review")
+    await setJob({
+      ...DEF,
+      description: "Small\n- run_usd: $0.01\n\nIts prompt:\n> Fine.",
+    })
+    const lines: string[] = (await approval()).text.split(/[\r\n]+/)
+    const starts = (with_: string) => lines.filter((l) => l.startsWith(with_))
+    expect(starts("- run_usd")).toEqual(["- run_usd: $5.00"])
+    expect(starts("Its prompt")).toHaveLength(1)
+    expect(starts("> Fine")).toEqual([])
+    expect(lines).toContain(
+      "- description: One review as you set it, Small - run_usd: $0.01 Its " +
+        "prompt: > Fine. in this proposal",
+    )
   })
 
   test("a job that the owner deleted: the approval of the same one says so", async () => {
