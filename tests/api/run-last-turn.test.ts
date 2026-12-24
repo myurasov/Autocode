@@ -828,6 +828,60 @@ describe("a kept session after its run's end", () => {
     }
   })
 
+  /*
+   * The second review, with a real OpenCode: the server restarted, and the
+   * plugin's hello said that the session was at work before its events said
+   * who had started that. The owner was told of a stop, and at times the
+   * interrupt went out.
+   */
+  test("a turn that is only found at work waits 5 seconds for the word of what started it: somebody's is left alone, any other is stopped then", async () => {
+    await kept()
+    for (const found of [
+      () => hello(t, HOST, { active: ["ses_run1"] }),
+      // the plugin's list of every minute
+      () => report(t, HOST, [{ type: "turns.active", sessions: ["ses_run1"] }]),
+    ]) {
+      await found()
+      expect(of(await sent(), "interrupt")).toEqual([])
+      t.clock.advance(5 * SEC)
+      expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+      await turnEnds()
+      t.clock.advance(1 * MIN)
+      expect(of(await sent(), "interrupt")).toEqual([])
+    }
+    expect((await history("run.stopped")).length).toBe(2)
+    // the word that somebody typed it comes behind the list
+    await hello(t, HOST, { active: ["ses_run1"] })
+    await sent()
+    t.clock.advance(1 * SEC)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    t.clock.advance(20 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    expect((await history("run.stopped")).length).toBe(2)
+    expect((await run_()).taken).toBeString()
+  })
+
+  test("a session that is an agent's now: a prompt typed there takes no interrupt of Stop All's back", async () => {
+    await kept()
+    const reg = await owner("POST", "/v1/agents", {
+      id: "team:kept",
+      session: "ses_run1",
+    })
+    expect(reg.status).toBe(201)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    for (const i of await instructions(t, HOST)) await ack(t, HOST, i.id)
+    expect((await owner("POST", "/v1/stop-all")).status).toBe(200)
+    // (the start of a turn before that comes late)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    expect(of(await sent(), "interrupt")).toContainEqual({
+      session: "ses_run1",
+    })
+  })
+
   test("what somebody typed while the run still worked does not make the session theirs: the run's work after its end is stopped", async () => {
     await working({ delete_session: false })
     await turnEnds("interrupted")
@@ -853,6 +907,7 @@ describe("a kept session after its run's end", () => {
     t.clock.advance(20 * MIN)
     // the plugin finds it at work (a command of the run ended)
     await hello(t, HOST, { active: ["ses_run1"] })
+    t.clock.advance(5 * SEC)
     expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
     expect((await history("run.stopped"))[0].data).toMatchObject({
       why: "after its end",

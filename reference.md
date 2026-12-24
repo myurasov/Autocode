@@ -2072,7 +2072,8 @@ job cancel RUN [--text WHY]`. An agent cancels a run that it started, or one of 
   failed with an alert.
 
 **What you type into a run's session while it works is part of the run.** The run ends with the turn that answers you,
-unless something of it still works in the background, and that answer is its result.
+unless something of it still works in the background, and that answer is its result. What you type after `finish`,
+while the run's last turn still runs, goes into that turn and is stopped with it: type it again then.
 
 **A kept session is yours once you type there after the run's end.** The session of a failed run is kept for a day, and
 a job with `--keep-session` keeps every session.

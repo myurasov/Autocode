@@ -1103,6 +1103,7 @@ describe("the plugin in-process, tier 0b", () => {
         { id: "ses_kept_sub", directory: dir, parentID: "ses_kept" },
         { id: "ses_all", directory: dir },
         { id: "ses_all_sub", directory: dir, parentID: "ses_all" },
+        { id: "ses_cmp", directory: dir },
       ]),
     )
     const host = await hostOf(dir)
@@ -1120,6 +1121,7 @@ describe("the plugin in-process, tier 0b", () => {
         delivery: "steer",
       }
       fake.emit(event("session.inbox.enqueued", session, { inboxID, item }))
+      return inboxID
     }
     const starts = (s: string) =>
       fake.emit(event("session.execution.started", s))
@@ -1163,6 +1165,33 @@ describe("the plugin in-process, tier 0b", () => {
     starts("ses_kept")
     await Bun.sleep(700)
     expect(cuts("ses_kept")).toBe(before)
+
+    // behind a notice that came while a compaction ran: OpenCode goes on
+    // with both in the compaction's own execution
+    t.server.db.run(
+      `INSERT INTO runs (id, job, started_by, session_id, state, started_at,
+         ended_at) VALUES ('kept:2', 'kept', 'owner', 'ses_cmp', 'succeeded',
+         1, 2)`,
+    )
+    const compaction = "msg_01a21e50bc9fABCDefgh900000"
+    const inbox = (inboxID: string, item?: unknown) =>
+      event(
+        `session.inbox.${item ? "enqueued" : "delivered"}`,
+        "ses_cmp",
+        item ? { inboxID, item } : { inboxID },
+      )
+    fake.emit(
+      inbox(compaction, { type: "compaction", payload: {}, delivery: "queue" }),
+    )
+    starts("ses_cmp")
+    fake.emit(inbox(compaction))
+    fake.emit(event("session.compaction.started", "ses_cmp"))
+    const notice = input("ses_cmp", "synthetic")
+    input("ses_cmp", "user")
+    fake.emit(event("session.compaction.ended", "ses_cmp"))
+    fake.emit(inbox(notice))
+    await Bun.sleep(700)
+    expect(cuts("ses_cmp")).toBe(0)
 
     // Stop All: the same in any other session
     await instruct(host, "interrupt", { session: "ses_all" })

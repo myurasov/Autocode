@@ -98,6 +98,10 @@ function linePoll(body: any): {
   }
 }
 
+// What starts a turn that the server did not hear of: it is in the plugin's
+// list of the sessions at work.
+const FOUND = Symbol("found at work")
+
 const superseded = (id: string, instance: string | null) =>
   new AutocodeError(
     "superseded",
@@ -187,13 +191,15 @@ export class Hosts {
   // injection's ID; for a turn that OpenCode's own notice started, the
   // prompt of the turn before it), or null for the owner's (1.1.0).
   // `kind`: what started it, a cause's name (1.1.0-rc7).
-  // `asked` (1.6.6): "typed", a prompt that is not Autocode's goes into it;
-  // "compaction", it is one, which somebody or the session asked for.
+  // `how` (1.6.6): "typed", a prompt that is not Autocode's goes into it;
+  // "compaction", it is one, which somebody or the session asked for;
+  // "found", it was found at work, and the word of what started it may
+  // still come (1.6.9).
   onTurnStarted: (
     session: string,
     cause: string | null,
     kind: string,
-    asked: "typed" | "compaction" | undefined,
+    how: "typed" | "compaction" | "found" | undefined,
   ) => void = () => {}
   /*
    * 1.6.4: OpenCode said that a compaction of an agent's session ended
@@ -727,7 +733,7 @@ export class Hosts {
       )
       .all(id) as any[]) {
       if (busy.has(r.id) && !r.busy) {
-        this.turnStarted(r.id)
+        this.turnStarted(r.id, undefined, FOUND)
         // it runs already: its next step is not its first (1.1.0-rc7)
         this.db
           .query("UPDATE sessions SET turn_steps = 1 WHERE id = ?")
@@ -840,6 +846,9 @@ export class Hosts {
     withTyped?: unknown,
   ) {
     if (!this.fresh(session, at, "started")) return
+    // nothing is known of what started it
+    const found = by === FOUND
+    if (found) by = undefined
     /*
      * The prompt that started this turn (1.1.0: what each wake costs): a
      * turn that starts while a prompt of Autocode's is on its way is that
@@ -966,7 +975,13 @@ export class Hosts {
         session,
         cause,
         kind,
-        typed ? "typed" : by === "compaction" ? "compaction" : undefined,
+        typed
+          ? "typed"
+          : by === "compaction"
+            ? "compaction"
+            : found
+              ? "found"
+              : undefined,
       )
     } catch {}
   }

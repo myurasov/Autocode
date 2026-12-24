@@ -1612,6 +1612,8 @@ test("the reference says that a run which works on after finish is stopped, how 
     // 1.6.9: it is somebody's from the first prompt that they type there
     "**What you type into a run's session while it works is part of the " +
       "run.**",
+    "What you type after `finish`, while the run's last turn still runs, " +
+      "goes into that turn and is stopped with it",
     "**A kept session is yours once you type there after the run's end.**",
     "**From your first prompt on, Autocode stops nothing there any more** " +
       "(1.6.9), also not the turns that begin by themselves later",

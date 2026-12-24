@@ -550,10 +550,10 @@ export async function startServer(
       return "other"
     }
   }
-  hosts.onTurnStarted = (session, cause, kind, asked) => {
+  hosts.onTurnStarted = (session, cause, kind, how) => {
     // 1.6.6: in an ended run's session a turn that nobody typed is stopped
     try {
-      jobs.turnStartedIn(session, asked)
+      jobs.turnStartedIn(session, how)
     } catch {}
     wakeStats.turnStarted(cause)
     const run = runOf(session)

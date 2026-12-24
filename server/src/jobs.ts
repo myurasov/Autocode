@@ -62,6 +62,9 @@ const SPAWN_GRACE = 120_000
 // (1.6.6)
 const STOP_AGAIN = 60_000
 const STOP_AGAIN_MAX = 3_600_000
+// a turn that was only found at work in an ended run's session is stopped
+// this much later: the word of what started it may come behind (1.6.9)
+const FOUND_WAIT = 5000
 
 // A run's states once it is over, as SQL has them (skipped: it never was).
 const ENDED = "('succeeded', 'failed', 'cancelled')"
@@ -1420,7 +1423,7 @@ export class Jobs {
    * A turn began in a session (1.6.6, the review: a kept session was
    * watched by nothing once its last turn had ended). In the session of a
    * run that has ended, which is kept and no agent's:
-   * - a turn that somebody typed (`asked`: a prompt that is not Autocode's
+   * - a turn that somebody typed (`how`: a prompt that is not Autocode's
    *   goes into it), and a compaction asked for, are left alone. A last
    *   turn that still counted as running ended without its end being said.
    * - from the first one that somebody typed the session is theirs
@@ -1433,8 +1436,11 @@ export class Jobs {
    *   command it left in the background, a Subagent's result, a turn that
    *   OpenCode resumed, a prompt of Autocode's that was on its way. It is
    *   stopped at once, whatever agent.run_stop_after says: the run is over.
+   *   One that was only found at work (a hello's list, the plugin's of
+   *   every minute) gets FOUND_WAIT first: the word that somebody typed it
+   *   may come behind the list.
    */
-  turnStartedIn(session: string, asked?: "typed" | "compaction") {
+  turnStartedIn(session: string, how?: "typed" | "compaction" | "found") {
     const run = this.db
       .query(
         "SELECT * FROM runs WHERE session_id = ? " +
@@ -1442,16 +1448,17 @@ export class Jobs {
       )
       .get(session) as any
     if (!run) return
-    if (asked) {
+    if (how === "typed" || how === "compaction") {
       // nor is it deleted by itself (1.6.7)
       if (run.drop_at !== null)
         this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
-      if (asked === "typed") {
+      if (how === "typed") {
         if (run.taken_at === null)
           this.db
             .query("UPDATE runs SET taken_at = ? WHERE id = ?")
             .run(this.d.now(), run.id)
-        this.d.takeBackStop(session)
+        // (one for an agent that has the session now is Stop All's)
+        if (!this.d.agentOf(session)) this.d.takeBackStop(session)
       }
       if (run.turn_open) this.lastTurnEnded(run)
       return
@@ -1460,8 +1467,12 @@ export class Jobs {
     // the last turn itself, found again (its start said twice): watched on
     if (run.turn_open || this.d.agentOf(session)) return
     this.db.query("UPDATE runs SET turn_open = 1 WHERE id = ?").run(run.id)
-    this.stop(this.runRow(run.id), this.row(run.job), "after its end")
+    if (how === "found") this.found.set(run.id, this.d.now())
+    else this.stop(this.runRow(run.id), this.row(run.job), "after its end")
   }
+
+  // The ended runs in whose sessions a turn was found at work, and when.
+  private readonly found = new Map<string, number>()
 
   /*
    * A run's end is the end of its session's work (1.6.6; the owner,
@@ -1515,6 +1526,11 @@ export class Jobs {
       return
     }
     const job = this.row(run.job)
+    const found = this.found.get(run.id)
+    if (found !== undefined) {
+      if (now - found >= FOUND_WAIT) this.stop(run, job, "after its end")
+      return
+    }
     if (run.stop_tries > 0) {
       const wait = Math.min(
         STOP_AGAIN * 2 ** Math.min(run.stop_tries - 1, 10),
@@ -1594,6 +1610,7 @@ export class Jobs {
     const host = this.hostOf(run, job)
     // nobody to tell it to: nothing is said to be stopped
     if (!host || !run.session_id) return
+    this.found.delete(run.id)
     const tries = (run.stop_tries ?? 0) + 1
     const cost = this.d.spent(run.id)
     const after = now - (run.ended_at ?? now)
@@ -1667,6 +1684,7 @@ export class Jobs {
    * there is nothing to remove or tell.
    */
   private lastTurnEnded(run: any, gone = false) {
+    this.found.delete(run.id)
     this.db
       .query(
         "UPDATE runs SET turn_open = 0, stop_tries = 0, " +
