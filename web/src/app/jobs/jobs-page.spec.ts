@@ -1322,6 +1322,38 @@ describe('JobsPage', () => {
     }
   });
 
+  // (the review before 1.6.8)
+  it("Cancel Run says when the run's session is another agent's by now, and goes on", async () => {
+    const works: Run = {
+      ...RUNS[1]!,
+      state: 'running',
+      reason: null,
+      ended: null,
+      session_kept: false,
+    };
+    const page = await open(jobs(), [works]);
+    await show(page, 'team:nightly', [works]);
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('');
+    try {
+      button(run(page, works.id), 'Cancel Run')!.click();
+      http
+        .expectOne((r) => r.url.endsWith('/cancel'))
+        .flush({
+          run: { ...works, state: 'cancelled' },
+          session_agent: 'team:adopted',
+        });
+      await settle(fixture);
+      load(jobs(), [{ ...works, state: 'cancelled' } as Run], 'team:nightly');
+      await settle(fixture);
+      expect(notice(page)).toBe(
+        `Cancelled run ${works.id}. Its session is the agent team:adopted ` +
+          'now, which goes on.',
+      );
+    } finally {
+      prompt.mockRestore();
+    }
+  });
+
   it("Delete Session asks first, then deletes a failed run's kept session", async () => {
     const page = await open();
     await show(page, 'team:nightly');

@@ -236,9 +236,11 @@ export class Costs {
   /*
    * The runs whose cost counts for an agent, of today (1.2.2; the owner,
    * 2026-11-29: "yes both"): those that spent something today, started or
-   * ended today, or still work, newest first. A skipped run never ran.
-   * Each with today's part of its cost and the whole, which a step
-   * reported after its end still adds to.
+   * ended today, or still work. The ones that work come first (1.6.8: an
+   * old one is the one to cancel, and the list is cut), then the others,
+   * each newest first. A skipped run never ran. Each with today's part of
+   * its cost and the whole, which a step reported after its end still adds
+   * to.
    *
    * The database picks them (the review: /v1/me is asked often, and an
    * agent's runs of a month may be thousands): a run that works, one with
@@ -270,7 +272,8 @@ export class Costs {
                OR r.started_at >= ?3 OR r.ended_at >= ?3
                OR EXISTS (SELECT 1 FROM run_costs c
                  WHERE c.run_id = r.id AND c.day = ?1 AND c.usd > 0))
-           ORDER BY r.started_at DESC, r.id DESC`,
+           ORDER BY r.state IN ('starting', 'running') DESC,
+             r.started_at DESC, r.id DESC`,
         )
         .all(day, agent, since) as any[]
     )

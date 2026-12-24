@@ -535,7 +535,8 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   time unless it says more (`max_runs`, 1 to 20). At its limit, starting
   one is refused, with the runs that work. With several at a time, a
   further run of the same minute has `.2`, `.3` at the end of its ID;
-  with one at a time, a second start in the same minute is refused.
+  with one at a time, a second start in the same minute is refused,
+  unless the first was cancelled.
   Runs of one job work in the same folder at the same time: say in your
   text which files are that run's own.
 - A run you start costs you: each of its steps counts toward your spend
@@ -543,14 +544,15 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   need their result. `autocode_me action=status` lists your runs of
   today, each with its state and its cost (so far, for one that works,
   and of which cap when the job has one);
-  `autocode me --json` has them as `cost.runs_today`, the 200 newest at
-  most.
+  `autocode me --json` has them as `cost.runs_today`, 200 at most.
 - `action=cancel id=RUN text=WHY` ends a run that you started, or one of
   a job of yours, when you do not want it any more: its place in the job
   is free at once, its session is stopped, and no result of it comes. It
   does not count as failed. Do not delete a run's session for that, and
   do not raise `max_runs` to get past runs that nobody wants.
-  `action=status` lists your runs of today with their IDs.
+  `action=status` lists your runs of today with their IDs, those that
+  work first, and names the runs at work that you started of others'
+  jobs.
 - You can set jobs of your own: `autocode_me action=job_set job=NAME
   model=... prompt=... trigger=... run_usd=...` (optional `host`, your own
   folder by default; `to`, you by default; `timeout`, `variant`,

@@ -565,6 +565,81 @@ describe("status lists the agent's runs of today", () => {
     )
   })
 
+  /*
+   * 1.6.8, the review: an agent that wants to cancel a run finds its ID
+   * here, and the 12 newest hid the older ones that still worked (one agent
+   * had 22 at work).
+   */
+  test("every run that works comes first, also when an older one has more than 12 newer beside it; the ended ones fill up to 12", async () => {
+    const at = (n: number, more: Record<string, unknown>) =>
+      run({
+        id: `a:b:scan:2026-10-28T10:${String(59 - n).padStart(2, "0")}`,
+        ...more,
+      })
+    const works = { state: "running", ended: null }
+    const lines = async (runs: unknown[]) =>
+      (await runMe({ action: "status" }, view(runs) as any))
+        .split("\n")
+        .filter((l) => l.startsWith("- "))
+        .map((l) =>
+          l.replace(/^- a:b:scan:2026-10-28T10:(\d+): (\w+).*/, "$1 $2"),
+        )
+    // newest first, as an older server sends them; the oldest works
+    const some = Array.from({ length: 15 }, (_, n) =>
+      at(n, n === 3 || n === 14 ? works : {}),
+    )
+    const shown = await lines(some)
+    expect(shown.slice(0, 3)).toEqual([
+      "56 running",
+      "45 running",
+      "59 succeeded",
+    ])
+    expect(shown).toHaveLength(13)
+    expect(shown.at(-1)).toStartWith("- and 3 more: autocode me --json")
+    // more than 12 at work: all of them, and no ended one
+    const many = Array.from({ length: 22 }, (_, n) =>
+      at(n, n < 20 ? works : {}),
+    )
+    const all = await lines(many)
+    expect(all.filter((l) => l.endsWith(" running"))).toHaveLength(20)
+    expect(all.at(-1)).toStartWith("- and 2 more")
+  })
+
+  // (their cost counts for the job's agent, so they are none of the list)
+  test("the runs that it started of others' jobs and that work are named, to be cancelled by their IDs", async () => {
+    const of = (runs: unknown) => async () => ({
+      ...(await view([])()),
+      ...(runs === undefined ? {} : { runs_started: runs }),
+    })
+    const one = {
+      id: "team:x:build:2026-10-28T11:30",
+      job: "team:x:build",
+      state: "running",
+      started: "2026-10-28T11:30:00.000Z",
+      bill_to: "team:x",
+    }
+    expect(
+      await runMe(
+        { action: "status" },
+        of([one, { ...one, id: "team:y:scan:2026-10-28T11:31" }]) as any,
+      ),
+    ).toContain(
+      "Runs that you started and that work now, of others' jobs: " +
+        "team:x:build:2026-10-28T11:30, team:y:scan:2026-10-28T11:31.",
+    )
+    const many = Array.from({ length: 25 }, (_, n) => ({
+      ...one,
+      id: `r${n}`,
+    }))
+    expect(await runMe({ action: "status" }, of(many) as any)).toContain(
+      "r19, and 5 more (autocode me --json).",
+    )
+    for (const none of [[], undefined])
+      expect(await runMe({ action: "status" }, of(none) as any)).not.toContain(
+        "Runs that you started",
+      )
+  })
+
   test("the 12 newest of more; nothing for an agent without runs today or an older server", async () => {
     const many = Array.from({ length: 15 }, (_, n) =>
       run({ id: `a:b:scan:2026-10-28T10:${String(59 - n).padStart(2, "0")}` }),
@@ -576,7 +651,7 @@ describe("status lists the agent's runs of today", () => {
     ).toHaveLength(12)
     expect(text).toContain(
       "- and 3 more: autocode me --json lists them (cost.runs_today, " +
-        "the 200 newest at most)",
+        "200 at most)",
     )
     for (const none of [[], undefined])
       expect(

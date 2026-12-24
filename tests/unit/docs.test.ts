@@ -835,7 +835,7 @@ test("the reference says how an agent reads its runs' costs, and names the Turns
     "`[autocode] result of run NAME:... ($1.02)`, with what the run cost",
     "A plus after the figure, `($1.02+)`, says that the run ended inside " +
       "its last step",
-    "at most the 200 newest",
+    "200 at most",
     "`autocode_me action=status` lists the agent's runs of today: each " +
       "one's state, what it spent today, its whole cost when that is more, " +
       "and its model and effort",
@@ -1569,12 +1569,13 @@ test("the reference says how a job has several runs at the same time, what their
     "A further run that starts in the same minute, of a job with several " +
       "runs at a time, has `.2`, `.3` and so on at its end, like " +
       "`daily-report:2026-11-08T17:00.2`.",
-    "**A job with one run at a time starts at most one run a minute.**",
+    "**A job with one run at a time starts at most one run a minute,** " +
+      "cancelled ones not counted.",
     "**Several runs of one job share its folder.**",
     "| `job_busy` | as many of the job's runs are running as it allows " +
       "(`--max-runs`; one unless the job says more), or a job with one " +
-      "run at a time started a run in this minute already. The reason " +
-      "says which |",
+      "run at a time started a run in this minute already, one that was " +
+      "not cancelled. The reason says which |",
     "`variant`, `opencode_agent`, `keep_session`, `max_runs`, " +
       "`description`.",
     "Runs at a Time",
@@ -1701,7 +1702,13 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
       "RUN [--text WHY]`. An agent cancels a run that it started, or one " +
       "of a job that it set, with `autocode_me action=cancel id=RUN " +
       "text=WHY`.",
-    "It does not count as failed, so you get no alert.",
+    "It does not count as failed, so there is no alert of a failure. " +
+      "When the run's result goes to you, your Inbox says that the run was " +
+      "cancelled, unless you cancelled it yourself.",
+    "A job with one run at a time can start the next one in the same " +
+      "minute.",
+    "When its machine is offline, the interrupt waits until it is back.",
+    "**When another agent has the session by then, it goes on.**",
     "The one that waits for the result gets `run ID was cancelled`, with " +
       "who did it, why, and what the run cost.",
     "Runs that the cancelled run had started go on.",
@@ -1711,14 +1718,27 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
     "`run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`)",
     "| `run_over` | `job cancel`, or `action=cancel`: the run has ended " +
       "already.",
+    // where an agent finds the ID
+    "Listed are the runs that spent something today, started or ended " +
+      "today, or still work: first the ones that work, then the others, " +
+      "each newest first, 200 at most.",
+    "**The runs that it started of another agent's job** are not in that " +
+      "list, since their cost counts for that agent.",
   ])
     expect(ref, part).toContain(part)
   expect(ref).not.toContain("No command stops one run")
+  // (the review: the table of symptoms still said so)
+  expect(ref).not.toMatch(/[Nn]o command [^.|]*stops one run/)
   const guide = flat("autocode.consumer.agent.md")
   for (const part of [
     "`action=cancel id=RUN text=WHY` ends a run that you started, or one " +
       "of a job of yours, when you do not want it any more",
     "Do not delete a run's session for that",
+    "a second start in the same minute is refused, unless the first was " +
+      "cancelled",
+    "`action=status` lists your runs of today with their IDs, those that " +
+      "work first, and names the runs at work that you started of others' " +
+      "jobs",
   ])
     expect(guide, part).toContain(part)
 })

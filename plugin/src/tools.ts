@@ -563,6 +563,7 @@ export async function runMe(
           ...splitLines(me.cost),
           ...runLines(me.cost),
         )
+      lines.push(...startedLine(me.runs_started))
       // open questions, permissions and approvals (tier 0d)
       if (me.asks?.length)
         lines.push(
@@ -663,15 +664,18 @@ export async function runMe(
           "runs of today)"
         )
       if (!text) return "error: cancel needs text: why, in a line"
-      const { run } = await call(
+      const { run, session_agent } = await call(
         "POST",
         `/v1/runs/${encodeURIComponent(id)}/cancel`,
         { text },
       )
       return (
-        `Cancelled run ${run.id}: its place is free, its session is ` +
-        "stopped, and no result of it comes. It cost " +
-        `$${Number(run.cost ?? 0).toFixed(2)} so far.`
+        `Cancelled run ${run.id}: its place is free, ` +
+        (session_agent
+          ? "and no result of it comes. Its session is the agent " +
+            `${session_agent} now, which goes on.`
+          : "its session is stopped, and no result of it comes.") +
+        ` It cost $${Number(run.cost ?? 0).toFixed(2)} so far.`
       )
     }
     case "job_show": {
@@ -1272,8 +1276,13 @@ function splitLines(k: any): string[] {
   return lines
 }
 
-// How many of an agent's runs of today status lists, the newest.
+// How many of an agent's runs of today status lists, the newest; those
+// that work come first, all of them up to the second number (1.6.8: one of
+// them may be the one to cancel).
 const RUNS_SHOWN = 12
+const RUNS_AT_WORK_SHOWN = 50
+// How many of the runs at work that it started of others' jobs it names.
+const STARTED_SHOWN = 20
 
 // A run's own session (1.4.3): what the run spent so far, and its cap.
 // Its steps count for its payer: its own spend above shows none of them.
@@ -1292,17 +1301,18 @@ function runOwnLine(k: any): string[] {
 /*
  * The agent's runs of today (1.2.2; the owner, 2026-11-29: "yes both"; an
  * older server says none): how many and their dollars of today, then a
- * line for each of the newest: its state, what it spent today, the whole
- * when that is more (a run that began before today), its model and effort;
- * for a run that works, its cap (1.4.3).
+ * line for each that works and for the newest of the others: its state,
+ * what it spent today, the whole when that is more (a run that began before
+ * today), its model and effort; for a run that works, its cap (1.4.3).
  */
 function runLines(k: any): string[] {
   const runs: any[] = Array.isArray(k?.runs_today) ? k.runs_today : []
   if (!runs.length) return []
+  const works = (r: any) => r.state === "starting" || r.state === "running"
   const line = (r: any) => {
     const today = Number(r.today_usd) || 0
     const whole = Number(r.cost) || 0
-    const working = r.state === "starting" || r.state === "running"
+    const working = works(r)
     // the cap that holds for a run that works (1.4.3)
     const cap =
       working && typeof r.run_usd === "number"
@@ -1319,15 +1329,40 @@ function runLines(k: any): string[] {
   }
   const sum =
     k.runs_today_usd ?? runs.reduce((n, r) => n + (Number(r.today_usd) || 0), 0)
+  const working = runs.filter(works).slice(0, RUNS_AT_WORK_SHOWN)
+  const shown = [
+    ...working,
+    ...runs
+      .filter((r) => !works(r))
+      .slice(0, Math.max(0, RUNS_SHOWN - working.length)),
+  ]
   return [
     `Your runs today: ${runs.length}, ${dollars(sum)}.`,
-    ...runs.slice(0, RUNS_SHOWN).map(line),
-    ...(runs.length > RUNS_SHOWN
+    ...shown.map(line),
+    ...(runs.length > shown.length
       ? [
-          `- and ${runs.length - RUNS_SHOWN} more: autocode me --json ` +
-            "lists them (cost.runs_today, the 200 newest at most)",
+          `- and ${runs.length - shown.length} more: autocode me --json ` +
+            "lists them (cost.runs_today, 200 at most)",
         ]
       : []),
+  ]
+}
+
+/*
+ * The runs at work that the agent started and whose cost counts for another
+ * (1.6.8): it may cancel them, and its runs of today have none of them.
+ */
+function startedLine(started: unknown): string[] {
+  const runs: any[] = Array.isArray(started) ? started : []
+  if (!runs.length) return []
+  const more = runs.length - STARTED_SHOWN
+  return [
+    "Runs that you started and that work now, of others' jobs: " +
+      runs
+        .slice(0, STARTED_SHOWN)
+        .map((r) => r.id)
+        .join(", ") +
+      `${more > 0 ? `, and ${more} more (autocode me --json)` : ""}.`,
   ]
 }
 

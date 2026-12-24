@@ -39,9 +39,12 @@ describe("the cause of a prompt's turn", () => {
     expect(
       promptCause(summary(["result of run r_1"], { notices: ["m_1"] })),
     ).toBe("job")
-    expect(promptCause(summary(["run r_1 failed"], { notices: ["m_1"] }))).toBe(
-      "job",
-    )
+    // (stopped since 1.6.6, cancelled since 1.6.8: they counted as other)
+    for (const how of ["failed", "was cancelled", "was stopped"])
+      expect(
+        promptCause(summary([`run r_1 ${how}`], { notices: ["m_1"] })),
+        how,
+      ).toBe("job")
     expect(
       promptCause(summary(['approval "Deploy" approved'], { notices: ["m"] })),
     ).toBe("ask")

@@ -15,7 +15,8 @@
  * OpenCode does not list for the model; a failed run's session is deleted
  * after agent.run_keep_failed, unless somebody typed into it. Since 1.6.8 an
  * agent cancels a run in the middle of its work, and a run whose session
- * somebody deletes is over.
+ * somebody deletes is over; one whose session is another agent's by then
+ * is cancelled without a touch to that agent.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -905,9 +906,29 @@ describe("jobs across machines", () => {
         JSON.stringify(h.data.header).includes(`run ${two.id} was cancelled`),
       )
     await until(told, { timeoutMs: 30_000, what: "the starter to be told" })
-    // neither is a failure: no alert names them
+    /*
+     * The review before 1.6.8, its worst finding: the owner has made the
+     * session of a run that works another agent's. Cancelling the run
+     * leaves it alone: its turn goes on, and it is not deleted.
+     */
+    const three = await working()
+    const adopted = `${starter.id}:adopted`
+    await admin("DELETE", `/v1/agents/${enc(three.id)}`)
+    await admin("POST", "/v1/agents", { id: adopted, session: three.session })
+    expect(
+      await me({ action: "cancel", id: three.id, text: "not needed" }),
+    ).toContain(`Its session is the agent ${adopted} now, which goes on.`)
+    expect(await recorded(three.id)).toMatchObject({ state: "cancelled" })
+    await Bun.sleep(5000)
+    expect(await there(three.session)).toBeDefined()
+    expect(
+      (await admin("GET", `/v1/agents/${enc(adopted)}`)).agent,
+    ).toMatchObject({ busy: true })
+    await admin("DELETE", `/v1/agents/${enc(adopted)}`)
+    await oc.deleteSession(three.session)
+    // none of them is a failure: no alert names them
     const items = (await admin("GET", "/v1/inbox")).items as any[]
-    for (const r of [one, two])
+    for (const r of [one, two, three])
       expect(items.filter((i) => i.title.includes(r.id))).toEqual([])
   }, 240_000)
 

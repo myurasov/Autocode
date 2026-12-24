@@ -249,6 +249,60 @@ describe("an agent reads what each of its runs cost", () => {
     expect((await mine()).runs_today).toEqual([])
   })
 
+  // 1.6.8, the review: the list is cut at 200, and an old run that still
+  // works is the one that somebody wants to cancel
+  test("the runs that work come first, then the ended ones; those it started of another's job are a list of their own", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("PUT", "/v1/jobs/news", JOB)
+    const old = (await as(lead, "POST", "/v1/jobs/mail/run", {})).body.run
+    await runs_()
+    t.clock.advance(2 * 60_000)
+    const over = (await as(lead, "POST", "/v1/jobs/news/run", {})).body.run
+    const news = await runs_()
+    await as(news.token, "POST", "/v1/me/finish", { result: "Done." })
+    expect((await mine()).runs_today.map((r: any) => r.id)).toEqual([
+      old.id,
+      over.id,
+    ])
+    // another agent's job: its cost counts for that agent
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.job_mode": "allow" },
+    })
+    const other = await registered(t, HOST, "ses_other", "team:other")
+    await as(other, "POST", "/v1/me/jobs", {
+      name: "scan",
+      model: "fake/main",
+      prompt: "Scan.",
+      trigger: "fire-only",
+      run_usd: 5,
+      max_runs: 2,
+    })
+    const path = "/v1/jobs/team%3Aother%3Ascan/run"
+    const theirs = (await as(lead, "POST", path, {})).body.run
+    // (not one that its own agent started, nor one of the agent's own list)
+    await as(other, "POST", path, {})
+    const started = async (token = lead) =>
+      (await as(token, "GET", "/v1/me")).body.runs_started
+    expect(await started()).toEqual([
+      {
+        id: theirs.id,
+        job: "team:other:scan",
+        state: "starting",
+        started: theirs.started,
+        bill_to: "team:other",
+      },
+    ])
+    expect(await started(other)).toEqual([])
+    expect((await mine()).runs_today.map((r: any) => r.id)).toEqual([
+      old.id,
+      over.id,
+    ])
+    await as(lead, "POST", `/v1/runs/${encodeURIComponent(theirs.id)}/cancel`, {
+      text: "not needed",
+    })
+    expect(await started()).toEqual([])
+  })
+
   test("a run of a job the agent set counts for it, whoever started it, and is listed", async () => {
     // (the owner lets it set jobs at once)
     await owner("PATCH", "/v1/settings", {

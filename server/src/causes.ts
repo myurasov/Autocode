@@ -49,8 +49,8 @@ const PROMPTED = new Set<Cause>([
  * The cause of the turn that a prompt of Autocode's starts, from the
  * prompt's summary (injections.reasons). A prompt that carries several
  * things counts by the first of: the compaction notice, a retry or resume,
- * a wake, a message, a job's result, an ask, "compaction done" or
- * "failed", any other notice. A summary that names its cause (written
+ * a wake, a message, a job's result (or that its run failed, was cancelled
+ * or was stopped), an ask, "compaction done" or "failed", any other notice. A summary that names its cause (written
  * since 1.1.0-rc7) is taken at its word; an older one is read from its
  * wakes, messages and header, where Autocode's own notices stand by their
  * subjects.
@@ -66,7 +66,11 @@ export function promptCause(summary: unknown): Cause {
   if (s.retry !== undefined && s.retry !== null) return "retry"
   if (count(s.wakes)) return "wake"
   if (count(s.messages)) return "message"
-  if (header.some((h) => /^(result of run |run \S+ failed)/.test(h)))
+  if (
+    header.some((h) =>
+      /^(result of run |run \S+ (failed|was cancelled|was stopped))/.test(h),
+    )
+  )
     return "job"
   if (header.some((h) => /^(approval|question|permission) /.test(h)))
     return "ask"

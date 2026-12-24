@@ -1523,7 +1523,8 @@ autocode job set daily-report --host HOST --model MODEL \
         20; at that limit a scheduled one is skipped, and one asked for is
         refused. With several at a time, a further run of the same minute
         has <code>.2</code>, <code>.3</code> at the end of its ID; a job
-        with one run at a time starts at most one run a minute.
+        with one run at a time starts at most one run a minute, cancelled
+        ones not counted.
         Runs of one job work in the job's folder at the same time: its
         prompt has to say which files are a run's own.
       </li>

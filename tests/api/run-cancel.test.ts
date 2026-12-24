@@ -91,6 +91,8 @@ const turn = (type: "started" | "ended", session = "ses_run1") =>
   ])
 const deleted = (session = "ses_run1") =>
   report(t, HOST, [{ type: "session.deleted", session }])
+const offline = () =>
+  t.server.db.query("UPDATE hosts SET online = 0 WHERE id = ?").run(HOST)
 const step = (usd: number, id = "s1") =>
   report(t, HOST, [
     { type: "cost", session: "ses_run1", usd, step: id, context: 1000 },
@@ -206,6 +208,20 @@ describe("an agent cancels a run", () => {
     expect(await history("run.cancelled")).toEqual([])
   })
 
+  // (runs.started_by says "schedule" or "ask" for these, and an agent may
+  // have such an ID)
+  test("not one that the schedule or an ask started, whatever the agent is called", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, trigger: "every 1h" })
+    t.clock.advance(60 * MIN)
+    await hello(t, HOST)
+    await sent()
+    const [run] = await runs("mail")
+    expect(run).toMatchObject({ how: "schedule", by: "schedule" })
+    const named = await registered(t, HOST, "ses_named", "schedule")
+    expect((await cancel(run.id, "mine", named)).status).toBe(403)
+    expect((await run_(run.id)).state).not.toBe("cancelled")
+  })
+
   test("a run that names itself is told to finish", async () => {
     await mail()
     const self = await sessionToken(t, HOST, "ses_run1")
@@ -279,6 +295,44 @@ describe("an agent cancels a run", () => {
     res = await cancel("mail:none", "x", lead)
     expect(res.status).toBe(404)
     expect(res.body.error.code).toBe("no_run")
+  })
+})
+
+/*
+ * The review before 1.6.8: "its place is free at once" was not so for a job
+ * with one run at a time, the default. It starts one run a minute at most
+ * (a brake for one whose session cannot start), and the cancelled run
+ * counted: whoever saw a mistake in what they had just started had to wait.
+ */
+describe("a job with one run at a time, in the minute of a cancelled run", () => {
+  const start = () => as(lead, "POST", "/v1/jobs/mail/run", {})
+  test("starts the next one at once, as often as one is cancelled; a run that ended otherwise holds the minute", async () => {
+    await mail({}, lead)
+    await cancel(MAIL, "a typo", lead)
+    let res = await start()
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(res.body.run.id).toBe(`${MAIL}.2`)
+    // one at a time all the same
+    expect((await start()).body.error.message).toBe(
+      `job mail is running: ${MAIL}.2, started by agent team:lead`,
+    )
+    await cancel(`${MAIL}.2`, "another", lead)
+    res = await start()
+    expect(res.body.run.id).toBe(`${MAIL}.3`)
+    // this one ends by itself: the brake holds until the minute is over
+    await sent()
+    await sent()
+    const self = await sessionToken(t, HOST, "ses_run2")
+    expect(
+      (await as(self, "POST", "/v1/me/finish", { result: "done" })).status,
+    ).toBe(200)
+    res = await start()
+    expect(res.status).toBe(409)
+    expect(res.body.error.message).toBe(
+      `a run ${MAIL}.3 was started this minute; try again in a minute`,
+    )
+    t.clock.advance(MIN)
+    expect((await start()).body.run.id).toBe("mail:2026-10-28T12:01")
   })
 })
 
@@ -428,6 +482,31 @@ describe("the session of a cancelled run", () => {
     expect(of(await sent(), "remove")).toEqual([{ session: "ses_run1" }])
   })
 
+  /*
+   * The review before 1.6.8: the interrupt was dropped after a minute, but
+   * counted as the first try. A host that came back later had its turn run
+   * on for a minute, and then the owner was alerted that the session "does
+   * not stop", though nothing had been sent to it.
+   */
+  test("whose host is offline: the interrupt waits for it, and nobody is alerted", async () => {
+    await mail({}, lead)
+    offline()
+    await cancel(MAIL, "stop", lead)
+    for (let i = 0; i < 20; i++) {
+      t.clock.advance(MIN)
+      t.server.tick()
+    }
+    await hello(t, HOST, { active: ["ses_run1"] })
+    let out = await sent()
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    t.clock.advance(30 * SEC)
+    out = await sent()
+    expect([...of(out, "interrupt"), ...of(out, "remove")]).toEqual([])
+    await turn("ended")
+    expect(of(await sent(), "remove")).toEqual([{ session: "ses_run1" }])
+    expect(await inbox()).toEqual([])
+  })
+
   for (const idle of [false, true])
     test(`a turn that begins there by itself after it is stopped at once, and that is not told as news (${idle ? "idle" : "at work"} when it was cancelled)`, async () => {
       await mail({ delete_session: false }, lead)
@@ -461,16 +540,15 @@ describe("the session of a cancelled run", () => {
 describe("a run that has not begun to work", () => {
   test("its host is offline: nothing is ever spawned for it", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
-    t.clock.advance(5 * MIN)
-    t.server.tick()
+    offline()
     await as(lead, "POST", "/v1/jobs/mail/run", {})
-    expect(await run_("mail:2026-10-28T12:05")).toMatchObject({
-      state: "starting",
-    })
-    const res = await cancel("mail:2026-10-28T12:05", "too late", lead)
+    t.server.tick()
+    expect(await run_(MAIL)).toMatchObject({ state: "starting" })
+    const res = await cancel(MAIL, "too late", lead)
     expect(res.body.run).toMatchObject({ state: "cancelled", session: null })
     await hello(t, HOST)
     expect(of(await sent(), "spawn")).toEqual([])
+    expect(await run_(MAIL)).toMatchObject({ state: "cancelled" })
   })
 
   test("its host has not fetched the start of its session yet: that is taken back", async () => {
@@ -535,6 +613,257 @@ test("an ask that a run was to answer goes to the owner when that run is cancell
   expect(await question()).toMatchObject([{ routed: "owner" }])
 })
 
+/*
+ * The review before 1.6.8: an ask is sent to its run when the run starts,
+ * and came back to the owner only when the run had been registered. One
+ * that was cancelled, or failed, before that kept it: the Inbox said that
+ * nothing waited, and the agent that had asked waited for ever.
+ */
+describe("an ask whose run never came to work goes to the owner", () => {
+  const asked = async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.question_mode": "job:mail" },
+    })
+    await report(t, HOST, [
+      {
+        type: "ask.opened",
+        kind: "question",
+        session: "ses_lead",
+        ref: "frm_1",
+        questions: [
+          { header: "Fold", question: "Which?", options: [{ label: "v3" }] },
+        ],
+      },
+    ])
+    const [run] = await runs("mail")
+    expect(run).toMatchObject({ how: "ask", state: "starting" })
+    return run.id as string
+  }
+  const question = async () =>
+    (await inbox()).filter((i: any) => i.kind === "question")
+
+  test("when the run is cancelled", async () => {
+    const run = await asked()
+    expect(await question()).toMatchObject([{ routed: `agent:${run}` }])
+    await cancel(run)
+    expect(await question()).toMatchObject([{ routed: "owner" }])
+  })
+
+  test("when its session could not start", async () => {
+    const run = await asked()
+    const [spawn] = (await instructions(t, HOST)).filter(
+      (i: any) => i.type === "spawn",
+    )
+    await report(t, HOST, [
+      { type: "ack", id: spawn.id, ok: false, error: "no such model" },
+    ])
+    t.server.tick()
+    expect(await run_(run)).toMatchObject({ state: "failed" })
+    expect(await question()).toMatchObject([{ routed: "owner" }])
+  })
+
+  test("but not one whose ID another session holds: that agent may answer it", async () => {
+    const run = await asked()
+    await sessionToken(t, HOST, "ses_stand_in")
+    await owner("POST", "/v1/agents", { id: run, session: "ses_stand_in" })
+    await cancel(run)
+    expect(await question()).toMatchObject([{ routed: `agent:${run}` }])
+  })
+})
+
+/*
+ * The review before 1.6.8, its worst finding: a run whose agent was
+ * unregistered while it worked still counts as running, and its session may
+ * be another agent's by then. Cancelling the run interrupted that agent's
+ * turn and deleted its session. What a run's end deletes is a session that
+ * the run still holds, and no other.
+ */
+describe("a run that does not hold its session any more", () => {
+  // the run's agent goes, and (`id`) the session becomes another's
+  const taken = async (by: "owner" | "itself", id = "team:adopted") => {
+    if (by === "owner") {
+      await owner("DELETE", `/v1/agents/${enc(MAIL)}`)
+      const reg = await owner("POST", "/v1/agents", {
+        id,
+        session: "ses_run1",
+      })
+      expect(reg.status).toBe(201)
+    } else {
+      const self = await sessionToken(t, HOST, "ses_run1")
+      expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+      await registered(t, HOST, "ses_run1", id)
+    }
+    await sent()
+    expect(await run_(MAIL)).toMatchObject({ state: "running" })
+  }
+  const agents = async () =>
+    (await owner("GET", "/v1/agents")).body.agents.map((a: any) => a.id)
+
+  for (const by of ["owner", "itself"] as const)
+    test(`is over when it is cancelled, and the agent that has the session now goes on (registered by the ${by === "owner" ? "owner" : "run itself"}); the answer says so`, async () => {
+      await mail({}, lead)
+      await taken(by)
+      const res = await cancel(MAIL, "not needed", lead)
+      expect(res.status).toBe(200)
+      expect(res.body.run).toMatchObject({ state: "cancelled" })
+      expect(res.body.session_agent).toBe("team:adopted")
+      const out = [...(await sent())]
+      for (let i = 0; i < 5; i++) {
+        t.clock.advance(MIN)
+        out.push(...(await sent()))
+      }
+      await turn("ended")
+      out.push(...(await sent()))
+      expect([...of(out, "interrupt"), ...of(out, "remove")]).toEqual([])
+      expect(await agents()).toContain("team:adopted")
+      expect(await inbox()).toEqual([])
+    })
+
+  test("what waits to be typed for the agent that has the session now is typed", async () => {
+    await mail({}, lead)
+    await turn("ended")
+    await taken("owner")
+    await owner("POST", "/v1/messages", {
+      to: "team:adopted",
+      subject: "go on",
+      text: "The rest of the mail.",
+    })
+    t.clock.advance(2 * SEC)
+    t.server.tick()
+    await cancel(MAIL, "not needed", lead)
+    expect(of(await sent(), "inject").map((p) => p.session)).toContain(
+      "ses_run1",
+    )
+  })
+
+  test("nobody has the session: the work in it is stopped, and it stays", async () => {
+    await mail({}, lead)
+    await owner("DELETE", `/v1/agents/${enc(MAIL)}`)
+    const res = await cancel(MAIL, "not needed", lead)
+    expect(res.body.session_agent).toBeUndefined()
+    const out = [...(await sent())]
+    await turn("ended")
+    out.push(...(await sent()))
+    t.clock.advance(5 * MIN)
+    out.push(...(await sent()))
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect(of(out, "remove")).toEqual([])
+  })
+
+  test("at its time limit its work is stopped, as ever, but another agent's session is not deleted, and the alert says whose it is", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.run_keep_failed": "0" },
+    })
+    await mail({ timeout: "5m" })
+    await taken("itself")
+    t.clock.advance(5 * MIN)
+    const out = [...(await sent())]
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    await turn("ended")
+    out.push(...(await sent()))
+    expect(of(out, "remove")).toEqual([])
+    expect(await agents()).toContain("team:adopted")
+    const run = await run_(MAIL)
+    expect(run).toMatchObject({
+      state: "failed",
+      session_kept: false,
+      session_until: null,
+    })
+    const [alert] = await inbox()
+    expect(alert.title).toBe(`Run ${MAIL} failed: time limit (5m)`)
+    expect(alert.body).toBe(
+      "Its session ses_run1 is the agent team:adopted now, and stays.",
+    )
+  })
+
+  test("at its time limit: another agent's session keeps what waits to be typed there, and has no end after a day", async () => {
+    await mail({ timeout: "5m" })
+    await turn("ended")
+    await taken("owner")
+    t.clock.advance(5 * MIN - 2 * SEC)
+    await hello(t, HOST)
+    await owner("POST", "/v1/messages", {
+      to: "team:adopted",
+      subject: "go on",
+      text: "The rest of the mail.",
+    })
+    t.server.tick()
+    t.clock.advance(2 * SEC)
+    const out = await sent()
+    expect(await run_(MAIL)).toMatchObject({
+      state: "failed",
+      session_until: null,
+    })
+    expect(of(out, "inject").map((p) => p.session)).toContain("ses_run1")
+  })
+
+  test("at its time limit: a session that is nobody's is stopped and kept, also with agent.run_keep_failed 0, and the alert says so", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.run_keep_failed": "0" },
+    })
+    await mail({ timeout: "5m" })
+    await owner("DELETE", `/v1/agents/${enc(MAIL)}`)
+    await sent()
+    t.clock.advance(5 * MIN)
+    const out = [...(await sent())]
+    await turn("ended")
+    out.push(...(await sent()))
+    expect(of(out, "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect(of(out, "remove")).toEqual([])
+    expect(await run_(MAIL)).toMatchObject({ session_kept: true })
+    expect((await inbox())[0].body).toStartWith(
+      "Its session ses_run1 is kept for you to look at; delete it on the " +
+        "Jobs page",
+    )
+  })
+
+  test("a failed run's kept session that the owner registered: Delete Session is not offered, and is refused", async () => {
+    await mail({ timeout: "5m" })
+    await turn("ended")
+    t.clock.advance(5 * MIN)
+    await sent()
+    expect(await run_(MAIL)).toMatchObject({
+      state: "failed",
+      session_kept: true,
+    })
+    await owner("POST", "/v1/agents", {
+      id: "team:adopted",
+      session: "ses_run1",
+    })
+    expect(await run_(MAIL)).toMatchObject({ session_kept: false })
+    const path = `/v1/runs/${enc(MAIL)}/session`
+    const res = await owner("DELETE", path)
+    expect(res.status).toBe(409)
+    expect(res.body.error).toEqual({
+      code: "no_session",
+      message:
+        `the session of run ${MAIL} is the agent team:adopted now: it is ` +
+        "not the run's to delete",
+    })
+    expect(of(await sent(), "remove")).toEqual([])
+    // no agent's any more: it is the run's kept session again
+    await owner("DELETE", "/v1/agents/team%3Aadopted")
+    expect(await run_(MAIL)).toMatchObject({ session_kept: true })
+    expect((await owner("DELETE", path)).status).toBe(200)
+  })
+
+  test("a run that had ended: the owner registers its session during the last turn, and it is not deleted when that turn ends", async () => {
+    await mail({}, lead)
+    await cancel(MAIL, "not needed", lead)
+    await sent()
+    const reg = await owner("POST", "/v1/agents", {
+      id: "team:adopted",
+      session: "ses_run1",
+    })
+    expect(reg.status).toBe(201)
+    await turn("ended")
+    const out = await sent()
+    expect(of(out, "remove")).toEqual([])
+    expect(await agents()).toContain("team:adopted")
+  })
+})
+
 describe("a run whose session is deleted in OpenCode", () => {
   test("ends at once: cancelled, no failure and no alert; its place is free, and its starter is told", async () => {
     await mail({}, lead)
@@ -586,6 +915,28 @@ describe("a run whose session is deleted in OpenCode", () => {
     t.server.tick()
     expect(await run_(MAIL)).toMatchObject({ state: "cancelled", reason: GONE })
     expect(await inbox()).toEqual([])
+  })
+
+  // (the review before 1.6.8: it failed, with an alert)
+  test("before the run was registered in it", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await as(lead, "POST", "/v1/jobs/mail/run", {})
+    const [spawn] = (await instructions(t, HOST)).filter(
+      (i: any) => i.type === "spawn",
+    )
+    await report(t, HOST, [
+      { type: "session.created", session: "ses_brief", directory: "/work" },
+      { type: "ack", id: spawn.id, ok: true, result: { session: "ses_brief" } },
+      { type: "session.deleted", session: "ses_brief" },
+    ])
+    t.server.tick()
+    expect(await run_(MAIL)).toMatchObject({ state: "cancelled", reason: GONE })
+    expect(await history("run.failed")).toEqual([])
+    expect(await inbox()).toEqual([])
+    t.clock.advance(2 * SEC)
+    expect(typed(await sent())).toEqual([
+      `[autocode] run ${MAIL} was cancelled`,
+    ])
   })
 
   test("another session's deletion ends no run", async () => {

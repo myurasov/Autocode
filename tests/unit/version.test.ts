@@ -117,6 +117,20 @@ describe("the version", () => {
     expect(VERSION).toBe(`${RELEASE}-dev`)
   })
 
+  // (1.6.8: five of them had stayed at 1.6.7)
+  test("every package file says the release", async () => {
+    const root = resolve(import.meta.dir, "../..")
+    const read = async (file: string) =>
+      JSON.parse(await readFile(join(root, file), "utf8"))
+    for (const part of ["", "cli/", "plugin/", "server/", "shared/", "web/"])
+      expect((await read(`${part}package.json`)).version, part).toBe(RELEASE)
+    const lock = await read("web/package-lock.json")
+    expect([lock.version, lock.packages[""].version]).toEqual([
+      RELEASE,
+      RELEASE,
+    ])
+  })
+
   // The owner, 2026-11-17: "make opencode 2.3 base minumum supported
   // versiobn".
   test("OpenCode's minimum is 2.3.0; only a plain release number below it is too old", () => {

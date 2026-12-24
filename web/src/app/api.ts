@@ -451,7 +451,7 @@ export interface Run {
   cost: number;
   started: string;
   ended: string | null;
-  // a failed run's session, kept until the owner deletes it
+  // a failed run's session is there, and is no agent's
   session_kept: boolean;
   // when Autocode deletes it (1.6.7); null: not by itself
   session_until?: string | null;
@@ -928,16 +928,18 @@ export class Api {
     ).run;
   }
 
-  // Ends a run now, with no result (1.6.8); `text`: why.
-  async cancelRun(id: string, text?: string): Promise<Run> {
-    return (
-      await this.call(
-        this.http.post<{ run: Run }>(
-          `/v1/runs/${path(id)}/cancel`,
-          text ? { text } : {},
-        ),
-      )
-    ).run;
+  // Ends a run now, with no result (1.6.8); `text`: why. `session_agent`:
+  // another agent has its session by now, which goes on.
+  cancelRun(
+    id: string,
+    text?: string,
+  ): Promise<{ run: Run; session_agent?: string }> {
+    return this.call(
+      this.http.post<{ run: Run; session_agent?: string }>(
+        `/v1/runs/${path(id)}/cancel`,
+        text ? { text } : {},
+      ),
+    );
   }
 
   // Deletes a failed run's kept session.

@@ -256,11 +256,23 @@ async function openTab(page: Page, tab: string) {
   await expect(page.locator(`#frame ${LOADED[tab]}`).first()).toBeVisible()
 }
 
+// The version that the header shows, as the server says it. (Not written out
+// here: it was forgotten at a release, 1.6.8.)
+async function shownVersion() {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const { version } = await (await api.get("/v1/info")).json()
+  await api.dispose()
+  expect(version).toMatch(/^\d+\.\d+\.\d+-(dev|build\d+)$/)
+  return `v${version}`
+}
+
 test("admin: Agents shows smoke:agent under machine smoke, Hosts its host", async ({
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header h1")).toHaveText("Autocode v1.6.7-dev")
+  await expect(page.locator("header h1")).toHaveText(
+    `Autocode ${await shownVersion()}`,
+  )
   await expect(page.locator("header .who")).toHaveText("admin")
   await expect(page.locator("nav a")).toHaveText([
     "Hosts",
@@ -6050,9 +6062,10 @@ test("layout: the header shows the favicon before the title", async ({
   const icon = title.locator("svg.logo")
   await expect(icon).toBeVisible()
   await expect(icon).toHaveAttribute("aria-hidden", "true")
-  await expect(title).toHaveText("Autocode v1.6.7-dev")
+  const words = `Autocode ${await shownVersion()}`
+  await expect(title).toHaveText(words)
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
-    "Autocode v1.6.7-dev",
+    words,
   )
   // The same triangle as the favicon.
   const href = await page.locator('link[rel="icon"]').getAttribute("href")
@@ -6512,7 +6525,7 @@ test("the header shows v before the version; the title stays Autocode", async ({
   page,
 }) => {
   await signIn(page, admin)
-  await expect(page.locator("header .server")).toHaveText("v1.6.7-dev")
+  await expect(page.locator("header .server")).toHaveText(await shownVersion())
   for (const tab of TABS) {
     await openTab(page, tab)
     await expect(page).toHaveTitle("Autocode")

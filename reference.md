@@ -1727,7 +1727,7 @@ spend three ways: by kind, by Subagents, and by what started the turn.
 | `message` | a prompt that carried a message, and no wake |
 | `owner` | something typed into the session: by you in the TUI, or by another program; also a goal (`/goal`) and each round of it (1.6.7) |
 | `compaction` | the notice before a compaction, or `compaction done`; a compaction's own cost counts here too |
-| `job` | the result or the failure of a job's run |
+| `job` | the result or the failure of a job's run, or the word that it was cancelled or stopped |
 | `ask` | an ask that was answered or closed, or an ask sent to the agent to answer |
 | `retry` | a retry after a failed turn, or the resume prompt after a cut one |
 | `run` | no turn of the agent's session: the steps of its jobs' runs, which count for it |
@@ -1930,7 +1930,8 @@ conversation.
 A job is a saved task for a fresh agent: a prompt, a model, a host and a trigger. Each run of it is a new session on
 that host. For as long as the run lasts, the session is an agent, registered under the run's ID: the job's name and
 its start minute in UTC, like `daily-report:2026-11-08T17:00`. A further run that starts in the same minute, of a
-job with several runs at a time, has `.2`, `.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`.
+job with several runs at a time, has `.2`, `.3` and so on at its end, like `daily-report:2026-11-08T17:00.2`. So has
+one that takes the place of a cancelled run in the same minute.
 
 ### Define a Job
 
@@ -2000,9 +2001,9 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
   run that is starting counts as running. The list has nothing else of a job but its name and description:
   `autocode_me action=job_show job=NAME` shows one whole (1.6.7), with every setting and its prompt.
 - `autocode job list` and the Jobs tab say how many of such a job's runs are running: `2 of 3 running`.
-- **A job with one run at a time starts at most one run a minute.** A second start in the minute of an earlier run
-  is refused (`job_busy`), or skipped for the schedule, also after that run has ended. A job with several runs
-  at a time has no such wait.
+- **A job with one run at a time starts at most one run a minute,** cancelled ones not counted. A second start in the
+  minute of an earlier run is refused (`job_busy`), or skipped for the schedule, also after that run has ended. A
+  job with several runs at a time has no such wait.
 - Through 1.5.4 every job had one run at a time.
 
 A run whose host is offline waits for it, up to its time limit. An unloaded folder is loaded again as described in
@@ -2051,12 +2052,18 @@ turn. That turn is the run's last turn, and it should end right away: the tool's
 job cancel RUN [--text WHY]`. An agent cancels a run that it started, or one of a job that it set, with
 `autocode_me action=cancel id=RUN text=WHY`.
 
-- The run ends at once, in the state `cancelled`, and its place in the job is free. It has no result. It does not
-  count as failed, so you get no alert.
-- Its session is interrupted, its Subagents first, and that stop is checked like the one above. Then the session is
-  deleted, unless the job has `--keep-session`.
+- The run ends at once, in the state `cancelled`, and its place in the job is free. A job with one run at a time can
+  start the next one in the same minute. The cancelled run has no result.
+- It does not count as failed, so there is no alert of a failure. When the run's result goes to you, your Inbox says
+  that the run was cancelled, unless you cancelled it yourself.
+- Its session is interrupted, its Subagents first, and that stop is checked like the one above. When its machine is
+  offline, the interrupt waits until it is back. Then the session is deleted, unless the job has `--keep-session`.
+- **When another agent has the session by then, it goes on.** That is so after the run's own agent was unregistered
+  and the session registered under another ID. Nothing in it is stopped or deleted, and the answer names that
+  agent. A session whose run was unregistered while it worked, and that is nobody's, is stopped but not deleted.
 - The one that waits for the result gets `run ID was cancelled`, with who did it, why, and what the run cost. Who
   cancelled it is not told. The list of runs has who and why as the reason.
+- An ask that the run was to answer goes to you.
 - Runs that the cancelled run had started go on. Cancel them too if they are not wanted.
 - **When you delete the session of a run in OpenCode while it works, the run is cancelled as well.** The reason is `its
   session was deleted in OpenCode`. Through 1.6.7 such a run counted as running until its time limit, and then
@@ -2140,8 +2147,12 @@ what was spent. Which row is decided when the run starts:
   - **`autocode_me action=status` lists the agent's runs of today: each one's state, what it spent today, its
     whole cost when that is more, and its model and effort.** `autocode me --json` has them as
     `cost.runs_today`, with `today_usd` and `cost` for each. Listed are the runs that spent something today,
-    started or ended today, or still work: newest first, at most the 200 newest. Up to that number the
-    `today_usd` add up to `runs_today_usd`. An agent sees only the runs whose cost counts for it.
+    started or ended today, or still work: first the ones that work, then the others, each newest first, 200 at
+    most. Up to that number the `today_usd` add up to `runs_today_usd`. An agent sees only the runs whose cost
+    counts for it. The status itself shows every run that works, up to 50, and the newest of the others while
+    there are fewer than 12 lines.
+  - **The runs that it started of another agent's job** are not in that list, since their cost counts for that
+    agent. The status names the ones that work, by their IDs (1.6.8; `runs_started` in `autocode me --json`).
   - **A run that still works says its cap too** (`run_usd` in the list): what it spent so far, of how much.
     The cap is the job's as it is now. A run past it is stopped when a turn of it ends.
   - **Inside a run, the same status says what the run spent so far and its cap** (`cost.run`). A run's steps
@@ -2545,10 +2556,10 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `no_answer` | `model`: the plugin on the agent's machine did not answer in 15 seconds. See [Changing an Agent's Model](#changing-an-agents-model). The list of an agent's models: it did not answer in 10 seconds |
 | `models_unknown` | the list of an agent's models (`GET /v1/agents/{id}/models`): the plugin on the agent's machine is older than 1.4.4, or it could not read OpenCode's list there (no model listed, no such session, no answer from OpenCode in time). The reason says which |
 | `no_job`, `no_run` | there is no job or run of that name |
-| `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already. The reason says which |
+| `job_busy` | as many of the job's runs are running as it allows (`--max-runs`; one unless the job says more), or a job with one run at a time started a run in this minute already, one that was not cancelled. The reason says which |
 | `run_running` | `job delete-session`: the run is still running |
 | `run_over` | `job cancel`, or `action=cancel`: the run has ended already. The reason says how and when |
-| `no_session`, `no_host` | `job delete-session`: the run has no kept session; its host is no longer known |
+| `no_session`, `no_host` | `job delete-session`: the run has no kept session, or it is an agent's by now; its host is no longer known |
 | `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken, once the agent could have read this |
 | `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
@@ -3656,7 +3667,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 |---|---|
 | An agent seems to ignore Autocode | Ask it to load the `autocode` skill, or to call `autocode_me action=help` |
 | A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn. Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
-| An agent or a run spends too much | See [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent, or stops one run by its ID |
+| An agent or a run spends too much | A run: cancel it, see [How a Run Ends](#how-a-run-ends). An agent: see [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |
 | A session's context grows without end | Is `agent.compact_at` `off` for it? `autocode settings --agent AGENT` shows it. Otherwise look in History: `session.compact.failed` says that OpenCode could not compact it, and why. A turn that never ends was not compacted through 1.6.3; from 1.6.4 it is told again three times and then compacted in its middle (`session.compacted` with `forced: true`) |

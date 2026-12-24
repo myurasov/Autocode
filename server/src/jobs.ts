@@ -339,7 +339,12 @@ export class Jobs {
       cost: r.cost ?? 0,
       started: iso(r.started_at),
       ended: iso(r.ended_at),
-      session_kept: r.state === "failed" && !!r.session_id && !r.removed,
+      // (not one that is an agent's now: 1.6.8)
+      session_kept:
+        r.state === "failed" &&
+        !!r.session_id &&
+        !r.removed &&
+        !this.takenBy(r),
       // when Autocode deletes it (1.6.7); null: not by itself
       session_until: r.state === "failed" && !r.removed ? iso(r.drop_at) : null,
       // when Autocode stopped its session, which worked on after the run's
@@ -787,6 +792,31 @@ export class Jobs {
       .all(job) as any[]
   }
 
+  /*
+   * The runs at work that an agent started and whose cost counts for
+   * another (1.6.8): runs of another agent's job, and for a run all that it
+   * started. It may cancel them, and its runs of today (costs.ts) lack them.
+   */
+  startedElsewhere(agent: string) {
+    return (
+      this.db
+        .query(
+          "SELECT id, job, state, started_at, bill_to FROM runs " +
+            "WHERE state IN ('starting', 'running') AND started_by = ? " +
+            "AND COALESCE(how, 'agent') = 'agent' " +
+            "AND COALESCE(bill_to, '') != ? " +
+            "ORDER BY started_at DESC, id DESC",
+        )
+        .all(agent, agent) as any[]
+    ).map((r) => ({
+      id: r.id,
+      job: r.job,
+      state: r.state,
+      started: iso(r.started_at),
+      bill_to: r.bill_to ?? `job:${r.job}`,
+    }))
+  }
+
   // Whether a job can take a run now (an ask routed to it, tier 0d): it
   // has a free place, of its max_runs.
   idle(job: string): boolean {
@@ -800,8 +830,8 @@ export class Jobs {
    * as it allows (max_runs; 1 unless the job says more), except a
    * scheduled one, which is recorded as skipped. A run's ID is its job and
    * its start to the minute. A job with one run at a time starts one run
-   * a minute at most; with several, a further run of the same minute has
-   * `.2`, `.3` at its ID's end.
+   * a minute at most, cancelled ones not counted (1.6.8); a further run of
+   * the same minute has `.2`, `.3` at its ID's end.
    */
   start(
     nameInput: unknown,
@@ -855,24 +885,30 @@ export class Jobs {
         409,
       )
     }
+    // the first run of a minute has the minute alone; then .2, .3
+    let id = minute
+    let last: string | null = null
+    for (let n = 2; ; n++) {
+      const run = this.runRow(id)
+      if (!run) break
+      if (run.state !== "cancelled") last = id
+      id = `${minute}.${n}`
+    }
     /*
      * A job with one run at a time starts one run a minute at most, as
      * through 1.5.4 (the review before 1.6.0: that was a brake; an ask
      * routed to a job whose session cannot start gave one failed run and
-     * one alert a minute, not one for each ask).
+     * one alert a minute, not one for each ask). One that was cancelled
+     * does not count (1.6.8): somebody wants another in its place now.
      */
-    if (most === 1 && this.runRow(minute)) {
-      if (how === "schedule") return skip(`${minute} was started this minute`)
+    if (most === 1 && last) {
+      if (how === "schedule") return skip(`${last} was started this minute`)
       throw new AutocodeError(
         "job_busy",
-        `a run ${minute} was started this minute; try again in a minute`,
+        `a run ${last} was started this minute; try again in a minute`,
         409,
       )
     }
-    // with several at a time: the first run of a minute has the minute
-    // alone; then .2, .3
-    let id = minute
-    for (let n = 2; this.runRow(id); n++) id = `${minute}.${n}`
     this.db
       .query(
         `INSERT INTO runs (id, job, started_by, how, extra, state,
@@ -1057,10 +1093,14 @@ export class Jobs {
           this.db
             .query("UPDATE runs SET session_id = ? WHERE id = ?")
             .run(session, run.id)
-          this.fail(
-            this.runRow(run.id),
-            `could not register: ${(err as Error).message}`,
-          )
+          // (somebody deleted it as soon as it was there: 1.6.8)
+          if (this.deleted(session))
+            this.cancelled(this.runRow(run.id), null, SESSION_GONE)
+          else
+            this.fail(
+              this.runRow(run.id),
+              `could not register: ${(err as Error).message}`,
+            )
           continue
         }
         this.db
@@ -1156,6 +1196,44 @@ export class Jobs {
     }
   }
 
+  // Whether a session was deleted in OpenCode, as far as is known.
+  private deleted(session: string): boolean {
+    const row = this.db
+      .query("SELECT deleted_at FROM sessions WHERE id = ?")
+      .get(session) as { deleted_at: number | null } | null
+    return !!row?.deleted_at
+  }
+
+  /*
+   * The agent, not the run itself, that has the run's session now: the
+   * run's own was unregistered while it worked, or after its end, and the
+   * session registered under another ID, by the owner or by itself. It is
+   * that agent's: a run's end deletes nothing of another's (the review
+   * before 1.6.8: cancelling such a run deleted the agent's session).
+   */
+  private takenBy(run: any): string | null {
+    const agent = run.session_id ? this.d.agentOf(run.session_id) : undefined
+    return agent && agent !== run.id ? agent : null
+  }
+
+  // Whether a run that is not over holds its session: it is registered in
+  // it, or was not registered yet. Its agent may have been unregistered,
+  // or its ID moved to another session, while it worked.
+  private holds(run: any): boolean {
+    return run.state === "starting" || this.sessionOf(run.id) === run.session_id
+  }
+
+  // The session that a run's ID is registered in.
+  private sessionOf(run: string): string | null {
+    return (
+      (
+        this.db
+          .query("SELECT session_id FROM agents WHERE id = ?")
+          .get(run) as { session_id: string } | null
+      )?.session_id ?? null
+    )
+  }
+
   // The host of a run's session (where it was spawned).
   private hostOf(run: any, job: any): string | null {
     return (
@@ -1218,9 +1296,10 @@ export class Jobs {
     if (run) this.fail(run, reason)
   }
 
+  // (one that is another agent's by now stays: 1.6.8)
   private removeSession(run: any) {
     const host = this.hostOf(run, this.row(run.job))
-    if (host && run.session_id)
+    if (host && run.session_id && !this.takenBy(run))
       this.d.enqueue(host, "remove", { session: run.session_id })
     this.gone(run.id)
   }
@@ -1665,8 +1744,11 @@ export class Jobs {
     const cost = this.d.spent(run.id)
     const now = this.d.now()
     // how long its session is kept, for the owner to look at (1.6.7); null:
-    // until it is deleted by hand, as the job keeps its sessions
-    const keep = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
+    // until it is deleted by hand, as the job keeps its sessions. One that
+    // the run does not hold any more is not deleted at once (1.6.8); one
+    // that is another agent's loses its end at the next pass (dropSessions)
+    const time = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
+    const keep = time === 0 && !this.holds(run) ? null : time
     const until = keep ? now + keep : null
     this.db
       .query(
@@ -1687,21 +1769,24 @@ export class Jobs {
         )
       } catch {}
     const session = this.runRow(run.id)?.session_id
+    const other = this.takenBy(run)
     const by = `with autocode job delete-session ${run.id}`
     this.d.alert(
       `Run ${run.id} failed: ${reason}`,
       !session
         ? "No session was made."
-        : keep === 0
-          ? "Its session is deleted (agent.run_keep_failed is 0)."
-          : until
-            ? `Its session ${session} is kept until ` +
-              `${localTime(until, this.d.tz())} for you to look at, then ` +
-              "Autocode deletes it (agent.run_keep_failed). Type into the " +
-              "session to keep it, or delete it now on the Jobs page or " +
-              `${by}.`
-            : `Its session ${session} is kept for you to look at; delete ` +
-              `it on the Jobs page or ${by}.`,
+        : other
+          ? `Its session ${session} is the agent ${other} now, and stays.`
+          : keep === 0
+            ? "Its session is deleted (agent.run_keep_failed is 0)."
+            : until
+              ? `Its session ${session} is kept until ` +
+                `${localTime(until, this.d.tz())} for you to look at, then ` +
+                "Autocode deletes it (agent.run_keep_failed). Type into the " +
+                "session to keep it, or delete it now on the Jobs page or " +
+                `${by}.`
+              : `Its session ${session} is kept for you to look at; delete ` +
+                `it on the Jobs page or ${by}.`,
     )
     this.end(run, keep === 0, stopped)
   }
@@ -1711,7 +1796,8 @@ export class Jobs {
    * "message autocode engineer to implement that", of "a way to end a run
    * without waiting out its time limit"). The owner cancels any; an agent
    * (`by`) one that it started, and one whose cost counts for it: a run of
-   * a job that it set, whoever started that. An agent says why.
+   * a job that it set, whoever started that. An agent says why. The answer
+   * names the agent that has the run's session now, when another has.
    */
   cancel(id: string, by: string, body: any) {
     const b = body ?? {}
@@ -1760,7 +1846,11 @@ export class Jobs {
       )
     }
     this.cancelled(run, by, why)
-    return this.runView(this.runRow(run.id))
+    const other = this.takenBy(run)
+    return {
+      run: this.runView(this.runRow(run.id)),
+      ...(other ? { session_agent: other } : {}),
+    }
   }
 
   /*
@@ -1789,7 +1879,8 @@ export class Jobs {
    * destination is told, but for the one who cancelled it. The session of
    * a cancelled run is interrupted, its Subagents first, and then goes as a
    * succeeded run's does (`end`); a session that its host has not been
-   * asked for, or not fetched the word of, is not made.
+   * asked for, or not fetched the word of, is not made. One that is
+   * another agent's by now goes on (takenBy).
    */
   private cancelled(run: any, by: string | null, why: string) {
     const job = this.row(run.job)
@@ -1821,11 +1912,11 @@ export class Jobs {
     } catch {}
     if (!run.session_id && run.instruction_id) this.d.unsend(run.instruction_id)
     const host = this.hostOf(run, job)
-    // (one that the host does not take within the minute is dropped, and
-    // sent again when a turn still runs there: lastTurns)
-    if (by && host && run.session_id)
-      this.d.enqueue(host, "interrupt", { session: run.session_id }, STOP_AGAIN)
-    this.end(run, !!by && this.deletes(run, job), !!by)
+    // (it waits for a host that is offline, as the one at the time limit
+    // does: it is the first try, and a second alerts the owner)
+    const stopped = !!by && !!host && !!run.session_id && !this.takenBy(run)
+    if (stopped) this.d.enqueue(host, "interrupt", { session: run.session_id })
+    this.end(run, !!by && this.deletes(run, job), stopped)
     if (!by) this.gone(run.id)
   }
 
@@ -1836,6 +1927,11 @@ export class Jobs {
    * in its session is the run's last turn (1.6.6, lastTurns): the plugin
    * keeps the session until that turn ends, so it is not told of the
    * un-registration yet. `stopped`: the session was interrupted just now.
+   *
+   * What is removed is a session that the run holds (1.6.8, the review):
+   * not one whose agent was unregistered while the run worked, in which
+   * somebody may go on. When another agent has it, nothing there is the
+   * run's any more; only the turn that was interrupted is watched.
    */
   private end(run: any, remove: boolean, stopped = false) {
     const r = this.runRow(run.id)
@@ -1851,23 +1947,24 @@ export class Jobs {
           )
           .get(r.session_id) as any
       )?.busy
+    const goes = remove && this.holds(run)
     // only while the ID is the run's (another session may hold it)
-    const holder = (
-      this.db
-        .query("SELECT session_id FROM agents WHERE id = ?")
-        .get(run.id) as any
-    )?.session_id
-    if (holder && holder === r?.session_id) {
+    const holder = this.sessionOf(run.id)
+    if (holder && holder === r?.session_id)
       try {
         this.d.unregister(run.id, busy)
       } catch {}
+    // an ask is sent to its run when that starts: it is there also when
+    // the run was never registered (1.6.8, the review)
+    if (!holder || holder === r?.session_id)
       try {
         this.d.released(run.id)
       } catch {}
-    }
     if (!r?.session_id) return
+    const other = this.takenBy(r)
+    if (other && !stopped) return
     // its prompt, or a compaction, may still wait for its host (1.6.7)
-    this.d.takeBack(r.session_id)
+    if (!other) this.d.takeBack(r.session_id)
     if (busy) {
       const now = this.d.now()
       this.db
@@ -1876,13 +1973,13 @@ export class Jobs {
             "stop_tries = ?, stop_tried_at = ?, stopped_at = ? WHERE id = ?",
         )
         .run(
-          remove ? 1 : 0,
+          goes ? 1 : 0,
           stopped ? 1 : 0,
           stopped ? now : null,
           stopped ? now : null,
           run.id,
         )
-    } else if (remove) this.removeSession(r)
+    } else if (goes) this.removeSession(r)
   }
 
   // The owner deletes a kept failed run's session.
@@ -1899,6 +1996,14 @@ export class Jobs {
       throw new AutocodeError(
         "no_session",
         `run ${id} has no session kept`,
+        409,
+      )
+    const other = this.takenBy(run)
+    if (other)
+      throw new AutocodeError(
+        "no_session",
+        `the session of run ${id} is the agent ${other} now: it is not ` +
+          "the run's to delete",
         409,
       )
     const host = this.hostOf(run, this.row(run.job))

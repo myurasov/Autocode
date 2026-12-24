@@ -671,6 +671,30 @@ describe("owner commands", () => {
     expect(again.code).toBe(1)
     expect(again.stderr).toContain(`the run ${ids[1]} is over`)
     expect((await cli(["job", "cancel"], asAdmin())).code).toBe(2)
+    // another agent has the run's session by now (the review)
+    const three = JSON.parse(
+      (await cli(["job", "run", "long", "--json"], asAdmin())).stdout,
+    ).id
+    const holder = t.server.db
+      .query("SELECT session_id FROM agents WHERE id = 'kaggle:lead'")
+      .get() as { session_id: string }
+    t.server.db
+      .query("UPDATE runs SET state = 'running', session_id = ? WHERE id = ?")
+      .run(holder.session_id, three)
+    expect((await cli(["job", "cancel", three], asAdmin())).stdout.trim()).toBe(
+      `cancelled run ${three} ($0.00 so far); its session is the agent ` +
+        "kaggle:lead now, and goes on",
+    )
+    // (the review: `job run` had lost its description to `job cancel`)
+    expect((await cli(["--help"], asAdmin())).stdout).toContain(
+      [
+        "  job run NAME [--text TEXT]",
+        "                             start a run now",
+        "  job cancel RUN [--text WHY]",
+        "                             end a run now, with no result",
+        "  job runs [NAME] ",
+      ].join("\n"),
+    )
     expect((await cli(["job", "delete", "long"], asAdmin())).code).toBe(0)
   })
 

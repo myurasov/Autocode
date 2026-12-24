@@ -1897,6 +1897,9 @@ export async function startServer(
                 // the messages waiting for a prompt, a steer or a read
                 waiting: messages.waiting(agent),
                 locks: locks.of(agent),
+                // the runs that work which it started, and whose cost
+                // counts for another (1.6.8); its own are in cost
+                runs_started: jobs.startedElsewhere(agent),
                 asks: asks.of(agent),
                 // its open messages and reports in the owner's Inbox, which
                 // it may close once they no longer matter (1.1.0-rc4)
@@ -2060,10 +2063,10 @@ export async function startServer(
         "say}: it is over at once (state cancelled, no failure), and its " +
         "session is interrupted; the owner any run, an agent one that it " +
         "started or whose job it set (403 forbidden: another's; 409 " +
-        "run_over)",
-      handler: async ({ caller, params, body }) => ({
-        run: jobs.cancel(String(params.id), actor(caller), await body()),
-      }),
+        "run_over); session_agent: another agent has the session now, " +
+        "which goes on",
+      handler: async ({ caller, params, body }) =>
+        jobs.cancel(String(params.id), actor(caller), await body()),
     },
     {
       method: "DELETE",

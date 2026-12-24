@@ -541,8 +541,13 @@ export class JobsPage {
     );
     if (text === null) return;
     await this.act(async () => {
-      await this.api.cancelRun(run.id, text.trim() || undefined);
-      return `Cancelled run ${run.id}.`;
+      const over = await this.api.cancelRun(run.id, text.trim() || undefined);
+      return (
+        `Cancelled run ${run.id}.` +
+        (over.session_agent
+          ? ` Its session is the agent ${over.session_agent} now, which goes on.`
+          : '')
+      );
     });
     await this.refresh();
   }

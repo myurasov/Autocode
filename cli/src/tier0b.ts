@@ -550,12 +550,15 @@ export async function job(args: Parsed): Promise<number> {
       `/v1/runs/${enc(name)}/cancel`,
       f.text ? { text: f.text } : {},
     )
+    // (another agent has its session by now: that goes on)
+    const other = res.session_agent
     print(
       args,
-      res.run,
+      other ? { ...res.run, session_agent: other } : res.run,
       () =>
         `cancelled run ${res.run.id} ` +
-        `($${Number(res.run.cost ?? 0).toFixed(2)} so far)`,
+        `($${Number(res.run.cost ?? 0).toFixed(2)} so far)` +
+        (other ? `; its session is the agent ${other} now, and goes on` : ""),
     )
     return 0
   }

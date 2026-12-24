@@ -382,6 +382,21 @@ describe("autocode_me cancel", () => {
     ])
   })
 
+  // (the review before 1.6.8: another agent has the session by then)
+  test("a session that is another agent's by now goes on, and the answer says so", async () => {
+    const call = (async () => ({
+      run: { id: "mail:1", state: "cancelled", cost: 0.5 },
+      session_agent: "team:adopted",
+    })) as any
+    expect(
+      await runMe({ action: "cancel", id: "mail:1", text: "x" } as any, call),
+    ).toBe(
+      "Cancelled run mail:1: its place is free, and no result of it comes. " +
+        "Its session is the agent team:adopted now, which goes on. It cost " +
+        "$0.50 so far.",
+    )
+  })
+
   test("without the ID or the reason it says what is missing", async () => {
     const none = (async () => {
       throw new Error("no call")
@@ -814,7 +829,8 @@ describe("the guide's jobs part", () => {
       // with one run at a time)
       "With several at a time, a further run of the same minute has " +
         "`.2`, `.3` at the end of its ID; with one at a time, a second " +
-        "start in the same minute is refused.",
+        "start in the same minute is refused, unless the first was " +
+        "cancelled.",
       "Runs of one job work in the same folder at the same time",
       "`opencode_agent`, `keep_session`, `max_runs`, `description`",
       "autocode_me action=finish result=",
