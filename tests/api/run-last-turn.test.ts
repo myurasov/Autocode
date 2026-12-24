@@ -761,6 +761,73 @@ describe("a kept session after its run's end", () => {
     expect((await history("run.stopped")).length).toBe(1)
   })
 
+  // The second review: a run may have asked for the compaction itself.
+  test("a compaction does not make the session somebody's: what begins by itself after it is stopped", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "compaction" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([])
+    await turnEnds("succeeded")
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([{ session: "ses_run1" }])
+    expect((await run_()).taken).toBeUndefined()
+  })
+
+  // The second review: an interrupt that the host had not taken yet was
+  // handed out after the turn that it was for, and hit the owner's.
+  test("an interrupt that is still on its way is taken back when somebody's turn starts", async () => {
+    await kept()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1", by: "notice" },
+      { type: "turn.ended", session: "ses_run1", outcome: "succeeded" },
+      { type: "turn.started", session: "ses_run1", by: "user", prompt: "p1" },
+    ])
+    expect(of(await sent(), "interrupt")).toEqual([])
+    t.clock.advance(5 * MIN)
+    expect(of(await sent(), "interrupt")).toEqual([])
+    // so is one that was fetched and never answered: it does not come again
+    await turnEnds("succeeded")
+  })
+
+  test("a run that was cancelled, or failed at its time limit, while its host was away: the interrupt does not hit the turn that somebody typed there meanwhile", async () => {
+    for (const how of ["cancel", "limit"]) {
+      const session = `ses_run${spawned + 1}`
+      await owner("PUT", "/v1/jobs/mail", {
+        ...JOB,
+        timeout: "10m",
+        delete_session: false,
+      })
+      const { id } = (await owner("POST", "/v1/jobs/mail/run")).body.run
+      await sent()
+      await sent()
+      await report(t, HOST, [{ type: "turn.started", session }])
+      t.clock.advance(2 * MIN)
+      t.server.maintenance()
+      if (how === "cancel")
+        await owner("POST", `/v1/runs/${encodeURIComponent(id)}/cancel`, {})
+      else t.clock.advance(10 * MIN)
+      t.server.tick()
+      expect((await run_()).state).toBe(
+        how === "cancel" ? "cancelled" : "failed",
+      )
+      // the host is back: what happened there comes with its first events
+      await hello(t, HOST)
+      await report(t, HOST, [
+        { type: "turn.ended", session, outcome: "succeeded" },
+        { type: "turn.started", session, by: "user", prompt: "p1" },
+      ])
+      expect(of(await sent(), "interrupt"), how).toEqual([])
+      t.clock.advance(5 * MIN)
+      expect(of(await sent(), "interrupt"), how).toEqual([])
+      await report(t, HOST, [
+        { type: "turn.ended", session, outcome: "succeeded" },
+      ])
+    }
+  })
+
   test("what somebody typed while the run still worked does not make the session theirs: the run's work after its end is stopped", async () => {
     await working({ delete_session: false })
     await turnEnds("interrupted")

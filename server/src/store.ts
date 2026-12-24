@@ -1318,17 +1318,13 @@ export const MIGRATIONS: string[] = [
    * 45 (1.6.9; seen live on 2026-12-24: the owner went on in an ended run's
    * session, and two turns of theirs were stopped as the run's work):
    * runs.taken_at, when somebody first typed into the run's session after
-   * the run's end. The session is theirs from then on. The kept sessions
-   * whose last turn is somebody's were taken by then.
+   * the run's end. The session is theirs from then on. Not for the sessions
+   * that somebody went on in before: no record tells their turns from the
+   * run's own (a run's first prompt counts as `owner` in turn_kind, and so
+   * do the turns that its work begins).
    */
   `
   ALTER TABLE runs ADD COLUMN taken_at INTEGER;
-  UPDATE runs SET taken_at = (
-    SELECT s.turn_started_at FROM sessions s
-    WHERE s.id = runs.session_id AND s.turn_kind = 'owner'
-      AND s.turn_started_at > runs.ended_at)
-  WHERE removed = 0 AND ended_at IS NOT NULL AND session_id IS NOT NULL
-    AND state IN ('succeeded', 'failed', 'cancelled');
   `,
 ]
 

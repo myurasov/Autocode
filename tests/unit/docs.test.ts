@@ -1778,7 +1778,8 @@ test("the reference says how long a failed run's session is kept, how to keep on
     'On a host that is marked "no shell values" the plugin cannot look ' +
       "into the session, so it stays",
     "Nor is the session deleted after its day. A goal that you set " +
-      "(`/goal`) and a compaction that you ask for count as typed.",
+      "(`/goal`) counts as a prompt. A compaction that you ask for is left " +
+      "alone as well, but only a prompt makes the session yours.",
     "also a goal (`/goal`) and each round of it (1.6.7) |",
     "A job with `--keep-session` keeps the sessions of its failed runs too.",
     "**At the upgrade to 1.6.7** the sessions of runs that failed more " +

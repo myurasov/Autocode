@@ -550,10 +550,10 @@ export async function startServer(
       return "other"
     }
   }
-  hosts.onTurnStarted = (session, cause, kind, typed) => {
+  hosts.onTurnStarted = (session, cause, kind, asked) => {
     // 1.6.6: in an ended run's session a turn that nobody typed is stopped
     try {
-      jobs.turnStartedIn(session, typed)
+      jobs.turnStartedIn(session, asked)
     } catch {}
     wakeStats.turnStarted(cause)
     const run = runOf(session)
@@ -1107,6 +1107,7 @@ export async function startServer(
         ),
       ),
     takeBack: (session) => hosts.takeBack(session),
+    takeBackStop: (session) => hosts.takeBackStop(session),
     keepFailed: (runId) => {
       const { values } = resolveSettings(settings.layers(), runId)
       const keep = String(values["agent.run_keep_failed"])

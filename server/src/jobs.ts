@@ -108,6 +108,8 @@ export interface JobsDeps {
   // the prompts and the compactions that wait for a session's host are not
   // sent any more
   takeBack: (session: string) => void
+  // nor an interrupt that was for a run's own turn (1.6.9)
+  takeBackStop: (session: string) => void
   // an instruction that its host has not fetched is not sent any more
   unsend: (instruction: string) => void
   // agent.run_keep_failed for a run's ID, in milliseconds; null: forever
@@ -1418,19 +1420,21 @@ export class Jobs {
    * A turn began in a session (1.6.6, the review: a kept session was
    * watched by nothing once its last turn had ended). In the session of a
    * run that has ended, which is kept and no agent's:
-   * - a turn that somebody typed (`typed`: a prompt that is not
-   *   Autocode's, or a compaction asked for) is theirs. A last turn that
-   *   still counted as running ended without its end being said.
-   * - from then on the session is theirs (runs.taken_at, 1.6.9): a turn
-   *   that begins by itself later is their work going on, and is left
-   *   alone. Through 1.6.8 it was stopped, with the Subagents that they
-   *   had started.
+   * - a turn that somebody typed (`asked`: a prompt that is not Autocode's
+   *   goes into it), and a compaction asked for, are left alone. A last
+   *   turn that still counted as running ended without its end being said.
+   * - from the first one that somebody typed the session is theirs
+   *   (runs.taken_at, 1.6.9): a turn that begins by itself later is their
+   *   work going on, and is left alone. Through 1.6.8 it was stopped, with
+   *   the Subagents that they had started. An interrupt of the run's own
+   *   turn that has not been carried out yet would hit theirs: it is taken
+   *   back. (Not from a compaction on: the run may have asked for that.)
    * - any other turn is the run's work going on by itself: the end of a
    *   command it left in the background, a Subagent's result, a turn that
    *   OpenCode resumed, a prompt of Autocode's that was on its way. It is
    *   stopped at once, whatever agent.run_stop_after says: the run is over.
    */
-  turnStartedIn(session: string, typed: boolean) {
+  turnStartedIn(session: string, asked?: "typed" | "compaction") {
     const run = this.db
       .query(
         "SELECT * FROM runs WHERE session_id = ? " +
@@ -1438,15 +1442,17 @@ export class Jobs {
       )
       .get(session) as any
     if (!run) return
-    if (typed) {
-      // it is theirs from here on: nor is it deleted by itself (1.6.7)
-      if (run.drop_at !== null || run.taken_at === null)
-        this.db
-          .query(
-            "UPDATE runs SET drop_at = NULL, " +
-              "taken_at = COALESCE(taken_at, ?) WHERE id = ?",
-          )
-          .run(this.d.now(), run.id)
+    if (asked) {
+      // nor is it deleted by itself (1.6.7)
+      if (run.drop_at !== null)
+        this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
+      if (asked === "typed") {
+        if (run.taken_at === null)
+          this.db
+            .query("UPDATE runs SET taken_at = ? WHERE id = ?")
+            .run(this.d.now(), run.id)
+        this.d.takeBackStop(session)
+      }
       if (run.turn_open) this.lastTurnEnded(run)
       return
     }

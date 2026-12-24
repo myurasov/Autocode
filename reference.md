@@ -2082,8 +2082,9 @@ a job with `--keep-session` keeps every session.
   `run.stopped` with `why: after its end`.
 - **From your first prompt on, Autocode stops nothing there any more** (1.6.9), also not the turns that begin by
   themselves later, such as with the result of a Subagent that you had it start. Nor is the session deleted after its
-  day. A goal that you set (`/goal`) and a compaction that you ask for count as typed. `autocode job runs NAME --json`
-  has the time as `taken`. Through 1.6.8 the turns that began by themselves were stopped all the same.
+  day. A goal that you set (`/goal`) counts as a prompt. A compaction that you ask for is left alone as well, but only
+  a prompt makes the session yours. `autocode job runs NAME --json` has the time as `taken`. Through 1.6.8 the turns
+  that began by themselves were stopped all the same.
 - A session that you register as an agent is that agent's from then on.
 
 **A run fails** in one of four ways:

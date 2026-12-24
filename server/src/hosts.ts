@@ -187,13 +187,13 @@ export class Hosts {
   // injection's ID; for a turn that OpenCode's own notice started, the
   // prompt of the turn before it), or null for the owner's (1.1.0).
   // `kind`: what started it, a cause's name (1.1.0-rc7).
-  // `typed` (1.6.6): somebody typed the prompt that started it (one that
-  // is not Autocode's), or asked for the compaction that it is.
+  // `asked` (1.6.6): "typed", a prompt that is not Autocode's goes into it;
+  // "compaction", it is one, which somebody or the session asked for.
   onTurnStarted: (
     session: string,
     cause: string | null,
     kind: string,
-    typed: boolean,
+    asked: "typed" | "compaction" | undefined,
   ) => void = () => {}
   /*
    * 1.6.4: OpenCode said that a compaction of an agent's session ended
@@ -962,7 +962,12 @@ export class Hosts {
       withTyped === true ||
       (by === "user" && prompted === null && !isAutocodePrompt(prompt))
     try {
-      this.onTurnStarted(session, cause, kind, typed || by === "compaction")
+      this.onTurnStarted(
+        session,
+        cause,
+        kind,
+        typed ? "typed" : by === "compaction" ? "compaction" : undefined,
+      )
     } catch {}
   }
 
@@ -1566,13 +1571,24 @@ export class Hosts {
   // more (1.6.7: the run that it was for has ended, and nothing of Autocode's
   // begins a turn there after that).
   takeBack(session: string) {
+    this.unsend(session, ["inject", "compact"])
+  }
+
+  // Nor is an interrupt of a run's own turn, once somebody goes on in its
+  // session (1.6.9): it would hit theirs.
+  takeBackStop(session: string) {
+    this.unsend(session, ["interrupt"])
+  }
+
+  private unsend(session: string, types: string[]) {
     this.db
       .query(
         "UPDATE instructions SET expires_at = ? " +
-          "WHERE type IN ('inject', 'compact') AND acked_at IS NULL " +
+          "WHERE type IN (SELECT value FROM json_each(?)) " +
+          "AND acked_at IS NULL " +
           "AND json_extract(payload, '$.session') = ?",
       )
-      .run(this.now(), session)
+      .run(this.now(), JSON.stringify(types), session)
   }
 
   /*

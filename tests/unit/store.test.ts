@@ -1778,63 +1778,23 @@ describe("store", () => {
 
   /*
    * 45 (1.6.9): the session of a run that is over is somebody's from the
-   * first turn that they typed there after its end. The sessions that
-   * somebody went on in before the update count, as far as their last turn
-   * says so.
+   * first turn that they typed there after its end. Of the runs there are
+   * nothing is guessed: their sessions' turn_kind says `owner` for the
+   * run's own work too (the second review).
    */
-  test("migration 45: runs.taken_at, with the kept sessions whose last turn is somebody's", () => {
+  test("migration 45: runs.taken_at, empty for every run there is", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 44))
     old.run(
-      "INSERT INTO hosts (id, machine, directory, instance, first_seen, " +
-        "last_seen) VALUES ('m:1', 'm', '/w', 'i', 1, 1)",
+      "INSERT INTO runs (id, job, started_by, state, started_at, ended_at) " +
+        "VALUES ('over', 'job', 'owner', 'succeeded', 10, 100)",
     )
-    const add = (
-      id: string,
-      kind: string | null,
-      at: number | null,
-      run: { state?: string; removed?: number; ended?: number | null } = {},
-    ) => {
-      old.run(
-        "INSERT INTO sessions (id, host_id, directory, created_at, " +
-          "last_seen, turn_kind, turn_started_at) " +
-          "VALUES (?, 'm:1', '/w', 1, 1, ?, ?)",
-        [`ses_${id}`, kind, at],
-      )
-      old.run(
-        "INSERT INTO runs (id, job, started_by, session_id, state, " +
-          "started_at, ended_at, removed) " +
-          "VALUES (?, 'job', 'owner', ?, ?, 10, ?, ?)",
-        [
-          id,
-          `ses_${id}`,
-          run.state ?? "succeeded",
-          run.ended === undefined ? 100 : run.ended,
-          run.removed ?? 0,
-        ],
-      )
-    }
-    add("theirs", "owner", 200)
-    add("theirs-failed", "owner", 300, { state: "failed" })
-    add("own", "other", 200)
-    add("typed-before-its-end", "owner", 50)
-    add("works", "owner", 200, { state: "running", ended: null })
-    add("removed", "owner", 200, { removed: 1 })
-    add("never", null, null)
     old.close()
     const db = openStore(path, MIGRATIONS.slice(0, 45))
     expect(schemaVersion(db)).toBe(45)
     expect(MIGRATIONS.length).toBe(45)
-    expect(
-      db
-        .query(
-          "SELECT id, taken_at FROM runs WHERE taken_at IS NOT NULL " +
-            "ORDER BY id",
-        )
-        .all(),
-    ).toEqual([
-      { id: "theirs", taken_at: 200 },
-      { id: "theirs-failed", taken_at: 300 },
+    expect(db.query("SELECT id, taken_at FROM runs").all()).toEqual([
+      { id: "over", taken_at: null },
     ])
     db.close()
   })
