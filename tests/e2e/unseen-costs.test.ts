@@ -25,6 +25,8 @@ const run = crypto.randomUUID().slice(0, 6)
 const enc = encodeURIComponent
 const id = `e2e:${run}:unseen`
 const job = `e2e-${run}-breaks`
+// (a job of its own: one with one run at a time starts one a minute)
+const held = `e2e-${run}-held`
 let session: string
 
 const alert = async (title: string) =>
@@ -42,7 +44,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await admin("DELETE", `/v1/agents/${enc(id)}`).catch(() => {})
-  await admin("DELETE", `/v1/jobs/${enc(job)}`).catch(() => {})
+  for (const name of [job, held])
+    await admin("DELETE", `/v1/jobs/${enc(name)}`).catch(() => {})
   await admin("PATCH", "/v1/settings", {
     server: { "agent.min_interval": null },
   })
@@ -131,13 +134,14 @@ test("a run's call that breaks off in the middle of its answer three times in a 
 /*
  * The review of 1.6.10: when the call was over and the turn was stopped
  * while the tool ran that the call had asked for, OpenCode says that the
- * step failed, with its cost ($0.30 here), and Autocode did not hear it.
+ * step failed, with its cost ($0.10 here), and Autocode did not hear it.
  */
 describe("a turn that is stopped while its tool runs", () => {
-  const COST = 0.30002
-  // a call with that cost, whose shell says that it runs and would go on
+  const COST = 0.10002
+  // a call with that cost, whose shell says that it runs and would go on (it
+  // fits the model's window: costs.test.ts looks at one that does not)
   const holds = (file: string) => ({
-    usage: { prompt_tokens: 300_000, completion_tokens: 10 },
+    usage: { prompt_tokens: 100_000, completion_tokens: 10 },
     tool_calls: [
       {
         name: "shell",
@@ -186,7 +190,7 @@ describe("a turn that is stopped while its tool runs", () => {
 
   test("a run's that is cancelled: its cost has the call", async () => {
     const file = `/tmp/unseen-${run}-run`
-    await admin("PUT", `/v1/jobs/${job}`, {
+    await admin("PUT", `/v1/jobs/${held}`, {
       host: (await hostOf(node)).id,
       model: "fake/main",
       prompt: `Hold the run ${run}.`,
@@ -198,9 +202,10 @@ describe("a turn that is stopped while its tool runs", () => {
     )
     const said = await callTool(oc, session, "autocode_me", {
       action: "run",
-      job,
+      job: held,
     })
-    const started = /Started run (\S+);/.exec(said)?.[1] ?? said
+    expect(said).toContain("Started run ")
+    const started = /Started run (\S+);/.exec(said)![1]!
     await works(file)
     await callTool(oc, session, "autocode_me", {
       action: "cancel",

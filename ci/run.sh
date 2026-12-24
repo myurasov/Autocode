@@ -55,8 +55,8 @@ limit_for() {
   case "$1" in
     unit | api) echo 600 ;;
     plugin) echo 1500 ;;
-    one | two | links | restart) echo 1200 ;;
-    power) echo 1800 ;;
+    links | restart) echo 1200 ;;
+    one | two | power) echo 1800 ;;
     install | web) echo 900 ;;
     agents) echo 2700 ;;
   esac
