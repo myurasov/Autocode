@@ -1643,6 +1643,15 @@ export async function startServer(
     },
     {
       method: "POST",
+      path: "/v1/hosts/next",
+      access: ["consumer"],
+      summary:
+        "one long-poll for all the folders of an OpenCode process {line, seq, " +
+        "wait, hosts: [{host, instance}]}; a newer one ends the older",
+      handler: async ({ body, req }) => hosts.nextOf(await body(), req.signal),
+    },
+    {
+      method: "POST",
       path: "/v1/hosts/:host/events",
       access: ["consumer"],
       summary: "acknowledgements and events from a plugin",

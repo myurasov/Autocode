@@ -6,13 +6,15 @@
 import { VERSION } from "@autocode/shared"
 import { request, ServerError } from "./client.ts"
 import type { ClientConfig } from "./config.ts"
+import { lineFor } from "./line.ts"
 
 /*
  * The plugin's channel to the server: hello, then long polls for instructions,
  * each acknowledged through events. Any failure ends the cycle; the next hello
  * comes after a backoff that doubles up to a maximum and starts over only once
  * a poll succeeds. Instructions run beside the polls (a long one never stops
- * them), each ID once.
+ * them), each ID once. The folders of one OpenCode process share one poll
+ * (line.ts); with a server from before 1.6.9 each has its own.
  */
 
 export interface Instruction {
@@ -78,6 +80,8 @@ export class Channel {
   refused?: string
   serverId?: string
   pollWait = 50
+  // The server takes one poll for several folders (1.6.9).
+  private shared = false
   private readonly abort = new AbortController()
   private outbox: unknown[] = []
   // One send at a time, so events reach the server in the order they happened.
@@ -192,9 +196,9 @@ export class Channel {
    * one goes back to the front, ahead of anything that came meanwhile.
    */
   private flush(): Promise<void> {
-    this.flushing ??= this.send().finally(() => {
-      this.flushing = undefined
-    })
+    if (this.flushing) return this.flushing
+    if (!this.reachable || !this.outbox.length) return Promise.resolve()
+    this.flushing = this.send()
     return this.flushing
   }
 
@@ -206,27 +210,34 @@ export class Channel {
    */
   private async send() {
     let size = BATCH
-    while (this.reachable && this.outbox.length) {
-      const events = this.outbox.splice(0, size)
-      try {
-        await this.call("POST", `${this.base}/events`, {
-          instance: this.options.instance,
-          events,
-        })
-        size = BATCH
-        this.dropped = 0
-      } catch (err) {
-        if (err instanceof ServerError && err.status === 413) {
-          if (events.length > 1) {
-            this.outbox.unshift(...events)
-            size = Math.ceil(events.length / 2)
-          } else this.log("an event too large for the server was dropped")
-          continue
+    try {
+      while (this.reachable && this.outbox.length) {
+        const events = this.outbox.splice(0, size)
+        try {
+          await this.call("POST", `${this.base}/events`, {
+            instance: this.options.instance,
+            events,
+          })
+          size = BATCH
+          this.dropped = 0
+        } catch (err) {
+          if (err instanceof ServerError && err.status === 413) {
+            if (events.length > 1) {
+              this.outbox.unshift(...events)
+              size = Math.ceil(events.length / 2)
+            } else this.log("an event too large for the server was dropped")
+            continue
+          }
+          this.outbox.unshift(...events)
+          this.log(`events not sent yet: ${(err as Error).message}`)
+          return
         }
-        this.outbox.unshift(...events)
-        this.log(`events not sent yet: ${(err as Error).message}`)
-        return
       }
+    } finally {
+      // In the same step in which nothing was left to send: what comes from
+      // now on starts a send of its own. (Through 1.6.8 an acknowledgement
+      // that came a moment later waited for the end of the next poll.)
+      this.flushing = undefined
     }
   }
 
@@ -288,6 +299,7 @@ export class Channel {
     this.refused = undefined
     this.serverId = res.server.id
     this.pollWait = Number(res.poll?.wait) || 50
+    this.shared = res.poll?.shared === true
     this.setConnected()
     this.log(`connected to ${res.server.id} as ${this.options.host}`)
     try {
@@ -350,6 +362,45 @@ export class Channel {
     await this.flush()
   }
 
+  // This folder's own polls, one after the other: a server from before 1.6.9.
+  private async *alone() {
+    while (!this.abort.signal.aborted) {
+      const res = await this.call(
+        "GET",
+        `${this.base}/next?wait=${this.pollWait}` +
+          `&instance=${encodeURIComponent(this.options.instance)}`,
+        undefined,
+        (this.pollWait + 15) * 1000,
+      )
+      for (const instruction of res.instructions ?? [])
+        this.dispatch(instruction)
+      yield
+    }
+  }
+
+  // The polls that this folder shares with the process's others.
+  private async *inLine() {
+    const { host, instance, config } = this.options
+    const seat = lineFor(config.url, this.token).join(
+      {
+        host,
+        instance,
+        take: (list) => {
+          for (const instruction of list) this.dispatch(instruction)
+        },
+      },
+      this.pollWait,
+    )
+    try {
+      while (!this.abort.signal.aborted) {
+        await seat.turn(this.abort.signal)
+        yield
+      }
+    } finally {
+      await seat.leave()
+    }
+  }
+
   private async loop() {
     const min = this.options.backoffMs?.min ?? 1000
     const max = this.options.backoffMs?.max ?? 30_000
@@ -357,19 +408,9 @@ export class Channel {
     while (!this.abort.signal.aborted) {
       try {
         await this.hello()
-        while (!this.abort.signal.aborted) {
-          const q =
-            `wait=${this.pollWait}` +
-            `&instance=${encodeURIComponent(this.options.instance)}`
-          const res = await this.call(
-            "GET",
-            `${this.base}/next?${q}`,
-            undefined,
-            (this.pollWait + 15) * 1000,
-          )
+        const polls = this.shared ? this.inLine() : this.alone()
+        for await (const _ of polls) {
           backoff = min
-          for (const instruction of res.instructions ?? [])
-            this.dispatch(instruction)
           await this.flush()
         }
       } catch (err) {

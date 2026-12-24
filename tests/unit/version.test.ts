@@ -101,11 +101,11 @@ describe("the version", () => {
     // information about our jobs.", and "yes" to building and releasing
     // it): an agent reads its job whole, a job changes only in what is
     // named, the owner's edits are not lost
-    // 1.6.8 (the owner, 2026-12-23: "message autocode engineer to
+    // 1.6.9 (the owner, 2026-12-23: "message autocode engineer to
     // implement that", of a way to end a run): a run can be cancelled,
     // and one whose session was deleted ends at once
-    expect(RELEASE).toBe("1.6.8")
-    expect(versionOf(RELEASE, "165")).toBe("1.6.8-build165")
+    expect(RELEASE).toBe("1.6.9")
+    expect(versionOf(RELEASE, "165")).toBe("1.6.9-build165")
     // a name after the numbers, as the alpha had
     expect(versionOf("1.4.0-alpha1", "114")).toBe("1.4.0-alpha1-build114")
     expect(versionOf("0.1.0", "7")).toBe("0.1.0-build7")
@@ -117,7 +117,7 @@ describe("the version", () => {
     expect(VERSION).toBe(`${RELEASE}-dev`)
   })
 
-  // (1.6.8: five of them had stayed at 1.6.7, and so had bun.lock)
+  // (1.6.9: five of them had stayed at 1.6.7, and so had bun.lock)
   test("every package file says the release, and so do the lock files and the examples of DEVELOPMENT.md", async () => {
     const root = resolve(import.meta.dir, "../..")
     const read = async (file: string) =>

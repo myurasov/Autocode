@@ -137,6 +137,15 @@ export type Entry = {
 }
 
 /*
+ * Whether a shell command fires a wake with the CLI. Reading the command's
+ * help is none (2026-12-24: a model looked at `autocode fire --help` before
+ * it wrote the job, and the job scenario took that for a wake fired by hand).
+ */
+export function firesWake(command: string): boolean {
+  return /(?<![\w.-])autocode\s+fire\b(?!\s+(?:--help|-h)\b)/.test(command)
+}
+
+/*
  * The wake an agent set as fire-only, once or not: the newest such wake.set
  * of its History, or null. A `fire-only once` wake is gone once its job
  * fired it (1.1.0), so the wakes that are left do not show it.

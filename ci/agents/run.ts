@@ -47,6 +47,7 @@ import { JOB_SETTINGS } from "@autocode/shared"
 import {
   afterFire,
   fireOnlyWake,
+  firesWake,
   misuseOf,
   providerBlocks,
   readJsonc,
@@ -686,10 +687,9 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     const shells = (await toolCalls(ctx))
       .filter(([name]) => name === "shell" || name === "bash")
       .map(([, input]) => String(input.command ?? ""))
-    const fires = /(?<![\w.-])autocode\s+fire\b/
-    if (!shells.some((c) => /sleep 20/.test(c) && fires.test(c)))
+    if (!shells.some((c) => /sleep 20/.test(c) && firesWake(c)))
       return "the job's command does not fire the wake (no autocode fire in it)"
-    if (shells.some((c) => fires.test(c) && !/sleep 20/.test(c)))
+    if (shells.some((c) => firesWake(c) && !/sleep 20/.test(c)))
       return "fired the wake by hand instead of from the job"
     if (!/finished/i.test(await textSince(ctx, Math.min(setupEnded, firedAt))))
       return "woken, but did not report what job.txt says"

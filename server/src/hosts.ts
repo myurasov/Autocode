@@ -57,6 +57,57 @@ function text(value: unknown, name: string, max = 4096): string {
   return value
 }
 
+// What one poll for several folders answers (nextOf): only the folders that
+// have something, each with its instructions or with why it is not served.
+// An entry names the instance too: after a reload, a folder's older plugin
+// and its newer one are in the same line for a moment.
+export interface LineEntry {
+  host: string
+  instance: string
+  instructions?: Instruction[]
+  error?: { status: number; code: string; message: string }
+}
+
+function linePoll(body: any): {
+  line: string
+  seq: number
+  wait: number
+  hosts: { host: string; instance: string }[]
+} {
+  const line = text(body?.line, "line", 100)
+  const number = (value: unknown, name: string) => {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+      throw new AutocodeError(
+        "bad_request",
+        `${name} must be a number of 0 or more`,
+      )
+    return value
+  }
+  const seq = number(body.seq, "seq")
+  const wait = number(body.wait, "wait")
+  if (!Array.isArray(body.hosts) || !body.hosts.length)
+    throw new AutocodeError("bad_request", "hosts must be a list of folders")
+  return {
+    line,
+    seq,
+    wait,
+    hosts: body.hosts.map((h: any) => ({
+      host: text(h?.host, "host"),
+      instance: text(h?.instance, "instance", 200),
+    })),
+  }
+}
+
+const superseded = (id: string, instance: string | null) =>
+  new AutocodeError(
+    "superseded",
+    `instance ${instance} of host ${id} was superseded by a newer one`,
+    409,
+  )
+
+const tokenReplaced = () =>
+  new AutocodeError("unauthorized", "the consumer token was replaced", 401)
+
 /*
  * The OpenCode process a plugin reports in its hello: a short kind (service,
  * serve, run, tui, ...) and a process ID. A missing or malformed one is left
@@ -99,6 +150,8 @@ export class Hosts {
   // Raised when the consumer token is replaced: polls opened with the old one
   // end (the review before 1.0.0).
   private epoch = 0
+  // the newest poll of each line, an OpenCode process's folders (1.6.9)
+  private readonly lines = new Map<string, { seq: number; end: () => void }>()
   private readonly polling = new Map<string, number>()
   // Real time of each host's last poll end (not the server clock, which tests
   // may fake).
@@ -633,7 +686,8 @@ export class Hosts {
       // record went: server.host_expire_after, 1.0.1): the tokens its sessions
       // held are gone with the old record, and the plugin drops them
       created: !before,
-      poll: { wait: this.options.pollWait },
+      // shared: one poll may ask for several folders (nextOf, 1.6.9)
+      poll: { wait: this.options.pollWait, shared: true },
       sessions: this.sessionsOf(id),
       // with the sessions of ended runs whose last turn still runs, under
       // their runs' IDs (1.6.6): the plugin keeps them until that turn ends
@@ -1069,12 +1123,7 @@ export class Hosts {
   ): Promise<{ instructions: Instruction[] }> {
     const host = this.known(id)
     this.requireSupported(id)
-    if (!instance || host.instance !== instance)
-      throw new AutocodeError(
-        "superseded",
-        `instance ${instance} of host ${id} was superseded by a newer one`,
-        409,
-      )
+    if (!instance || host.instance !== instance) throw superseded(id, instance)
     this.polling.set(id, (this.polling.get(id) ?? 0) + 1)
     this.markOnline(id, !!host.online)
     const epoch = this.epoch
@@ -1083,20 +1132,10 @@ export class Hosts {
         Date.now() + Math.max(0, Math.min(waitSeconds, 120)) * 1000
       for (;;) {
         // the consumer token it came with was replaced meanwhile
-        if (epoch !== this.epoch)
-          throw new AutocodeError(
-            "unauthorized",
-            "the consumer token was replaced",
-            401,
-          )
+        if (epoch !== this.epoch) throw tokenReplaced()
         // the host's record went under the poll (1.0.1): not superseded,
         // unknown, so that the plugin says hello again at once
-        if (this.known(id).instance !== instance)
-          throw new AutocodeError(
-            "superseded",
-            `instance ${instance} of host ${id} was superseded by a newer one`,
-            409,
-          )
+        if (this.known(id).instance !== instance) throw superseded(id, instance)
         const ready = this.pending(id)
         if (ready.length || Date.now() >= deadline || signal?.aborted)
           return { instructions: ready }
@@ -1122,6 +1161,124 @@ export class Hosts {
           .query("UPDATE hosts SET last_seen = ? WHERE id = ?")
           .run(this.now(), id)
     }
+  }
+
+  /*
+   * One poll for all the folders of an OpenCode process (1.6.9). Bun lets a
+   * process have 256 requests open at the same time, and each open folder
+   * held a poll of its own: with more folders than that, every request of
+   * that OpenCode waited in line, its calls to models too.
+   *
+   * The folders of a process are a line, with an ID of its own; `seq` counts
+   * its polls. The plugin sends a new one when a folder comes or goes, and
+   * that ends the older one here, empty-handed: nobody has to cut a poll
+   * off that may be answered at that moment, with an instruction in it.
+   * Each folder stays a host of its own: an error is that folder's, and
+   * the others are served.
+   */
+  async nextOf(
+    body: any,
+    signal?: AbortSignal,
+  ): Promise<{ hosts: LineEntry[] }> {
+    const { line, seq, wait, hosts } = linePoll(body)
+    const older = this.lines.get(line)
+    // it comes after a newer one of its line
+    if (older && older.seq >= seq) return { hosts: [] }
+    let over = false
+    let wake = () => {}
+    const mine = {
+      seq,
+      end: () => {
+        over = true
+        wake()
+      },
+    }
+    this.lines.set(line, mine)
+    older?.end()
+    const epoch = this.epoch
+    const served = new Map<string, string>()
+    try {
+      const deadline = Date.now() + Math.min(wait, 120) * 1000
+      for (;;) {
+        if (epoch !== this.epoch) throw tokenReplaced()
+        if (over || signal?.aborted) return { hosts: [] }
+        const found: LineEntry[] = []
+        const fresh: [string, string][] = []
+        for (const { host, instance } of hosts) {
+          const error = this.refusal(host, instance)
+          if (error) {
+            found.push({ host, instance, error })
+            continue
+          }
+          if (!served.has(host)) {
+            served.set(host, instance)
+            this.polling.set(host, (this.polling.get(host) ?? 0) + 1)
+            fresh.push([host, instance])
+          }
+          const instructions = this.pending(host)
+          if (instructions.length) found.push({ host, instance, instructions })
+        }
+        if (fresh.length) this.seen(fresh)
+        if (found.length || Date.now() >= deadline) return { hosts: found }
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer)
+            for (const host of served.keys())
+              this.waiters.get(host)?.delete(done)
+            signal?.removeEventListener("abort", done)
+            wake = () => {}
+            resolve()
+          }
+          const timer = setTimeout(done, Math.max(0, deadline - Date.now()))
+          signal?.addEventListener("abort", done)
+          for (const host of served.keys()) {
+            const set = this.waiters.get(host) ?? new Set()
+            this.waiters.set(host, set)
+            set.add(done)
+          }
+          wake = done
+        })
+      }
+    } finally {
+      const now = Date.now()
+      for (const host of served.keys()) {
+        this.polling.set(host, (this.polling.get(host) ?? 1) - 1)
+        this.lastPoll.set(host, now)
+      }
+      this.seen(served)
+      if (this.lines.get(line) === mine) this.lines.delete(line)
+    }
+  }
+
+  // Why a folder of a line is not served, if so: as next() refuses it.
+  private refusal(id: string, instance: string): LineEntry["error"] {
+    try {
+      const host = this.known(id)
+      this.requireSupported(id)
+      if (host.instance !== instance) throw superseded(id, instance)
+      return undefined
+    } catch (err) {
+      if (!(err instanceof AutocodeError)) throw err
+      return { status: err.status, code: err.code, message: err.message }
+    }
+  }
+
+  /*
+   * A sign of life of a line's folders, written only where it says something
+   * new: for one that was offline, or was last seen longer ago than a
+   * quarter of the offline time (10 seconds at most). One poll stands for
+   * hundreds of folders, and ends with each instruction for any of them.
+   */
+  private seen(folders: Iterable<[string, string]>) {
+    const since = this.now() - Math.min(10_000, this.options.offlineAfter * 250)
+    this.db.transaction(() => {
+      for (const [id, instance] of folders) {
+        const row = this.row(id)
+        if (row?.instance !== instance) continue
+        if (row.online && row.last_seen > since) continue
+        this.markOnline(id, !!row.online)
+      }
+    })()
   }
 
   events(id: string, body: any, onSessionDeleted: (session: string) => void) {

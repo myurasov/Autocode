@@ -146,6 +146,25 @@ describe("plugin channel against the server", () => {
     }
   })
 
+  /*
+   * Found while 1.6.9 was built: an acknowledgement that came in the moment
+   * in which a send ended was taken for sent, and waited for the end of the
+   * next poll (up to 50 seconds).
+   */
+  test("an instruction that is carried out at once is acknowledged at once, not at the end of the next poll", async () => {
+    const t = await start({ pollWait: 8 })
+    const c = channel(t.url)
+    expect(await c.whenConnected(5000)).toBe(true)
+    for (let i = 0; i < 10; i++) {
+      const id = t.server.enqueue("m:work:00000001", "ping", {})
+      await until(() => t.server.instruction(id)?.acked, {
+        timeoutMs: 1500,
+        what: `the acknowledgement of instruction ${i + 1}`,
+      })
+      await Bun.sleep(i % 3)
+    }
+  })
+
   test("a long instruction does not stop the polls, and one that comes again while it runs is run once", async () => {
     const t = await start({ pollWait: 1 })
     const runs: string[] = []

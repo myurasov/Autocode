@@ -13,6 +13,7 @@ import { join } from "node:path"
 import {
   afterFire,
   fireOnlyWake,
+  firesWake,
   misuseOf,
   providerBlocks,
   readJsonc,
@@ -249,5 +250,25 @@ describe("the scenarios' jobs", () => {
     expect(body("run")).toContain("data.csv")
     expect(body("propose")).not.toContain("data.csv")
     expect(body("propose")).toContain("items.txt")
+  })
+})
+
+describe("firesWake", () => {
+  test("the CLI's fire counts, in a chain too; its help and other words do not", () => {
+    for (const c of [
+      "autocode fire me job-done",
+      'sleep 20; echo done > job.txt; autocode fire me job-done --text "x"',
+      "(sleep 20 && ~/.autocode/bin/autocode  fire me job-done) &",
+      "autocode fire --help; autocode fire me job-done",
+    ])
+      expect(firesWake(c), c).toBe(true)
+    for (const c of [
+      "command -v autocode && autocode fire --help 2>&1 | head -20",
+      "autocode fire -h",
+      "autocode firework",
+      "my-autocode fire me x",
+      "echo fire",
+    ])
+      expect(firesWake(c), c).toBe(false)
   })
 })
