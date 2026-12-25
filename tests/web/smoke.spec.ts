@@ -654,7 +654,7 @@ test("Settings: a section folds and opens on its heading, by a click and by the 
  * with each one, and +1/+2/-1/-2 on effort"): the model fallback's table
  * on the Settings tab, against the server.
  */
-test("Settings: Model Fallback adds a row, refuses a loop in the server's words, changes the row, marks its model down and up, and removes it; the heading says how many models are down, folded too", async ({
+test("Settings: Model Fallback adds a row, refuses a model as its own substitute in the server's words, takes a row that leads back, changes the row, marks its model down and up, and removes it; the heading says how many models are down, folded too", async ({
   page,
 }) => {
   const api = await request.newContext({ baseURL: base, timeout: 10_000 })
@@ -715,19 +715,28 @@ test("Settings: Model Fallback adds a row, refuses a loop in the server's words,
         .locator("datalist#fallback-models option")
         .evaluateAll((list) => list.map((o) => (o as HTMLOptionElement).value)),
     ).toEqual(expect.arrayContaining([GW, SUB]))
-    // a row that would lead a model back to itself: the server's words,
-    // and what was typed stays
+    // a model as its own substitute: the server's words, and what was
+    // typed stays
     await model.fill(SUB)
-    await substitute.fill(GW)
+    await substitute.fill(SUB)
     await add.click()
     await expect(section.locator("p.errmsg")).toHaveText(
-      `${SUB} would come back to itself: ${SUB}, ${GW}, ${SUB}`,
+      `${SUB} cannot be its own substitute`,
     )
     await expect(model).toHaveValue(SUB)
-    await expect(substitute).toHaveValue(GW)
+    await expect(substitute).toHaveValue(SUB)
     await expect(section.locator("table.fallback tbody tr")).toHaveCount(1)
-    await model.fill("")
-    await substitute.fill("")
+    // 1.6.12: a row that leads back stands: the two cover each other
+    await substitute.fill(GW)
+    await add.click()
+    await expect(section.locator("p.notice")).toHaveText(
+      `${SUB} has the substitute ${GW}.`,
+    )
+    const other = section.locator(`table.fallback tr[data-model="${SUB}"]`)
+    await expect(other.locator("td.model")).toHaveText([SUB, GW])
+    page.once("dialog", (dialog) => void dialog.accept())
+    await other.getByRole("button", { name: "Remove" }).click()
+    await expect(section.locator("table.fallback tbody tr")).toHaveCount(1)
     // Edit: the model is fixed; Save
     await row.getByRole("button", { name: "Edit" }).click()
     await expect(model).toHaveValue(GW)

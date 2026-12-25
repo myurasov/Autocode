@@ -348,12 +348,10 @@ describe('ModelFallback', () => {
       shift: 0,
       effort: null,
     });
-    const loop =
-      `${OTHER} would come back to itself: ` +
-      `${OTHER}, ${GW}, ${DIRECT}, ${OTHER}`;
-    apiError(req, 400, 'bad_request', loop);
+    const full = 'the table holds at most 500 rows';
+    apiError(req, 400, 'bad_request', full);
     await settle(fixture);
-    expect(text(page.querySelector('p.errmsg[role="alert"]'))).toBe(loop);
+    expect(text(page.querySelector('p.errmsg[role="alert"]'))).toBe(full);
     expect(page.querySelector('p.notice')).toBeNull();
     expect(field(page, 'model').value).toBe(OTHER);
     expect(field(page, 'substitute').value).toBe(GW);

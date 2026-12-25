@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.11-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.12-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.11/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.11-build1` runs the release `v1.6.11`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.12/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.12-build1` runs the release `v1.6.12`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.11-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.12-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -372,7 +372,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.11-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.12-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1307,7 +1307,7 @@ Your last turn failed: provider.internal (...). Continue where you left off.
 alert says so:
 
 - `provider.invalid-request` (but a context that is too long is compacted and retried: see
-  [A Context That Is Too Long](#a-context-that-is-too-long))
+  [A Context That Is Too Long](#a-context-that-is-too-long); and a used-up budget is retried: see below)
 - `provider.unsupported-operation`
 
 The names are OpenCode's. Fix the cause, for example the model's name. Then press **Retry** on the Agents tab, or
@@ -1331,6 +1331,23 @@ with its own "403 Forbidden" page for a while.
   agent with the wrong key home, where it failed three more times.)
 - **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.1 or later.
+
+**A used-up budget is retried.** A gateway that keeps a budget for a key answers HTTP 400 or 422 once it is used up,
+for example "Budget has been exceeded! Current cost: 10044.24, Max budget: 10000.0". OpenCode calls that an invalid
+request. Since 1.6.12 Autocode tells it by its text, and shows it as `provider.quota`, OpenCode's own type for a quota
+that is used up.
+
+- **It counts for the model fallback** (see [A Model That Keeps Failing](#a-model-that-keeps-failing)): after
+  `agent.fallback_after` such failures in a row the agent goes on with its model's substitute, and at the first one
+  while the model is marked down.
+- **Without a substitute the agent is retried, and waits twice as long each time:** first after
+  `agent.retry_interval`, then twice the wait before, at most an hour. So it goes on by itself within an hour after
+  you raise the budget, or a new month starts.
+- **A job's run ends at once** when no substitute can take over: its model has no row, `agent.fallback` is `off`, or
+  its machine has refused the move. Its reason says that a budget is used up.
+- **You are told once,** with an Inbox alert that gives the error's text. It closes when a turn of the agent works.
+- **It takes a plugin of 1.6.0 or later** on the agent's machine, which sends the error's text. Not covered: a gateway
+  whose message does not name the budget. Such a failure stays an invalid request: it is not retried.
 
 **A failure that OpenCode cannot name is retried.** OpenCode calls a failure that it cannot put elsewhere
 `provider.unknown`. Mostly the program that runs the model exited or stalled: a login that is missing, a network
@@ -1491,8 +1508,9 @@ autocode fallback                                    # the table, with each mode
   that provider's own tools only: an agent that goes on with such a model still gets Autocode's prompts, but
   cannot answer a message, write to you, set a wake, take a lock or ask for an approval. The row is set all the
   same, and the table marks it (`no Autocode tools`). Do not use such a model for an agent.
-- **Chains are fine:** A to B, and B to C. An agent on B whose B fails too goes on to C. A row that would lead a
-  model back to itself is refused.
+- **Chains are fine:** A to B, and B to C. An agent on B whose B fails too goes on to C.
+- **Two models may cover each other** (1.6.12): A to B, and B to A. Rows may also form a longer ring. Agents on A then
+  go on with B, and agents on B with A. For both down at once see "When every model of a ring is down" below.
 - An empty table is the default: nothing changes for anybody.
 
 **Rows proposed for you.** `autocode fallback defaults` looks at the models your agents run on and at the models
@@ -1506,6 +1524,8 @@ that OpenCode offers on their machines, and proposes a row for each model that h
   (`[1m]`) are lines of their own. You decide whether an Opus agent may run on something else.
 - **Another provider comes first.** A substitute of the model's own provider is proposed only where no other
   provider has one, and the proposal says that it is no help while that provider is down.
+- **Two models may get each other:** the same model on two providers, both in use. Where a third provider has it too,
+  the proposal takes that one first, since a longer way round covers more.
 - **Never a model on a provider without Autocode's tools** (`cursor`).
 - A substitute must be offered on every machine where the model's agents run, and must not be deprecated. The
   command asks one agent a machine, of the machines that answer. A folder with an OpenCode config of its own may
@@ -1520,8 +1540,8 @@ models' names, not which ones you trust.
 
 1. A turn fails by the provider's doing: an error that Autocode retries. A refused request (`provider.auth`: HTTP
    401 or 403) counts since 1.5.1. A failure that OpenCode cannot name (`provider.unknown`) counts since 1.5.4,
-   unless `agent.fallback_unknown` is `off`. An invalid request and a blocked reply do not count: another model
-   does not mend those.
+   unless `agent.fallback_unknown` is `off`. A used-up budget counts since 1.6.12, also one that OpenCode calls an
+   invalid request. Any other invalid request and a blocked reply do not count: another model does not mend those.
 2. After `agent.fallback_after` such failures in a row (3), and when the agent's model has a row, the plugin of the
    agent's machine sets the substitute in place of the next retry prompt.
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
@@ -1551,6 +1571,22 @@ middle of one:
   own model is up, it goes home and the failed turn is retried there at once.
 - Nothing is typed into the agent's session while its model is being set: a prompt that waits comes after it.
 
+**When every model of a ring is down.** Say A and B cover each other, and
+A is marked down. An agent of A works on B, and now B fails too:
+
+- **The agent stays on B, and its turns are retried there.** It is not sent back and forth with each failure. An agent
+  whose own model is B stays there too.
+- **B is marked down as well,** after `agent.fallback_after` failures, and an Inbox alert says that every model that
+  could take its place is down too. That is the moment to act: no model of the ring is left on that machine.
+- **As soon as a turn works on one of them,** that model is up, and the others move to it at their next failed turn.
+- **The other model is tried again by itself.** The agent of A tries A once `agent.fallback_return` (30 minutes) has
+  passed since it left, and an agent of B tries A once that time has passed since A was marked down. Its failed turn
+  is retried there. If that fails too, the agent of B is back on B at once, and the next try comes after twice the
+  wait, at most 8 hours.
+- **Not tried by itself:** a model that you marked down yourself, anything with `agent.fallback_return` 0, and an agent
+  whose retries have run out (`agent.retry_attempts`). If you know that A works again, mark it up:
+  `autocode fallback up A`.
+
 **By hand.** **Mark Down** in a model's row on the Settings tab, or `autocode fallback down MODEL`, marks a model
 down yourself; **Mark Up**, or `autocode fallback up MODEL`, marks it up. Both need a row for the model.
 
@@ -1578,9 +1614,10 @@ Agents tab says under an agent's model which model it is away from, and `autocod
   `agent.fallback_after` may be at most that number plus one.
 - **An agent that is unregistered while it is away** leaves its session on the substitute. History's
   `agent.unregistered` then names that model, and the one that was its own (`away_from`).
+- **A job's run moves too,** since 1.6.12 also when its very first request fails. Before, a run that started while its
+  model was down stayed on it until its time limit.
 - **Not covered:** Subagents, which keep the model that OpenCode gives them; a substitute whose context window is
-  smaller than what the session holds; a turn that hangs in OpenCode's own retries without ever failing; and a
-  job's run whose very first request fails (a run that fails later does move).
+  smaller than what the session holds; and a turn that hangs in OpenCode's own retries without ever failing.
 - **Cost:** another model reads the whole conversation once at its own price, since the provider's cache does not
   come along. This is why the switch waits for several failures.
 
@@ -2535,7 +2572,7 @@ by one kind, or by a group such as `wake.*`.
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started. With `overflow: true`: the same two steps of a compaction for a context that is too long |
 | `recovery.failed`, `recovery.stopped` | after a blocked reply: the compaction failed; the reply was blocked again and Autocode stopped. With `overflow: true`: the compaction of a context that is too long failed; the retry after it failed the same way. `recovery.failed` with the error `provider.no-route`: the look at the model changed nothing, and `why` says the reason. `recovery.failed` with `back`: an effort that an agent lost could not be set back yet (`effort`, `why`) |
 | `recovery.model` | a turn could not start as the session's model is set (`provider.no-route`), and the plugin was asked to look at what the model offers |
-| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone; `unused: true`: because it concerned no agent there any more) |
+| `model.down`, `model.up` | a model of the fallback's table was marked down, or up again (`model`, `by`: `autocode` or `owner`; down: its `substitute`, and the `error` it failed with; by Autocode: the `machine` it is down on, since 1.6.0, and `no_way_on: true` when every model that could take its place is down there too, since 1.6.12; your `model.up`: the `machines` whose marks went with it; `gone: true`: the mark went because its machine is gone; `unused: true`: because it concerned no agent there any more) |
 | `window.learned`, `window.refused`, `window.forgotten` | a model's window was learned from a refusal (`model`, `window`, `cap`, `by`: `text` or `twice`); a refusal without a number was remembered (`model`, `context`); a learned window was forgotten, or by you what a model with nothing learned took (`model`, `window`: null then, `by`: `owner` or `held`) |
 | `window.disbelieved` | a window that OpenCode lists for a model was not taken, because the model has taken more (`model`, `listed`, `took`); once for each model and number while the server runs |
 | `fallback.changed`, `fallback.failed` | a row of the fallback's table was set or removed; an agent could not be moved to its model's substitute, or back to its own model (`back`), and `why` says the reason |

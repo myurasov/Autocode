@@ -1406,6 +1406,34 @@ test("the reference and the agents' guide say that a failure OpenCode cannot nam
 })
 
 /*
+ * 1.6.12 (the owner, 2026-12-25: "yes", to "Let two models cover each
+ * other, so that both rows can stay" and "Count a used-up budget as a
+ * reason to fall back").
+ */
+test("the reference says that a used-up budget is retried and counts, that two models may cover each other, and what happens when both are down", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "**A used-up budget is retried.**",
+    "Since 1.6.12 Autocode tells it by its text, and shows it as " +
+      "`provider.quota`",
+    "**Two models may cover each other** (1.6.12)",
+    "**When every model of a ring is down.**",
+    "It is not sent back and forth with each failure.",
+    "**The other model is tried again by itself.**",
+    "**A job's run ends at once** when no substitute can take over",
+    "A used-up budget counts since 1.6.12, also one that OpenCode calls " +
+      "an invalid request.",
+    "since 1.6.12 also when its very first request fails",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("back to itself is refused")
+  expect(flat("autocode.consumer.agent.md")).toContain(
+    "or when a budget of the provider is used up, the waits between " +
+      "retries double",
+  )
+})
+
+/*
  * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
  * sent with its type").
  */

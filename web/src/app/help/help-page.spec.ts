@@ -1874,6 +1874,13 @@ describe('HelpPage', () => {
       'It compacts the session at once, with no notice, and retries once',
       'Set agent.overflow_recovery to off to turn this off',
       'too long: compacting',
+      // 1.6.12 (the owner, 2026-12-25: "yes"): a used-up budget counts for
+      // the fallback, and two models may cover each other
+      'A budget that is used up.',
+      "Autocode knows it by the error's text and shows it as provider.quota",
+      'Two models may cover each other',
+      'an alert says that no model is left',
+      'a budget that is used up count as the provider failing',
       // 1.5.4 (the owner, 2026-12-18: "lets do retries and if the error
       // persist, switch to another model (add setting for that)"): a
       // failure OpenCode cannot name is retried, and counts

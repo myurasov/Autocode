@@ -1097,6 +1097,15 @@ export class Jobs {
         try {
           if (host) this.d.noteSession(host, session)
           this.d.register(run.id, session, `run of job ${run.job}`)
+          // 1.6.12: the model it was spawned with is known from its start,
+          // not from its first step on: a run whose very first request
+          // fails can go on with the model's substitute then
+          this.db
+            .query(
+              "UPDATE agents SET model = ?, effort = ? " +
+                "WHERE id = ? AND model IS NULL",
+            )
+            .run(run.model, run.variant, run.id)
         } catch (err) {
           this.db
             .query("UPDATE runs SET session_id = ? WHERE id = ?")
@@ -1156,8 +1165,20 @@ export class Jobs {
         const host = this.hostOf(run, job)
         if (host && run.session_id)
           this.d.enqueue(host, "interrupt", { session: run.session_id })
+        // 1.6.12: a run that stood in the error state says so: its alert
+        // about the failure closes with it
+        const error = (
+          this.db
+            .query("SELECT error FROM agents WHERE id = ?")
+            .get(run.id) as { error: string | null } | null
+        )?.error
         // (the interrupt is the first try to stop its session: 1.6.6)
-        this.fail(run, `time limit (${formatDuration(limit)})`, true)
+        this.fail(
+          run,
+          `time limit (${formatDuration(limit)})` +
+            (error ? `; its last turn failed (${error})` : ""),
+          true,
+        )
       }
     }
     this.lastTurns(now)

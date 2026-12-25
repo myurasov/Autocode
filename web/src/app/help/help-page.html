@@ -799,6 +799,15 @@ autocode settings set agent.compact_at \
         pass, set the key right in OpenCode on the agent's machine.
       </li>
       <li>
+        A budget that is used up. A gateway refuses the request then, and
+        OpenCode calls that an invalid request; Autocode knows it by the
+        error's text and shows it as <code>provider.quota</code>. It counts
+        for the model fallback. Without a substitute the agent is retried,
+        waiting twice as long each time, at most an hour, and an alert tells
+        you: raise the budget, or give the agent another model. A job's run
+        that no substitute can take over ends at once.
+      </li>
+      <li>
         A failure that OpenCode cannot name (<code>provider.unknown</code>)
         is retried. Mostly the program that runs the model exited or
         stalled: a login that is missing, a network failure, a run that
@@ -869,7 +878,11 @@ autocode settings set agent.compact_at \
         turns: when
         the model is marked up, or once
         <code>agent.fallback_return</code> (30 minutes) has passed; its next
-        turn is the test. <code>autocode fallback</code> shows the table and
+        turn is the test. Two models may cover each other: a row from the
+        first to the second, and one back. When both are down, an agent
+        stays where it is and is retried there, and an alert says that no
+        model is left; the other model is tried again after
+        <code>agent.fallback_return</code>, then ever less often. <code>autocode fallback</code> shows the table and
         each model's state; <code>autocode fallback down MODEL</code> and
         <code>up MODEL</code> mark a model by hand; a mark by hand stays
         until you take it away.
@@ -879,9 +892,9 @@ autocode settings set agent.compact_at \
         never a variant of it. It takes them from the models that OpenCode
         offers on your agents' machines, and writes them with
         <code>--yes</code>. A refused request
-        (<code>provider.auth</code>) counts as the provider failing. An
-        invalid request and a blocked reply do not count: another model does
-        not mend those.
+        (<code>provider.auth</code>) and a budget that is used up count as
+        the provider failing. Any other invalid request and a blocked reply
+        do not count: another model does not mend those.
       </li>
       <li>
         A turn that was cut because OpenCode restarted is resumed:

@@ -61,9 +61,6 @@ const WHY: Record<Proposal["why"], string> = {
   partial:
     "what could take its place is not offered on every machine of its " +
     "agents",
-  loop:
-    "what could take its place already leads back to it through the " +
-    "table: a loop",
   unasked: "its agents' machines did not answer",
   toolless:
     "what could take its place is on a provider without Autocode's tools",

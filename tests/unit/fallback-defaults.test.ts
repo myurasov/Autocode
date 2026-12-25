@@ -219,27 +219,12 @@ describe("the proposal", () => {
    * The review before 1.5.0: "offers no other provider of it" was said
    * also where one is offered and cannot be taken.
    */
-  test("why nothing is proposed: nothing of its line is offered; what is offered is deprecated; it would close a loop; its machines did not answer", () => {
+  test("why nothing is proposed: nothing of its line is offered; what is offered is deprecated; its machines did not answer", () => {
     expect(one("gw/opus-5-5", m("gw/opus-5-5"), m("x/gpt-5"))).toEqual([
       { model: "gw/opus-5-5", substitute: null, why: "none" },
     ])
     expect(one("gw/opus-5-5", m("a/opus-5-5", null, "deprecated"))).toEqual([
       { model: "gw/opus-5-5", substitute: null, why: "deprecated" },
-    ])
-    expect(
-      propose({
-        inUse: { "a/opus-5-5": ["m1"], "b/opus-5-5": ["m1"] },
-        offered: { m1: [m("a/opus-5-5"), m("b/opus-5-5")] },
-        rows: {},
-      }),
-    ).toEqual([
-      {
-        model: "a/opus-5-5",
-        substitute: "b/opus-5-5",
-        why: "same",
-        same_provider: false,
-      },
-      { model: "b/opus-5-5", substitute: null, why: "loop" },
     ])
     expect(
       propose({
@@ -279,7 +264,51 @@ describe("the proposal", () => {
     )
   })
 
-  test("rows that exist are kept: their models get no proposal; no proposal closes a loop with them", () => {
+  /*
+   * 1.6.12 (the owner, 2026-12-25: "yes", to "Let two models cover each
+   * other, so that both rows can stay"): through 1.6.11 the second one
+   * got none.
+   */
+  test("two models of one line on two providers get each other; one that closes no ring comes first only among equals", () => {
+    const pair = {
+      inUse: { "a/opus-5-5": ["m1"], "b/opus-5-5": ["m1"] },
+      offered: { m1: [m("a/opus-5-5"), m("b/opus-5-5")] },
+      rows: {},
+    }
+    const row = (model: string, substitute: string) => ({
+      model,
+      substitute,
+      why: "same" as const,
+      same_provider: false,
+    })
+    expect(propose(pair)).toEqual([
+      row("a/opus-5-5", "b/opus-5-5"),
+      row("b/opus-5-5", "a/opus-5-5"),
+    ])
+    // the same model again comes before an older one that closes no ring
+    pair.offered.m1.push(m("c/opus-5-4"))
+    expect(propose(pair)[1]).toEqual(row("b/opus-5-5", "a/opus-5-5"))
+    // three alike, all in use: a ring of all three, not a pair and one
+    expect(
+      propose({
+        inUse: {
+          "a/opus-5-5": ["m1"],
+          "b/opus-5-5": ["m1"],
+          "c/opus-5-5": ["m1"],
+        },
+        offered: {
+          m1: [m("a/opus-5-5"), m("b/opus-5-5"), m("c/opus-5-5")],
+        },
+        rows: {},
+      }),
+    ).toEqual([
+      row("a/opus-5-5", "b/opus-5-5"),
+      row("b/opus-5-5", "c/opus-5-5"),
+      row("c/opus-5-5", "a/opus-5-5"),
+    ])
+  })
+
+  test("rows that exist are kept: their models get no proposal; among equals none closes a ring with them", () => {
     // a has a row already; b would go to a, which goes to b: c is taken
     expect(
       propose({

@@ -1627,6 +1627,8 @@ export class Inbox {
           // 1.5.4: a failure OpenCode cannot name, which is retried
           "OR title LIKE '%: its turn failed for a reason OpenCode could " +
           "not name (%' " +
+          // 1.6.12: a used-up budget, which is retried
+          "OR title LIKE '%: a budget of its provider is used up (%' " +
           // 1.5.0: a move to a substitute that could not be made
           "OR title LIKE '%: could not go on with %')",
       )

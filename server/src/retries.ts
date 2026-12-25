@@ -20,10 +20,16 @@ import {
   parseDuration,
   resolveSettings,
 } from "@autocode/shared"
+import { budgetUsedUp } from "./budget.ts"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
 import { contextTooLong } from "./overflow.ts"
 import type { SettingsStore } from "./settings-store.ts"
+
+// A request that is wrong, in OpenCode's words. Some that it calls so are
+// told apart by their text: a context that is too long (overflow.ts), a
+// budget that is used up (budget.ts).
+const BAD_REQUEST = "provider.invalid-request"
 
 /*
  * OpenCode's error types that fail again the same way: not retried. Not
@@ -35,7 +41,7 @@ import type { SettingsStore } from "./settings-store.ts"
  * passes (seen: an agent stood in the error state for 54 hours after one).
  */
 export const NOT_RETRIED = new Set([
-  "provider.invalid-request",
+  BAD_REQUEST,
   "provider.content-filter",
   "provider.unsupported-operation",
 ])
@@ -55,6 +61,11 @@ export const UNKNOWN = "provider.unknown"
 // The longest wait between two of its retries (a longer
 // agent.retry_interval is the wait itself).
 const UNKNOWN_WAIT_MAX = 60 * 60_000
+
+// OpenCode's type for a quota that is used up. Autocode gives it to a bad
+// request whose text says so (1.6.12, budget.ts): retried with waits that
+// double as well, and the owner is told.
+export const QUOTA = "provider.quota"
 
 /*
  * A turn that could not start because OpenCode has no way to run the
@@ -207,6 +218,10 @@ export class Retries {
   onProviderFailed: (agent: string, row: any, error: string) => boolean = () =>
     false
   onWorked: (agent: string, row: any) => void = () => {}
+  // 1.6.12: a turn failed, whatever the reason
+  onFailed: (agent: string) => void = () => {}
+  // 1.6.12: whether the fallback may still move the agent of this row
+  mayMove: (row: any) => boolean = () => false
 
   /*
    * 1.6.0: a turn was refused because its context is too long for the
@@ -270,23 +285,26 @@ export class Retries {
    * How long after a failed turn its retry comes: agent.retry_interval.
    * For a failure OpenCode cannot name (1.5.4) the wait doubles with each
    * retry that failed, at most an hour: one that does not pass (a login
-   * that is missing) is not asked about every minute without end.
+   * that is missing) is not asked about every minute without end. So it
+   * does for a used-up budget that OpenCode called a bad request (1.6.12):
+   * it may stay so until the month's end.
    */
   private wait(agent: string, row: any): number {
     const interval = this.interval(agent)
-    if (row.error !== UNKNOWN) return interval
-    const most = Math.max(interval, UNKNOWN_WAIT_MAX)
     const run = this.unnamed.get(agent)
+    if (row.error !== UNKNOWN && !run) return interval
+    const most = Math.max(interval, UNKNOWN_WAIT_MAX)
     const n = run && run.model === (row.model ?? null) ? run.n : 1
     // 2 ** 30 intervals is past any most; the count has no end
     return Math.min(interval * 2 ** Math.min(n - 1, 30), most)
   }
 
   /*
-   * An agent's failures without a name in a row on its model: what their
-   * waits double by. Not the retries of the error state (the review
-   * before 1.5.4: after half an hour of another failure's retries, one
-   * such failure waited a full hour at once). Another failure, a turn
+   * An agent's failures without a name (or by a used-up budget, 1.6.12)
+   * in a row on its model: what their waits double by. Not the retries
+   * of the error state (the review before 1.5.4: after half an hour of
+   * another failure's retries, one such failure waited a full hour at
+   * once). Another failure, a turn
    * that works, the owner's Retry and another model start it over. Kept
    * in memory: after a restart of the server the waits start over too.
    */
@@ -758,9 +776,23 @@ export class Retries {
       return
     }
     if (outcome !== "failed") return
-    const type = error || "failed"
+    try {
+      this.onFailed(agent)
+    } catch {}
+    // 1.6.0: what OpenCode said of this failure (none: the one before
+    // it is not this one's)
+    const text = message || null
+    // 1.6.0: and whether it says that the context was too long
+    const long = contextTooLong(text)
+    /*
+     * 1.6.12: a gateway's word that a budget is used up, which OpenCode
+     * calls a bad request: retried, and the provider's doing. Another
+     * provider's model does mend it.
+     */
+    const budget = error === BAD_REQUEST && !long && budgetUsedUp(text)
+    const type = budget ? QUOTA : error || "failed"
     const first = !row.error
-    if (type === UNKNOWN) this.unnamedOne(agent, row)
+    if (type === UNKNOWN || budget) this.unnamedOne(agent, row)
     else this.unnamed.delete(agent)
     /*
      * 1.5.0: a move to the model's substitute that fell due and did not go
@@ -773,11 +805,6 @@ export class Retries {
      */
     const stale =
       row.fallback_step === 1 ? { fallback_step: 0, fallback_to: null } : {}
-    // 1.6.0: what OpenCode said of this failure (none: the one before
-    // it is not this one's)
-    const text = message || null
-    // 1.6.0: and whether it says that the context was too long
-    const long = contextTooLong(text)
     this.set(agent, {
       error: type,
       error_message: text,
@@ -925,6 +952,22 @@ export class Retries {
       } catch {}
       if (taken) return
     }
+    /*
+     * 1.6.12: no substitute takes over (yet): the owner is told. A job's
+     * run that none can take over ends at once, as it did when this was a
+     * bad request (the review before 1.6.12: it held its job's place until
+     * its time limit, and the reason was lost).
+     */
+    if (budget && !this.mayMove(failed)) {
+      try {
+        this.onGivenUp(agent, `a budget of its provider is used up (${QUOTA})`)
+      } catch {}
+      if (!this.row(agent)) return
+    }
+    if (budget)
+      try {
+        this.tellBudget(agent, row.error_since ?? now, text)
+      } catch {}
     if (this.plan(agent, failed)) return
     this.exhausted(agent, row, type)
   }
@@ -991,6 +1034,35 @@ export class Retries {
         "agent.fallback_unknown is on, the agent goes on with it after " +
         "agent.fallback_after such turns in a row. This alert closes when " +
         "a turn of the agent works.",
+    })
+  }
+
+  /*
+   * A used-up budget (1.6.12): one alert for the agent in an error state,
+   * as for a refused request. Not when a substitute takes over at that
+   * failure: the model's own alert says it then.
+   */
+  private tellBudget(agent: string, since: number, text: string | null) {
+    const told = this.db
+      .query(
+        "SELECT 1 FROM inbox WHERE kind = 'alert' AND agent_id = ? " +
+          "AND created_at >= ? " +
+          "AND title LIKE '%: a budget of its provider is used up (%'",
+      )
+      .get(agent, since)
+    if (told) return
+    this.inbox.open("alert", {
+      agent,
+      title: `Agent ${agent}: a budget of its provider is used up (${QUOTA})`,
+      body:
+        said(text) +
+        "Autocode retries the turn, waiting twice as long each time, at " +
+        "most an hour; when the model has a substitute in Model Fallback, " +
+        "the agent goes on with it after agent.fallback_after such turns " +
+        "in a row. Else raise the budget at the provider, or give the " +
+        "agent a model of another one: click its model on the Agents tab, " +
+        `or \`autocode model ${agent} MODEL\`. This alert closes when a ` +
+        "turn of the agent works.",
     })
   }
 

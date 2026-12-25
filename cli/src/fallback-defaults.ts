@@ -5,8 +5,9 @@
  * model that an agent runs on and that has none. The substitute is the
  * same model through another provider; else the nearest model of the same
  * line; else nothing. It must be offered on every machine (of those that
- * answered) where the model's agents run, deprecated on none of them, and
- * may not close a loop with the table's rows and the proposals before it.
+ * answered) where the model's agents run, and deprecated on none of them.
+ * Two models may get each other (1.6.12); among equals one that does not
+ * lead back comes first: it covers more.
  * Another provider (the ID's first part) comes before the model's own:
  * while a provider is down, all of its routes are.
  *
@@ -34,8 +35,7 @@ export interface Proposal {
    * same: the same model; line: the nearest of its line. Nothing proposed:
    * none (nothing of its line is offered), deprecated (what is offered is
    * deprecated), partial (it is not offered on every machine of the
-   * model's agents), loop (it would lead back to the model through the
-   * table), unasked (none of its agents' machines answered).
+   * model's agents), unasked (none of its agents' machines answered).
    */
   why:
     | "same"
@@ -43,7 +43,6 @@ export interface Proposal {
     | "none"
     | "deprecated"
     | "partial"
-    | "loop"
     | "unasked"
     // 1.6.0: all that could take its place is on a provider without
     // Autocode's tools
@@ -129,14 +128,15 @@ export function propose(input: {
   rows: Record<string, string>
 }): Proposal[] {
   const rows = new Map(Object.entries(input.rows))
-  // whether MODEL going on with TO would come back to MODEL
-  const loops = (model: string, to: string) => {
-    const seen = new Set([model])
+  // 1 when MODEL going on with TO would come back to MODEL, else 0
+  const back = (model: string, to: string) => {
+    const seen = new Set<string>()
     for (let at: string | undefined = to; at; at = rows.get(at)) {
-      if (seen.has(at)) return true
+      if (at === model) return 1
+      if (seen.has(at)) return 0
       seen.add(at)
     }
-    return false
+    return 0
   }
   const out: Proposal[] = []
   for (const model of Object.keys(input.inUse).sort()) {
@@ -176,16 +176,11 @@ export function propose(input: {
       (o) =>
         !lists.flat().some((x) => x.id === o.id && x.status === "deprecated"),
     )
-    const everywhere = live.filter((o) =>
+    const fit = live.filter((o) =>
       lists.every((l) => l.some((x) => x.id === o.id)),
     )
-    const fit = everywhere.filter((o) => !loops(model, o.id))
     if (!fit.length) {
-      const why = everywhere.length
-        ? "loop"
-        : live.length
-          ? "partial"
-          : "deprecated"
+      const why = live.length ? "partial" : "deprecated"
       out.push({ model, substitute: null, why })
       continue
     }
@@ -212,12 +207,14 @@ export function propose(input: {
         (a, b) =>
           // another provider first; then the same model; then the nearest
           // version, the newer of two equally near, the later snapshot;
-          // then one that agents run on; then by ID
+          // then one that does not lead back; then one that agents run
+          // on; then by ID
           own(a.o) - own(b.o) ||
           Number(b.twin) - Number(a.twin) ||
           a.far - b.far ||
           at(b.k) - at(a.k) ||
           (a.k.date < b.k.date ? 1 : a.k.date > b.k.date ? -1 : 0) ||
+          back(model, a.o.id) - back(model, b.o.id) ||
           used(a.o) - used(b.o) ||
           (a.o.id < b.o.id ? -1 : 1),
       )

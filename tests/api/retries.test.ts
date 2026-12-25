@@ -740,6 +740,125 @@ describe("limits and alerts", () => {
   })
 
   /*
+   * 1.6.12 (the owner, 2026-12-25: "yes", to "Count a used-up budget as a
+   * reason to fall back"): a gateway's HTTP 422, which OpenCode calls a
+   * bad request. Without a substitute the agent is retried where it is,
+   * ever more slowly: a budget may stay used up until the month's end.
+   */
+  test("a used-up budget is retried, though OpenCode calls it a bad request; its waits double; one alert, which closes when a turn works", async () => {
+    const TEXT =
+      "Budget has been exceeded! Current cost: 10044.24, Max budget: 10000.0"
+    const refused = (message = TEXT) =>
+      report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome: "failed",
+          error: "provider.invalid-request",
+          error_message: message,
+        },
+      ])
+    const TITLE =
+      "Agent team:a: a budget of its provider is used up (provider.quota)"
+    await refused()
+    let n = 0
+    for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      expect((await agent()).error, `wait ${minutes}`).toMatchObject({
+        type: "provider.quota",
+        retryable: true,
+        message: TEXT,
+        retries: n,
+        next_retry: at(t.clock.now() + minutes * MIN),
+      })
+      t.clock.advance(minutes * MIN)
+      const [prompt] = await tick()
+      n += 1
+      expect(prompt).toStartWith(`[autocode] retry ${n}\n\n`)
+      expect(prompt).toContain("Your last turn failed: provider.quota")
+      await started()
+      await refused()
+    }
+    const [alert, ...more] = await alerts()
+    expect(more).toEqual([])
+    expect(alert.title).toBe(TITLE)
+    expect(alert.body).toStartWith(`OpenCode said:\n\n    ${TEXT}\n\n`)
+    expect(alert.body).toContain("waiting twice as long each time")
+    // History: the agent's error as Autocode takes it, the turn's end as
+    // OpenCode called it
+    expect((await kinds("agent.error"))[0].data).toEqual({
+      error: "provider.quota",
+      message: TEXT,
+    })
+    expect((await kinds("turn.ended"))[0].data.error).toBe(
+      "provider.invalid-request",
+    )
+    // closed by hand it does not come back in that error state
+    await owner("POST", `/v1/inbox/${alert.id}/close`)
+    t.clock.advance(60 * MIN)
+    await tick()
+    await started()
+    await refused()
+    expect(await alerts()).toEqual([])
+    t.clock.advance(60 * MIN)
+    await tick()
+    await started()
+    await ended("succeeded")
+    expect((await agent()).error).toBeUndefined()
+    // another failure's retries come an interval apart, as ever
+    await fail("provider.internal")
+    expect((await agent()).error.next_retry).toBe(at(t.clock.now() + MIN))
+    await started()
+    await refused()
+    expect((await alerts()).map((i: any) => i.title)).toEqual([TITLE])
+    // (a turn that ends within ten seconds of a failed one is an empty one)
+    t.clock.advance(11 * SEC)
+    await started()
+    await ended("succeeded")
+    expect(await alerts()).toEqual([])
+  })
+
+  test("a context that is too long comes before a budget; a failure of another type keeps its type, whatever its text says", async () => {
+    const say = (error: string, message: string) =>
+      report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_a",
+          outcome: "failed",
+          error,
+          error_message: message,
+        },
+      ])
+    // a gateway's refusal by HTTP 403 (seen 2026-12)
+    const SPENT = "Workspace monthly budget of $100.00 exceeded."
+    await say("provider.auth", SPENT)
+    expect((await agent()).error).toMatchObject({
+      type: "provider.auth",
+      message: SPENT,
+      next_retry: at(t.clock.now() + MIN),
+    })
+    expect((await alerts()).map((i: any) => i.title)).toEqual([
+      "Agent team:a: its provider refused the request (provider.auth)",
+    ])
+    await started()
+    await say(
+      "provider.invalid-request",
+      "prompt is too long: 205000 tokens > 200000 maximum (budget_exceeded)",
+    )
+    expect((await agent()).error).toMatchObject({
+      type: "provider.invalid-request",
+      overflow: true,
+    })
+  })
+
+  test("an old plugin sends no text: a used-up budget is then a bad request, as before", async () => {
+    await fail("provider.invalid-request")
+    expect((await agent()).error).toMatchObject({
+      type: "provider.invalid-request",
+      retryable: false,
+    })
+  })
+
+  /*
    * The review before 1.5.4: the wait was counted from all the retries
    * of the error state, whatever failed. After half an hour of another
    * failure's retries, one failure without a name waited a full hour at

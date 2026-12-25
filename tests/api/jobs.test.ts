@@ -992,6 +992,231 @@ describe("review of 0f", () => {
     expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
   })
 
+  /*
+   * 1.6.12 (the owner, 2026-12-25: "yes", to "Count a used-up budget as a
+   * reason to fall back"): with a budget used up, EVERY run of a job on
+   * that model fails at its very first request. Its model was not known
+   * to the server then (measured with OpenCode 2.4.5: only from its first
+   * step that worked), so it was never moved, however often it failed.
+   */
+  test("a run has its job's model and effort from its start; its very first request refused while the model is down, it goes on with the substitute at once", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.0-build1" } })
+    await owner("POST", "/v1/fallbacks", {
+      model: "fake/main",
+      substitute: "fake/other",
+      shift: -1,
+    })
+    await owner("POST", "/v1/fallbacks", { model: "fake/main", down: true })
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, variant: "high" })
+    await owner("POST", "/v1/jobs/mail/run")
+    const { run } = await started()
+    const agent = async () =>
+      (await owner("GET", `/v1/agents/${encodeURIComponent(run.id)}`)).body
+        .agent
+    expect(await agent()).toMatchObject({ model: "fake/main", effort: "high" })
+    // no turn of it says its model
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "failed",
+        error: "provider.invalid-request",
+        error_message:
+          "Budget has been exceeded! Current cost: 10044.24, Max budget: " +
+          "10000.0",
+      },
+    ])
+    expect((await runs("mail"))[0]).toMatchObject({ state: "running" })
+    t.server.tick()
+    const [ask, ...more] = await instructions(t, HOST)
+    expect(more).toEqual([])
+    expect(ask).toMatchObject({
+      type: "model",
+      payload: { session: "ses_run1", model: "fake/other", effort: "medium" },
+    })
+    await ack(t, HOST, ask.id, {
+      changed: true,
+      model: "fake/other",
+      effort: "medium",
+    })
+    const retry = (await sent()).find((i) => i.type === "inject")
+    expect(retry.payload.text).toContain("Autocode changed your model from")
+    expect(await agent()).toMatchObject({
+      model: "fake/other",
+      home_model: "fake/main",
+      home_effort: "high",
+    })
+  })
+
+  /*
+   * The review before 1.6.12: such a run held its job's place until its
+   * time limit, up to seven days, and then said the time limit alone.
+   */
+  test("a run whose budget is used up and that no substitute can take over ends at once, as before, and says why", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.0-build1" } })
+    const spent = () =>
+      report(t, HOST, [
+        { type: "turn.started", session: `ses_run${spawned}` },
+        {
+          type: "turn.ended",
+          session: `ses_run${spawned}`,
+          outcome: "failed",
+          error: "provider.invalid-request",
+          error_message:
+            "Budget has been exceeded! Current cost: 10044.24, Max " +
+            "budget: 10000.0",
+        },
+      ])
+    const reason = "a budget of its provider is used up (provider.quota)"
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    // its model has no row
+    await owner("POST", "/v1/jobs/mail/run")
+    const { run } = await started()
+    await spent()
+    expect((await runs("mail"))[0]).toMatchObject({ state: "failed", reason })
+    const open = (await owner("GET", "/v1/inbox")).body.items.map(
+      (i: any) => i.title,
+    )
+    expect(open).toEqual([`Run ${run.id} failed: ${reason}`])
+    // it has one, and the fallback is off for the job's runs
+    await owner("POST", "/v1/fallbacks", {
+      model: "fake/main",
+      substitute: "fake/other",
+    })
+    await owner("PATCH", "/v1/settings", {
+      rules: [{ match: "mail:*", settings: { "agent.fallback": "off" } }],
+    })
+    t.clock.advance(MIN)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await spent()
+    expect((await runs("mail"))[0]).toMatchObject({ state: "failed", reason })
+  })
+
+  test("a run with a used-up budget that may still be moved goes on; its machine refuses the move: it ends at its next such failure", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.0-build1" } })
+    await owner("POST", "/v1/fallbacks", {
+      model: "fake/main",
+      substitute: "fake/other",
+    })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 2 },
+    })
+    const spent = () =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_run1" },
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "failed",
+          error: "provider.invalid-request",
+          error_message: "Budget has been exceeded!",
+        },
+      ])
+    const state = async () => (await runs("mail"))[0].state
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await spent()
+    expect(await state()).toBe("running")
+    t.clock.advance(MIN)
+    expect((await sent()).map((i) => i.type)).toEqual(["inject"])
+    await spent()
+    expect(await state()).toBe("running")
+    t.server.tick()
+    const [ask] = await instructions(t, HOST)
+    expect(ask).toMatchObject({ type: "model" })
+    await ack(t, HOST, ask.id, { changed: false, why: "no such model" })
+    await sent()
+    t.clock.advance(2 * MIN)
+    expect((await sent()).map((i) => i.type)).toEqual(["inject"])
+    await spent()
+    expect(await state()).toBe("failed")
+  })
+
+  test("a run on a substitute whose budget is used up, its own model being up again, goes home and on; it is not ended", async () => {
+    await hello(t, HOST, { plugin: { version: "1.6.0-build1" } })
+    await owner("POST", "/v1/fallbacks", {
+      model: "fake/main",
+      substitute: "fake/other",
+    })
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    const fail = (error: string, text?: string) =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_run1" },
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "failed",
+          error,
+          ...(text ? { error_message: text } : {}),
+        },
+      ])
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await fail("provider.internal")
+    t.server.tick()
+    const [ask] = await instructions(t, HOST)
+    await ack(t, HOST, ask.id, { changed: true, model: "fake/other" })
+    await sent()
+    await owner("POST", "/v1/fallbacks", { model: "fake/main", down: false })
+    await fail("provider.invalid-request", "Budget has been exceeded!")
+    expect((await runs("mail"))[0].state).toBe("running")
+    t.server.tick()
+    const [back] = await instructions(t, HOST)
+    expect(back).toMatchObject({
+      type: "model",
+      payload: { model: "fake/main" },
+    })
+  })
+
+  test("a run that ends at its time limit in the error state says what its last turn failed with", async () => {
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, timeout: "5m" })
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_run1" },
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.clock.advance(6 * MIN)
+    await sent()
+    expect((await runs("mail"))[0]).toMatchObject({
+      state: "failed",
+      reason: "time limit (5m); its last turn failed (provider.internal)",
+    })
+  })
+
+  test("a run's first step says another model than its job's: that one counts", async () => {
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    const { run } = await started()
+    await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+    await report(t, HOST, [
+      {
+        type: "cost",
+        session: "ses_run1",
+        usd: 0.01,
+        context: 1000,
+        limit: 200_000,
+        model: "fake/next",
+        step: "st_next",
+      },
+    ])
+    expect(
+      (await owner("GET", `/v1/agents/${encodeURIComponent(run.id)}`)).body
+        .agent,
+    ).toMatchObject({ model: "fake/next" })
+  })
+
   // Phase 2 (the owner, 2026-11-09): a run takes the same steps before it
   // fails: a retry, a compaction and a retry; then it fails.
   test("a run whose replies are blocked: a retry, a compaction, a retry; then it fails", async () => {

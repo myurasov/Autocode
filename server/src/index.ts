@@ -467,6 +467,8 @@ export async function startServer(
   }
   retries.onProviderFailed = (agent, row, error) =>
     fallbacks.failed(agent, row, error, fallbacks.count(agent, row))
+  retries.onFailed = (agent) => fallbacks.turnFailed(agent)
+  retries.mayMove = (row) => fallbacks.mayMove(row)
   retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
   // 1.6.0: a model's window is learned from what it refused, and caps
   // the compaction thresholds on it (windows.ts)

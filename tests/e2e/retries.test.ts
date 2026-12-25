@@ -10,6 +10,7 @@ import {
   admin,
   agentStatus,
   callTool,
+  hostOf,
   readySession,
   settingsTold,
 } from "../helpers/autocode.ts"
@@ -562,3 +563,190 @@ test("a model that keeps failing: the agent goes on with its substitute and is t
     })
   }
 }, 1_500_000)
+
+/*
+ * 1.6.12 (the owner, 2026-12-25: "yes", to "Let two models cover each
+ * other, so that both rows can stay" and "Count a used-up budget as a
+ * reason to fall back"). A gateway's HTTP 422 once a key's budget is used
+ * up: OpenCode calls it a bad request. fake/main and fake/other cover each
+ * other here.
+ */
+const HUB = {
+  status: 422,
+  body: {
+    error: {
+      message:
+        "Budget has been exceeded! Current cost: 10044.24, Max budget: 10000.0",
+      type: "budget_exceeded",
+      param: null,
+      code: "422",
+    },
+  },
+}
+const PAIR = ["fake/main", "fake/other"] as const
+const rowsOf = async () =>
+  (await admin("GET", "/v1/fallbacks")).fallbacks as any[]
+const pair = async () => {
+  for (const [model, substitute] of [PAIR, [PAIR[1], PAIR[0]] as const])
+    await admin("POST", "/v1/fallbacks", { model, substitute })
+}
+const unpair = async () => {
+  for (const model of PAIR)
+    await admin("POST", "/v1/fallbacks", { model, remove: true }).catch(
+      () => {},
+    )
+}
+
+test("a used-up budget, and two models that cover each other: the agent goes on with the other one; with both used up it stays, is retried and is not sent back and forth; once they answer, it is back at work and comes home", async () => {
+  const [HOME, SUB] = PAIR
+  await admin("PATCH", "/v1/settings", {
+    server: { "agent.fallback_after": 2, "agent.fallback_return": "30s" },
+  })
+  await pair()
+  try {
+    for (const node of nodes) {
+      const oc = new OpenCode(node)
+      const s = await readySession(oc)
+      const id = `e2e:${run}:${node}:budget`
+      await callTool(oc, s.id, "autocode_me", { action: "register", id })
+      const fake = new FakeModel(node)
+      const agent = async () =>
+        (await admin("GET", "/v1/agents")).agents.find((a: any) => a.id === id)
+      const usedUp = (...models: string[]) =>
+        fake.script(
+          models.flatMap((model) =>
+            Array.from({ length: 80 }, () => ({
+              session: s.id,
+              model,
+              kind: "primary" as const,
+              error: HUB,
+            })),
+          ),
+        )
+      const alerts = async () =>
+        (await admin("GET", "/v1/inbox")).items
+          .filter((i: any) => i.kind === "alert")
+          .filter((i: any) => i.agent === id || /^Model fake/.test(i.title))
+      const moves = async () =>
+        (
+          await admin("GET", `/v1/history?kind=agent.model&agent=${id}`)
+        ).history.filter((h: any) => h.data.by === "fallback")
+      const well = (what: string, model?: string) =>
+        until(
+          async () => {
+            const a = await agent()
+            return a?.status === "idle" &&
+              !a.error &&
+              !(model && a.model !== model)
+              ? a
+              : undefined
+          },
+          { timeoutMs: 120_000, intervalMs: 250, what: `${what} on ${node}` },
+        )
+
+      // 1. its own model's budget is used up: the other one takes over
+      await usedUp("main")
+      await oc.prompt(s.id, `Work for ${id}.`)
+      const moved = await well("the move", SUB)
+      expect(moved.home_model, node).toBe(HOME)
+      const [down, ...more] = await alerts()
+      expect(more, node).toEqual([])
+      expect(down.title, node).toMatch(
+        /^Model fake\/main is down on .+ \(provider\.quota\): its agents there go on with fake\/other$/,
+      )
+      expect(down.body, node).toContain(HUB.body.error.message)
+
+      // 2. the other one's too: it stays there, and is retried
+      await usedUp("main", "other")
+      const before = (await moves()).length
+      await oc.prompt(s.id, `More work for ${id}.`)
+      await until(async () => (await rowsOf()).every((r) => r.down), {
+        timeoutMs: 60_000,
+        intervalMs: 250,
+        what: `both down on ${node}`,
+      })
+      const stuck = await agent()
+      expect(stuck, node).toMatchObject({ model: SUB, home_model: HOME })
+      expect(stuck.error, node).toMatchObject({
+        type: "provider.quota",
+        retryable: true,
+      })
+      expect(
+        (await alerts()).map((i: any) => i.title).join("\n"),
+        node,
+      ).toMatch(/Model fake\/other is down .+ and so is every model that/)
+      // a while with nothing that works: a few moves, not one a second
+      await Bun.sleep(45_000)
+      expect((await moves()).length - before, node).toBeLessThan(5)
+
+      // 3. both answer again: it is at work, then home, and its own model
+      // is up. (The other one's mark stays while an agent of this machine
+      // has it as its own model, until a turn of that one works.)
+      await fake.script([])
+      await well("the recovery")
+      await well("the way home", HOME)
+      await oc.prompt(s.id, `Last work for ${id}.`)
+      await until(
+        async () => !(await rowsOf()).find((r) => r.model === HOME).down,
+        { timeoutMs: 60_000, intervalMs: 250, what: `home up on ${node}` },
+      )
+      const home = await well("home", HOME)
+      expect(home.home_model, node).toBeUndefined()
+      await admin("POST", "/v1/fallbacks", { model: SUB, down: false })
+      expect(await alerts(), node).toEqual([])
+    }
+  } finally {
+    await unpair()
+    await admin("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": null, "agent.fallback_return": null },
+    })
+  }
+}, 900_000)
+
+test("a job's run whose very first request is refused, its model being down: it goes on with the substitute and ends with its result", async () => {
+  const node = nodes[0]!
+  const oc = new OpenCode(node)
+  await oc.loadLocation()
+  const job = `e2e-${run}-budget`
+  await pair()
+  await admin("POST", "/v1/fallbacks", { model: PAIR[0], down: true })
+  try {
+    await admin("PUT", `/v1/jobs/${job}`, {
+      host: (await hostOf(node)).id,
+      model: PAIR[0],
+      prompt: `Say the word ${run}.`,
+      trigger: "fire-only",
+    })
+    const fake = new FakeModel(node)
+    await fake.script([
+      ...Array.from({ length: 20 }, () => ({
+        match: `Say the word ${run}.`,
+        model: "main",
+        kind: "primary" as const,
+        error: HUB,
+      })),
+      { match: "Autocode changed your model", model: "other", reply: "word" },
+    ])
+    await admin("POST", `/v1/jobs/${job}/run`)
+    const ended = await until(
+      async () =>
+        (await admin("GET", `/v1/runs?job=${job}`)).runs.find((r: any) =>
+          ["succeeded", "failed"].includes(r.state),
+        ),
+      { timeoutMs: 90_000, intervalMs: 500, what: "the run's end" },
+    )
+    expect(ended).toMatchObject({ state: "succeeded", result: "word" })
+    const changes = (
+      await admin("GET", `/v1/history?kind=agent.model&agent=${ended.id}`)
+    ).history.map((h: any) => [h.data.was_model, h.data.model, h.data.by])
+    // moved once, at its first failure; nothing else changed its model
+    expect(changes).toEqual([[PAIR[0], PAIR[1], "fallback"]])
+    expect(
+      (await admin("GET", `/v1/history?kind=turn.ended&agent=${ended.id}`))
+        .history.length,
+    ).toBe(2)
+  } finally {
+    await admin("DELETE", `/v1/jobs/${job}`).catch(() => {})
+    await unpair()
+  }
+}, 180_000)

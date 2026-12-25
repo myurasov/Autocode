@@ -195,7 +195,7 @@ describe("the table", () => {
     ).toBe(403)
   })
 
-  test("what is no row is refused: a model that is not provider/model, its own substitute, a loop, a shift past two steps, an effort that is no name", async () => {
+  test("what is no row is refused: a model that is not provider/model, its own substitute, a shift past two steps, an effort that is no name", async () => {
     const refused = async (body: unknown) => {
       const res = await set(body)
       expect(res.status, JSON.stringify(body)).toBe(400)
@@ -221,12 +221,8 @@ describe("the table", () => {
       "more",
     )
     expect(await refused({ substitute: SUB })).toContain("provider/model")
-    // a chain is a table; a loop is not
+    // a chain is a table (a loop too since 1.6.12: below)
     expect((await set({ model: SUB, substitute: "c/three" })).status).toBe(200)
-    expect(await refused({ model: "c/three", substitute: HOME })).toBe(
-      "c/three would come back to itself: c/three, gw/opus, direct/opus, " +
-        "c/three",
-    )
     // nothing to remove, nothing to mark
     for (const body of [
       { model: "no/row", remove: true },
@@ -2082,5 +2078,822 @@ describe("away, in the error state, with a recovery that stopped (the review bef
     await ack(t, HOST, retry[0].id, { ok: true })
     await succeeds("team:a")
     expect((await agent()).error).toBeUndefined()
+  })
+})
+
+/*
+ * 1.6.12. The owner, 2026-12-25: "yes", to "Let two models cover each
+ * other, so that both rows can stay". Here HOME goes to SUB, and SUB back
+ * to HOME.
+ */
+describe("two models that cover each other (1.6.12)", () => {
+  const BACK = { changed: true, model: HOME, effort: "high" }
+  const THERE = { changed: true, model: SUB, effort: "xhigh" }
+  // The question about a model that a tick sends, answered; its model.
+  async function moves(answer: Record<string, unknown>): Promise<string> {
+    const out = await sent()
+    expect(types(out)).toEqual(["model"])
+    await ack(t, HOST, out[0].id, answer)
+    const retry = await sent()
+    if (retry.length) {
+      expect(types(retry)).toEqual(["inject"])
+      await ack(t, HOST, retry[0].id, { ok: true })
+    }
+    return out[0].payload.model
+  }
+  // Failed turns, each retried an interval later where the agent is.
+  async function failsThere(times: number, id = "team:a") {
+    for (let i = 0; i < times; i++) {
+      await fails(id)
+      expect(await retried()).toContain(`Your last turn failed: ${INTERNAL}`)
+    }
+  }
+  const marked = async () =>
+    (await table())
+      .filter((r: any) => r.down)
+      .map((r: any) => r.model)
+      .sort()
+  const NONE_LEFT =
+    `Model ${SUB} is down on m (${INTERNAL}), and so is every model that ` +
+    "could take its place"
+
+  beforeEach(async () => {
+    expect((await set({ model: SUB, substitute: HOME })).status).toBe(200)
+  })
+
+  test("both rows stand; so does a ring of three; a model is still not its own substitute", async () => {
+    expect((await table()).map((r: any) => [r.model, r.substitute])).toEqual([
+      [SUB, HOME],
+      [HOME, SUB],
+    ])
+    expect((await set({ model: SUB, substitute: "c/three" })).status).toBe(200)
+    expect((await set({ model: "c/three", substitute: HOME })).status).toBe(200)
+    expect((await table()).length).toBe(3)
+    const res = await set({ model: SUB, substitute: SUB })
+    expect(res.status).toBe(400)
+    expect(res.body.error.message).toContain("its own substitute")
+  })
+
+  test("the substitute fails too while the agent's own model is down: it stays and is retried there, and is not sent back and forth; the owner is told that no model is left", async () => {
+    await away()
+    await failsThere(5)
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
+    expect(await marked()).toEqual([SUB, HOME].sort())
+    expect((await alerts()).sort()).toEqual([
+      NONE_LEFT,
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+    ])
+    const item = (await owner("GET", "/v1/inbox")).body.items.find(
+      (i: any) => i.title === NONE_LEFT,
+    )
+    expect(item.body).toContain(
+      `The turns of team:a failed 3 times in a row on ${SUB}.`,
+    )
+    expect(item.body).toContain(
+      "Autocode keeps retrying its agents there on it",
+    )
+    expect((await kinds("model.down")).at(-1)).toEqual([
+      "team:a",
+      {
+        model: SUB,
+        substitute: HOME,
+        by: "autocode",
+        machine: "m",
+        error: INTERNAL,
+        no_way_on: true,
+      },
+    ])
+    // it works again: the model is up, and that alert closes
+    await fails()
+    await retried()
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    expect(await marked()).toEqual([HOME])
+    expect((await alerts()).length).toBe(1)
+  })
+
+  test("in the error state there it tries its own model once agent.fallback_return has passed, and its failed turn is retried at home", async () => {
+    await away()
+    await failsThere(3)
+    await fails()
+    // 30 minutes after it left (three intervals went by)
+    t.clock.advance(26 * MIN)
+    const early = await sent()
+    expect(types(early)).toEqual(["inject"])
+    await ack(t, HOST, early[0].id, { ok: true })
+    await fails()
+    t.clock.advance(2 * MIN)
+    expect(await moves(BACK)).toBe(HOME)
+    expect(await agent()).toMatchObject({ model: HOME, effort: "high" })
+    // it works there: it is home, and nothing is marked
+    await succeeds()
+    expect((await agent()).home_model).toBeUndefined()
+    await sent()
+    expect(await marked()).toEqual([])
+    expect(await alerts()).toEqual([])
+  })
+
+  test("it fails at home too: the other model, marked down long enough ago, is tried once; that fails, and it is home again at once and stays; it moves when that model works again", async () => {
+    // (team:b is on the substitute, so its mark stays)
+    await joins("team:b", { model: SUB })
+    await away()
+    await failsThere(3)
+    await fails()
+    t.clock.advance(30 * MIN)
+    expect(await moves(BACK)).toBe(HOME)
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await fails()
+    expect(await moves(BACK)).toBe(HOME)
+    expect((await agent()).home_model).toBeUndefined()
+    // the next try of it is an hour away: until then it stays
+    await failsThere(50)
+    expect(await agent()).toMatchObject({ model: HOME })
+    // a turn works on the substitute: the next failure at home moves it
+    await succeeds("team:b", { model: SUB })
+    expect(await marked()).toEqual([HOME])
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    // it went home and failed there twice: two hours until the next try
+    t.clock.advance(119 * MIN)
+    expect(await asks()).toEqual([])
+    t.clock.advance(MIN)
+    expect(await asks()).toEqual(["model"])
+  })
+
+  test("the substitute fails while the agent's own model is up: it goes home at once, and is not away from home at home", async () => {
+    await away()
+    await fails()
+    await set({ model: HOME, down: false })
+    expect(await moves(BACK)).toBe(HOME)
+    const now = await agent()
+    expect(now).toMatchObject({ model: HOME, effort: "high" })
+    expect(now.home_model).toBeUndefined()
+  })
+
+  test("its own model comes up between the failure and the tick: it is not moved to it as to a substitute", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1 },
+    })
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    // up by the owner's hand, and the substitute fails at once
+    await set({ model: HOME, down: false })
+    await fails()
+    expect(await moves(BACK)).toBe(HOME)
+    const now = await agent()
+    expect(now.model).toBe(HOME)
+    expect(now.home_model).toBeUndefined()
+    expect((await kinds("agent.model")).at(-1)![1]).toMatchObject({
+      model: HOME,
+      back: true,
+    })
+    // (nor is the substitute said to be the last of the ring)
+    expect(await marked()).toEqual([])
+  })
+
+  test("an agent whose own model is the other one: it stays on it while its substitute is down, and moves at the next failure once that is up", async () => {
+    await joins("team:b", { model: SUB })
+    await away("team:a")
+    await failsThere(4, "team:b")
+    expect(await agent("team:b")).toMatchObject({ model: SUB })
+    expect((await agent("team:b")).home_model).toBeUndefined()
+    await set({ model: HOME, down: false })
+    // (team:a goes home, now that its model is up)
+    expect(await moves(BACK)).toBe(HOME)
+    await fails("team:b")
+    expect(await moves(BACK)).toBe(HOME)
+    expect(await agent("team:b")).toMatchObject({
+      model: HOME,
+      home_model: SUB,
+    })
+  })
+
+  test("never home by itself: not with agent.fallback_return 0, and not while the owner has its model marked down", async () => {
+    await away()
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_return": "0s" } },
+    })
+    await failsThere(4)
+    await fails()
+    t.clock.advance(9 * 60 * MIN)
+    expect(await asks()).toEqual([])
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_return": null } },
+    })
+    await set({ model: HOME, down: true })
+    t.clock.advance(9 * 60 * MIN)
+    expect(await asks()).toEqual([])
+  })
+
+  test("a bad request on the substitute is not the provider's doing: the agent stays there, and does not try its own model, which is down", async () => {
+    await away()
+    await fails("team:a", "provider.invalid-request")
+    t.clock.advance(31 * MIN)
+    expect(await asks()).toEqual([])
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
+  })
+
+  test("a ring of three: the agent goes on along it, passes what is down, and ends where nothing is left", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1, "agent.fallback_return": "0s" },
+    })
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await fails()
+    expect(await moves({ changed: true, model: THIRD, effort: "xhigh" })).toBe(
+      THIRD,
+    )
+    await failsThere(3)
+    expect(await agent()).toMatchObject({ model: THIRD, home_model: HOME })
+    expect(await marked()).toEqual([THIRD, SUB, HOME].sort())
+    // the middle one is up again: the next failure takes the agent there,
+    // past its own model, which comes first and is down. The effort is the
+    // one it would have by way of its home: high there, one step up here.
+    await set({ model: SUB, down: false })
+    await fails()
+    const [ask] = await sent()
+    expect(ask).toMatchObject({
+      type: "model",
+      payload: { model: SUB, effort: "xhigh" },
+    })
+    await ack(t, HOST, ask.id, THERE)
+    expect(types(await sent())).toEqual(["inject"])
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
+  })
+
+  test("a ring that the agent's own model leads into, without being in it: no back and forth there either", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": 1, "agent.fallback_return": "0s" },
+    })
+    // c/one goes to HOME, which goes to SUB, which goes back to HOME
+    expect((await set({ model: "c/one", substitute: HOME })).status).toBe(200)
+    await joins("team:b", { model: "c/one" })
+    await fails("team:b")
+    expect(await moves(BACK)).toBe(HOME)
+    await fails("team:b")
+    expect(await moves(THERE)).toBe(SUB)
+    await failsThere(5, "team:b")
+    expect(await agent("team:b")).toMatchObject({
+      model: SUB,
+      home_model: "c/one",
+    })
+  })
+
+  /*
+   * Plays an agent for some minutes, one tick and more a minute: each
+   * question about a model is answered with a yes, and each prompt's turn
+   * fails or works by its model. What happened, in order.
+   */
+  async function plays(
+    minutes: number,
+    broken: Set<string>,
+    id = "team:a",
+  ): Promise<string[]> {
+    const log: string[] = []
+    for (let m = 0; m < minutes; m++) {
+      // (a move and its prompts come at once, in the same minute)
+      for (let i = 0; i < 8; i++) {
+        const out = await sent()
+        if (!out.length) break
+        for (const one of out) {
+          if (one.type === "model") {
+            const { model, effort } = one.payload
+            log.push(`to ${model}`)
+            await ack(t, HOST, one.id, { changed: true, model, effort })
+            continue
+          }
+          await ack(t, HOST, one.id, { ok: true })
+          if (one.type !== "inject") continue
+          const { model } = await agent(id)
+          log.push(broken.has(model) ? "failed" : "worked")
+          if (broken.has(model)) await fails(id)
+          else await succeeds(id, { model })
+        }
+      }
+      t.clock.advance(MIN)
+    }
+    return log
+  }
+  const count = (log: string[], what: string) =>
+    log.filter((l) => l.startsWith(what)).length
+  const DAY = 24 * 60
+  const after = (n: number, more: Record<string, unknown> = {}) =>
+    owner("PATCH", "/v1/settings", {
+      server: { "agent.fallback_after": n, ...more },
+    })
+
+  /*
+   * The danger of a ring: two models that are both down, and an agent
+   * that is moved with each failure, at once and without end.
+   */
+  test("everything is down for a day: at most one prompt a minute, and the moves are a few", async () => {
+    await after(1)
+    await fails()
+    const log = await plays(DAY, new Set([HOME, SUB]))
+    expect(count(log, "to ")).toBeGreaterThan(2)
+    expect(count(log, "to ")).toBeLessThan(30)
+    expect(count(log, "failed")).toBeLessThan(DAY + 60)
+  }, 120_000)
+
+  /*
+   * The review before 1.6.12 (each of these held an agent on a broken
+   * model for ever, though another one of the ring worked).
+   */
+  test("the review: an old mark on a model that works again, whose agent went home and rests: an agent of the other model tries it, and the mark goes", async () => {
+    await joins("team:b", { model: SUB })
+    await away()
+    t.clock.advance(30 * MIN)
+    expect(await moves(BACK)).toBe(HOME)
+    // team:a rests at home, without a turn: its model keeps the mark
+    t.clock.advance(5 * 60 * MIN)
+    expect(await marked()).toEqual([HOME])
+    await fails("team:b")
+    const log = await plays(10, new Set([SUB]), "team:b")
+    expect(log).toEqual(["failed", "failed", `to ${HOME}`, "worked"])
+    expect(await agent("team:b")).toMatchObject({
+      model: HOME,
+      home_model: SUB,
+    })
+    expect(await marked()).toEqual([SUB])
+  })
+
+  test("the review: the marked model does not work: tried after half an hour, then after an hour, two, four and eight; the agent is home at once each time", async () => {
+    await joins("team:b", { model: SUB })
+    await after(1)
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    // (team:a works on there, and is not to try its home)
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_return": "0s" } },
+    })
+    await succeeds("team:a", { model: SUB })
+    await fails("team:b")
+    const log = await plays(DAY, new Set([HOME, SUB]), "team:b")
+    // at 0:30, 1:30, 3:30, 7:30, 15:30 and 23:30
+    expect(count(log, `to ${HOME}`)).toBe(6)
+    expect(count(log, `to ${SUB}`)).toBe(6)
+    expect(await agent("team:b")).toMatchObject({ model: SUB })
+    expect((await agent("team:b")).home_model).toBeUndefined()
+  }, 120_000)
+
+  test("the review: a mark of the owner's is not tried by itself", async () => {
+    await joins("team:b", { model: SUB })
+    await set({ model: HOME, down: true })
+    await fails("team:b")
+    const log = await plays(300, new Set([HOME, SUB]), "team:b")
+    expect(count(log, "to ")).toBe(0)
+  })
+
+  test("the review: with agent.fallback_return 0 no mark is tried by itself", async () => {
+    await joins("team:b", { model: SUB })
+    await after(1, { "agent.fallback_return": "0s" })
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await succeeds("team:a", { model: SUB })
+    await fails("team:b")
+    const log = await plays(300, new Set([HOME, SUB]), "team:b")
+    expect(count(log, "to ")).toBe(0)
+  })
+
+  test("the review: a ring of three whose next model is the agent's own, which is down: it goes past it to the one that works", async () => {
+    await after(1)
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    await set({ model: HOME, down: true })
+    await fails()
+    expect(await plays(3, new Set([HOME, SUB]))).toEqual([
+      `to ${SUB}`,
+      "failed",
+      `to ${THIRD}`,
+      "worked",
+    ])
+    // the second one works again, and the third fails
+    await set({ model: SUB, down: false })
+    await fails()
+    expect(await plays(3, new Set([HOME, THIRD]))).toEqual([
+      `to ${SUB}`,
+      "worked",
+    ])
+    expect(await marked()).toEqual([THIRD, HOME].sort())
+  })
+
+  test("the review: a ring of three, the third fails while the agent's own model and the second one are up: it goes home, not past it", async () => {
+    await after(1)
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    await fails()
+    expect(await plays(3, new Set([HOME, SUB]))).toContain(`to ${THIRD}`)
+    await set({ model: SUB, down: false })
+    await set({ model: HOME, down: false })
+    await fails()
+    expect(await plays(3, new Set([THIRD]))).toEqual([`to ${HOME}`, "worked"])
+    expect((await agent()).home_model).toBeUndefined()
+  })
+
+  // team:b, whose own model is SUB, tries HOME, which was marked down more
+  // than half an hour ago: it is asked, and the plugin says yes.
+  async function tries() {
+    await joins("team:b", { model: SUB })
+    await after(1)
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_return": "0s" } },
+    })
+    await succeeds("team:a", { model: SUB })
+    t.clock.advance(31 * MIN)
+    await fails("team:b")
+    expect(await moves(BACK)).toBe(HOME)
+    expect(await agent("team:b")).toMatchObject({
+      model: HOME,
+      home_model: SUB,
+    })
+  }
+
+  test("the second review: a try whose turn fails for a reason that says nothing of the model: the agent is home at once all the same, and works there", async () => {
+    for (const error of [
+      "provider.invalid-request",
+      "provider.no-route",
+      "provider.unknown",
+    ]) {
+      await t.stop()
+      t = await testServer()
+      await owner("PATCH", "/v1/settings", {
+        server: { "agent.min_interval": "1s", "agent.fallback_unknown": "off" },
+      })
+      await hello(t, HOST, { plugin: { version: "1.5.0-build150" } })
+      await joins("team:a")
+      await set({ model: HOME, substitute: SUB, shift: 1 })
+      await set({ model: SUB, substitute: HOME })
+      await tries()
+      await fails("team:b", error)
+      const log = await plays(5, new Set(), "team:b")
+      expect(log, error).toEqual([`to ${SUB}`, "worked"])
+      const now = await agent("team:b")
+      expect(now.model, error).toBe(SUB)
+      expect(now.home_model, error).toBeUndefined()
+      expect(now.error, error).toBeUndefined()
+    }
+  })
+
+  test("the second review: the owner removes the tried model's row in the middle of a try: the agent is home at once when it fails there", async () => {
+    await tries()
+    await set({ model: HOME, remove: true })
+    await fails("team:b")
+    // (team:a goes home too: without a row its model is not down)
+    expect((await plays(3, new Set([HOME]), "team:b")).sort()).toEqual(
+      [`to ${SUB}`, `to ${HOME}`, "worked"].sort(),
+    )
+    const now = await agent("team:b")
+    expect(now.model).toBe(SUB)
+    expect(now.home_model).toBeUndefined()
+    expect(now.error).toBeUndefined()
+  })
+
+  test("the second review: a ring of three, all down for two days: the moves get fewer, and are not one lap every half hour", async () => {
+    await after(1)
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    const broken = new Set([HOME, SUB, THIRD])
+    await fails()
+    const first = count(await plays(DAY, broken), "to ")
+    const second = count(await plays(DAY, broken), "to ")
+    expect(first).toBeLessThan(70)
+    expect(second).toBeLessThan(first)
+  }, 120_000)
+
+  test("the second review: a try that fails: the owner is told that no model is left; one that works: what the agents go on with", async () => {
+    await tries()
+    const mine = async () =>
+      (await owner("GET", "/v1/inbox")).body.items.find((i: any) =>
+        i.title.startsWith(`Model ${SUB} is down`),
+      )
+    expect((await mine()).title).toBe(NONE_LEFT)
+    // it works there
+    await succeeds("team:b", { model: HOME })
+    expect(await marked()).toEqual([SUB])
+    const now = await mine()
+    expect(now.title).toBe(
+      `Model ${SUB} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${HOME}`,
+    )
+    expect(now.body).toContain("moves when a turn of its own fails")
+    expect(now.body).not.toContain("is marked down there too")
+  })
+
+  test("the owner's marks tell the same: Mark Up of the other model rewords the alert; Mark Down of it does not", async () => {
+    await away()
+    await failsThere(3)
+    expect(await alerts()).toContain(NONE_LEFT)
+    await set({ model: HOME, down: true })
+    expect(await alerts()).toEqual([NONE_LEFT])
+    await set({ model: HOME, down: false })
+    expect(await alerts()).toEqual([
+      `Model ${SUB} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${HOME}`,
+    ])
+  })
+
+  test("the third review: rows changed while both are down: the alerts name the new substitute, in the title and in the body, and say that none is left only while it is true", async () => {
+    await away()
+    await failsThere(3)
+    const texts = async () =>
+      (await owner("GET", "/v1/inbox")).body.items
+        .filter((i: any) => i.title.startsWith("Model "))
+        .map((i: any) => [i.title, i.body])
+    const said = async (title: string, body: string) => {
+      const found = (await texts()).find(([x]: string[]) => x === title)
+      expect(found, title).toBeDefined()
+      expect(found[1]).toContain(body)
+      // one of the two, once
+      expect(
+        found[1].match(/Each agent on it on|Its substitute \S+ is marked/g),
+      ).toHaveLength(1)
+    }
+    await said(NONE_LEFT, `Its substitute ${HOME} is marked down there too`)
+    // the row's new substitute is not down
+    await set({ model: SUB, substitute: "d/four" })
+    const goes = (to: string) =>
+      `Model ${SUB} is down on m (${INTERNAL}): its agents there go on ` +
+      `with ${to}`
+    await said(goes("d/four"), "moves when a turn of its own fails")
+    // and another one: the name follows
+    await set({ model: SUB, substitute: "e/$&five" })
+    await said(goes("e/$&five"), "moves when a turn of its own fails")
+    // the other alert named SUB all the while
+    expect((await alerts()).sort()).toEqual([
+      goes("e/$&five"),
+      `Model ${HOME} is down on m (${INTERNAL}): its agents there go on ` +
+        `with ${SUB}`,
+    ])
+  })
+
+  test("the third review: a longer ring that grows shorter, all of it down: the alert keeps saying that none is left, with the new substitute's name", async () => {
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    await set({ model: THIRD, down: true })
+    await away()
+    await failsThere(3)
+    expect(await alerts()).toContain(NONE_LEFT)
+    await set({ model: SUB, substitute: HOME })
+    expect(await alerts()).toContain(NONE_LEFT)
+    const item = (await owner("GET", "/v1/inbox")).body.items.find(
+      (i: any) => i.title === NONE_LEFT,
+    )
+    expect(item.body).toContain(`Its substitute ${HOME} is marked down`)
+  })
+
+  test("the third review: the way home after a try is refused, or its question is lost: it is asked again, whatever the turn failed with", async () => {
+    for (const how of ["refused", "lost"]) {
+      if (how === "lost") {
+        await t.stop()
+        t = await testServer()
+        await owner("PATCH", "/v1/settings", {
+          server: { "agent.min_interval": "1s", "agent.retry_interval": "1m" },
+        })
+        await hello(t, HOST, { plugin: { version: "1.5.0-build150" } })
+        await joins("team:a")
+        await set({ model: HOME, substitute: SUB, shift: 1 })
+        await set({ model: SUB, substitute: HOME })
+      }
+      await tries()
+      await fails("team:b", "provider.invalid-request")
+      const [back] = await sent()
+      expect(back.payload.model, how).toBe(SUB)
+      if (how === "refused")
+        await ack(t, HOST, back.id, { changed: false, why: "no list" })
+      else
+        t.server.db.query("DELETE FROM instructions WHERE id = ?").run(back.id)
+      const log = await plays(15, new Set(), "team:b")
+      expect(log, how).toEqual([`to ${SUB}`, "worked"])
+      expect((await agent("team:b")).home_model, how).toBeUndefined()
+    }
+  })
+
+  test("the third review: a ring of three, a second try right after the first: home at once from there too, whatever it failed with", async () => {
+    await after(1)
+    const THIRD = "c/three"
+    await set({ model: SUB, substitute: THIRD })
+    await set({ model: THIRD, substitute: HOME })
+    SESSION["team:c"] = "ses_c"
+    // (at rest on the other two, which keeps their marks)
+    await joins("team:b", { model: SUB })
+    await joins("team:c", { model: THIRD })
+    for (const model of [HOME, THIRD])
+      t.server.db
+        .query(
+          "INSERT INTO fallback_down (model, machine, since, error, alert) " +
+            "VALUES (?, 'm', ?, ?, NULL)",
+        )
+        .run(model, t.clock.now(), INTERNAL)
+    t.clock.advance(31 * MIN)
+    await fails("team:b")
+    expect(await moves({ ...BACK, model: THIRD })).toBe(THIRD)
+    await fails("team:b")
+    expect(await moves(BACK)).toBe(HOME)
+    await fails("team:b", "provider.invalid-request")
+    expect(await plays(3, new Set([HOME, THIRD]), "team:b")).toEqual([
+      `to ${SUB}`,
+      "worked",
+    ])
+  })
+
+  test("a model that worked and was marked down again is tried after half an hour again, not after the wait of the tries before", async () => {
+    await tries()
+    await fails("team:b")
+    expect(await moves({ ...THERE, effort: "high" })).toBe(SUB)
+    // (team:c is on HOME: a turn of it works there, and then three fail)
+    SESSION["team:c"] = "ses_c"
+    await joins("team:c", { model: HOME })
+    expect(await marked()).toEqual([SUB])
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:c": { "agent.fallback": "on" } },
+    })
+    await fails("team:c")
+    expect(await marked()).toEqual([SUB, HOME].sort())
+    // (both of the ring are down; team:b fails on)
+    const log = await plays(29, new Set([HOME, SUB]), "team:b")
+    expect(count(log, "to ")).toBe(0)
+    const more = await plays(4, new Set([HOME, SUB]), "team:b")
+    expect(count(more, `to ${HOME}`)).toBeGreaterThan(0)
+  })
+
+  test("the review: no ring, but the rows changed while the agent is away, and lead by its own model, which is down: it goes on past it, as in 1.6.11", async () => {
+    await after(1)
+    await set({ model: SUB, remove: true })
+    await set({ model: HOME, down: true })
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await set({ model: HOME, substitute: "c/three" })
+    await set({ model: SUB, substitute: HOME })
+    await fails()
+    expect(await plays(3, new Set([HOME, SUB]))).toEqual([
+      "to c/three",
+      "worked",
+    ])
+    expect(await agent()).toMatchObject({
+      model: "c/three",
+      home_model: HOME,
+    })
+  })
+
+  test("the second review: an own model outside the ring is tried too, when only it works again", async () => {
+    await after(1)
+    await set({ model: "c/one", substitute: HOME })
+    await succeeds("team:a", { model: "c/one" })
+    const broken = new Set(["c/one", HOME, SUB])
+    await fails()
+    await plays(60, broken)
+    broken.delete("c/one")
+    const log = await plays(9 * 60, broken)
+    expect(log.at(-1)).toBe("worked")
+    const now = await agent()
+    expect(now).toMatchObject({ model: "c/one" })
+    expect(now.home_model).toBeUndefined()
+  }, 60_000)
+
+  test("the review: a ring that the agent's own model leads into, after an outage of all three: it finds the one that works, and then its home", async () => {
+    await after(1)
+    await set({ model: "c/one", substitute: HOME })
+    await succeeds("team:a", { model: "c/one" })
+    const broken = new Set(["c/one", HOME, SUB])
+    await fails()
+    await plays(60, broken)
+    broken.delete("c/one")
+    broken.delete(HOME)
+    const log = await plays(9 * 60, broken)
+    expect(count(log, "worked")).toBe(1)
+    expect((await agent()).error).toBeUndefined()
+    // (its last turn worked there; at home again it rests)
+    expect((await agent()).model).toBe("c/one")
+  }, 60_000)
+
+  test("the review: agent.retry_attempts stops the retries in a ring too, with one alert", async () => {
+    await after(1, { "agent.retry_attempts": 3 })
+    await fails()
+    const log = await plays(DAY, new Set([HOME, SUB]))
+    expect(count(log, "failed")).toBeLessThan(5)
+    expect((await kinds("retry.exhausted")).length).toBe(1)
+    expect(
+      (await alerts()).filter((x: string) => x.includes("still fail after")),
+    ).toHaveLength(1)
+  }, 60_000)
+
+  test("the review: no try once the retries have run out", async () => {
+    await joins("team:b", { model: SUB })
+    await after(1, {
+      "agent.retry_attempts": 3,
+      "agent.retry_interval": "11m",
+    })
+    await fails()
+    expect(await moves(THERE)).toBe(SUB)
+    await owner("PATCH", "/v1/settings", {
+      agents: { "team:a": { "agent.fallback_return": "0s" } },
+    })
+    await succeeds("team:a", { model: SUB })
+    // it fails at 0, 11, 22 and 33 minutes: the last one comes after the
+    // half hour, with no retry left
+    await fails("team:b")
+    const log = await plays(DAY, new Set([HOME, SUB]), "team:b")
+    expect(log).toEqual(["failed", "failed", "failed"])
+    expect((await kinds("retry.exhausted")).length).toBe(1)
+  }, 60_000)
+
+  test("the review: a bad request after a provider's failure is not retried, at home neither", async () => {
+    await away()
+    await fails()
+    await retried()
+    await fails("team:a", "provider.invalid-request")
+    expect(await plays(60, new Set([HOME, SUB]))).toEqual([])
+    expect(await agent()).toMatchObject({ model: SUB, home_model: HOME })
+  })
+})
+
+/*
+ * 1.6.12. The owner, 2026-12-25: "yes", to "Count a used-up budget as a
+ * reason to fall back". A gateway answers HTTP 422 with this text; that
+ * OpenCode calls it a bad request was measured (2.4.5).
+ */
+describe("a used-up budget (1.6.12)", () => {
+  const BAD = "provider.invalid-request"
+  const QUOTA = "provider.quota"
+  const BUDGET =
+    "Budget has been exceeded! Current cost: 10044.24, Max budget: 10000.0"
+  const refused = (id = "team:a", message = BUDGET) =>
+    report(t, HOST, [
+      { type: "turn.started", session: SESSION[id] },
+      {
+        type: "turn.ended",
+        session: SESSION[id],
+        outcome: "failed",
+        error: BAD,
+        error_message: message,
+      },
+    ])
+
+  test("it counts as the provider failing: after agent.fallback_after such turns in a row the agent goes on with the substitute, and the model is down; another agent moves at its first one, with no alert of its own", async () => {
+    await refused()
+    expect(types(await sent())).toEqual([])
+    expect(await retried()).toContain(`Your last turn failed: ${QUOTA}`)
+    await refused()
+    // (its waits double)
+    t.clock.advance(MIN)
+    expect(await sent()).toEqual([])
+    await retried()
+    await refused()
+    const ask = await sent()
+    expect(types(ask)).toEqual(["model"])
+    expect(ask[0].payload).toMatchObject({ model: SUB, effort: "xhigh" })
+    await ack(t, HOST, ask[0].id, {
+      changed: true,
+      model: SUB,
+      effort: "xhigh",
+    })
+    const retry = await sent()
+    expect(retry[0].payload.text).toContain(
+      `your turns failed 3 times in a row on ${HOME} (${QUOTA})`,
+    )
+    await ack(t, HOST, retry[0].id, { ok: true })
+    await succeeds("team:a", { model: SUB, effort: "xhigh" })
+    const DOWN =
+      `Model ${HOME} is down on m (${QUOTA}): its agents there go on ` +
+      `with ${SUB}`
+    expect(await alerts()).toEqual([DOWN])
+    const item = (await owner("GET", "/v1/inbox")).body.items.find(
+      (i: any) => i.title === DOWN,
+    )
+    expect(item.body).toContain(`OpenCode said:\n\n    ${BUDGET}`)
+    await joins("team:b")
+    // (its turn worked there, which marks the model up)
+    await set({ model: HOME, down: true })
+    await refused("team:b")
+    expect(await asks()).toEqual(["model"])
+    expect(await alerts()).toEqual([])
+  })
+
+  test("a bad request that is none stays one: not retried, not counted", async () => {
+    for (const text of [
+      "`max_tokens` must be greater than `thinking.budget_tokens`",
+      "Unknown model: opus",
+    ]) {
+      await refused("team:a", text)
+      expect((await agent()).error).toMatchObject({
+        type: BAD,
+        retryable: false,
+        next_retry: null,
+      })
+      t.clock.advance(10 * MIN)
+      expect(await sent()).toEqual([])
+    }
+    expect((await agent()).model).toBe(HOME)
   })
 })
