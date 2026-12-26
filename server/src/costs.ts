@@ -1637,12 +1637,27 @@ export class Costs {
     this.history.record("turn.uncut", { agent })
   }
 
-  // A turn that was running when its OpenCode went away.
-  cut(agent: string) {
+  // A turn that was running when its OpenCode went away; or (1.6.13) a run
+  // that waited for `commands` of its own, which ended with that OpenCode.
+  cut(agent: string, commands = 0) {
     this.db
       .query("UPDATE agents SET cut_at = ? WHERE id = ?")
       .run(this.now(), agent)
-    this.history.record("turn.cut", { agent })
+    this.history.record("turn.cut", {
+      agent,
+      ...(commands ? { data: { commands } } : {}),
+    })
+  }
+
+  // A run whose commands ended with their OpenCode, and which has not been
+  // told (1.6.13; jobs.commandsLost).
+  commandsLost(agent: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM runs WHERE id = ? AND state = 'running' " +
+          "AND waits_lost IS NOT NULL",
+      )
+      .get(agent)
   }
 
   /*
@@ -1818,12 +1833,27 @@ export class Costs {
     )
   }
 
-  // The resume prompt a cut turn is due for, once.
-  resumeNote(agent: string) {
+  // The resume prompt a cut turn is due for, once. `behind` (1.6.13): it is
+  // typed also into a session that works already, behind its turn.
+  resumeNote(
+    agent: string,
+  ): { header: string; text: string; behind?: boolean } | null {
     const row = this.db
       .query("SELECT cut_at FROM agents WHERE id = ?")
       .get(agent) as any
     if (!row?.cut_at) return null
+    // (true also when its last turn was cut: one prompt says both)
+    if (this.commandsLost(agent))
+      return {
+        header: RESUME,
+        text:
+          "OpenCode restarted, and every command that you still had in the " +
+          "background ended with it. Look at what they wrote, start again " +
+          "what you still need, and continue where you left off. Your last " +
+          "reply is your result: if you had already given it, give it again " +
+          "in full.",
+        behind: true,
+      }
     return {
       header: RESUME,
       text:
@@ -1834,7 +1864,36 @@ export class Costs {
 
   resumed(agent: string) {
     this.db.query("UPDATE agents SET cut_at = NULL WHERE id = ?").run(agent)
+    // 1.6.13: it is told; what it started since still counts
+    this.db
+      .query(
+        "UPDATE runs SET waits_lost = NULL, " +
+          "waits = CASE WHEN waits_at >= waits_lost THEN waits END, " +
+          "waits_at = CASE WHEN waits_at >= waits_lost THEN waits_at END " +
+          "WHERE id = ? AND state = 'running' AND waits_lost IS NOT NULL",
+      )
+      .run(agent)
     this.history.record("turn.resumed", { agent })
+  }
+
+  /*
+   * The resume prompt did not arrive, or a pause took it back (1.6.13; the
+   * review: it was gone, and so was the turn): it is due again, `wait` ms
+   * from now. `commands`: it was to tell a run that its commands are gone.
+   */
+  resumeAgain(agent: string, commands: boolean, wait: number) {
+    const now = this.now()
+    this.db
+      .query("UPDATE agents SET cut_at = ? WHERE id = ? AND cut_at IS NULL")
+      .run(now + wait, agent)
+    // (by the time of a command that it started since: that one counts)
+    if (commands)
+      this.db
+        .query(
+          "UPDATE runs SET waits_lost = COALESCE(waits_at, ?) " +
+            "WHERE id = ? AND state = 'running' AND waits_lost IS NULL",
+        )
+        .run(now, agent)
   }
 
   /*

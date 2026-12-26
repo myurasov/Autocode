@@ -685,6 +685,16 @@ describe("owner commands", () => {
       `cancelled run ${three} ($0.00 so far); its session is the agent ` +
         "kaggle:lead now, and goes on",
     )
+    // a failed run says why, also when it has a last reply (1.6.13)
+    t.server.db
+      .query(
+        "UPDATE runs SET state = 'failed', reason = 'time limit (30m)', " +
+          "result = 'I wait for the tests.' WHERE id = ?",
+      )
+      .run(three)
+    expect((await cli(["job", "runs", "long"], asAdmin())).stdout).toMatch(
+      / failed .* time limit \(30m\)$/m,
+    )
     // (the review: `job run` had lost its description to `job cancel`)
     expect((await cli(["--help"], asAdmin())).stdout).toContain(
       [

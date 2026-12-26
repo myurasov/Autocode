@@ -173,6 +173,7 @@ export class Hosts {
     error: string | null,
     reply: string | null,
     background: number,
+    commands: number,
     empty: boolean,
     message?: string,
   ) => void = () => {}
@@ -238,6 +239,11 @@ export class Hosts {
   workCause: (session: string, ref: unknown) => string | null | undefined =
     () => undefined
   onCut: (session: string) => void = () => {}
+  // a turn started with a notice of OpenCode's: the end of a command or of
+  // a Subagent (`ref`, its ID), 1.6.13
+  onNotice: (session: string, ref: string) => void = () => {}
+  // a hello said since when its OpenCode process runs (1.6.13)
+  onProcess: (host: string, since: number) => void = () => {}
   // A host said hello (the loader alerts again after a new outage), with
   // the plugin's body (its pending forms and requests, per session).
   onHello: (host: string, body: any) => void = () => {}
@@ -674,6 +680,12 @@ export class Hosts {
       )
     this.noteSessions(id, sessions, "hello")
     if (Array.isArray(body.active)) this.noteActive(id, body.active, true)
+    // 1.6.13: when its OpenCode started, by this server's clock
+    const up = body.process?.up
+    if (typeof up === "number" && Number.isFinite(up) && up >= 0)
+      try {
+        this.onProcess(id, this.now() - up * 1000)
+      } catch {}
     if (!before?.online)
       this.history.record("host.online", {
         host: id,
@@ -968,6 +980,10 @@ export class Hosts {
       try {
         this.onTurnModel(model)
       } catch {}
+    if (by === "notice" && typeof ref === "string")
+      try {
+        this.onNotice(session, ref)
+      } catch {}
     // (a run's own first prompt is no injection, and typed by nobody: one
     // that comes after the run's end, as its host was away, 1.6.7)
     const typed =
@@ -1044,6 +1060,8 @@ export class Hosts {
     at?: unknown,
     reply: string | null = null,
     background = 0,
+    // 1.6.13: a run's commands that still run
+    commands = 0,
     // a failed turn's text as OpenCode gave it, masked (1.6.0)
     message?: string,
   ) {
@@ -1089,10 +1107,20 @@ export class Hosts {
           ...(message ? { message } : {}),
           // its Subagents that still work in the background
           ...(background ? { background } : {}),
+          ...(commands ? { commands } : {}),
           ...(empty ? { empty: true } : {}),
         },
       })
-      this.onTurnEnded(agent, outcome, error, reply, background, empty, message)
+      this.onTurnEnded(
+        agent,
+        outcome,
+        error,
+        reply,
+        background,
+        commands,
+        empty,
+        message,
+      )
     }
   }
 
@@ -1433,11 +1461,9 @@ export class Hosts {
           outcome === "failed" ? errorText(event.error_message) : undefined
         const reply =
           typeof event.reply === "string" ? event.reply.slice(0, 32_000) : null
-        const background =
-          Number.isInteger(event.background) &&
-          event.background > 0 &&
-          event.background < 10_000
-            ? (event.background as number)
+        const many = (n: unknown): number =>
+          Number.isInteger(n) && (n as number) > 0 && (n as number) < 10_000
+            ? (n as number)
             : 0
         this.active(event.session)
         this.turnEnded(
@@ -1446,7 +1472,8 @@ export class Hosts {
           error,
           event.at,
           reply,
-          background,
+          many(event.background),
+          many(event.commands),
           message,
         )
       } else if (event.type === "cost" && typeof event.session === "string") {

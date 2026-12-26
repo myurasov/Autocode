@@ -858,6 +858,566 @@ describe("review of 0f", () => {
     })
   })
 
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "yes", to "A run then stays open while a
+   * command of its own still runs, and goes on when the command ends, as it
+   * already does for helper agents"). Through 1.6.12 "I'll wait for the two
+   * test rounds to finish." was such a run's result, and its session went,
+   * with its commands.
+   */
+  describe("a run whose commands still run (1.6.13)", () => {
+    const turn = (more: Record<string, unknown> = {}) =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_run1" },
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          ...more,
+        },
+      ])
+    const run = async () => (await runs("mail"))[0]
+    const begin = async (more: Record<string, unknown> = {}) => {
+      await owner("PUT", "/v1/jobs/mail", { ...JOB, ...more })
+      await owner("POST", "/v1/jobs/mail/run")
+      return (await started()).run.id as string
+    }
+    const prompts = async () =>
+      (await sent())
+        .filter((i) => i.type === "inject")
+        .map((i) => i.payload.text as string)
+    const LOST =
+      "OpenCode restarted, and every command that you still had in the " +
+      "background ended with it. Look at what they wrote, start again what " +
+      "you still need, and continue where you left off. Your last reply is " +
+      "your result: if you had already given it, give it again in full."
+
+    test("it does not end at its reply; it goes on when a command ends, and ends with the reply of the turn after which none is left", async () => {
+      await begin()
+      await turn({ reply: "I wait for both test rounds.", commands: 2 })
+      expect(await run()).toMatchObject({ state: "running", result: null })
+      expect(
+        (await owner("GET", "/v1/history?kind=turn.ended")).body.history[0]
+          .data,
+      ).toEqual({ outcome: "succeeded", commands: 2 })
+      // time passes, nothing is typed into its session meanwhile
+      t.clock.advance(20 * MIN)
+      expect(await sent()).toEqual([])
+      // OpenCode's own turn as the first one ends
+      await turn({ reply: "One round is green.", commands: 1 })
+      expect(await run()).toMatchObject({ state: "running", result: null })
+      await turn({ reply: "Both rounds are green." })
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Both rounds are green.",
+      })
+    })
+
+    test("finish ends it at once, whatever still runs", async () => {
+      await begin()
+      const token = await tokenOf("ses_run1")
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      await as(token, "POST", "/v1/me/finish", { result: "Done." })
+      expect(await run()).toMatchObject({ state: "succeeded", result: "Done." })
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          commands: 1,
+        },
+      ])
+      expect(await run()).toMatchObject({ state: "succeeded", result: "Done." })
+    })
+
+    test("its time limit holds: it fails and says that it waited for a command; its last reply is kept, and told to the one who started it", async () => {
+      await owner("PUT", "/v1/jobs/mail", { ...JOB, timeout: "30m" })
+      const lead = await tokenOf("ses_lead")
+      await as(lead, "POST", "/v1/jobs/mail/run", {})
+      await started()
+      await turn({ reply: "The server is up on port 3000.", commands: 1 })
+      t.clock.advance(31 * MIN)
+      const out = await sent()
+      const reason =
+        "time limit (30m); it still waited for a command of its own"
+      expect(await run()).toMatchObject({
+        state: "failed",
+        reason,
+        result: "The server is up on port 3000.",
+      })
+      const more = [...out, ...(await sent())]
+        .filter((i) => i.type === "inject" && i.payload.session === "ses_lead")
+        .map((i) => i.payload.text)
+        .join("\n")
+      expect(more).toContain(`It failed: ${reason}.`)
+      expect(more).toContain(
+        "Its last reply:\n> The server is up on port 3000.",
+      )
+    })
+
+    test("a time limit in a later turn, at work, is the plain one: no old reply is its result", async () => {
+      await begin({ timeout: "30m" })
+      await turn({ reply: "I wait.", commands: 1 })
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      t.clock.advance(31 * MIN)
+      await sent()
+      expect(await run()).toMatchObject({
+        state: "failed",
+        reason: "time limit (30m)",
+        result: null,
+      })
+    })
+
+    test("a number that is none is no command at work", async () => {
+      for (const commands of [0, -1, 1.5, "2", null, 10_000]) {
+        await begin()
+        await report(t, HOST, [
+          { type: "turn.started", session: `ses_run${spawned}` },
+          {
+            type: "turn.ended",
+            session: `ses_run${spawned}`,
+            outcome: "succeeded",
+            reply: "Done.",
+            commands,
+          },
+        ])
+        expect((await run()).state, String(commands)).toBe("succeeded")
+        t.clock.advance(MIN)
+      }
+    })
+
+    test("OpenCode restarted while it waits: it is told so, once, and goes on", async () => {
+      const id = await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(10 * MIN)
+      // a new process, up for 20 seconds
+      await hello(t, HOST, { active: [], process: { pid: 7, up: 20 } })
+      expect(await prompts()).toEqual([])
+      t.clock.advance(5000)
+      const [prompt, ...more] = await prompts()
+      expect(more).toEqual([])
+      expect(prompt).toStartWith("[autocode] resume\n\n")
+      expect(prompt).toContain(LOST)
+      expect(prompt).not.toContain("was cut off")
+      const cut = (await owner("GET", "/v1/history?kind=turn.cut")).body.history
+      expect(cut.map((h: any) => [h.agent, h.data])).toEqual([
+        [id, { commands: 1 }],
+      ])
+      await turn({ reply: "I started it again.", commands: 1 })
+      // the same process says hello again (the server was restarted)
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 7, up: 85 } })
+      t.clock.advance(MIN)
+      expect(await prompts()).toEqual([])
+      await turn({ reply: "Green." })
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
+    test("the prompt that says so did not arrive, or was taken back by a pause: it comes again", async () => {
+      const id = encodeURIComponent(await begin())
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 3 } })
+      t.clock.advance(6000)
+      t.server.tick()
+      const [first] = await instructions(t, HOST)
+      expect(first.payload.text).toContain(LOST)
+      await report(t, HOST, [
+        { type: "ack", id: first.id, ok: false, error: "not ready" },
+      ])
+      // a minute later, not at once: it may fail again
+      t.server.tick()
+      t.clock.advance(50_000)
+      expect(await prompts()).toEqual([])
+      t.clock.advance(15_000)
+      t.server.tick()
+      // on its way, not fetched: the owner pauses the run, and lets it go on
+      await owner("POST", `/v1/agents/${id}/pause`)
+      expect(await prompts()).toEqual([])
+      // (a turn of it that ends meanwhile does not end it)
+      await turn({ reply: "It still runs, I wait." })
+      expect((await run()).state).toBe("running")
+      await owner("POST", `/v1/agents/${id}/resume`)
+      t.clock.advance(6000)
+      const again = await prompts()
+      expect(again.length).toBe(1)
+      expect(again[0]).toContain(LOST)
+      await turn({ reply: "Green." })
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
+    test("the plugin was loaded again in the same process, or does not say for how long it runs: nothing is sent", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(10 * MIN)
+      for (const process of [
+        { pid: 7, up: 11 * 60 },
+        { pid: 7 },
+        { pid: 7, up: -5 },
+        { pid: 7, up: "20" },
+        undefined,
+      ])
+        await hello(t, HOST, { active: [], ...(process ? { process } : {}) })
+      t.clock.advance(MIN)
+      expect(await prompts()).toEqual([])
+      expect((await run()).state).toBe("running")
+    })
+
+    test("a restart concerns only what waits for a command: not a run that waits for a Subagent, nor an agent at rest; a turn that was cut is told so as ever", async () => {
+      await begin()
+      await turn({ reply: "I wait.", background: 1 })
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_lead" },
+        {
+          type: "turn.ended",
+          session: "ses_lead",
+          outcome: "succeeded",
+          commands: 3,
+        },
+      ])
+      t.clock.advance(10 * MIN)
+      await hello(t, HOST, { active: [], process: { pid: 7, up: 20 } })
+      t.clock.advance(MIN)
+      expect(await prompts()).toEqual([])
+      // now it works, and its turn is cut
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 2 } })
+      t.clock.advance(5000)
+      const [prompt] = await prompts()
+      expect(prompt).toContain("Your last turn was cut off")
+    })
+
+    /*
+     * The review of 1.6.13. OpenCode runs no idle hook for a compaction, so
+     * its turn says nothing about the commands; nor does a turn that was
+     * interrupted or failed. The run still waits for what it waited for.
+     */
+    const compaction = () =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_run1", by: "compaction" },
+        { type: "compaction.ended", session: "ses_run1", ok: true },
+        { type: "turn.ended", session: "ses_run1", outcome: "succeeded" },
+      ])
+    const interrupted = () =>
+      report(t, HOST, [
+        { type: "turn.started", session: "ses_run1" },
+        { type: "turn.ended", session: "ses_run1", outcome: "interrupted" },
+      ])
+    for (const [what, between] of [
+      ["a compaction", compaction],
+      ["an interrupted turn", interrupted],
+      ["a turn without a reply", () => turn({ commands: 1 })],
+    ] as const) {
+      test(`${what} while it waits changes nothing: OpenCode restarts later, and it is told`, async () => {
+        await begin()
+        await turn({ reply: "THE REPORT. I wait.", commands: 1 })
+        t.clock.advance(MIN)
+        await between()
+        expect((await run()).state).toBe("running")
+        t.clock.advance(10 * MIN)
+        await hello(t, HOST, { active: [], process: { pid: 8, up: 20 } })
+        t.clock.advance(6000)
+        expect((await prompts()).join("\n")).toContain(LOST)
+      })
+
+      test(`${what} while it waits, then the time limit: its report is kept`, async () => {
+        await begin({ timeout: "30m" })
+        await turn({ reply: "THE REPORT. I wait.", commands: 1 })
+        await between()
+        t.clock.advance(31 * MIN)
+        await sent()
+        expect(await run()).toMatchObject({
+          state: "failed",
+          reason: "time limit (30m); it still waited for a command of its own",
+          result: "THE REPORT. I wait.",
+        })
+      })
+    }
+
+    test("its commands are done and it waits for a Subagent: a restart says nothing of commands, and its time limit is the plain one", async () => {
+      await begin({ timeout: "30m" })
+      await turn({ reply: "I wait for both.", commands: 1, background: 1 })
+      await turn({ reply: "The tests are green.", background: 1 })
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 20 } })
+      t.clock.advance(6000)
+      expect(await prompts()).toEqual([])
+      t.clock.advance(31 * MIN)
+      await sent()
+      expect(await run()).toMatchObject({
+        state: "failed",
+        reason: "time limit (30m)",
+        result: null,
+      })
+    })
+
+    test("a command that ends during a compaction: the reply that follows in the same turn ends the run", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_run1", by: "compaction" },
+        { type: "compaction.ended", session: "ses_run1", ok: true },
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "Green.",
+        },
+      ])
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
+    test("one of two commands ends during a compaction: the reply that follows in the same turn counts, and the run waits for the other", async () => {
+      await begin({ timeout: "30m" })
+      await turn({ reply: "I wait for both.", commands: 2 })
+      await report(t, HOST, [
+        { type: "turn.started", session: "ses_run1", by: "compaction" },
+        { type: "compaction.ended", session: "ses_run1", ok: true },
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "One is green.",
+          commands: 1,
+        },
+      ])
+      t.clock.advance(31 * MIN)
+      await sent()
+      expect(await run()).toMatchObject({
+        state: "failed",
+        result: "One is green.",
+      })
+    })
+
+    /*
+     * The second look: OpenCode's background service goes on by itself with
+     * the turn that a command's end had started, and that a restart cut.
+     * Its reply is the report; a prompt after it would have it replaced by
+     * "nothing of mine still runs".
+     */
+    const noticed = (more: unknown[] = []) =>
+      report(t, HOST, [
+        {
+          type: "turn.started",
+          session: "ses_run1",
+          by: "notice",
+          ref: "sh_1",
+        },
+        ...more,
+      ])
+    test("its last command had ended, and the turn with what it wrote is cut and goes on by itself: that turn's reply is the result", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      await noticed()
+      t.clock.advance(MIN)
+      await hello(t, HOST, {
+        active: ["ses_run1"],
+        process: { pid: 8, up: 3 },
+      })
+      t.clock.advance(MIN)
+      expect(await prompts()).toEqual([])
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "THE REPORT.",
+        },
+      ])
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "THE REPORT.",
+      })
+    })
+
+    test("the same with another command at work: that one is lost, and it is told; so is one whose Subagent's result came", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 2 })
+      await noticed()
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 3 } })
+      t.clock.advance(6000)
+      expect((await prompts()).join("\n")).toContain(LOST)
+      await turn({ reply: "I started it again.", commands: 1 })
+      await report(t, HOST, [
+        {
+          type: "turn.started",
+          session: "ses_run1",
+          by: "notice",
+          ref: "ses_child",
+        },
+      ])
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 9, up: 3 } })
+      t.clock.advance(6000)
+      expect((await prompts()).join("\n")).toContain(LOST)
+    })
+
+    test("its time limit comes before it was told: what it said last is kept", async () => {
+      const id = await begin({ timeout: "30m" })
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      await owner("POST", `/v1/agents/${encodeURIComponent(id)}/pause`)
+      await hello(t, HOST, {
+        active: ["ses_run1"],
+        process: { pid: 8, up: 3 },
+      })
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "THE REPORT.",
+        },
+      ])
+      expect((await run()).state).toBe("running")
+      t.clock.advance(31 * MIN)
+      await sent()
+      expect(await run()).toMatchObject({
+        state: "failed",
+        result: "THE REPORT.",
+      })
+    })
+
+    test("a message was handed over as OpenCode went down: its turn does not end the run, which is told after it that its command is gone", async () => {
+      const id = await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(10 * MIN)
+      await owner("POST", "/v1/messages", {
+        to: id,
+        subject: "status",
+        text: "How is it going?",
+      })
+      t.server.tick()
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 3 } })
+      const first = (await prompts()).join("\n")
+      expect(first).toContain("How is it going?")
+      // it does not know yet that the command is gone
+      await turn({ reply: "The tests still run, I wait." })
+      expect(await run()).toMatchObject({ state: "running", result: null })
+      t.clock.advance(6000)
+      const [prompt, ...more] = await prompts()
+      expect(more).toEqual([])
+      expect(prompt).toContain(LOST)
+      const cut = (await owner("GET", "/v1/history?kind=turn.cut")).body.history
+      expect(cut.map((h: any) => h.data)).toEqual([{ commands: 1 }])
+      const uncut = await owner("GET", "/v1/history?kind=turn.uncut")
+      expect(uncut.body.history).toEqual([])
+      await turn({ reply: "Green." })
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
+    test("its session works already in the new OpenCode: it is told all the same, behind that turn; what it started there meanwhile still counts", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(10 * MIN)
+      await hello(t, HOST, {
+        active: ["ses_run1"],
+        process: { pid: 8, up: 3 },
+      })
+      t.clock.advance(6000)
+      expect(await prompts()).toEqual([])
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "Another one runs, I wait.",
+          commands: 1,
+        },
+      ])
+      const out = (await sent()).filter((i) => i.type === "inject")
+      expect(out.map((i) => i.payload.text).join("\n")).toContain(LOST)
+      // (`resume` keeps the plugin from typing it into a session that works)
+      expect(out.map((i) => i.payload.resume)).toEqual([undefined])
+      // the prompt's turn is cut off: the new command is still waited for
+      await interrupted()
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 9, up: 2 } })
+      t.clock.advance(6000)
+      expect((await prompts()).join("\n")).toContain(LOST)
+      // and that was all: the next hello of a new process has nothing to say
+      await interrupted()
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 10, up: 2 } })
+      t.clock.advance(6000)
+      expect(await prompts()).toEqual([])
+    })
+
+    test("a turn of it was cut while a command still ran: one prompt says both", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 2 } })
+      t.clock.advance(6000)
+      const all = await prompts()
+      expect(all.length).toBe(1)
+      expect(all[0]).toContain(LOST)
+      await turn({ reply: "Green." })
+      t.clock.advance(MIN)
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
+    test("the one who started it, and the owner, are told that the command still runs, unless its session is deleted at once", async () => {
+      const lead = await tokenOf("ses_lead")
+      const still =
+        "The command that it waited for may still run: it ends when the " +
+        "run's session is deleted."
+      const told = async () => {
+        await owner("PUT", "/v1/jobs/mail", { ...JOB, timeout: "30m" })
+        await as(lead, "POST", "/v1/jobs/mail/run", {})
+        await started()
+        await report(t, HOST, [
+          { type: "turn.started", session: `ses_run${spawned}` },
+          {
+            type: "turn.ended",
+            session: `ses_run${spawned}`,
+            outcome: "succeeded",
+            reply: "The server is up.",
+            commands: 1,
+          },
+        ])
+        t.clock.advance(31 * MIN)
+        const out = [...(await sent()), ...(await sent())]
+        const alert = (await owner("GET", "/v1/inbox")).body.items.find(
+          (i: any) => i.title.includes("still waited for a command"),
+        )
+        await owner("POST", `/v1/inbox/${alert.id}/close`, {})
+        const notice = out
+          .filter(
+            (i) => i.type === "inject" && i.payload.session === "ses_lead",
+          )
+          .map((i) => i.payload.text)
+          .join("\n")
+        expect(notice).toContain("Its last reply:")
+        t.clock.advance(MIN)
+        return [notice.includes(still), alert.body.includes(still)]
+      }
+      expect(await told()).toEqual([true, true])
+      await owner("PATCH", "/v1/settings", {
+        server: { "agent.run_keep_failed": "0" },
+      })
+      expect(await told()).toEqual([false, false])
+    })
+  })
+
   test("a run with its own wake still waiting does not end at its reply", async () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("POST", "/v1/jobs/mail/run")

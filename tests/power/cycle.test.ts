@@ -401,6 +401,86 @@ test("a power cut under a running turn, with nothing waiting: the turn is resume
 }, 900_000)
 
 /*
+ * 1.6.13 (its review): a job's run waits for a command of its own as the
+ * power goes. No turn runs and nothing is due: nobody but the server knows
+ * that there is something to go on with, and it has the folder loaded. The
+ * command ended with the machine, and OpenCode does not say so.
+ */
+test("a power cut while a job's run waits for a command of its own, with nothing else waiting: OpenCode is started again, and the run is told that the command is gone", async () => {
+  await settled()
+  const job = `power-waits-${run}`
+  await fake.script(
+    [
+      {
+        match: "every command that you still had in the background ended",
+        reply: `done without it ${run}`,
+      },
+      { match: "moved to the background", reply: `I wait ${run}` },
+      {
+        match: `Test ${run}.`,
+        tool_calls: [
+          {
+            name: "shell",
+            arguments: {
+              command: "sleep 3000",
+              description: "w",
+              background: true,
+            },
+          },
+        ],
+      },
+    ],
+    true,
+  )
+  const ofJob = async () =>
+    (await api("GET", `/v1/runs?job=${job}`)).runs[0] as any
+  try {
+    await api("PUT", `/v1/jobs/${job}`, {
+      host: (await host()).id,
+      model: "fake/main",
+      prompt: `Test ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+      timeout: "2h",
+    })
+    const since = Date.now() - 1000
+    await api("POST", `/v1/jobs/${job}/run`)
+    const { id: runId } = await until(
+      async () => {
+        const r = await ofJob()
+        const ends = (await historyOf("turn.ended", since)).filter(
+          (h) => h.agent === r?.id,
+        )
+        return r?.state === "running" && ends.length ? r : undefined
+      },
+      { timeoutMs: 120_000, intervalMs: 500, what: "the run to wait" },
+    )
+    const cut = await powerCut()
+    await boot()
+    await serverAnswers()
+    expect(await ofJob()).toMatchObject({ id: runId, state: "running" })
+    const done = await until(
+      async () => {
+        const r = await ofJob()
+        return r.state !== "running" ? r : undefined
+      },
+      { timeoutMs: 300_000, intervalMs: 1000, what: "the run to end" },
+    )
+    expect(done).toMatchObject({
+      id: runId,
+      state: "succeeded",
+      result: `done without it ${run}`,
+    })
+    const cuts = (await historyOf("turn.cut", cut)).filter(
+      (h) => h.agent === runId,
+    )
+    expect(cuts.map((h) => h.data)).toEqual([{ commands: 1 }])
+  } finally {
+    await api("DELETE", `/v1/jobs/${job}`).catch(() => {})
+  }
+}, 900_000)
+
+/*
  * 1.4.3: what an update of OpenCode does on a machine. The background
  * service is told to stop under a running turn and started again at once,
  * with the Autocode service up all the while. Seen on the owner's machines

@@ -5,7 +5,7 @@
 
 import { VERSION } from "@autocode/shared"
 import { refusalOf, request } from "./client.ts"
-import type { ClientConfig } from "./config.ts"
+import { type ClientConfig, processUp } from "./config.ts"
 import { lineFor } from "./line.ts"
 
 /*
@@ -287,7 +287,11 @@ export class Channel {
       directory: this.options.directory,
       opencode: { version: this.options.opencodeVersion },
       plugin: { version: VERSION },
-      ...(this.options.process ? { process: this.options.process } : {}),
+      // for how long that process has run (1.6.13): a command that a run
+      // waited for has ended with an older one
+      ...(this.options.process
+        ? { process: { ...this.options.process, up: processUp() } }
+        : {}),
       ...(this.options.shellValues === undefined
         ? {}
         : { shell_values: this.options.shellValues }),

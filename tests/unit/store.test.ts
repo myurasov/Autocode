@@ -1803,9 +1803,8 @@ describe("store", () => {
    * each model whose calls use tokens and have no price).
    */
   test("migration 46: the steps without a price by day, machine, model and payer; what the owner was told of a model there, and of failing calls", () => {
-    const db = openStore(tempDb())
+    const db = openStore(tempDb(), MIGRATIONS.slice(0, 46))
     expect(schemaVersion(db)).toBe(46)
-    expect(MIGRATIONS.length).toBe(46)
     const row = "INSERT INTO unpriced VALUES ('d', 'm', 'x/y', 'a', 1, 5, 9)"
     db.run(row)
     expect(() => db.run(row)).toThrow("UNIQUE")
@@ -1815,6 +1814,28 @@ describe("store", () => {
     const failing = "INSERT INTO failing_told VALUES ('a', 'x/y', 'd', 'ib_1')"
     db.run(failing)
     expect(() => db.run(failing)).toThrow("UNIQUE")
+    db.close()
+  })
+
+  /*
+   * 47 (1.6.13; the owner, 2026-12-26: "yes", to a run that stays open while
+   * a command of its own still runs): how many a run waits for, since when,
+   * and that OpenCode restarted meanwhile.
+   */
+  test("migration 47: what a run waits for, empty for every run there is", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 46))
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('works', 'job', 'owner', 'running', 10)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(47)
+    expect(MIGRATIONS.length).toBe(47)
+    expect(
+      db.query("SELECT id, waits, waits_at, waits_lost FROM runs").all(),
+    ).toEqual([{ id: "works", waits: null, waits_at: null, waits_lost: null }])
     db.close()
   })
 

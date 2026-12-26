@@ -543,6 +543,63 @@ describe("resume", () => {
     expect(h[0].agent).toBe("team:a")
   })
 
+  // 1.6.13 (the review): such a prompt was gone for good, and the turn
+  test("the resume prompt did not arrive, or was taken back by Stop All: it comes again", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await hello(t, HOST, { active: [] })
+    t.clock.advance(5000)
+    t.server.tick()
+    const [first] = await instructions(t, HOST)
+    expect(first.payload).toMatchObject({ session: "ses_a", resume: true })
+    await ack(t, HOST, first.id, null, false)
+    t.server.tick()
+    // a minute later, not at once: it may fail again
+    t.clock.advance(50_000)
+    expect(await prompts()).toEqual({})
+    t.clock.advance(15_000)
+    t.server.tick()
+    // on its way, not fetched
+    await owner("POST", "/v1/stop-all", {})
+    expect(await prompts()).toEqual({})
+    await owner("POST", "/v1/resume-all", {})
+    t.clock.advance(6000)
+    expect((await prompts()).ses_a).toStartWith("[autocode] resume\n\n")
+    // it arrived: no more
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await turnEnds()
+    t.clock.advance(5 * MIN)
+    expect(await prompts()).toEqual({})
+  })
+
+  test("the resume prompt did not arrive, and a turn starts meanwhile: it does not come again", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await hello(t, HOST, { active: [] })
+    t.clock.advance(5000)
+    t.server.tick()
+    const [first] = await instructions(t, HOST)
+    await ack(t, HOST, first.id, null, false)
+    t.server.tick()
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await turnEnds()
+    t.clock.advance(5 * MIN)
+    expect(await prompts()).toEqual({})
+  })
+
+  test("the same when that turn started and ended before the failure was heard", async () => {
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await hello(t, HOST, { active: [] })
+    t.clock.advance(5000)
+    t.server.tick()
+    const [first] = await instructions(t, HOST)
+    t.clock.advance(1000)
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await turnEnds()
+    await ack(t, HOST, first.id, null, false)
+    t.server.tick()
+    t.clock.advance(5 * MIN)
+    expect(await prompts()).toEqual({})
+  })
+
   test("a session that was idle is not resumed", async () => {
     await hello(t, HOST, { active: [] })
     expect(await prompts()).toEqual({})

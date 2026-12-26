@@ -50,6 +50,9 @@ const COMPACT_NEXT = "compaction next"
 const CHECK_GRACE_MS = 120_000
 // How long an injected prompt may go without starting a turn.
 const NO_TURN_MS = 120_000
+// How long a resume prompt that did not arrive waits before it goes again
+// (1.6.13): it may fail again.
+const RESUME_AGAIN_MS = 55_000
 // What a resume prompt that was not typed is kept with (1.4.3).
 const NOT_TYPED = "not typed: its session worked already"
 // How much message text one prompt carries (Phase 1): one message's limit,
@@ -188,8 +191,12 @@ export class Delivery {
     // the agent's spend and context, for a prompt's status line (1.1.0)
     view(agent: string): CostView
     cutFresh(agent: string): boolean
-    resumeNote(agent: string): { header: string; text: string } | null
+    resumeNote(
+      agent: string,
+    ): { header: string; text: string; behind?: boolean } | null
     resumed(agent: string): void
+    // that prompt did not arrive: it is due again (1.6.13)
+    resumeAgain(agent: string, commands: boolean, wait: number): void
     // the resume prompt was not typed: its session worked already (1.4.3)
     resumeNotTyped(agent: string): void
   }
@@ -327,9 +334,10 @@ export class Delivery {
   /*
    * Agents on an offline host with something unfinished that nothing above
    * names (spec, Power Cycle): a turn that was running when the host went,
-   * or a prompt handed over that the host has not finished. deliver() has
-   * such a host of this machine loaded again; a cut turn is found at its
-   * hello, and the prompt waits for its next poll.
+   * a prompt handed over that the host has not finished, or a run of a job
+   * that waits for a command of its own (1.6.13). deliver() has such a host
+   * of this machine loaded again; a cut turn, and a command that is gone,
+   * are found at its hello, and the prompt waits for its next poll.
    */
   private unfinishedOffline(): string[] {
     const busy = this.db
@@ -347,7 +355,15 @@ export class Delivery {
          WHERE i.settled_at IS NULL AND h.online = 0`,
       )
       .all() as { id: string }[]
-    return [...busy, ...handed].map((r) => r.id)
+    const waiting = this.db
+      .query(
+        `SELECT r.id FROM runs r JOIN sessions s ON s.id = r.session_id
+         JOIN hosts h ON h.id = s.host_id
+         WHERE r.state = 'running' AND r.waits > 0 AND h.online = 0
+           AND s.deleted_at IS NULL`,
+      )
+      .all() as { id: string }[]
+    return [...busy, ...handed, ...waiting].map((r) => r.id)
   }
 
   /*
@@ -471,6 +487,23 @@ export class Delivery {
     }
   }
 
+  // An injection that did not arrive was a resume prompt: it comes again
+  // (1.6.13), in the session that it was for.
+  private resumeAgain(inj: any, wait: number) {
+    const what = this.reasonsOf(inj).resume
+    const same = this.db
+      .query(
+        "SELECT s.turn_started_at AS turn FROM agents a JOIN sessions s " +
+          "ON s.id = a.session_id WHERE a.id = ? AND a.session_id = ?",
+      )
+      .get(inj.agent_id, inj.session_id) as { turn: number | null } | null
+    if (!what || !same) return
+    // a turn that started since went on with the one that was cut; of
+    // commands that are gone it knows nothing
+    if (what === "turn" && (same.turn ?? 0) > inj.created_at) return
+    this.costs?.resumeAgain(inj.agent_id, what === "commands", wait)
+  }
+
   private isRetry(inj: any): boolean {
     return Boolean(this.reasonsOf(inj).retry)
   }
@@ -500,6 +533,7 @@ export class Delivery {
         )
         .run(inj.session_id)
     this.requeue(inj)
+    this.resumeAgain(inj, RESUME_AGAIN_MS)
     this.history.record("injection.failed", {
       agent: inj.agent_id,
       session: inj.session_id,
@@ -660,6 +694,7 @@ export class Delivery {
             )
             .run(inj.session_id)
         this.requeue(inj)
+        this.resumeAgain(inj, 0)
         if (this.isRetry(inj)) this.retries.unsent(agent, false)
       }
     for (const q of this.db
@@ -1260,7 +1295,8 @@ export class Delivery {
       ...(steer ? { delivery: "steer" } : {}),
       // the resume prompt of a cut turn says that it is one (1.4.3): the
       // plugin does not type it into a session that works already
-      ...(retry?.header === RESUME ? { resume: true } : {}),
+      // (what a run lost with its OpenCode, 1.6.13, no turn of it knows)
+      ...(retry?.header === RESUME && !retry.behind ? { resume: true } : {}),
     })
     if (!steer) this.costs?.injected(row.id)
     const carried = {
@@ -1269,6 +1305,11 @@ export class Delivery {
       messages: messages.map((m) => m.id),
       ...(notices.length ? { notices: notices.map((m) => m.id) } : {}),
       ...(retry ? { retry: retry.n } : {}),
+      // so is the resume prompt (1.6.13): of a cut turn, or of a run whose
+      // commands are gone
+      ...(retry?.header === RESUME
+        ? { resume: retry.behind ? "commands" : "turn" }
+        : {}),
       // the compaction notice (tier 0g): sent again if it does not arrive
       ...(retry?.header?.startsWith(COMPACT_NEXT)
         ? { compact_notice: true }

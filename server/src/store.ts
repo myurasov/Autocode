@@ -1361,6 +1361,18 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (who, model)
   );
   `,
+  /*
+   * 47 (1.6.13; the owner, 2026-12-26: "yes", to a run that stays open while
+   * a command of its own still runs): how many commands a run waits for,
+   * and when the turn that left them at work ended; and when an OpenCode
+   * that started after that turn said hello: the commands are gone, and
+   * the run is still to be told.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN waits INTEGER;
+  ALTER TABLE runs ADD COLUMN waits_at INTEGER;
+  ALTER TABLE runs ADD COLUMN waits_lost INTEGER;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

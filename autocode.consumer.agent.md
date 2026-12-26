@@ -587,8 +587,12 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   A session that works on after `finish` is stopped
   (`agent.run_stop_after`, 1m by default). If you end a turn
   with nothing waiting and without finishing, its last reply is the
-  result. A Subagent of yours that still works in the background counts as
-  waiting: the run goes on until its result has come and you have replied.
+  result. A Subagent of yours that still works in the background, and a
+  command of yours that still runs there, count as waiting: the run goes
+  on until the last one has ended and you have replied. So you may end
+  your turn to wait for a long command. `finish` waits for nothing: what
+  still runs then ends with your session. A process that is to outlive
+  you must be detached (`nohup PROGRAM > out.log 2>&1 &`).
   A run past its time limit, or past its `run_usd` cap, is stopped and
   counts as failed. You keep the run's ID until it ends: `unregister` and
   another ID are refused. Inside a run, `autocode_me action=status` says

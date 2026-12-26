@@ -807,6 +807,13 @@ describe('HelpPage', () => {
         'tools (cursor) is set with a warning, and the table marks it',
     ])
       expect(section(page, 'retries'), part).toContain(part);
+    // 1.6.13 (the owner, 2026-12-26: "yes"): a run and its commands
+    for (const part of [
+      "A job's run that waited for a command of its own is told that the " +
+        'command is gone, also when a turn runs in its session',
+      "on its way, a job's run that waits for a command of its own.",
+    ])
+      expect(section(page, 'retries'), part).toContain(part);
     expect(section(page, 'retries')).toContain(
       'autocode fallback defaults proposes a row for each model that your ' +
         'agents run on and that has none: the same model through another ' +
@@ -1654,10 +1661,14 @@ describe('HelpPage', () => {
       expect(old, part).toContain(part);
     // and a run waits for its Subagents (OpenCode 2.3 runs them in the
     // background)
-    expect(section(page, 'jobs')).toContain(
-      'A run does not end while a Subagent it started still works, or ' +
-        "while OpenCode's image tool is still making an image for it",
-    );
+    // 1.6.13 (the owner, 2026-12-26: "yes"): and for its commands
+    for (const part of [
+      'A run does not end while a Subagent it started still works, while a ' +
+        'command of its own still runs in the background, or while ' +
+        "OpenCode's image tool is still making an image for it",
+      'A run that calls finish waits for none of these',
+    ])
+      expect(section(page, 'jobs')).toContain(part);
     // the owner, 2026-11-17: a registered session's title is its ID
     expect(section(page, 'register')).toContain(
       "the session's title becomes @ and its ID, like @kaggle:housing:lead",

@@ -46,6 +46,7 @@ import {
   Background,
   backgroundCount,
   backgroundRefs,
+  commandCount,
   lastReply,
   Stopping,
   spawnInput,
@@ -1614,8 +1615,8 @@ export default {
      * while they still work, and their results come to it in later turns.
      * Its idle hook (experimental.idle, new in 2.3) lists what still works
      * when a session's model work is done; the turn's end tells the server
-     * how many Subagents do, so a job's run does not end with them at work.
-     * Background shells do not count: starting one is the session's choice.
+     * how many Subagents do, so a job's run does not end with them at work;
+     * and how many commands of a run (1.6.13), which hold it open too.
      */
     const working = new Background()
     try {
@@ -1629,6 +1630,7 @@ export default {
           Date.now(),
           backgroundCount(event.background),
           backgroundRefs(event.background),
+          commandCount(event.background),
         )
       })
     } catch (err) {
@@ -2028,9 +2030,14 @@ export default {
               // which runs before the turn's end is published)
               const noted =
                 outcome === "started"
-                  ? { count: 0, refs: [] }
+                  ? { count: 0, refs: [], commands: 0 }
                   : working.takeAll(session, at)
               const background = outcome === "succeeded" ? noted.count : 0
+              // 1.6.13: a run's commands that still run
+              const commands =
+                outcome === "succeeded" && runs.has(session)
+                  ? noted.commands
+                  : 0
               // a run of a job ends with its last reply (tier 0f)
               const reply =
                 outcome === "succeeded" && runs.has(session)
@@ -2078,6 +2085,7 @@ export default {
                       ...failureText(outcome, data.error?.message),
                       ...(reply ? { reply } : {}),
                       ...(background ? { background } : {}),
+                      ...(commands ? { commands } : {}),
                     },
               )
               // its end is reported: who waited for it goes on

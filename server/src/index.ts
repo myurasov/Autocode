@@ -552,6 +552,13 @@ export async function startServer(
         turn_kind: string | null
       } | null
     )?.turn_kind ?? "other"
+  // whether the turn of an agent's session is a compaction's
+  const compactionTurn = (agent: string) => {
+    const row = db
+      .query("SELECT session_id AS id FROM agents WHERE id = ?")
+      .get(agent) as { id: string | null } | null
+    return !!row?.id && turnKind(row.id) === "compaction"
+  }
   hosts.promptKind = (injection) => {
     const row = db
       .query("SELECT reasons FROM injections WHERE id = ?")
@@ -840,13 +847,17 @@ export async function startServer(
     error,
     reply,
     background,
+    commands,
     empty,
     message,
   ) => {
     // an empty turn (1.4.2: nothing started it, the model was not asked)
     // is no recovery, and has no reply of its own for a run
     if (!empty) retries.turnEnded(agent, outcome, error, message)
-    costs.uncut(agent)
+    // 1.6.13: a run whose commands ended with their OpenCode is still to be
+    // told, whatever turn ends meanwhile
+    const lost = costs.commandsLost(agent)
+    if (!lost) costs.uncut(agent)
     costs.turnEnded(agent, outcome)
     /*
      * A run of a job: past run_usd it fails; idle with its reply it ends,
@@ -856,6 +867,9 @@ export async function startServer(
      */
     const pending =
       background > 0 ||
+      // 1.6.13: nor a command of its own
+      commands > 0 ||
+      lost ||
       !!db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) ||
       !!db.query("SELECT 1 FROM wakes WHERE agent_id = ?").get(agent) ||
       !!db
@@ -870,10 +884,19 @@ export async function startServer(
           .get(agent) as any
       )?.inject_pending_at ||
       asks.of(agent).length > 0
+    const worked = outcome === "succeeded" && !empty
+    /*
+     * 1.6.13: what the turn says about the run's commands. OpenCode lists
+     * them when the model's work is done: not for a turn that failed or was
+     * interrupted, nor for a compaction (2.4.5), unless the model went on in
+     * that same turn.
+     */
+    const says = worked && (commands > 0 || !!reply || !compactionTurn(agent))
     jobs.turnEnded(
       agent,
-      outcome === "succeeded" && !empty ? reply : null,
+      worked ? reply : null,
       pending,
+      says ? commands : null,
     )
   }
   /*
@@ -1064,6 +1087,15 @@ export async function startServer(
   // 1.4.0: the recovery set an agent's model and effort
   retries.onModelSet = (agent, model, effort, more) =>
     costs.modelSet(agent, model, effort, more)
+  // 1.6.13: a command that a run waited for ended, and its turn starts
+  hosts.onNotice = (session, ref) => {
+    if (ref.startsWith("sh_")) jobs.commandEnded(session)
+  }
+  // 1.6.13: the runs that waited for a command of an OpenCode that is gone
+  hosts.onProcess = (host, since) => {
+    for (const { run, commands } of jobs.commandsLost(host, since))
+      costs.cut(run, commands)
+  }
   hosts.onCut = (session) => {
     const agent = agents.agentOfSession(session)
     if (agent) costs.cut(agent)

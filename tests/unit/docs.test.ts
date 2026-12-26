@@ -1891,3 +1891,38 @@ test("the reference and the guide of the one who sets it up say what plugin inst
       "again.",
   )
 })
+
+/*
+ * 1.6.13 (the owner, 2026-12-26: "yes", to "A run then stays open while a
+ * command of its own still runs, and goes on when the command ends").
+ */
+test("the reference and the agents' guide say that a run waits for its commands, that finish does not, and how to leave a process behind", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "and, since 1.6.13, a command of the run that still runs.",
+    "**A run that waits for a command** (1.6.13).",
+    "**`finish` does not wait.**",
+    "`nohup PROGRAM > out.log 2>&1 &`",
+    "**When OpenCode restarts meanwhile,** the command ends with it",
+    "**It takes the Autocode plugin of 1.6.13** on the run's machine.",
+    "When it only waited for a command of its own, the reason says so",
+    // the review: who brings OpenCode back, and what a time limit leaves
+    "a job's run that waits for a command of its own.",
+    "The command itself runs on until the run's session is deleted",
+    "starts OpenCode's background service again for it",
+    "Do not open a second OpenCode in the folder of such a run",
+    // the second look
+    "The prompt of a job's run whose command is gone is typed also behind " +
+      "a running turn",
+    "**A resume prompt that did not arrive comes again** (1.6.13)",
+  ])
+    expect(ref, part).toContain(part)
+  expect(ref).not.toContain("A background shell does not keep a run open")
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "a command of yours that still runs there, count as waiting",
+    "you may end your turn to wait for a long command",
+    "`finish` waits for nothing",
+  ])
+    expect(guide, part).toContain(part)
+})

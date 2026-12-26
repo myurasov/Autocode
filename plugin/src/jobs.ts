@@ -21,8 +21,8 @@ export function agentTitle(agent: string | null, run: boolean): string | null {
 /*
  * What still works in the background when a session's model work is done
  * (OpenCode 2.3's idle hook lists it): Subagents and images being made count,
- * as their results come to the session later, in turns of their own; a
- * background shell does not (starting one is the session's choice).
+ * as their results come to the session later, in turns of their own;
+ * commands are counted by themselves (commandCount).
  */
 // From OpenCode 2.4 also a video and a Code Mode program (1.4.0).
 const COUNTED = new Set(["subagent", "image", "video", "codemode"])
@@ -30,6 +30,19 @@ const COUNTED = new Set(["subagent", "image", "video", "codemode"])
 export function backgroundCount(list: unknown): number {
   if (!Array.isArray(list)) return 0
   return list.filter((b) => COUNTED.has(b?.kind)).length
+}
+
+/*
+ * The commands of that list that still run (1.6.13; the owner, 2026-12-26:
+ * "yes", to "A run then stays open while a command of its own still runs"):
+ * those started in the background, and those that a time limit put there.
+ * When one ends, OpenCode starts a turn with what it wrote (2.4.5). Said
+ * for a run's session only: a run that waited for its tests was over with
+ * "I wait for the tests", and its session's deletion killed them.
+ */
+export function commandCount(list: unknown): number {
+  if (!Array.isArray(list)) return 0
+  return list.filter((b) => b?.kind === "shell").length
 }
 
 /*
@@ -132,26 +145,39 @@ export class Stopping {
 export class Background {
   private readonly noted = new Map<
     string,
-    { at: number; count: number; refs: string[] }[]
+    { at: number; count: number; refs: string[]; commands: number }[]
   >()
 
-  note(session: string, at: number, count: number, refs: string[] = []) {
+  note(
+    session: string,
+    at: number,
+    count: number,
+    refs: string[] = [],
+    commands = 0,
+  ) {
     const list = this.noted.get(session) ?? []
-    list.push({ at, count, refs })
+    list.push({ at, count, refs, commands })
     this.noted.set(session, list.slice(-20))
   }
 
-  // What the turn that ended at `at` left at work: how many, and the work
-  // the server is told of by name.
-  takeAll(session: string, at: number): { count: number; refs: string[] } {
+  // What the turn that ended at `at` left at work: how many, the work the
+  // server is told of by name, and how many commands (1.6.13).
+  takeAll(
+    session: string,
+    at: number,
+  ): { count: number; refs: string[]; commands: number } {
     const list = this.noted.get(session)
-    if (!list) return { count: 0, refs: [] }
+    if (!list) return { count: 0, refs: [], commands: 0 }
     const before = list.filter((n) => n.at <= at)
     const rest = list.filter((n) => n.at > at)
     if (rest.length) this.noted.set(session, rest)
     else this.noted.delete(session)
     const last = before.at(-1)
-    return { count: last?.count ?? 0, refs: last?.refs ?? [] }
+    return {
+      count: last?.count ?? 0,
+      refs: last?.refs ?? [],
+      commands: last?.commands ?? 0,
+    }
   }
 
   take(session: string, at: number): number {

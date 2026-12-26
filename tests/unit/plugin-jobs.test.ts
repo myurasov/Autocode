@@ -6,12 +6,14 @@
  * 2026-11-17: "@<agent-id>"), but a run's.
  */
 import { describe, expect, test } from "bun:test"
+import { processUp } from "../../plugin/src/config.ts"
 import { guideText, helpText, TOPICS } from "../../plugin/src/guide.ts"
 import {
   agentTitle,
   Background,
   backgroundCount,
   backgroundRefs,
+  commandCount,
   lastReply,
   Stopping,
   spawnInput,
@@ -19,6 +21,25 @@ import {
   usedSince,
 } from "../../plugin/src/jobs.ts"
 import { ME_TOOL, runMe } from "../../plugin/src/tools.ts"
+
+/*
+ * 1.6.13: for how long the plugin's OpenCode has run, which tells the server
+ * whether a command that a run waited for still can. A Mac that slept does
+ * not count its sleep in process.uptime() (the review): the command would be
+ * said to be gone.
+ */
+describe("for how long the process has run", () => {
+  test("a sleep counts, and a clock that was set back takes nothing off", () => {
+    // started 100 s ago by the clock, 40 s of it asleep
+    expect(processUp(1_100_000, 1_000_000, 60)).toBe(100)
+    // the clock went back by an hour since
+    expect(processUp(1_100_000 - 3_600_000, 1_000_000, 100)).toBe(100)
+  })
+
+  test("of this process: what the system says", () => {
+    expect(Math.abs(processUp() - process.uptime())).toBeLessThan(5)
+  })
+})
 
 describe("a registered session's title", () => {
   test("@ and its agent ID; none for a run's session, or once unregistered", () => {
@@ -53,6 +74,20 @@ describe("background work when a turn ends", () => {
     expect(backgroundCount([{ kind: "shell" }])).toBe(0)
     expect(backgroundCount(undefined)).toBe(0)
     expect(backgroundCount("x")).toBe(0)
+  })
+
+  test("commands are counted by themselves (1.6.13)", () => {
+    expect(
+      commandCount([
+        sub,
+        { kind: "shell", shellID: "sh_1" },
+        { kind: "image", path: "/x.png" },
+        { kind: "shell", shellID: "sh_2" },
+        null,
+      ]),
+    ).toBe(2)
+    for (const none of [[], undefined, "x", [sub], [{ kind: "automation" }]])
+      expect(commandCount(none)).toBe(0)
   })
 
   test("OpenCode 2.4's video jobs and Code Mode programs count too; an automation does not", () => {
@@ -95,14 +130,16 @@ describe("background work when a turn ends", () => {
 
   test("a turn's end takes the work of its own idle hook with the count", () => {
     const b = new Background()
-    b.note("ses_a", 1000, 2, ["job_1", "file:/x.mp4"])
+    b.note("ses_a", 1000, 2, ["job_1", "file:/x.mp4"], 3)
     b.note("ses_a", 2000, 0)
     expect(b.takeAll("ses_a", 1005)).toEqual({
       count: 2,
       refs: ["job_1", "file:/x.mp4"],
+      commands: 3,
     })
-    expect(b.takeAll("ses_a", 2001)).toEqual({ count: 0, refs: [] })
-    expect(b.takeAll("ses_a", 3000)).toEqual({ count: 0, refs: [] })
+    const none = { count: 0, refs: [], commands: 0 }
+    expect(b.takeAll("ses_a", 2001)).toEqual(none)
+    expect(b.takeAll("ses_a", 3000)).toEqual(none)
   })
 
   test("each turn's end takes the count of its own idle hook, by time", () => {

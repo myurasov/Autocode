@@ -934,8 +934,9 @@ describe("the guide", () => {
       // the session's title (the owner, 2026-11-17)
       "the session's title becomes `@` and your ID",
       // a run waits for its Subagents (OpenCode 2.3 runs them in the
-      // background)
-      "A Subagent of yours that still works in the background counts as",
+      // background), and for its commands (1.6.13)
+      "A Subagent of yours that still works in the background, and a " +
+        "command of yours that still runs there, count as waiting",
     ])
       expect(guide).toContain(answer)
     for (const gone of [

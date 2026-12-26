@@ -62,6 +62,7 @@ afterAll(async () => {
     `${job}-slow`,
     `${job}-on`,
     `${job}-sub`,
+    `${job}-waits`,
     `${job}-asks`,
     `${job}-effort`,
     `${job}-failed`,
@@ -282,6 +283,78 @@ describe("jobs across machines", () => {
     ).history.map((h: any) => h.data)
     expect(ends).toContainEqual({ outcome: "succeeded", background: 1 })
   }, 240_000)
+
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "yes", to "A run then stays open while a
+   * command of its own still runs, and goes on when the command ends"): one
+   * command that is started in the background, and one that its own time
+   * limit puts there. Through 1.6.12 "I wait" was the run's result.
+   */
+  test("a run that waits for commands of its own ends after the last one, not when it says that it waits", async () => {
+    const name = `${job}-waits`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Test ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+    })
+    // (what a command prints is in no request before its end: it is put
+    // together as it runs)
+    const says = (seconds: number, word: string) =>
+      `sleep ${seconds}; echo ${word}-$((40 + 2))-${run}`
+    await new FakeModel(nodes.at(-1)!).script(
+      [
+        { match: `slow-42-${run}`, reply: `both are green ${run}` },
+        { match: `quick-42-${run}`, reply: `one is green ${run}` },
+        { match: "moved to the background", reply: `I wait ${run}` },
+        {
+          match: `Test ${run}.`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: says(4, "quick"),
+                description: "w",
+                background: true,
+              },
+            },
+            {
+              name: "shell",
+              arguments: {
+                command: says(9, "slow"),
+                description: "w",
+                timeout: 1500,
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await until(
+      async () => {
+        const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+        return r && r.state !== "running" && r.state !== "starting"
+          ? r
+          : undefined
+      },
+      { timeoutMs: 90_000, intervalMs: 500, what: "the run to end" },
+    )
+    expect(done).toMatchObject({
+      state: "succeeded",
+      result: `both are green ${run}`,
+    })
+    const ends = (
+      await admin("GET", `/v1/history?kind=turn.ended&match=${enc(done.id)}`)
+    ).history.map((h: any) => h.data)
+    expect(ends.reverse()).toEqual([
+      { outcome: "succeeded", commands: 2 },
+      { outcome: "succeeded", commands: 1 },
+      { outcome: "succeeded" },
+    ])
+  }, 120_000)
 
   test("a run past its time limit fails; its session is kept until the owner deletes it", async () => {
     const name = `${job}-slow`

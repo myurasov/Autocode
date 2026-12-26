@@ -52,6 +52,13 @@ const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
 const PROMPT_KEPT = 4000
 const MAX_RESULT = 32_000
+
+// A text as a quotation, for a prompt or a notice.
+const quoted = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => `> ${l}`)
+    .join("\n")
 const DEFAULT_TIMEOUT = 3_600_000
 // The most runs of a job that may work at the same time (max_runs).
 const MAX_RUNS = 20
@@ -340,7 +347,8 @@ export class Jobs {
       session: r.session_id ?? null,
       state: r.state,
       reason: r.reason ?? null,
-      result: r.result ?? null,
+      // (the last reply of a run that works on: 1.6.13, turnEnded)
+      result: r.state === "running" ? null : (r.result ?? null),
       cost: r.cost ?? 0,
       started: iso(r.started_at),
       ended: iso(r.ended_at),
@@ -1049,11 +1057,7 @@ export class Jobs {
     const dest = this.dest(run, job)
     const parts = [job.prompt]
     if (run.extra) {
-      const quoted = String(run.extra)
-        .split("\n")
-        .map((l) => `> ${l}`)
-        .join("\n")
-      parts.push(`Added by ${who}:\n${quoted}`)
+      parts.push(`Added by ${who}:\n${quoted(String(run.extra))}`)
     }
     if (run.ask_id) {
       const ask = this.d.askText(run.ask_id)
@@ -1172,12 +1176,16 @@ export class Jobs {
             .query("SELECT error FROM agents WHERE id = ?")
             .get(run.id) as { error: string | null } | null
         )?.error
+        // 1.6.13: and one that waited for a command of its own
+        const waited = !error && this.waitsFor(run) > 0
         // (the interrupt is the first try to stop its session: 1.6.6)
         this.fail(
           run,
           `time limit (${formatDuration(limit)})` +
-            (error ? `; its last turn failed (${error})` : ""),
+            (error ? `; its last turn failed (${error})` : "") +
+            (waited ? "; it still waited for a command of its own" : ""),
           true,
+          waited,
         )
       }
     }
@@ -1296,7 +1304,15 @@ export class Jobs {
    * (delete_session); past run_usd the run fails; idle with its last reply
    * and nothing pending, it succeeds.
    */
-  turnEnded(agent: string, reply: string | null, pending: boolean) {
+  // (`commands`, 1.6.13: how many of its own still run; null for a turn
+  // that says nothing about them: it failed or was interrupted, or it was
+  // a compaction)
+  turnEnded(
+    agent: string,
+    reply: string | null,
+    pending: boolean,
+    commands: number | null = 0,
+  ) {
     // (a finished run's session is seen to by sessionTurnEnded, which runs
     // first and goes by the session: the run's ID may be another's by now)
     const run = this.db
@@ -1314,7 +1330,74 @@ export class Jobs {
       )
       return
     }
-    if (!pending && reply) this.succeed(this.runRow(run.id), reply)
+    if (!pending && reply) {
+      this.succeed(this.runRow(run.id), reply)
+      return
+    }
+    /*
+     * 1.6.13: it waits for commands of its own. Its last reply is kept: a
+     * run that did its work and left one running for good fails at its
+     * time limit, and its report must not be lost.
+     */
+    if (commands === null) return
+    this.db
+      .query(
+        "UPDATE runs SET waits = ?, waits_at = ?, " +
+          "result = COALESCE(?, result) WHERE id = ?",
+      )
+      .run(commands || null, commands ? this.d.now() : null, reply, run.id)
+  }
+
+  /*
+   * A turn started with the end of a command (1.6.13): the run of that
+   * session waits for one less. When OpenCode restarts in that turn, its
+   * background service goes on with it by itself, and the reply may be the
+   * run's result: no command was lost.
+   */
+  commandEnded(session: string) {
+    this.db
+      .query(
+        "UPDATE runs SET waits = waits - 1 WHERE session_id = ? " +
+          "AND state = 'running' AND waits > 0 AND waits_lost IS NULL",
+      )
+      .run(session)
+  }
+
+  // How many commands a run waits for now (1.6.13): none while a turn runs
+  // in its session.
+  private waitsFor(run: any): number {
+    const session = this.db
+      .query("SELECT busy FROM sessions WHERE id = ?")
+      .get(run.session_id) as { busy: number } | null
+    if (!session || session.busy) return 0
+    return run.waits || (run.waits_lost ? 1 : 0)
+  }
+
+  /*
+   * A host's OpenCode runs since `since` (1.6.13): the runs there that a
+   * turn before that left with commands at work. Those commands ended with
+   * the OpenCode that they ran in, and nobody says so. By that turn, not by
+   * what the session does now: a message may have started another one in
+   * the new OpenCode, which knows as little. Until the run is told
+   * (costs.resumed), no turn's end ends it (index.ts).
+   */
+  commandsLost(
+    host: string,
+    since: number,
+  ): { run: string; commands: number }[] {
+    const rows = this.db
+      .query(
+        "SELECT r.id AS run, r.waits AS commands FROM runs r " +
+          "JOIN sessions s ON s.id = r.session_id " +
+          "WHERE r.state = 'running' AND s.host_id = ? AND r.waits > 0 " +
+          "AND r.waits_at < ? AND r.waits_lost IS NULL",
+      )
+      .all(host, since) as { run: string; commands: number }[]
+    for (const { run } of rows)
+      this.db
+        .query("UPDATE runs SET waits_lost = ? WHERE id = ?")
+        .run(this.d.now(), run)
+    return rows
   }
 
   // A run's turn failed and will not be retried (or retries ran out).
@@ -1797,7 +1880,9 @@ export class Jobs {
   }
 
   // `stopped`: its session was interrupted just now (the time limit)
-  private fail(run: any, reason: string, stopped = false) {
+  // (`waited`, 1.6.13: at its time limit while it waited for a command of
+  // its own; its last reply is its result then, and is told)
+  private fail(run: any, reason: string, stopped = false, waited = false) {
     const job = this.row(run.job)
     const cost = this.d.spent(run.id)
     const now = this.d.now()
@@ -1808,30 +1893,38 @@ export class Jobs {
     const time = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
     const keep = time === 0 && !this.holds(run) ? null : time
     const until = keep ? now + keep : null
+    const last: string | null = waited ? (run.result ?? null) : null
     this.db
       .query(
         "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
-          "cost = ?, drop_at = ? WHERE id = ?",
+          "cost = ?, drop_at = ?, result = ? WHERE id = ?",
       )
-      .run(reason, now, cost, run.session_id ? until : null, run.id)
+      .run(reason, now, cost, run.session_id ? until : null, last, run.id)
     this.d.history.record("run.failed", {
       data: { id: run.id, job: run.job, reason },
     })
     const dest = this.dest(run, job)
+    const session = this.runRow(run.id)?.session_id
+    // (the interrupt ends no command: OpenCode 2.4.5)
+    const still =
+      waited && session && keep !== 0
+        ? " The command that it waited for may still run: it ends when the " +
+          "run's session is deleted."
+        : ""
     if (dest !== "owner")
       try {
         this.d.tell(
           dest,
           `run ${run.id} failed`,
-          `It failed: ${reason}. It cost $${cost.toFixed(2)}.`,
+          `It failed: ${reason}. It cost $${cost.toFixed(2)}.${still}` +
+            (last ? ` Its last reply:\n${quoted(last)}` : ""),
         )
       } catch {}
-    const session = this.runRow(run.id)?.session_id
     const other = this.takenBy(run)
     const by = `with autocode job delete-session ${run.id}`
     this.d.alert(
       `Run ${run.id} failed: ${reason}`,
-      !session
+      (!session
         ? "No session was made."
         : other
           ? `Its session ${session} is the agent ${other} now, and stays.`
@@ -1844,7 +1937,7 @@ export class Jobs {
                 "session to keep it, or delete it now on the Jobs page or " +
                 `${by}.`
               : `Its session ${session} is kept for you to look at; delete ` +
-                `it on the Jobs page or ${by}.`,
+                `it on the Jobs page or ${by}.`) + still,
     )
     this.end(run, keep === 0, stopped)
   }
@@ -1952,7 +2045,7 @@ export class Jobs {
     this.db
       .query(
         "UPDATE runs SET state = 'cancelled', reason = ?, ended_at = ?, " +
-          "cost = ?, stopped_at = ? WHERE id = ?",
+          "cost = ?, stopped_at = ?, result = NULL WHERE id = ?",
       )
       .run(reason, now, cost, stopped ? now : null, run.id)
     this.d.history.record("run.cancelled", {

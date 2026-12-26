@@ -578,7 +578,8 @@ export async function job(args: Parsed): Promise<number> {
               // the model it started with, its effort after it
               r.model ? `${r.model}${r.variant ? ` (${r.variant})` : ""}` : "—",
               `$${Number(r.cost ?? 0).toFixed(2)}`,
-              String(r.result ?? r.reason ?? "")
+              // (a failed run may have a last reply, 1.6.13)
+              String(r.reason ?? r.result ?? "")
                 .split("\n")[0]!
                 .slice(0, 60),
             ]),

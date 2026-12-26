@@ -304,6 +304,8 @@ interface Session {
   model?: { providerID: string; id: string; variant?: string }
   // when it last changed, as OpenCode says it (none: it does not say)
   updated?: number
+  // its last reply
+  said?: string
 }
 
 // OpenCode's models, the second its default; and sessions whose read fails,
@@ -403,6 +405,19 @@ async function startPlugin(
             : {}),
           ...(s.updated === undefined ? {} : { time: { updated: s.updated } }),
         }
+      },
+      // a run's session (1.6.13)
+      create: async (input: any) => {
+        const id = `ses_new_${crypto.randomUUID().slice(0, 8)}`
+        calls.push({ kind: "create", input })
+        sessions.push({ id, directory })
+        return { id }
+      },
+      context: async ({ sessionID }: { sessionID: string }) => {
+        const said = sessions.find((s) => s.id === sessionID)?.said
+        return said === undefined
+          ? []
+          : [{ type: "assistant", content: [{ type: "text", text: said }] }]
       },
       remove: async (input: any) => {
         calls.push({ kind: "remove", input })
@@ -2503,6 +2518,96 @@ describe("the plugin in-process, tier 0b", () => {
       what: "the third turn's end",
     })
     expect((await ended())[0].data).toEqual({ outcome: "succeeded" })
+  })
+
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "yes", to "A run then stays open while a
+   * command of its own still runs"): the same list has the commands that
+   * still run. They are said for a run's session alone.
+   */
+  test("a run's turn that ends while commands of its own still run says how many, and the run stays open; another session's turn does not say it", async () => {
+    const dir = join(root, "work-1613-commands")
+    const sessions: Session[] = [{ id: "ses_cmd", directory: dir }]
+    // (what its hello says)
+    const hellos: any[] = []
+    const real = globalThis.fetch
+    globalThis.fetch = (async (input: any, init: any) => {
+      if (String(input).endsWith("/hello")) hellos.push(JSON.parse(init.body))
+      return real(input, init)
+    }) as typeof fetch
+    const fake = await connected(() => startPlugin(dir, sessions)).finally(
+      () => {
+        globalThis.fetch = real
+      },
+    )
+    const host = (
+      await call(t.url, t.admin, "GET", "/v1/hosts")
+    ).body.hosts.find((h: any) => h.directory === dir)
+    await call(t.url, t.admin, "PUT", "/v1/jobs/inproc-cmd", {
+      host: host.id,
+      model: "fake/main",
+      prompt: "Run the tests.",
+      trigger: "fire-only",
+    })
+    await call(t.url, t.admin, "POST", "/v1/jobs/inproc-cmd/run")
+    const run = async () =>
+      (await call(t.url, t.admin, "GET", "/v1/runs?job=inproc-cmd")).body
+        .runs[0]
+    await until(
+      async () => {
+        t.server.tick()
+        return (await run()).state === "running"
+      },
+      { what: "the run at work" },
+    )
+    const { id, session } = await run()
+    const turn = async (of: string, background: unknown[], last: string) => {
+      const event = (type: string) => ({
+        type,
+        location: { directory: dir },
+        data: { sessionID: of },
+      })
+      const session = sessions.find((s) => s.id === of)
+      if (session) session.said = last
+      fake.emit(event("session.execution.started"))
+      await fake.hooks["session.experimental.idle"]!({
+        sessionID: of,
+        background,
+      })
+      fake.emit(event("session.execution.succeeded"))
+    }
+    const ended = async (agent: string) =>
+      (
+        await call(
+          t.url,
+          t.admin,
+          "GET",
+          `/v1/history?kind=turn.ended&match=${encodeURIComponent(agent)}`,
+        )
+      ).body.history.map((h: any) => h.data)
+    const shell = (n: number) => ({
+      kind: "shell",
+      sessionID: session,
+      shellID: `sh_${n}`,
+      command: "x",
+    })
+    await turn(session, [shell(1), shell(2)], "I wait.")
+    await until(async () => (await ended(id)).length === 1, {
+      what: "the run's first turn's end",
+    })
+    expect(await ended(id)).toEqual([{ outcome: "succeeded", commands: 2 }])
+    expect((await run()).state).toBe("running")
+    // an agent that is no run: its commands are its own choice
+    await register(fake, "ses_cmd", "inproc:commands")
+    await turn("ses_cmd", [{ ...shell(3), sessionID: "ses_cmd" }], "Up.")
+    await until(async () => (await ended("inproc:commands")).length === 1, {
+      what: "the agent's turn's end",
+    })
+    expect(await ended("inproc:commands")).toEqual([{ outcome: "succeeded" }])
+    // and the plugin's hello says for how long its process has run
+    const said = hellos.find((h) => h.directory === dir)?.process
+    expect(said.pid).toBe(process.pid)
+    expect(Math.abs(said.up - process.uptime())).toBeLessThan(30)
   })
 
   /*

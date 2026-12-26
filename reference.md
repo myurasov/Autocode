@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.12-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.13-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.12/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.12-build1` runs the release `v1.6.12`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.13/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.13-build1` runs the release `v1.6.13`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.12-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.13-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -372,7 +372,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.12-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.13-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1635,7 +1635,9 @@ service there.
 
 - **Something unfinished** is any of these, for an agent of the host: a wake or a message that waits; a retry
   that is due; a turn that was running when the host went; a prompt or a wake's check that Autocode handed to the
-  host and that the host has not finished.
+  host and that the host has not finished; and, since 1.6.13, a job's run that waits for a command of its own.
+- **A job's run that waited for a command is told that the command is gone** (1.6.13): it ended with OpenCode. See
+  "A run that waits for a command" in [How a Run Ends](#how-a-run-ends).
 - **A turn that a restart cut is resumed**, by one of two:
   - **OpenCode's background service goes on with it itself** when it is back, with a line of its own: "The server
     restarted while you were working. Continue from where you left off without repeating completed work." Seen
@@ -1648,7 +1650,10 @@ service there.
     types: a turn that starts in the session meanwhile takes the prompt back, and History shows `turn.uncut`.
     After that, the plugin does not type the resume prompt into a session that runs a turn already: History
     shows `turn.uncut` with `resume: not typed`; messages that waited for the agent go into that turn, and its
-    wakes come after it. A plugin older than 1.4.3 types the prompt.
+    wakes come after it. A plugin older than 1.4.3 types the prompt. The prompt of a job's run whose command is
+    gone is typed also behind a running turn: nobody else tells the run.
+  - **A resume prompt that did not arrive comes again** (1.6.13): a minute after the plugin could not type it, or
+    once the agent goes on when a pause or Stop All had taken it back.
   - **Where both can still come:** a turn that OpenCode resumed and that had ended before the plugin ran gets
     Autocode's prompt after it; and an OpenCode that does not tell the plugin which sessions run a turn gets the
     prompt typed as before.
@@ -2098,10 +2103,30 @@ A run whose host is offline waits for it, up to its time limit. An unloaded fold
 **A run succeeds** in one of two ways:
 
 - it calls `autocode_me action=finish result="..."`. Its prompt ends by telling it so;
-- it ends a turn with nothing left to wait for. Then its last reply is the result. Two things count as something
-  to wait for: a Subagent of the run that is still at work in the background, and an image that the run started to
-  make. The run then ends with the reply of a later turn, once they are done. A background shell does not keep a
-  run open.
+- it ends a turn with nothing left to wait for. Then its last reply is the result. Three things count as something
+  to wait for: a Subagent of the run that is still at work in the background, an image that the run started to make,
+  and, since 1.6.13, a command of the run that still runs. The run then ends with the reply of a later turn, once
+  they are done.
+
+**A run that waits for a command** (1.6.13). A run may start a long command in the background and end its turn.
+OpenCode starts its next turn when the command ends, with what the command wrote.
+
+- A command that ran past its own time limit counts too: OpenCode moves it to the background.
+- **`finish` does not wait.** The run is over, and its commands end with its session. So does everything that still
+  runs when a run is cancelled or passes its cap.
+- **A process that is to stay:** detach it from its command (`nohup PROGRAM > out.log 2>&1 &`). OpenCode does not list
+  it, and the run does not wait for it.
+- **At its time limit** a run that only waits for a command fails, and the reason says so. Its last reply is kept as
+  its result. The command itself runs on until the run's session is deleted: a day later, unless you set
+  `agent.run_keep_failed` otherwise.
+- **When OpenCode restarts meanwhile,** the command ends with it, and OpenCode says nothing about it. Autocode tells
+  the run, with an `[autocode] resume` prompt, that the command is gone. On the server's own machine Autocode also
+  starts OpenCode's background service again for it. On another machine the run is told once its folder is used in
+  OpenCode there.
+- **Do not open a second OpenCode in the folder of such a run** (`opencode serve`, or one with a private server): it
+  takes the folder over in Autocode, and the run is told that its command is gone, though it still runs.
+- **It takes the Autocode plugin of 1.6.13** on the run's machine. Through 1.6.12 such a run was over with "I wait for
+  the tests" as its result, and its command was ended with its session.
 
 Then:
 
@@ -2175,7 +2200,7 @@ a job with `--keep-session` keeps every session.
 
 | Cause | What happens |
 |---|---|
-| it passes its time limit | its running turn is interrupted, and so are its Subagents; the stop is checked, as above |
+| it passes its time limit | its running turn is interrupted, and so are its Subagents; the stop is checked, as above. When it only waited for a command of its own, the reason says so, and its last reply is kept as its result |
 | it passes `run_usd` | it fails when the turn that passed the cap ends |
 | its session cannot start | for example, its host stayed offline for the whole time limit |
 | its turn fails and is not retried, or the retries ran out | see [When Things Fail](#when-things-fail) |
@@ -2565,8 +2590,8 @@ by one kind, or by a group such as `wake.*`.
 | `agent.paused`, `agent.resumed` | an agent was paused; its pause was ended. The data says by whom |
 | `stop_all`, `resume_all` | Stop All and Resume All |
 | `agent.error`, `agent.recovered` | a turn failed and the agent went into `error` (`error`: its type; `message`: what OpenCode said, for the admin token); a turn succeeded again |
-| `turn.ended` | a turn ended: succeeded, failed or interrupted (a failed one with `error` and, for the admin token, `message`); `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran |
-| `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart; the resume prompt was sent |
+| `turn.ended` | a turn ended: succeeded, failed or interrupted (a failed one with `error` and, for the admin token, `message`); `empty: true` for a turn of OpenCode's own after a failed one, in which nothing ran; a run's with `commands`: how many of its own still ran, since 1.6.13 |
+| `turn.cut`, `turn.resumed` | a turn was cut by an OpenCode restart, or (`commands`, since 1.6.13) a run waited for that many commands of its own, which ended with it; the resume prompt was sent |
 | `turn.uncut` | a turn that Autocode took for cut had ended by itself, or went on by itself; `resume: not typed` when the resume prompt had been sent and the plugin did not type it, because the session ran a turn already |
 | `retry.sent`, `retry.requested`, `retry.exhausted` | a retry prompt was sent; somebody asked for a retry now; `agent.retry_attempts` ran out |
 | `recovery.retry`, `recovery.compact`, `recovery.compacted` | after a blocked reply: a retry was planned; a compaction was planned; the compaction was started. With `overflow: true`: the same two steps of a compaction for a context that is too long |

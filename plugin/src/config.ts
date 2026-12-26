@@ -120,3 +120,16 @@ export function processOf(
   if (command !== "serve") return { pid, kind: "other" }
   return { pid, kind: args.includes("--service") ? "service" : "serve" }
 }
+
+/*
+ * For how many seconds that process has run (1.6.13). By the clock, as a Mac
+ * does not count its sleep in process.uptime(); by the uptime where that
+ * says more: the clock was set back since.
+ */
+export function processUp(
+  now: number = Date.now(),
+  started: number = performance.timeOrigin,
+  uptime: number = process.uptime(),
+): number {
+  return Math.max((now - started) / 1000, uptime)
+}

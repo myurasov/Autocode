@@ -901,13 +901,16 @@ autocode settings set agent.compact_at \
         OpenCode's background service goes on with it by itself, and where
         OpenCode does not, <code>[autocode] resume</code> tells the agent
         to continue where it left off. Autocode does not type that prompt
-        into a session that already runs a turn.
+        into a session that already runs a turn. A job's run that waited for
+        a command of its own is told that the command is gone, also when a
+        turn runs in its session: OpenCode does not say it.
       </li>
       <li>
         After a power cut or a reboot of the server's machine, Autocode
         starts OpenCode's background service again by itself for every
         folder with something unfinished: a wake or message that waits, a
-        turn that was running, a prompt or a check that was on its way.
+        turn that was running, a prompt or a check that was on its way, a
+        job's run that waits for a command of its own.
         Nobody has to open OpenCode. A turn that was running goes on:
         OpenCode resumes it itself, or Autocode's resume prompt does.
       </li>
@@ -1562,7 +1565,10 @@ autocode job set daily-report --host HOST --model MODEL \
         <code>autocode_me action=finish result=...</code>, or when its turn
         ends with nothing left to wait for; then its last reply is the
         result. A run does not end while a Subagent it started still works,
-        or while OpenCode's image tool is still making an image for it.
+        while a command of its own still runs in the background, or while
+        OpenCode's image tool is still making an image for it. A run that
+        calls <code>finish</code> waits for none of these: they are stopped
+        with its session.
       </li>
       <li>
         A run that calls <code>finish</code> is over at once, and its turn

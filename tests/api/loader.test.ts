@@ -12,6 +12,7 @@ import {
   hello,
   instructions,
   registered,
+  report,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -190,3 +191,58 @@ test("an OpenCode that is not the background service, gone with agents waiting: 
       "service: start it again",
   )
 })
+
+/*
+ * 1.6.13 (its review): a job's run waits for a command of its own, and
+ * OpenCode goes. No turn runs and nothing waits for it, so nothing else
+ * names its host: the run would hear nothing until its time limit.
+ */
+for (const [what, commands, loads] of [
+  ["that waits for a command of its own", 1, 1],
+  ["that waits for a Subagent only", 0, 0],
+] as const)
+  test(`a run ${what}: its offline host's folder is ${loads ? "loaded" : "left alone"}`, async () => {
+    const say = (more: Record<string, unknown>) =>
+      hello(t, "m:1", {
+        process: { pid: 77, kind: "service", ...more },
+        directory: "/work",
+      })
+    await say({ up: 5000 })
+    await call(t.url, t.admin, "PUT", "/v1/jobs/mail", {
+      host: "m:1",
+      model: "fake/main",
+      prompt: "Test.",
+      trigger: "fire-only",
+      to: "owner",
+      timeout: "3h",
+    })
+    await call(t.url, t.admin, "POST", "/v1/jobs/mail/run")
+    for (let n = 0; n < 2; n++) {
+      t.server.tick()
+      for (const i of await instructions(t, "m:1"))
+        await ack(
+          t,
+          "m:1",
+          i.id,
+          i.type === "spawn" ? { session: "ses_run1" } : { ok: true },
+        )
+    }
+    await report(t, "m:1", [
+      { type: "turn.started", session: "ses_run1" },
+      {
+        type: "turn.ended",
+        session: "ses_run1",
+        outcome: "succeeded",
+        reply: "I wait.",
+        ...(commands ? { commands } : { background: 1 }),
+      },
+    ])
+    t.server.tick()
+    await Bun.sleep(100)
+    expect(asked).toEqual([])
+    t.clock.advance(120_000)
+    t.server.maintenance()
+    t.server.tick()
+    await Bun.sleep(200)
+    expect(asked.filter((x) => x.path === "/api/location").length).toBe(loads)
+  })

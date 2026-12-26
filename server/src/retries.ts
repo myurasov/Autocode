@@ -194,6 +194,8 @@ export interface RetryNote {
   header: string
   // the prompt's first part
   text: string
+  // a resume prompt that is typed also behind a running turn (1.6.13)
+  behind?: boolean
 }
 
 export class Retries {

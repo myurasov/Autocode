@@ -308,3 +308,97 @@ for (const [way, place] of [
   test(`a turn cut ${place} by an OpenCode that was ${way} is resumed once: by OpenCode itself or by Autocode's resume prompt, not by both`, async () => {
     await resumedOnce(way, place)
   }, 300_000)
+
+/*
+ * 1.6.13 (the owner, 2026-12-26: "yes", to "A run then stays open while a
+ * command of its own still runs, and goes on when the command ends"). A
+ * restart of OpenCode ends that command, and OpenCode never says so
+ * (measured with 2.4.5): Autocode tells the run.
+ */
+test("a run that waits for a command of its own when OpenCode restarts is told that the command is gone, and goes on", async () => {
+  const run = crypto.randomUUID().slice(0, 6)
+  const name = `restart-waits-${run}`
+  const fake = new FakeModel(node)
+  await new OpenCode(node).loadLocation()
+  await admin("PUT", `/v1/jobs/${name}`, {
+    host: (await hostOf(node)).id,
+    model: "fake/main",
+    prompt: `Test ${run}.`,
+    trigger: "fire-only",
+    to: "owner",
+  })
+  const of = async () =>
+    (await admin("GET", `/v1/runs?job=${name}`)).runs[0] as any
+  const ends = async (id: string) =>
+    (
+      await admin(
+        "GET",
+        `/v1/history?kind=turn.ended&match=${encodeURIComponent(id)}`,
+      )
+    ).history.map((h: any) => h.data)
+  try {
+    await fake.script(
+      [
+        {
+          match: "every command that you still had in the background ended",
+          reply: `done without it ${run}`,
+        },
+        { match: "moved to the background", reply: `I wait ${run}` },
+        {
+          match: `Test ${run}.`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: "sleep 600",
+                description: "w",
+                background: true,
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    await until(
+      async () => {
+        const r = await of()
+        return r?.state === "running" && (await ends(r.id)).length
+          ? r
+          : undefined
+      },
+      { timeoutMs: 60_000, intervalMs: 250, what: "the run to wait" },
+    )
+    const { id } = await of()
+    expect(await ends(id)).toEqual([{ outcome: "succeeded", commands: 1 }])
+    expect(
+      (await docker(["restart", "--time=3", containerName(node)])).code,
+    ).toBe(0)
+    await until(() => new OpenCode(node).info().catch(() => undefined), {
+      timeoutMs: 60_000,
+      what: "OpenCode to answer",
+    })
+    await new OpenCode(node).loadLocation()
+    const done = await until(
+      async () => {
+        const r = await of()
+        return r.state !== "running" ? r : undefined
+      },
+      { timeoutMs: 60_000, intervalMs: 500, what: "the run to end" },
+    )
+    expect(done).toMatchObject({
+      state: "succeeded",
+      result: `done without it ${run}`,
+    })
+    const cut = (
+      await admin(
+        "GET",
+        `/v1/history?kind=turn.cut&match=${encodeURIComponent(id)}`,
+      )
+    ).history.map((h: any) => h.data)
+    expect(cut).toEqual([{ commands: 1 }])
+  } finally {
+    await admin("DELETE", `/v1/jobs/${name}`).catch(() => {})
+  }
+}, 200_000)
