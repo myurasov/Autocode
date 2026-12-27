@@ -1852,9 +1852,8 @@ describe("store", () => {
         "VALUES ('works', 'job', 'owner', 'running', 10)",
     )
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 47))
     expect(schemaVersion(db)).toBe(47)
-    expect(MIGRATIONS.length).toBe(47)
     expect(
       db
         .query(
@@ -1881,6 +1880,25 @@ describe("store", () => {
         compact_state,
       })),
     )
+    db.close()
+  })
+
+  test("migration 48: a run that works as the upgrade comes was told nothing of its time", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 47))
+    old.run("PRAGMA foreign_keys = OFF")
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('works', 'job', 'owner', 'running', 10)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(48)
+    expect(MIGRATIONS.length).toBe(48)
+    expect(db.query("SELECT time_told, time_limit FROM runs").get()).toEqual({
+      time_told: 0,
+      time_limit: null,
+    })
     db.close()
   })
 

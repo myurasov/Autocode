@@ -1579,6 +1579,13 @@ autocode job set daily-report --host HOST --model MODEL \
         each doubling), and the last line of every prompt has the number.
       </li>
       <li>
+        A run knows how long it has: its first prompt names its time limit
+        and the hour at which it is stopped, and it is told when half and
+        three quarters of the time are over. Shortly before the end comes a
+        last call to <code>finish</code> with its whole result so far, also to
+        a run that only waits.
+      </li>
+      <li>
         A run that calls <code>finish</code> is over at once, and its turn
         should end there. A session that works on after it is stopped after
         1 minute (<code>agent.run_stop_after</code>), or at the run's time
@@ -1701,6 +1708,7 @@ autocode job set daily-report --host HOST --model MODEL \
 [autocode] compaction failed
 [autocode] compaction not needed
 [autocode] cost so far, during your turn
+[autocode] time left, during your turn
 [autocode] 1 message, during your turn</pre
     >
     <p>Below that line come the parts:</p>

@@ -199,12 +199,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.13-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.6.14-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.13/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.13-build1` runs the release `v1.6.13`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.6.14/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.6.14-build1` runs the release `v1.6.14`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +258,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.13-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.6.14-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -372,7 +372,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.13-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.6.14-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -2142,7 +2142,24 @@ action=status`, and its cap when it was stopped.
 - **Past its cap** the run is told to call `finish` now, in that turn: `finish` still works there, while a turn that
   ends without it fails the run. It is told again at each further quarter of the cap.
 - **When you change the job's `run_usd`,** its running runs are told of the new cap too.
-- **The last line** of every prompt says it: `This run: $19.59 so far of its $25.00 cap.`
+- **The last line** of every prompt says it: `This run: $19.59 so far of its $25.00 cap; it is stopped at 23:03 PST.`
+
+**A run knows how long it has** (1.6.14). Through 1.6.13 nothing told it its time limit, and it was cut in the middle of
+its work.
+
+- **Its first prompt** names the limit and the hour at which it is stopped.
+- **While it works,** `[autocode] time left` goes into its running turn when half and three quarters of the time are
+  over.
+- **The last call** tells it to start nothing new and to call `finish` with its whole result so far. It comes when a
+  tenth of the time is left, at most 30 minutes. A run whose steps are slow gets it earlier, as it reads a note only at
+  its next step and `finish` is one more: two of its usual steps before the end, but never before three quarters of the
+  time are over.
+- **The last call starts a turn** in a run that is at rest, for example while it waits for a command of its own. It also
+  ends a wait for messages, and comes while an approval is open. The other notes do none of that.
+- **What it is told to do** follows the limit that is nearer, its time or its cap: past its cap, a note about its time
+  names the hour only.
+- **When you change the job's time limit,** its running runs are told the new one.
+- The limit itself is as strict as before: at that hour the run is stopped, and it counts as failed.
 
 **A run and its compaction** (1.6.13). A run gets `[autocode] compaction next` like every agent (see
 [Compaction](#compaction)). It saves its state and ends its turn; then its session is compacted,
@@ -2310,8 +2327,8 @@ what was spent. Which row is decided when the run starts:
     agent. The status names the ones that work, by their IDs (1.6.8; `runs_started` in `autocode me --json`).
   - **A run that still works says its cap too** (`run_usd` in the list): what it spent so far, of how much.
     The cap is the job's as it is now. A run past it is stopped when a turn of it ends.
-  - **Inside a run, the same status says what the run spent so far and its cap** (`cost.run`). A run's steps
-    count for the agent that pays, so the run's own spend shows none of them.
+  - **Inside a run, the same status says what the run spent so far and its cap** (`cost.run`), and when it is
+    stopped (`ends_at`, 1.6.14). A run's steps count for the agent that pays, so the run's own spend shows none of them.
 - IDs that start with `job:` are reserved for the jobs' rows.
 
 ### Jobs That Agents Set
@@ -2403,7 +2420,7 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
 | Header | the reasons. Into a running turn it ends with `, during your turn` |
 | Wakes | what kind each wake is and when it runs next, then its text. `Added by ...:` carries the extra text of a fired wake. `Its check said:` carries the check's output |
 | Messages | `Message <id> from agent X, subject "...":`, or `from the owner`, then the text |
-| Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one; for a job's run, what the run spent so far and its own cap (since 1.6.13). So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
+| Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one; for a job's run, what the run spent so far and its own cap (since 1.6.13), and when it is stopped (since 1.6.14). So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
 
 Headers you will see:
 
@@ -2423,6 +2440,7 @@ Headers you will see:
 | `[autocode] compaction failed` | a compaction that the agent asked for, or that a job's run ended its turn for, could not be done |
 | `[autocode] compaction not needed` | a job's run ended its turn for a compaction that does not come after all (1.6.13) |
 | `[autocode] cost so far, during your turn` | a job's run passed 25, 50, 75 or 90% of its cap, or the cap; without a cap $5, or a doubling of it; or its cap was changed (1.6.13) |
+| `[autocode] time left, during your turn` | half or three quarters of a job run's time limit are over, or nearly all of it (the last call; without "during your turn" when it starts a turn of a run at rest); or its limit was changed (1.6.14) |
 | `[autocode] question from AGENT: "..."` | an ask was sent to this agent to answer |
 
 A wake's line says what kind it is: `(every 30m; next ...)`, `(once, this was its only run)`, or

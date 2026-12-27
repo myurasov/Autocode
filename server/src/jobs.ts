@@ -48,12 +48,12 @@ import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
 import { quote } from "./quote.ts"
+import { DEFAULT_TIMEOUT } from "./run-time.ts"
 
 const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
 const PROMPT_KEPT = 4000
 const MAX_RESULT = 32_000
-const DEFAULT_TIMEOUT = 3_600_000
 // The most runs of a job that may work at the same time (max_runs).
 const MAX_RUNS = 20
 // How long a spawn sent to an online host may go unanswered.
@@ -1049,7 +1049,7 @@ export class Jobs {
   private prompt(run: any, job: any): string {
     const who = this.starter(run)
     const dest = this.dest(run, job)
-    const cap = this.limits(run, job).usd
+    const { usd: cap, timeout } = this.limits(run, job)
     const parts = [job.prompt]
     if (run.extra) {
       parts.push(`Added by ${who}:\n${quote(String(run.extra))}`)
@@ -1065,9 +1065,14 @@ export class Jobs {
         // 1.6.13: it learned of its cap when it was stopped
         (cap
           ? ` This run may spend $${cap.toFixed(2)} (run_usd): past that it ` +
-            "is stopped when its turn ends, and counts as failed. Autocode " +
-            "tells you what it has spent as it goes."
-          : ""),
+            "is stopped when its turn ends, and counts as failed."
+          : "") +
+        // 1.6.14: and of its time limit not even then
+        ` Its time limit is ${formatDuration(timeout)}: at ` +
+        `${localTime(run.started_at + timeout, this.d.tz())} it is stopped, ` +
+        "whatever it does then, and counts as failed. Autocode tells you " +
+        (cap ? "what it has spent as it goes, and " : "") +
+        "as the time runs out.",
     )
     return parts.join("\n\n")
   }
@@ -1134,9 +1139,14 @@ export class Jobs {
           // the run keeps what it is told, whole (1.4.0): the job may be
           // given another prompt later
           const text = this.prompt(this.runRow(run.id), job)
+          // (and knows its limits from it: 1.6.14)
+          const { usd, timeout } = this.limits(run, job)
           this.db
-            .query("UPDATE runs SET prompt = ? WHERE id = ?")
-            .run(text, run.id)
+            .query(
+              "UPDATE runs SET prompt = ?, cost_cap = ?, time_limit = ? " +
+                "WHERE id = ?",
+            )
+            .run(text, usd ?? 0, timeout, run.id)
           this.d.enqueue(host, "inject", {
             session,
             prompt_id: promptId(now),

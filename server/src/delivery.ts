@@ -34,6 +34,7 @@ import {
   type CompactDue,
   type CostView,
   RESUME,
+  type RunNote,
 } from "./costs.ts"
 import type { History } from "./history.ts"
 import { type Hosts, refusedAsOld } from "./hosts.ts"
@@ -41,6 +42,7 @@ import type { Loader } from "./loader.ts"
 import type { Inbox, Messages } from "./messages.ts"
 import { quote } from "./quote.ts"
 import type { Retries, RetryNote } from "./retries.ts"
+import { stopHour } from "./run-time.ts"
 import type { SettingsStore } from "./settings-store.ts"
 import type { WakeStats } from "./wake-stats.ts"
 import type { WakeItem, Wakes } from "./wakes.ts"
@@ -60,6 +62,10 @@ const NOT_TYPED = "not typed: its session worked already"
 // so a single message always fits.
 const MESSAGES_PER_PROMPT = 32_000
 const DAY = 86_400_000
+// a run's note on its way, by its header (1.6.13, 1.6.14)
+const RUN_NOTES = /^(cost so far|time left)/
+// and how long after a prompt before it a last call goes at the soonest
+const LAST_CALL_MS = 60_000
 
 // OpenCode's prompt IDs start with msg_; ours grow with time, and a repeat of
 // one is harmless.
@@ -79,6 +85,17 @@ export function promptId(now: number): string {
 export const HELP_POINTER = '"autocode_me action=help" for more info.'
 
 /*
+ * `run` (1.6.13; the owner, 2026-12-26: a job "receives its cost as 0.00"):
+ * what a job's run spent, and its cap. Its steps count for its payer: its
+ * own day has none of them. And when it is stopped (1.6.14).
+ */
+interface RunLine {
+  usd: number
+  run_usd: number | null
+  ends_at: string | null
+}
+
+/*
  * The last line of a prompt (1.1.0; the owner, 2026-11-20: agents called
  * autocode_me status in most hourly turns to learn these, each call a step
  * that re-reads the whole context): the server's time in its zone, the
@@ -86,16 +103,11 @@ export const HELP_POINTER = '"autocode_me action=help" for more info.'
  * today's spend against the daily cap, in status's own words; then how to
  * get help.
  */
-/*
- * `run` (1.6.13; the owner, 2026-12-26: a job "receives its cost as 0.00"):
- * what a job's run spent, and its cap. Its steps count for its payer: its
- * own day has none of them.
- */
 export function statusLine(
   now: number,
   tz: string,
   cost?: CostView,
-  run?: { usd: number; run_usd: number | null } | null,
+  run?: RunLine | null,
 ): string {
   const n = (x: number) => x.toLocaleString("en-US")
   const usd = (x: number) => `$${x.toFixed(2)}`
@@ -115,8 +127,11 @@ export function statusLine(
     run
       ? `This run: ${usd(run.usd)} so far` +
           (run.run_usd === null
-            ? " (no cap)."
-            : ` of its ${usd(run.run_usd)} cap.`)
+            ? " (no cap)"
+            : ` of its ${usd(run.run_usd)} cap`) +
+          (run.ends_at
+            ? `; it is stopped at ${stopHour(Date.parse(run.ends_at), now, tz)}.`
+            : ".")
       : `Cost today: ${usd(cost.today_usd)}` +
           (cost.daily_usd === "off"
             ? " (no daily cap)."
@@ -196,14 +211,10 @@ export class Delivery {
     runUnsaid(agent: string): void
     // what a run spent, told as it goes (1.6.13)
     runsToTell(): string[]
-    runCostDue(
-      agent: string,
-    ): { mark: number; cap: number; header: string; text: string } | null
-    runCostTold(
-      agent: string,
-      cost: { mark: number; cap: number; header: string; text: string },
-    ): unknown
-    runCostUntold(agent: string, before: unknown): void
+    // and how long it has (1.6.14)
+    runNote(agent: string): RunNote | null
+    runNoted(agent: string, note: RunNote): unknown
+    runUnnoted(agent: string, told: unknown): void
     // 1.6.4: the plugin's answer to one (how OpenCode took it in)
     compactTaken(agent: string, result: unknown): void
     compactNotice(
@@ -226,7 +237,7 @@ export class Delivery {
     // the agent's spend and context, for a prompt's status line (1.1.0);
     // a working run's own (1.6.13)
     view(agent: string): CostView
-    runWorking(agent: string): { usd: number; run_usd: number | null } | null
+    runWorking(agent: string): RunLine | null
     cutFresh(agent: string): boolean
     resumeNote(
       agent: string,
@@ -356,7 +367,7 @@ export class Delivery {
         ...this.idlePastCompactAt(),
         ...this.busyPastCompactAt(),
         ...this.busyToldAgain(),
-        ...(this.costs?.runsToTell() ?? []),
+        ...this.runsToTell(),
         ...this.unfinishedOffline(),
       ]),
     ].map((agent_id) => ({ agent_id }))
@@ -567,7 +578,7 @@ export class Delivery {
     const what = this.reasonsOf(inj)
     if (what.run_word) this.costs?.runUnsaid(inj.agent_id)
     if (what.run_cost !== undefined)
-      this.costs?.runCostUntold(inj.agent_id, what.run_cost)
+      this.costs?.runUnnoted(inj.agent_id, what.run_cost)
   }
 
   // Takes back a prompt that the plugin has not fetched yet: what it carried
@@ -764,7 +775,8 @@ export class Delivery {
       this.costs!.compactFailed(run, "it started no turn")
     const stuck = this.db
       .query(
-        `SELECT s.id, a.id AS agent FROM sessions s
+        `SELECT s.id, s.inject_pending_at AS since, a.id AS agent
+         FROM sessions s
          LEFT JOIN agents a ON a.session_id = s.id
          WHERE s.inject_pending_at IS NOT NULL AND s.inject_pending_at < ?`,
       )
@@ -777,11 +789,31 @@ export class Delivery {
         .run(s.id)
       if (s.agent) this.retries.noTurn(s.agent)
       if (s.agent) this.costs?.runUnsaid(s.agent)
+      this.lastUnread(s)
       this.history.record("injection.no_turn", {
         agent: s.agent ?? null,
         session: s.id,
       })
     }
+  }
+
+  /*
+   * The prompt that started no turn was a run's last call (1.6.14): it goes
+   * once more. Only that prompt (not a compaction that started none), once
+   * the plugin has typed it, and only twice in all.
+   */
+  private lastUnread(s: { id: string; agent: string | null; since: number }) {
+    const calls = this.db
+      .query(
+        "SELECT * FROM injections WHERE agent_id = ? AND session_id = ? " +
+          "AND error IS NULL AND reasons LIKE '%\"run_cost\":%' " +
+          "AND reasons NOT LIKE '%\"steer\":true%' " +
+          "ORDER BY created_at DESC LIMIT 2",
+      )
+      .all(s.agent, s.id) as any[]
+    const [last, before] = calls
+    if (last?.settled_at && last.created_at === s.since && !before)
+      this.unsaid(last)
   }
 
   /*
@@ -808,6 +840,18 @@ export class Delivery {
               "WHERE id = ?",
           )
           .run(q.id)
+  }
+
+  // (a fault there must not hold every agent's prompts)
+  private runsToTell(): string[] {
+    try {
+      return this.costs?.runsToTell() ?? []
+    } catch (err) {
+      this.history.record("scheduler.error", {
+        data: { error: (err as Error).message },
+      })
+      return []
+    }
   }
 
   private deliver(agent: string) {
@@ -844,9 +888,7 @@ export class Delivery {
         directory: row.host_directory,
         process_kind: row.process_kind,
       })
-    // an open question, permission or approval holds everything (tier 0d)
-    if (!row || row.paused || !row.online || row.deleted_at || row.asking)
-      return
+    if (!row || row.paused || !row.online || row.deleted_at) return
     if (row.busy) {
       this.steer(row)
       return
@@ -863,6 +905,12 @@ export class Delivery {
     if (this.effortBack?.out(row)) return
     // a cut turn found a moment ago: OpenCode may be resuming it itself
     if (this.costs?.cutFresh(agent)) return
+    // an open question, permission or approval holds everything (tier 0d),
+    // but a run's last call: its time runs out all the same (1.6.14)
+    if (row.asking) {
+      this.lastCall(row, () => [])
+      return
+    }
     const values = this.values(agent)
     const now = this.now()
     const minInterval = parseDuration(String(values["agent.min_interval"]))
@@ -976,6 +1024,15 @@ export class Delivery {
       this.inject(row, ready, note)
       return
     }
+    // 1.6.14: a run at rest whose time is nearly over: with what waits and
+    // is ready; it does not sit out a long agent.min_interval
+    const ready = () =>
+      (
+        this.db
+          .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
+          .all(agent) as any[]
+      ).filter((i) => !i.check_cmd)
+    if (this.lastCall(row, ready)) return
     if (row.last_injection_at && now < row.last_injection_at + minInterval)
       return
     const timeout = parseDuration(String(values["agent.check_timeout"]))
@@ -992,9 +1049,8 @@ export class Delivery {
     // them has waited as long as agent.check_timeout. Not a wake's
     // own, longer one (1.1.0): a check that does the routine pass for
     // minutes never holds the rest back; its result comes after that turn
-    const ready = items.filter((i) => !i.check_cmd)
-    if (ready.some((i) => now - i.created_at >= timeout))
-      this.inject(row, ready)
+    const free = items.filter((i) => !i.check_cmd)
+    if (free.some((i) => now - i.created_at >= timeout)) this.inject(row, free)
   }
 
   /*
@@ -1013,13 +1069,26 @@ export class Delivery {
     // review before 1.6.4)
     if (row.inject_pending_at || row.error) return
     if (row.compacting && row.compacting !== 3) return
-    const failed = this.db
-      .query(
-        "SELECT 1 FROM injections WHERE session_id = ? AND error IS NOT NULL " +
-          "AND created_at >= ? AND reasons LIKE '%\"steer\":true%' LIMIT 1",
-      )
-      .get(row.session_id, row.turn_started_at ?? 0)
-    if (failed) return
+    const failed = (
+      this.db
+        .query(
+          "SELECT MAX(created_at) AS at FROM injections WHERE session_id = ? " +
+            "AND error IS NOT NULL AND created_at >= ? " +
+            "AND reasons LIKE '%\"steer\":true%'",
+        )
+        .get(row.session_id, row.turn_started_at ?? 0) as { at: number | null }
+    ).at
+    const told = this.costs?.runNote(row.id)
+    /*
+     * After one that failed, and while a question, a permission or an
+     * approval is open (tier 0d), a run still gets its last call (1.6.14):
+     * alone, and a minute after one that failed.
+     */
+    if (row.asking || failed !== null) {
+      if (told?.last && this.now() >= (failed ?? 0) + LAST_CALL_MS)
+        this.inject(row, [], this.runPrompt(row.id, told), true)
+      return
+    }
     const due = this.costs?.compactDue(row.id)
     if (due && !due.notified && due.limit > 0) {
       this.inject(
@@ -1061,33 +1130,62 @@ export class Delivery {
       this.messages().compactionSteered(row.id)
       return
     }
-    if (this.messages().waitingFor(row.id)) return
-    const items = this.db
-      .query(
-        "SELECT * FROM queue WHERE agent_id = ? AND kind = 'message' " +
-          "ORDER BY id",
-      )
-      .all(row.id) as any[]
-    // a run's cost passed a mark (1.6.13): with what waits, if any does
-    // and not while the one before is on its way (a Subagent works for long)
-    const cost = this.messages().coming(row.id).includes("cost so far")
-      ? null
-      : this.costs?.runCostDue(row.id)
-    if (items.length || cost)
+    /*
+     * What a run is to be told of its cost (1.6.13) and its time (1.6.14):
+     * with what waits, if any does; not while the note before is on its way
+     * (a Subagent works for long). The last call waits for neither that nor
+     * a wait for messages, which its own delivery ends.
+     */
+    const note =
+      told?.last ||
+      !this.messages()
+        .coming(row.id)
+        .some((header) => RUN_NOTES.test(header))
+        ? told
+        : null
+    const waits = this.messages().waitingFor(row.id)
+    if (waits && !note?.last) return
+    const items = waits
+      ? []
+      : (this.db
+          .query(
+            "SELECT * FROM queue WHERE agent_id = ? AND kind = 'message' " +
+              "ORDER BY id",
+          )
+          .all(row.id) as any[])
+    if (items.length || note)
       this.inject(
         row,
         items,
-        cost
-          ? {
-              n: 0,
-              of: 0,
-              header: cost.header,
-              text: cost.text,
-              before: this.costs!.runCostTold(row.id, cost),
-            }
-          : undefined,
+        note ? this.runPrompt(row.id, note) : undefined,
         true,
       )
+  }
+
+  /*
+   * The last call to a run at rest (1.6.14): a turn, so that it finishes
+   * with what it has. Not before its first turn began: a run that starts
+   * late reads its first prompt alone. Not at once after another prompt: so
+   * one that fails is not repeated with each tick.
+   */
+  private lastCall(row: any, items: () => any[]): boolean {
+    if (row.error || !row.turn_started_at) return false
+    if (this.now() < (row.last_injection_at ?? 0) + LAST_CALL_MS) return false
+    const note = this.costs?.runNote(row.id)
+    if (!note?.last) return false
+    this.inject(row, items(), this.runPrompt(row.id, note))
+    return true
+  }
+
+  // A run's note as a prompt; what the run knew before stays with it.
+  private runPrompt(agent: string, note: RunNote): RetryNote {
+    return {
+      n: 0,
+      of: 0,
+      header: note.header,
+      text: note.text,
+      before: this.costs!.runNoted(agent, note),
+    }
   }
 
   /*
@@ -1432,7 +1530,8 @@ export class Delivery {
       wakes: wakes.map((w) => w.wake),
       messages: messages.map((m) => m.id),
       ...(notices.length ? { notices: notices.map((m) => m.id) } : {}),
-      ...(retry ? { retry: retry.n } : {}),
+      // (a run's note is no retry)
+      ...(retry && retry.before === undefined ? { retry: retry.n } : {}),
       // so is the resume prompt (1.6.13): of a cut turn, or of a run whose
       // commands are gone
       ...(retry?.header === RESUME

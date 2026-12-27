@@ -283,7 +283,9 @@ describe("runs", () => {
         "Added by the owner:\n> only work mail\n\n" +
         "— You are the run mail:2026-10-28T12:00 of job mail, started by " +
         "Autocode. End it with autocode_me action=finish result=<your " +
-        "result>; the result goes to the owner.",
+        "result>; the result goes to the owner. Its time limit is 1h: at " +
+        "2026-10-28 06:00 PDT it is stopped, whatever it does then, and " +
+        "counts as failed. Autocode tells you as the time runs out.",
     )
     expect(run).toMatchObject({
       id: "mail:2026-10-28T12:00",
@@ -1562,7 +1564,9 @@ describe("review of 0f", () => {
     const { prompt } = await started()
     expect(prompt.payload.text).not.toContain("Cost today")
     const said = await line(19.588)
-    expect(said).toContain("This run: $19.59 so far of its $25.00 cap.")
+    expect(said).toContain(
+      "This run: $19.59 so far of its $25.00 cap; it is stopped at 06:00 PDT.",
+    )
     expect(said).not.toContain("Cost today")
     await owner(
       "POST",
@@ -1573,7 +1577,9 @@ describe("review of 0f", () => {
     await owner("PUT", "/v1/jobs/mail", JOB)
     await owner("POST", "/v1/jobs/mail/run")
     await started()
-    expect(await line(0.4)).toContain("This run: $0.40 so far (no cap).")
+    expect(await line(0.4)).toContain(
+      "This run: $0.40 so far (no cap); it is stopped at",
+    )
     // the one who started the first run reads its own day, with the run
     // (the notice of its end came before)
     await report(t, HOST, [

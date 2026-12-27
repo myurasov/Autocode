@@ -95,7 +95,9 @@ describe("a run keeps its prompt", () => {
         "And be brief.\n\n" +
         `— You are the run ${id} of job mail, started by Autocode. End it ` +
         "with autocode_me action=finish result=<your result>; the result " +
-        "goes to team:lead.",
+        "goes to team:lead. Its time limit is 1h: at 2026-10-28 13:00 UTC " +
+        "it is stopped, whatever it does then, and counts as failed. " +
+        "Autocode tells you as the time runs out.",
     )
     const got = await run(id)
     expect(got.status).toBe(200)

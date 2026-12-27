@@ -525,6 +525,16 @@ describe("status lists the agent's runs of today", () => {
     expect(await runMe({ action: "status" }, own(null) as any)).toContain(
       "This run: $0.65 so far (no cap).",
     )
+    // 1.6.14: and when it is stopped
+    const me: any = await view(undefined)()
+    me.server.timezone = "UTC"
+    me.cost.run = {
+      ...(await own(2)()).cost.run,
+      ends_at: "2026-10-28T13:00:00.000Z",
+    }
+    expect(await runMe({ action: "status" }, (async () => me) as any)).toMatch(
+      /counts as failed\)\. It is stopped at 2026-10-28 \d\d:\d\d \w+, its time limit, whatever it does then\./,
+    )
     // an agent's own status has no such line
     expect(
       await runMe({ action: "status" }, view(undefined) as any),

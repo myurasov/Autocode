@@ -65,6 +65,7 @@ afterAll(async () => {
     `${job}-waits`,
     `${job}-compacts`,
     `${job}-costs`,
+    `${job}-time`,
     `${job}-asks`,
     `${job}-effort`,
     `${job}-failed`,
@@ -492,7 +493,100 @@ describe("jobs across machines", () => {
     expect(last).toMatch(
       /\[autocode\] cost so far, during your turn.{0,40}This run has spent \$\d\.\d\d of its \$0\.40 cap \(3\d%\)/,
     )
-    expect(last).toMatch(/This run: \$\d\.\d\d so far of its \$0\.40 cap\./)
+    expect(last).toMatch(
+      /This run: \$\d\.\d\d so far of its \$0\.40 cap; it is stopped at /,
+    )
+  }, 180_000)
+
+  /*
+   * 1.6.14 (the owner, 2026-12-27: "yes", to a run that is told how much
+   * time it has left): into its running turn; and at rest, as a turn.
+   */
+  test("a run is told how long it has in its running turn, and the last call wakes it from its wait: it finishes with what it has", async () => {
+    const name = `${job}-time`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Time ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+      timeout: "1m",
+    })
+    const waits = {
+      name: "shell",
+      arguments: { command: "sleep 3; echo waited-a-little", description: "w" },
+    }
+    const fake = new FakeModel(nodes.at(-1)!)
+    await fake.script(
+      [
+        {
+          kind: "primary",
+          match: "Start nothing new: call autocode_me",
+          tool_calls: [
+            {
+              name: "autocode_me",
+              arguments: { action: "finish", result: `a part of it ${run}` },
+            },
+          ],
+        },
+        {
+          kind: "primary",
+          match: "Half of this run's time limit",
+          reply: `I wait ${run}`,
+        },
+        ...Array.from({ length: 20 }, () => ({
+          kind: "primary" as const,
+          match: "waited-a-little",
+          tool_calls: [waits],
+        })),
+        {
+          kind: "primary",
+          match: `Time ${run}.`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: "sleep 300",
+                description: "w",
+                background: true,
+              },
+            },
+            waits,
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await until(
+      async () => {
+        const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+        return r && r.state !== "running" && r.state !== "starting"
+          ? r
+          : undefined
+      },
+      { timeoutMs: 90_000, intervalMs: 500, what: "the run to end" },
+    )
+    expect(done).toMatchObject({
+      state: "succeeded",
+      result: `a part of it ${run}`,
+    })
+    const said = JSON.stringify(
+      (await fake.requests()).filter((r: any) => r.session === done.session),
+    )
+    expect(said).toMatch(/Its time limit is 1m: at \d{4}-\d\d-\d\d \d\d:\d\d /)
+    expect(said).toContain("[autocode] time left, during your turn")
+    expect(said).toMatch(/\[autocode\] time left[^,].{0,12}This run is stopped/)
+    const sent = (
+      await admin(
+        "GET",
+        `/v1/history?kind=injection.sent&match=${enc(done.id)}`,
+      )
+    ).history.map((h: any) => h.data.header)
+    expect(sent.reverse()).toEqual([
+      ["time left, during your turn"],
+      ["time left"],
+    ])
   }, 180_000)
 
   test("a run past its time limit fails; its session is kept until the owner deletes it", async () => {

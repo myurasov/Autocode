@@ -168,7 +168,13 @@ describe("an agent reads what each of its runs cost", () => {
     await step(run.session, 0.4, "s1")
     await step(run.session, 0.25, "s2")
     const me = (await as(run.token, "GET", "/v1/me")).body
-    expect(me.cost.run).toEqual({ id: me.agent.id, usd: 0.65, run_usd: 2 })
+    expect(me.cost.run).toEqual({
+      id: me.agent.id,
+      usd: 0.65,
+      run_usd: 2,
+      // (since 1.6.14: when it is stopped)
+      ends_at: "2026-10-28T13:00:00.000Z",
+    })
     // a job with no cap
     await owner("PUT", "/v1/jobs/news", JOB)
     await as(lead, "POST", "/v1/jobs/news/run", {})

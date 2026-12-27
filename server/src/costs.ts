@@ -25,6 +25,18 @@ import {
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
 import { quote } from "./quote.ts"
+import {
+  DEFAULT_TIMEOUT,
+  Pace,
+  RUN_PLAN,
+  RUN_TIME,
+  stopHour,
+  TIME_LAST,
+  TIME_LATE,
+  timeAdvice,
+  timeFacts,
+  timeLevel,
+} from "./run-time.ts"
 import type { SettingsStore } from "./settings-store.ts"
 import { LEARNED_SHARE, type Windows } from "./windows.ts"
 
@@ -115,6 +127,15 @@ export const RESUME = "resume"
 // The header of a run's note about its cost (1.6.13).
 const RUN_COST = "cost so far"
 const RUN_ON = "Go on with your work."
+// (by how near the cap is: RunLimit's stage)
+const RUN_COST_ADVICE = [
+  RUN_PLAN,
+  "Go on with what matters most, and call autocode_me action=finish with " +
+    "your result before the cap: past it the run is stopped when its turn " +
+    "ends, and counts as failed.",
+  "Call autocode_me action=finish with your whole result now, in this turn: " +
+    "if the turn ends without it, the run counts as failed.",
+] as const
 /*
  * A run of a job and its compaction (1.6.13; the owner, 2026-12-26: "b").
  * What a run says last is its result, and "compaction next" tells it to end
@@ -153,15 +174,39 @@ interface Run {
   cost_told: number
   cost_cap: number | null
   run_usd: number | null
+  time_told: number
+  time_limit: number | null
+  timeout_ms: number | null
+  started_at: number
+  limit_now: number | null
   result: string | null
 }
 
-// A run's note about its cost, and what it is told with it.
-interface RunCost {
-  mark: number
-  cap: number
+// What a run was told of its cost and its time: cost_told, cost_cap,
+// time_told and time_limit.
+export type RunKnows = [number, number | null, number, number | null]
+
+/*
+ * How near one of its limits is, for what the run is to do: 0 it plans with
+ * it, 1 it ends in time, 2 it finishes now.
+ */
+interface RunLimit {
+  due: boolean
+  stage: 0 | 1 | 2
+  facts: string
+  advice: string
+}
+
+/*
+ * A run's note about its cost (1.6.13), its time (1.6.14) or both; `knows`
+ * once it was told. `last`: its time is nearly over: the one note that
+ * starts a turn when the run is at rest.
+ */
+export interface RunNote {
   header: string
   text: string
+  last: boolean
+  knows: RunKnows
 }
 /*
  * How long after a turn's start said a smaller window for the model an
@@ -198,6 +243,10 @@ export const RUNS_TODAY_MAX = 200
 const RUN_CAP = `CASE WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.name = r.job)
   THEN (SELECT j.run_usd FROM jobs j WHERE j.name = r.job)
   ELSE r.run_usd END`
+// And its time limit, the same way (1.6.14).
+const RUN_LIMIT = `CASE WHEN EXISTS (SELECT 1 FROM jobs j WHERE j.name = r.job)
+  THEN (SELECT j.timeout_ms FROM jobs j WHERE j.name = r.job)
+  ELSE r.timeout_ms END`
 
 export interface CostView {
   today_usd: number
@@ -224,6 +273,8 @@ export class Costs {
     string,
     { steps: number; usd: number; older: number; days: Set<string> }
   >()
+  // how long the steps of the runs take (1.6.14: the last call)
+  private readonly pace = new Pace()
 
   constructor(
     private readonly db: Database,
@@ -359,16 +410,35 @@ export class Costs {
    * For a run's own session (1.4.3): what the run spent so far and its
    * cap. Its steps count for its payer, so its own spend showed none of
    * them, and only the cap guarded it: past it the run is stopped when a
-   * turn of it ends. null: no run of that ID.
+   * turn of it ends. ends_at (1.6.14): when it is stopped at the latest,
+   * while it works. null: no run of that ID.
    */
-  runOwn(
-    run: string,
-  ): { id: string; usd: number; run_usd: number | null } | null {
+  runOwn(run: string): {
+    id: string
+    usd: number
+    run_usd: number | null
+    ends_at: string | null
+  } | null {
     const row = this.db
       .query(`SELECT r.id, ${RUN_CAP} AS cap FROM runs r WHERE r.id = ?`)
       .get(run) as { id: string; cap: number | null } | null
     if (!row) return null
-    return { id: row.id, usd: this.runCost(run), run_usd: row.cap ?? null }
+    const works = this.runOf(run)
+    return {
+      id: row.id,
+      usd: this.runCost(run),
+      run_usd: row.cap ?? null,
+      ends_at: works ? new Date(this.runEnds(works)).toISOString() : null,
+    }
+  }
+
+  private runLimit(run: Run): number {
+    return run.limit_now ?? DEFAULT_TIMEOUT
+  }
+
+  // When a run is stopped at the latest.
+  private runEnds(run: Run): number {
+    return run.started_at + this.runLimit(run)
   }
 
   // The same, of a run that works (1.6.13: the last line of its prompts).
@@ -380,89 +450,208 @@ export class Costs {
   private readonly spending = new Set<string>()
 
   /*
-   * What a run is to be told of its cost now (1.6.13; the owner, 2026-12-26:
-   * "job runs should know about their spending as they go"): the highest
-   * mark that it passed since it was last told, or that its cap is another
-   * now. Without it a run learned its cost only when it asked, and that it
-   * had a cap when it was stopped. Not between the notice of a compaction
-   * and its turn's end (unless the threshold went up meanwhile): the last
-   * thing it reads then is to end the turn.
+   * What a run is to be told now of its cost, its time, or both. What to do
+   * comes from the stricter of its limits alone: "go on with your work"
+   * beside "finish now" says nothing (the review). Not between the notice
+   * of a compaction and its turn's end (unless the threshold went up
+   * meanwhile), where the last thing it reads is to end the turn: only the
+   * last call comes then, for the run may work on.
    */
-  runCostDue(agent: string): RunCost | null {
+  runNote(agent: string): RunNote | null {
     const run = this.runOf(agent)
     if (!run) return null
-    if (run.compact_state === RUN_TOLD && this.compactDue(agent)) return null
+    const cost = this.costNote(agent, run)
+    const time = this.timeNote(agent, run)
+    if (!cost.due && !time.due) return null
+    const last = time.due && time.level === TIME_LAST
+    if (!last && run.compact_state === RUN_TOLD && this.compactDue(agent))
+      return null
+    const stage = Math.max(cost.stage, time.stage)
+    const said = (part: RunLimit, twice: boolean) =>
+      part.stage < stage || twice ? part.facts : `${part.facts} ${part.advice}`
+    return {
+      header: [cost.due ? RUN_COST : [], time.due ? RUN_TIME : []]
+        .flat()
+        .join(", "),
+      text: [
+        cost.due ? said(cost, time.due && cost.advice === time.advice) : [],
+        time.due ? said(time, false) : [],
+      ]
+        .flat()
+        .join("\n\n"),
+      last,
+      knows: [
+        cost.due ? cost.mark : run.cost_told,
+        cost.due ? cost.cap : run.cost_cap,
+        time.due ? time.level : run.time_told,
+        time.due ? time.limit : run.time_limit,
+      ],
+    }
+  }
+
+  /*
+   * Its cost (1.6.13; the owner, 2026-12-26: "job runs should know about
+   * their spending as they go"): due at the highest mark that it passed
+   * since it was last told, or when its cap is another now. Without it a
+   * run learned its cost only when it asked, and that it had a cap when it
+   * was stopped.
+   */
+  private costNote(
+    agent: string,
+    run: Run,
+  ): RunLimit & { mark: number; cap: number } {
     const own = this.runOwn(agent)
-    if (!own) return null
-    const cap = own.run_usd ?? 0
+    const spent = own?.usd ?? 0
+    const cap = own?.run_usd ?? 0
     // (worked out, not counted up: a cap may be next to nothing)
     let mark = 0
-    if (!cap) for (let m = RUN_COST_FROM; m <= own.usd; m *= 2) mark = m
-    else if (own.usd < cap)
+    if (!cap) for (let m = RUN_COST_FROM; m <= spent; m *= 2) mark = m
+    else if (spent < cap)
       mark =
         RUN_COST_MARKS.map((share) => share * cap)
-          .filter((m) => m <= own.usd)
+          .filter((m) => m <= spent)
           .at(-1) ?? 0
     else {
-      const past = Math.floor((own.usd / cap - 1) / RUN_COST_PAST)
+      const past = Math.floor((spent / cap - 1) / RUN_COST_PAST)
       mark = cap * (1 + past * RUN_COST_PAST)
     }
     const knew = run.cost_cap ?? run.run_usd ?? 0
-    if (cap === knew && mark <= run.cost_told) return null
-    const spent = `This run has spent ${usd(own.usd)}`
-    const parts: string[] = []
+    const facts: string[] = []
     if (cap !== knew)
-      parts.push(
+      facts.push(
         (cap
           ? `The cap of this run is ${usd(cap)} now`
           : "This run has no cap any more") +
           (knew ? ` (it was ${usd(knew)}).` : "."),
       )
-    if (!cap)
-      parts.push(`${spent} so far${knew ? "" : " (it has no cap)"}.`, RUN_ON)
-    else if (own.usd >= cap)
-      parts.push(
-        `${spent}, past its cap of ${usd(cap)}. Call autocode_me ` +
-          "action=finish with your whole result now, in this turn: if the " +
-          "turn ends without it, the run counts as failed.",
-      )
-    else
-      parts.push(
-        `${spent} of its ${usd(cap)} cap ` +
-          `(${Math.floor((own.usd / cap) * 100 + 1e-6)}%).`,
-        mark >= RUN_COST_LATE * cap
-          ? "Go on with what matters most, and call autocode_me " +
-              "action=finish with your result before the cap: past it the " +
-              "run is stopped when its turn ends, and counts as failed."
-          : "Go on with your work, and plan the rest with that.",
-      )
-    return { mark, cap, header: RUN_COST, text: parts.join(" ") }
+    const stage = !cap
+      ? 0
+      : spent >= cap
+        ? 2
+        : mark >= RUN_COST_LATE * cap
+          ? 1
+          : 0
+    facts.push(
+      `This run has spent ${usd(spent)}` +
+        (!cap
+          ? ` so far${knew ? "" : " (it has no cap)"}.`
+          : stage === 2
+            ? `, past its cap of ${usd(cap)}.`
+            : ` of its ${usd(cap)} cap ` +
+              `(${Math.floor((spent / cap) * 100 + 1e-6)}%).`),
+    )
+    return {
+      due: cap !== knew || mark > run.cost_told,
+      stage,
+      facts: facts.join(" "),
+      advice: !cap ? RUN_ON : RUN_COST_ADVICE[stage],
+      mark,
+      cap,
+    }
   }
 
-  // The runs whose cost passed a mark; the others are looked at again at
-  // their next step.
+  /*
+   * Its time (1.6.14, run-time.ts): how far it is over, or another limit. A
+   * note is read at the next step, and `finish` is a step of its own: a run
+   * at work needs two of its usual steps to finish, one at rest one.
+   */
+  private timeNote(
+    agent: string,
+    run: Run,
+  ): RunLimit & { level: number; limit: number } {
+    const now = this.now()
+    const limit = this.runLimit(run)
+    const lead = this.pace.usual(agent) * (this.busy(agent) ? 2 : 1)
+    const level = timeLevel(limit, now - run.started_at, lead)
+    const knew = run.time_limit ?? run.timeout_ms ?? DEFAULT_TIMEOUT
+    const tz = String(this.settings.value("server.timezone")) || "UTC"
+    return {
+      due: limit !== knew || level > run.time_told,
+      stage: level === TIME_LAST ? 2 : level === TIME_LATE ? 1 : 0,
+      facts: timeFacts(
+        level,
+        limit,
+        stopHour(this.runEnds(run), now, tz),
+        limit === knew ? undefined : knew,
+      ),
+      advice: timeAdvice(level),
+      level,
+      limit,
+    }
+  }
+
+  /*
+   * The runs that have something to be told: whose cost passed a mark (the
+   * others are looked at again at their next step), and whose time did. A
+   * note is no reason for a turn: but the last call is.
+   */
   runsToTell(): string[] {
-    for (const run of [...this.spending])
-      if (!this.runCostDue(run)) this.spending.delete(run)
-    return [...this.spending]
+    const works = new Set(
+      (
+        this.db.query("SELECT id FROM runs WHERE state = 'running'").all() as {
+          id: string
+        }[]
+      ).map((r) => r.id),
+    )
+    this.pace.keep(works)
+    for (const id of [...this.spending]) {
+      const run = this.runOf(id)
+      if (!run || !this.costNote(id, run).due) this.spending.delete(id)
+    }
+    return [...works].filter((id) => {
+      if (this.spending.has(id)) return true
+      const time = this.timeNote(id, this.runOf(id)!)
+      return time.due && (time.level === TIME_LAST || this.busy(id))
+    })
   }
 
-  // The note goes out; what the run had been told before it, for a note that
-  // does not arrive.
-  runCostTold(agent: string, cost: RunCost): [number, number | null] {
+  // The note goes out; what the run knew before it and after it, for a note
+  // that does not arrive.
+  runNoted(agent: string, note: RunNote): (number | null)[] | null {
     const run = this.runOf(agent)
-    this.db
-      .query("UPDATE runs SET cost_told = ?, cost_cap = ? WHERE id = ?")
-      .run(cost.mark, cost.cap, agent)
-    return [run?.cost_told ?? 0, run?.cost_cap ?? null]
+    if (!run) return null
+    this.runKnows(agent, note.knows)
+    return [
+      run.cost_told,
+      run.cost_cap,
+      run.time_told,
+      run.time_limit,
+      ...note.knows,
+    ]
   }
 
-  runCostUntold(agent: string, before: unknown) {
-    if (!Array.isArray(before) || !this.runOf(agent)) return
-    this.db
-      .query("UPDATE runs SET cost_told = ?, cost_cap = ? WHERE id = ?")
-      .run(Number(before[0]) || 0, before[1] ?? null, agent)
+  // It did not: each part that no later note told is to be told again.
+  runUnnoted(agent: string, told: unknown) {
+    const run = this.runOf(agent)
+    if (!Array.isArray(told) || !run) return
+    const now = [run.cost_told, run.cost_cap, run.time_told, run.time_limit]
+    // (two values: a note of 1.6.13, of its cost alone)
+    const holds = (from: number) =>
+      told.length < 8
+        ? from + 2 <= told.length
+        : told[from + 4] === now[from] && told[from + 5] === now[from + 1]
+    this.runKnows(agent, [
+      ...(holds(0) ? told.slice(0, 2) : now.slice(0, 2)),
+      ...(holds(2) ? told.slice(2, 4) : now.slice(2, 4)),
+    ] as RunKnows)
     this.spending.add(agent)
+  }
+
+  // A run's last call went with the conversation that was compacted: it
+  // comes again (the review before 1.6.14).
+  private lastAgain(agent: string) {
+    this.db
+      .query("UPDATE runs SET time_told = ? WHERE id = ? AND time_told = ?")
+      .run(TIME_LATE, agent, TIME_LAST)
+  }
+
+  private runKnows(agent: string, knows: RunKnows) {
+    this.db
+      .query(
+        "UPDATE runs SET cost_told = ?, cost_cap = ?, time_told = ?, " +
+          "time_limit = ? WHERE id = ?",
+      )
+      .run(...knows, agent)
   }
 
   // Of an agent's spend, its runs' (today, in total).
@@ -716,6 +905,7 @@ export class Costs {
     // 2026-11-09: once, in one row)
     const billTo = this.billTo(agent)
     if (billTo) this.spending.add(agent)
+    if (billTo && !event.sub) this.pace.step(agent, this.now())
     if (billTo)
       this.db
         .query(
@@ -1602,6 +1792,7 @@ export class Costs {
     // (how a run ends then goes with the prompt: runWord)
     const run = this.runOf(agent)
     if (run) this.runState(agent, RUN_HELD)
+    if (run) this.lastAgain(agent)
     const over = run ? "" : " If nothing is left to do, end your turn."
     try {
       this.notify({
@@ -1686,6 +1877,7 @@ export class Costs {
    * compaction: the compaction is done, and this turn is an ordinary one.
    */
   turnStarted(agent: string) {
+    if (this.billTo(agent)) this.pace.started(agent, this.now())
     const row = this.db
       .query("SELECT compacting FROM agents WHERE id = ?")
       .get(agent) as any
@@ -1771,9 +1963,10 @@ export class Costs {
   private runOf(agent: string): Run | null {
     return this.db
       .query(
-        "SELECT job, compact_state, compact_since, compact_fails, " +
-          "cost_told, cost_cap, run_usd, result FROM runs " +
-          "WHERE id = ? AND state = 'running'",
+        "SELECT r.job, r.compact_state, r.compact_since, r.compact_fails, " +
+          "r.cost_told, r.cost_cap, r.run_usd, r.time_told, r.time_limit, " +
+          `r.timeout_ms, r.started_at, ${RUN_LIMIT} AS limit_now, r.result ` +
+          "FROM runs r WHERE r.id = ? AND r.state = 'running'",
       )
       .get(agent) as Run | null
   }
@@ -1837,6 +2030,7 @@ export class Costs {
           "compact_notified = 0, compact_steps = 0 WHERE id = ?",
       )
       .run(agent)
+    this.lastAgain(agent)
     this.runNotTold(agent)
     if (run.result) this.runState(agent, RUN_HELD)
     else this.runUnsaid(agent)

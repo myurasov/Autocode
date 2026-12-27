@@ -81,8 +81,7 @@ afterEach(() => t.stop())
 test("its first prompt names its cap; without one it says nothing of it", async () => {
   expect(await begin({ run_usd: 25 })).toContain(
     "This run may spend $25.00 (run_usd): past that it is stopped when its " +
-      "turn ends, and counts as failed. Autocode tells you what it has " +
-      "spent as it goes.",
+      "turn ends, and counts as failed.",
   )
   await owner("POST", `/v1/runs/${encodeURIComponent((await run()).id)}/cancel`)
   await sent()
@@ -101,7 +100,7 @@ test("into its running turn, at 25, 50, 75 and 90% of its cap: what it spent; ea
       "This run has spent $5.10 of its $20.00 cap (25%). Go on with your " +
       "work, and plan the rest with that.\n\n",
   )
-  expect(quarter).toContain("This run: $5.10 so far of its $20.00 cap.")
+  expect(quarter).toContain("This run: $5.10 so far of its $20.00 cap; it is")
   await spends(1)
   expect(await texts()).toEqual([])
   // two marks at once: the higher one, and what matters now

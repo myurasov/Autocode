@@ -345,7 +345,8 @@ test("the reference and the README show a prompt's status line, its last line", 
     "| Status line | the server's time in its zone; the agent's context " +
       "and its share of `agent.compact_at`, once a step has reported one; " +
       "today's spend, and the daily cap where the agent has one; for a " +
-      "job's run, what the run spent so far and its own cap (since 1.6.13).",
+      "job's run, what the run spent so far and its own cap (since 1.6.13), " +
+      "and when it is stopped (since 1.6.14).",
   )
   expect(ref).toContain(
     'It ends with how an agent gets help: `"autocode_me action=help" ' +
@@ -1948,6 +1949,10 @@ test("the reference and the agents' guide say that a run goes on after its compa
     "**A run knows what it spent as it goes** (1.6.13).",
     "at 25, 50, 75 and 90% of the cap; without a cap at $5, and at each " +
       "doubling",
+    // (the owner, 2026-12-27: "yes", to "Should job runs also be told how
+    // much time they have left?")
+    "**A run knows how long it has** (1.6.14).",
+    "**The last call starts a turn** in a run that is at rest",
     "**What a run said last is kept** when it fails (1.6.13)",
     "**A note says what a new order takes away.**",
     "Only that one rule holds, as a whole",

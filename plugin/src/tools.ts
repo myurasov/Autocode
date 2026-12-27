@@ -559,7 +559,7 @@ export async function runMe(
       if (me.cost)
         lines.push(
           costLine(me.cost),
-          ...runOwnLine(me.cost),
+          ...runOwnLine(me.cost, c),
           ...splitLines(me.cost),
           ...runLines(me.cost),
         )
@@ -1287,7 +1287,7 @@ const STARTED_SHOWN = 20
 
 // A run's own session (1.4.3): what the run spent so far, and its cap.
 // Its steps count for its payer: its own spend above shows none of them.
-function runOwnLine(k: any): string[] {
+function runOwnLine(k: any, c: Clock): string[] {
   const run = k?.run
   if (!run || typeof run.usd !== "number") return []
   return [
@@ -1295,7 +1295,12 @@ function runOwnLine(k: any): string[] {
       (typeof run.run_usd === "number"
         ? ` of its ${dollars(run.run_usd)} cap (past it the run is stopped ` +
           "and counts as failed)."
-        : " (no cap)."),
+        : " (no cap).") +
+      // 1.6.14
+      (run.ends_at
+        ? ` It is stopped at ${localTime(Date.parse(run.ends_at), c.tz)}, ` +
+          "its time limit, whatever it does then."
+        : ""),
   ]
 }
 

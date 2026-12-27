@@ -1674,6 +1674,7 @@ describe('HelpPage', () => {
       // (the owner, 2026-12-26: "job runs should know about their spending
       // as they go")
       'A run knows what it spent as it goes: its first prompt names its cap',
+      'A run knows how long it has: its first prompt names its time limit',
     ])
       expect(section(page, 'jobs')).toContain(part);
     // the owner, 2026-11-17: a registered session's title is its ID
@@ -1828,6 +1829,7 @@ describe('HelpPage', () => {
     expect(sees).toContain('[autocode] compaction done');
     expect(sees).toContain('[autocode] compaction failed');
     expect(sees).toContain('[autocode] cost so far, during your turn');
+    expect(sees).toContain('[autocode] time left, during your turn');
     expect(sees).toContain(
       'The three compaction notices are explained under Context and ' +
         'Compaction',

@@ -1388,6 +1388,16 @@ export const MIGRATIONS: string[] = [
   UPDATE runs SET compact_state = 1 WHERE state = 'running' AND id IN
     (SELECT id FROM agents WHERE compact_notified > 0 OR compact_wanted = 1);
   `,
+  /*
+   * 48 (1.6.14; the owner, 2026-12-27: "yes", to a run that is told how much
+   * time it has left): how far it was told (time_told: 1 half of it is over,
+   * 2 three quarters, 3 the last call), and the time limit it was told since
+   * it began with timeout_ms.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN time_told INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN time_limit INTEGER;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {
