@@ -490,7 +490,7 @@ describe("jobs across machines", () => {
     )
     expect(last).toContain("This run may spend $0.40 (run_usd)")
     expect(last).toMatch(
-      /\[autocode\] cost so far, during your turn.{0,40}This run has spent \$\d\.\d\d of its \$0\.40 cap \((25|50|75)%\)/,
+      /\[autocode\] cost so far, during your turn.{0,40}This run has spent \$\d\.\d\d of its \$0\.40 cap \(3\d%\)/,
     )
     expect(last).toMatch(/This run: \$\d\.\d\d so far of its \$0\.40 cap\./)
   }, 180_000)
