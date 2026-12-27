@@ -1214,6 +1214,13 @@ describe("jobs across machines", () => {
         JSON.stringify(h.data.header).includes(`run ${two.id} was cancelled`),
       )
     await until(told, { timeoutMs: 30_000, what: "the starter to be told" })
+    // (and that turn over, so that the next tool call is a turn of its own)
+    await settingsTold(
+      starter.id,
+      starter.oc,
+      starter.session,
+      `run ${two.id} was cancelled`,
+    )
     /*
      * The review before 1.6.8, its worst finding: the owner has made the
      * session of a run that works another agent's. Cancelling the run
