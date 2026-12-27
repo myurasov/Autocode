@@ -1098,6 +1098,37 @@ describe("review of 0f", () => {
       expect((await run()).state).toBe("succeeded")
     })
 
+    test("the prompt did not arrive, and another turn had started meanwhile: that one knows nothing of the command, so it is told all the same", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 3 } })
+      t.clock.advance(6000)
+      t.server.tick()
+      const [first] = await instructions(t, HOST)
+      expect(first.payload.text).toContain(LOST)
+      t.clock.advance(1000)
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      await ack(t, HOST, first.id, null, false)
+      t.server.tick()
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "The tests still run, I wait.",
+        },
+      ])
+      expect((await run()).state).toBe("running")
+      t.clock.advance(2 * MIN)
+      expect((await prompts()).join("\n")).toContain(LOST)
+      await turn({ reply: "Green." })
+      expect(await run()).toMatchObject({
+        state: "succeeded",
+        result: "Green.",
+      })
+    })
+
     test("the prompt did not arrive, and it had started another command: that one still counts once it was told", async () => {
       await begin({ timeout: "30m" })
       await turn({ reply: "I wait.", commands: 1 })
