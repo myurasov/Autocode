@@ -1116,6 +1116,8 @@ describe("review of 0f", () => {
           commands: 1,
         },
       ])
+      t.server.tick()
+      t.clock.advance(1000)
       expect(await failing()).toContain(LOST)
       t.clock.advance(2 * MIN)
       expect((await prompts()).join("\n")).toContain(LOST)
