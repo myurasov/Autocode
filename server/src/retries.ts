@@ -196,6 +196,8 @@ export interface RetryNote {
   text: string
   // a resume prompt that is typed also behind a running turn (1.6.13)
   behind?: boolean
+  // a note about a run's cost: what the run had been told before (1.6.13)
+  before?: unknown
 }
 
 export class Retries {

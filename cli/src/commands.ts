@@ -16,6 +16,7 @@ import {
   readClientConfig,
   writeClientConfig,
 } from "./connect.ts"
+import { listed, lost, moved, placeOf, type Rule, shadowed } from "./rules.ts"
 
 // Owner commands (and the agent commands scripts use), each a thin wrapper over
 // the API. --json prints the API's own data; otherwise a plain table.
@@ -333,6 +334,35 @@ export async function settings(args: Parsed): Promise<number> {
   const agent = args.flags.agent
   const match = args.flags.match
   if (agent && match) throw new CliError("use either --agent or --match", 2)
+  const place = placeOf(args)
+  const agentIds = async () =>
+    ((await c.call("GET", "/v1/agents")).agents as { id: string }[]).map(
+      (a) => a.id,
+    )
+
+  // 1.6.13: a rule's place among the rules
+  if (sub === "move") {
+    if (!key || !place)
+      throw new CliError(
+        "usage: autocode settings move <pattern> with one of --first, " +
+          "--last or --before <other pattern>",
+        2,
+      )
+    const current = await c.call("GET", "/v1/settings")
+    const rules = moved(current.rules, key, place)
+    const res = await c.call("PATCH", "/v1/settings", { rules })
+    print(args, res, () =>
+      ["moved: rules (first match wins):", ...listed(res.rules)].join("\n"),
+    )
+    for (const said of lost(current.rules, res.rules, await agentIds()))
+      console.error(said)
+    return 0
+  }
+  if (place && sub !== "set")
+    throw new CliError(
+      "--first and --before go with settings set and settings move",
+      2,
+    )
 
   if (sub === "set" || sub === "unset") {
     if (!key || (sub === "set" && raw === undefined))
@@ -340,6 +370,14 @@ export async function settings(args: Parsed): Promise<number> {
         `usage: autocode settings ${sub} ` +
           `<key>${sub === "set" ? " <value>" : ""} ` +
           "[--agent <id> | --match <pattern>]",
+        2,
+      )
+    if (place && !match)
+      throw new CliError("--first and --before need --match", 2)
+    if (place === "last")
+      throw new CliError(
+        "a new rule goes last by itself; to move one that is there: " +
+          "autocode settings move <pattern> --last",
         2,
       )
     /*
@@ -354,15 +392,18 @@ export async function settings(args: Parsed): Promise<number> {
     }
     const v = sub === "set" ? (raw as string) : null
     let body: Record<string, unknown>
+    // the rules as they were, when this puts one in another place
+    let was: Rule[] | null = null
     if (agent) body = { agents: { [agent]: { [key]: v } } }
     else if (match) {
       const current = await c.call("GET", "/v1/settings")
-      const rules: { match: string; settings: Record<string, unknown> }[] =
-        current.rules
+      let rules: Rule[] = current.rules
       const rule = rules.find((r) => r.match === match)
+      if (place) was = structuredClone(rules)
       if (sub === "set") {
         if (rule) rule.settings[key] = v
         else rules.push({ match, settings: { [key]: v } })
+        rules = moved(rules, match, place)
       } else if (rule) {
         delete rule.settings[key]
         if (!Object.keys(rule.settings).length)
@@ -383,12 +424,20 @@ export async function settings(args: Parsed): Promise<number> {
     print(args, res, () =>
       sub === "set" ? `set ${key} ${scope}` : `cleared ${key} ${scope}`,
     )
+    // 1.6.13: "set" was said of a value that held for nobody
+    if (sub === "set" && match) {
+      const ids = await agentIds()
+      const said = shadowed(res.rules, match, key, ids)
+      if (said) console.error(said)
+      for (const note of was ? lost(was, res.rules, ids) : [])
+        console.error(note)
+    }
     return 0
   }
   if (sub)
     throw new CliError(
       "usage: autocode settings [set <key> <value> | unset <key>] " +
-        "[--agent <id> | --match <pattern>]",
+        "[--agent <id> | --match <pattern>], or settings move <pattern>",
       2,
     )
 
@@ -431,13 +480,7 @@ export async function settings(args: Parsed): Promise<number> {
       "",
       res.rules.length ? "rules (first match wins):" : "rules: none",
     )
-    res.rules.forEach((r: any, i: number) => {
-      lines.push(
-        `  ${i + 1}. ${r.match}: ${Object.entries(r.settings)
-          .map(([k, v]) => `${k}=${v}`)
-          .join(", ")}`,
-      )
-    })
+    lines.push(...listed(res.rules))
     const ids = Object.keys(res.agents)
     lines.push(
       "",

@@ -224,7 +224,8 @@ describe("autocode_me compact and status", () => {
     }
     expect(await runMe({ action: "compact" }, call as any)).toBe(
       "Your session is compacted after this turn ends (a summary replaces " +
-        "the conversation; keep your state in files).",
+        'the conversation; keep your state in files). "compaction done" ' +
+        "tells you to go on.",
     )
     expect(calls).toEqual(["POST /v1/me/compact"])
   })

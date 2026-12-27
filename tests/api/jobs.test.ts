@@ -955,7 +955,7 @@ describe("review of 0f", () => {
       )
     })
 
-    test("a time limit in a later turn, at work, is the plain one: no old reply is its result", async () => {
+    test("a time limit in a later turn, at work, is the plain one; what it said last is kept", async () => {
       await begin({ timeout: "30m" })
       await turn({ reply: "I wait.", commands: 1 })
       await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
@@ -964,7 +964,7 @@ describe("review of 0f", () => {
       expect(await run()).toMatchObject({
         state: "failed",
         reason: "time limit (30m)",
-        result: null,
+        result: "I wait.",
       })
       const alert = (await owner("GET", "/v1/inbox")).body.items.find(
         (i: any) => i.title.includes("time limit (30m)"),
@@ -1164,7 +1164,7 @@ describe("review of 0f", () => {
       expect(await run()).toMatchObject({
         state: "failed",
         reason: "time limit (30m)",
-        result: null,
+        result: "Another one runs, I wait.",
       })
     })
 
@@ -1269,7 +1269,7 @@ describe("review of 0f", () => {
       expect(await run()).toMatchObject({
         state: "failed",
         reason: "time limit (30m)",
-        result: null,
+        result: "The tests are green.",
       })
     })
 
@@ -1532,6 +1532,64 @@ describe("review of 0f", () => {
       })
       expect(await told()).toEqual([false, false])
     })
+  })
+
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "...:dispatcher:build-large:... job
+   * receives its cost as 0.00 for some reason"): a run's steps count for
+   * its payer, so the line of its prompts said "Cost today: $0.00 (no daily
+   * cap)" to a run that had spent $19.59 of its $25.
+   */
+  test("the last line of a run's prompts says what the run spent and its cap, not a day's cost that is another's", async () => {
+    const line = async (usd: number) => {
+      const { id } = (await runs("mail"))[0]
+      await report(t, HOST, [
+        { type: "turn.started", session: `ses_run${spawned}` },
+        {
+          type: "cost",
+          session: `ses_run${spawned}`,
+          usd,
+          context: 1000,
+          model: "fake/main",
+        },
+      ])
+      await owner("POST", "/v1/messages", { to: id, subject: "s", text: "Hi." })
+      const text = (await sent()).find((i) => i.type === "inject").payload.text
+      return text.split("\n").at(-1) as string
+    }
+    await owner("PUT", "/v1/jobs/mail", { ...JOB, run_usd: 25 })
+    await as(lead, "POST", "/v1/jobs/mail/run", {})
+    const { prompt } = await started()
+    expect(prompt.payload.text).not.toContain("Cost today")
+    const said = await line(19.588)
+    expect(said).toContain("This run: $19.59 so far of its $25.00 cap.")
+    expect(said).not.toContain("Cost today")
+    await owner(
+      "POST",
+      `/v1/runs/${encodeURIComponent((await runs("mail"))[0].id)}/cancel`,
+      {},
+    )
+    await sent()
+    await owner("PUT", "/v1/jobs/mail", JOB)
+    await owner("POST", "/v1/jobs/mail/run")
+    await started()
+    expect(await line(0.4)).toContain("This run: $0.40 so far (no cap).")
+    // the one who started the first run reads its own day, with the run
+    // (the notice of its end came before)
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_lead" },
+      { type: "turn.ended", session: "ses_lead", outcome: "succeeded" },
+    ])
+    await owner("POST", "/v1/messages", {
+      to: "team:lead",
+      subject: "s",
+      text: "Hi.",
+    })
+    t.clock.advance(MIN)
+    const mine = (await sent()).find(
+      (i) => i.type === "inject" && i.payload.session === "ses_lead",
+    ).payload.text
+    expect(mine).toContain("Cost today: $19.59 (no daily cap).")
   })
 
   test("a run with its own wake still waiting does not end at its reply", async () => {

@@ -170,6 +170,12 @@ Settings and History
                              set or clear a value: a server.NAME on
                              the server; an agent.NAME for all agents,
                              one agent, or the agents a pattern matches
+  settings set KEY VALUE --match PATTERN [--first | --before OTHER]
+                             a pattern's rule in its place: the first
+                             rule that matches an agent holds, and a new
+                             one goes last
+  settings move PATTERN --first | --last | --before OTHER
+                             move a rule
   fallback                   the model fallback's table: which model takes
                              a model's place when it keeps failing, and
                              each model's state

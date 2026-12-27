@@ -1366,12 +1366,27 @@ export const MIGRATIONS: string[] = [
    * a command of its own still runs): how many commands a run waits for,
    * and when the turn that left them at work ended; and when an OpenCode
    * that started after that turn said hello: the commands are gone, and
-   * the run is still to be told.
+   * the run is still to be told. For a run that goes on after a compaction
+   * that it ended its turn for (the owner, 2026-12-26: "b"): compact_state,
+   * 1 told of one (or asked for it), 2 its turn ended for it, 3 a prompt
+   * brought it on (costs.ts); compact_since, its steps since the last one,
+   * while they are counted, and compact_fails, how many in a row did not
+   * help. cost_told (the owner, 2026-12-26: "job runs should know about
+   * their spending as they go"): the last mark of its cost that it was told;
+   * cost_cap: the cap that it was told since it began with run_usd (0: none).
+   * A run that was told of a compaction before the upgrade is told.
    */
   `
   ALTER TABLE runs ADD COLUMN waits INTEGER;
   ALTER TABLE runs ADD COLUMN waits_at INTEGER;
   ALTER TABLE runs ADD COLUMN waits_lost INTEGER;
+  ALTER TABLE runs ADD COLUMN compact_state INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN compact_since INTEGER;
+  ALTER TABLE runs ADD COLUMN compact_fails INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN cost_told REAL NOT NULL DEFAULT 0;
+  ALTER TABLE runs ADD COLUMN cost_cap REAL;
+  UPDATE runs SET compact_state = 1 WHERE state = 'running' AND id IN
+    (SELECT id FROM agents WHERE compact_notified > 0 OR compact_wanted = 1);
   `,
 ]
 

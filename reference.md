@@ -2007,6 +2007,8 @@ took that whole turn for the compaction, and neither measured nor told the agent
 - A compaction that came by the threshold comes again after the next turn that passes it.
 - An agent that asked for one gets the notice `[autocode] compaction failed`: "Autocode could not compact this
   session (...). Nothing changed. Ask again with autocode_me action=compact if you still want it."
+- A job's run that ended its turn for one gets that notice too, and goes on (see
+  [How a Run Ends](#how-a-run-ends)).
 
 History records each step, from `session.compact.noticed` to `session.compact.done` or `session.compact.failed`:
 see [History Kinds](#history-kinds).
@@ -2103,10 +2105,13 @@ A run whose host is offline waits for it, up to its time limit. An unloaded fold
 **A run succeeds** in one of two ways:
 
 - it calls `autocode_me action=finish result="..."`. Its prompt ends by telling it so;
-- it ends a turn with nothing left to wait for. Then its last reply is the result. Three things count as something
+- it ends a turn with nothing left to wait for. Then its last reply is the result. Four things count as something
   to wait for: a Subagent of the run that is still at work in the background, an image that the run started to make,
-  and, since 1.6.13, a command of the run that still runs. The run then ends with the reply of a later turn, once
-  they are done.
+  and, since 1.6.13, a command of the run that still runs, and a compaction that the run was told of or asked for.
+  The run then ends with the reply of a later turn, once they are done.
+
+**What a run said last is kept** when it fails (1.6.13), as its result beside the reason, and the agent that started it
+gets it with the news: it may be the report of a run that was done and only waited.
 
 **A run that waits for a command** (1.6.13). A run may start a long command in the background and end its turn.
 OpenCode starts its next turn when the command ends, with what the command wrote.
@@ -2116,9 +2121,8 @@ OpenCode starts its next turn when the command ends, with what the command wrote
   runs when a run is cancelled or passes its cap.
 - **A process that is to stay:** detach it from its command (`nohup PROGRAM > out.log 2>&1 &`). OpenCode does not list
   it, and the run does not wait for it.
-- **At its time limit** a run that only waits for a command fails, and the reason says so. Its last reply is kept as
-  its result. The command itself runs on until the run's session is deleted: a day later, unless you set
-  `agent.run_keep_failed` otherwise.
+- **At its time limit** a run that only waits for a command fails, and the reason says so. The command itself runs on
+  until the run's session is deleted: a day later, unless you set `agent.run_keep_failed` otherwise.
 - **When OpenCode restarts meanwhile,** the command ends with it, and OpenCode says nothing about it. Autocode tells
   the run, with an `[autocode] resume` prompt, that the command is gone. On the server's own machine Autocode also
   starts OpenCode's background service again for it. On another machine the run is told once its folder is used in
@@ -2127,6 +2131,37 @@ OpenCode starts its next turn when the command ends, with what the command wrote
   takes the folder over in Autocode, and the run is told that its command is gone, though it still runs.
 - **It takes the Autocode plugin of 1.6.13** on the run's machine. Through 1.6.12 such a run was over with "I wait for
   the tests" as its result, and its command was ended with its session.
+
+**A run knows what it spent as it goes** (1.6.13). Through 1.6.12 it learned that only from `autocode_me
+action=status`, and its cap when it was stopped.
+
+- **Its first prompt** names its cap, `run_usd`.
+- **While it works,** `[autocode] cost so far` goes into its running turn at 25, 50, 75 and 90% of the cap; without a
+  cap at $5, and at each doubling. From 75% on it tells the run to call `finish` before the cap. The cost of its
+  Subagents counts. The note starts no turn: a run that is at rest gets it in its next one.
+- **Past its cap** the run is told to call `finish` now, in that turn: `finish` still works there, while a turn that
+  ends without it fails the run. It is told again at each further quarter of the cap.
+- **When you change the job's `run_usd`,** its running runs are told of the new cap too.
+- **The last line** of every prompt says it: `This run: $19.59 so far of its $25.00 cap.`
+
+**A run and its compaction** (1.6.13). A run gets `[autocode] compaction next` like every agent (see
+[Compaction](#compaction)). It saves its state and ends its turn; then its session is compacted,
+`[autocode] compaction done` starts its next turn, and it goes on. Through 1.6.12 such a run was over, with "State
+saved" as its result. The same holds after `autocode_me action=compact`.
+
+- **A run whose work is done** should call `finish` with its whole result, and its prompts tell it so. The first
+  prompt after the turn that it ended for the compaction also gives it back its last reply, so its report is not lost
+  with the conversation: `compaction done`, or a retry or a resume that comes first.
+- **When no compaction comes after all,** the run gets `[autocode] compaction not needed` and goes on: the threshold was
+  raised meanwhile, or the context is below it again. When the compaction fails, it gets `[autocode] compaction
+  failed` and goes on.
+- **When compactions do not help:** the run's context is past the threshold again within five steps of one, three times
+  in a row. Then it works on without them, History shows `session.compact.stopped`, and you get an alert, once while it
+  is open: "Job NAME: a run is compacted no more". The threshold is below what the run needs to go on, or its
+  compactions fail.
+- **A threshold for one job's runs** is a rule for their IDs: `autocode settings set agent.compact_at '90% max
+  300000' --match 'JOB:*' --first`. The threshold is where the notices begin: a turn that goes on can get well past
+  it before it is compacted.
 
 Then:
 
@@ -2200,7 +2235,7 @@ a job with `--keep-session` keeps every session.
 
 | Cause | What happens |
 |---|---|
-| it passes its time limit | its running turn is interrupted, and so are its Subagents; the stop is checked, as above. When it only waited for a command of its own, the reason says so, and its last reply is kept as its result |
+| it passes its time limit | its running turn is interrupted, and so are its Subagents; the stop is checked, as above. When it only waited for a command of its own, or for its compaction, the reason says so |
 | it passes `run_usd` | it fails when the turn that passed the cap ends |
 | its session cannot start | for example, its host stayed offline for the whole time limit |
 | its turn fails and is not retried, or the retries ran out | see [When Things Fail](#when-things-fail) |
@@ -2368,7 +2403,7 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
 | Header | the reasons. Into a running turn it ends with `, during your turn` |
 | Wakes | what kind each wake is and when it runs next, then its text. `Added by ...:` carries the extra text of a fired wake. `Its check said:` carries the check's output |
 | Messages | `Message <id> from agent X, subject "...":`, or `from the owner`, then the text |
-| Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one. So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
+| Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one; for a job's run, what the run spent so far and its own cap (since 1.6.13). So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
 
 Headers you will see:
 
@@ -2385,7 +2420,9 @@ Headers you will see:
 | `[autocode] compaction next` | the session will be compacted when this turn ends |
 | `[autocode] compaction next, again (1 of 3)` | the turn went on past the threshold: told again; after the third, the session is compacted in the middle of the turn (1.6.4) |
 | `[autocode] compaction done` | the session was compacted |
-| `[autocode] compaction failed` | a compaction that the agent asked for could not be done |
+| `[autocode] compaction failed` | a compaction that the agent asked for, or that a job's run ended its turn for, could not be done |
+| `[autocode] compaction not needed` | a job's run ended its turn for a compaction that does not come after all (1.6.13) |
+| `[autocode] cost so far, during your turn` | a job's run passed 25, 50, 75 or 90% of its cap, or the cap; without a cap $5, or a doubling of it; or its cap was changed (1.6.13) |
 | `[autocode] question from AGENT: "..."` | an ask was sent to this agent to answer |
 
 A wake's line says what kind it is: `(every 30m; next ...)`, `(once, this was its only run)`, or
@@ -2530,6 +2567,8 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode settings --agent AGENT` | the values one agent gets, and from where |
 | `autocode settings set KEY VALUE [--agent AGENT \| --match PATTERN]` | set a value: a `server.` setting on the server; an `agent.` setting for all agents, for one agent, or for the agents a pattern matches |
 | `autocode settings unset KEY [--agent AGENT \| --match PATTERN]` | clear a value |
+| `autocode settings set KEY VALUE --match PATTERN [--first \| --before OTHER]` | set a value in a pattern's rule and put that rule in its place (see [Two Groups](#two-groups)) |
+| `autocode settings move PATTERN --first \| --last \| --before OTHER` | move a pattern's rule |
 | `autocode history [--agent AGENT] [--kind KIND] [--since TIME] [--until TIME] [--limit N]` | what happened, newest first (see [History Kinds](#history-kinds)) |
 | `autocode hosts rm HOST` | remove an offline host's row now. Refused while the host is online, or while an agent, a job or a run needs it. The others go by themselves: see [What the Database Keeps](#what-the-database-keeps) |
 | `autocode links` | the links to other servers: server, URL, state (`unused`, `ok`, `failing`), last contact, the messages that wait for it, the next try and the last error |
@@ -2628,6 +2667,7 @@ by one kind, or by a group such as `wake.*`.
 | `cost.before` | what a session spent before it registered was counted. The data says the steps, the dollars and the days, and how much of it is older than the days kept; or why nothing could be counted |
 | `session.compact.noticed`, `session.compact.asked` | the agent was told that a compaction is next (`again`: 1 to 3, the notice said again to a turn that went on; 1.6.4); the agent asked for one |
 | `session.compacted`, `session.compact.done`, `session.compact.failed` | a compaction was started; it succeeded; OpenCode could not do it, and nothing was compacted (`error`: what OpenCode said). `forced: true` (1.6.4): it went into the middle of a turn that went on past the threshold |
+| `session.compact.stopped` | compactions did not help a job's run three times in a row, so it is told of no more (1.6.13) |
 | `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7). With a consumer token: a prompt's length alone |
 | `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7; with a consumer token its prompt's length alone) |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
@@ -2993,7 +3033,8 @@ Every setting's name says whose it is:
 - **`server.NAME`** is a setting of the server alone. It has one value, set in one place.
 - **`agent.NAME`** holds per agent. Autocode uses the first of these that exists for an agent:
   1. the agent's own value, set with `--agent ID`;
-  2. the first pattern rule that matches its ID, set with `--match PATTERN`. A new rule goes last. A rule applies
+  2. the first pattern rule that matches its ID, set with `--match PATTERN`. Only that one rule holds, as a whole:
+     what a later rule says of another setting does not count for the agent. A new rule goes last. A rule applies
      to every agent whose ID matches it, also to one that registers after the rule was set;
   3. the value for all agents, set without `--agent` or `--match`;
   4. the built-in default.
@@ -3011,6 +3052,23 @@ autocode settings unset agent.daily_usd --agent kaggle:lead
 
 The first line sets a setting of the server, the second a value for all agents, the third a pattern rule, the
 fourth one agent's own value. The fifth clears that value again.
+
+**The order of the rules** (1.6.13). `autocode settings` lists them by number, at its end.
+
+```sh
+autocode settings set agent.compact_at 300000 --match 'kaggle:build-*' --first
+autocode settings set agent.job_mode allow --match 'kaggle:build-*'
+autocode settings move 'kaggle:*' --last
+```
+
+- **When you set a value,** `--first` puts the pattern's rule before all others, and `--before OTHER` before the rule
+  with that pattern. Without either, a rule that is there stays in its place and a new one goes last.
+- **`autocode settings move PATTERN`** moves a rule, with `--first`, `--last` or `--before OTHER`. Its values stay.
+- **A warning says when a value does not hold:** an earlier rule matches agents that yours matches too. The value is
+  set all the same. When the earlier rule is the wider one, the warning has the command that moves yours before it.
+- **A note says what a new order takes away.** Only one rule holds for an agent, so the one that you put first hides
+  what the others gave it. Repeat in it what should stay, as the second line does.
+- **On the Settings tab** the arrows of a rule move it.
 
 ### Who Is Told of a Change
 

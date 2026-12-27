@@ -39,6 +39,7 @@ import type { History } from "./history.ts"
 import { type Hosts, refusedAsOld } from "./hosts.ts"
 import type { Loader } from "./loader.ts"
 import type { Inbox, Messages } from "./messages.ts"
+import { quote } from "./quote.ts"
 import type { Retries, RetryNote } from "./retries.ts"
 import type { SettingsStore } from "./settings-store.ts"
 import type { WakeStats } from "./wake-stats.ts"
@@ -85,7 +86,17 @@ export const HELP_POINTER = '"autocode_me action=help" for more info.'
  * today's spend against the daily cap, in status's own words; then how to
  * get help.
  */
-export function statusLine(now: number, tz: string, cost?: CostView): string {
+/*
+ * `run` (1.6.13; the owner, 2026-12-26: a job "receives its cost as 0.00"):
+ * what a job's run spent, and its cap. Its steps count for its payer: its
+ * own day has none of them.
+ */
+export function statusLine(
+  now: number,
+  tz: string,
+  cost?: CostView,
+  run?: { usd: number; run_usd: number | null } | null,
+): string {
   const n = (x: number) => x.toLocaleString("en-US")
   const usd = (x: number) => `$${x.toFixed(2)}`
   const parts = [`Server time ${localTime(now, tz)}.`]
@@ -101,10 +112,15 @@ export function statusLine(now: number, tz: string, cost?: CostView): string {
     parts.push(`Context: ${n(cost.context)} tokens${share}.`)
   }
   parts.push(
-    `Cost today: ${usd(cost.today_usd)}` +
-      (cost.daily_usd === "off"
-        ? " (no daily cap)."
-        : ` of your daily cap of ${usd(Number(cost.daily_usd))}.`),
+    run
+      ? `This run: ${usd(run.usd)} so far` +
+          (run.run_usd === null
+            ? " (no cap)."
+            : ` of its ${usd(run.run_usd)} cap.`)
+      : `Cost today: ${usd(cost.today_usd)}` +
+          (cost.daily_usd === "off"
+            ? " (no daily cap)."
+            : ` of your daily cap of ${usd(Number(cost.daily_usd))}.`),
   )
   parts.push(HELP_POINTER)
   return parts.join(" ")
@@ -112,14 +128,6 @@ export function statusLine(now: number, tz: string, cost?: CostView): string {
 
 const who = (id: string) =>
   id === "owner" ? "the owner" : id === "autocode" ? "Autocode" : `agent ${id}`
-
-// What others wrote goes into a prompt quoted, so no line of it can pass for
-// one of Autocode's own.
-export const quote = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n")
 
 export class Delivery {
   constructor(
@@ -175,9 +183,33 @@ export class Delivery {
     // compactions that are out, and one that could not be done
     compactsOut(): { id: string; instruction: string }[]
     compactFailed(agent: string, error: string): void
+    // 1.6.13: a run that ended its turn for a compaction (costs.ts)
+    runsUncompacted(after: number): string[]
+    runsLeft(): string[]
+    runGoesOn(agent: string): void
+    runTold(agent: string): boolean
+    runUntold(agent: string): void
+    runNotTold(agent: string): void
+    runRecovers(agent: string): void
+    runWord(agent: string): string | null
+    runSaid(agent: string): void
+    runUnsaid(agent: string): void
+    // what a run spent, told as it goes (1.6.13)
+    runsToTell(): string[]
+    runCostDue(
+      agent: string,
+    ): { mark: number; cap: number; header: string; text: string } | null
+    runCostTold(
+      agent: string,
+      cost: { mark: number; cap: number; header: string; text: string },
+    ): unknown
+    runCostUntold(agent: string, before: unknown): void
     // 1.6.4: the plugin's answer to one (how OpenCode took it in)
     compactTaken(agent: string, result: unknown): void
-    compactNotice(due: CompactDue): { header: string; text: string }
+    compactNotice(
+      due: CompactDue,
+      agent: string,
+    ): { header: string; text: string }
     compactNoticed(
       agent: string,
       due: CompactDue,
@@ -186,10 +218,15 @@ export class Delivery {
     ): void
     // 1.6.4: a turn that goes on past the threshold after its notice
     compactAgain(agent: string): CompactAgain | null
-    compactRepeat(again: CompactAgain): { header: string; text: string }
+    compactRepeat(
+      again: CompactAgain,
+      agent: string,
+    ): { header: string; text: string }
     injected(agent: string): void
-    // the agent's spend and context, for a prompt's status line (1.1.0)
+    // the agent's spend and context, for a prompt's status line (1.1.0);
+    // a working run's own (1.6.13)
     view(agent: string): CostView
+    runWorking(agent: string): { usd: number; run_usd: number | null } | null
     cutFresh(agent: string): boolean
     resumeNote(
       agent: string,
@@ -290,6 +327,8 @@ export class Delivery {
   tick() {
     this.wakes.tick(this.enqueueWake)
     this.settle()
+    // 1.6.13: a run that ended its turn for a compaction that does not come
+    for (const run of this.costs?.runsLeft() ?? []) this.costs!.runGoesOn(run)
     // 1.5.0: an agent that is away from its home model goes back
     this.fallbacks?.tick()
     // 1.5.2: an effort that an agent lost is set back
@@ -317,6 +356,7 @@ export class Delivery {
         ...this.idlePastCompactAt(),
         ...this.busyPastCompactAt(),
         ...this.busyToldAgain(),
+        ...(this.costs?.runsToTell() ?? []),
         ...this.unfinishedOffline(),
       ]),
     ].map((agent_id) => ({ agent_id }))
@@ -335,9 +375,10 @@ export class Delivery {
    * Agents on an offline host with something unfinished that nothing above
    * names (spec, Power Cycle): a turn that was running when the host went,
    * a prompt handed over that the host has not finished, or a run of a job
-   * that waits for a command of its own (1.6.13). deliver() has such a host
-   * of this machine loaded again; a cut turn, and a command that is gone,
-   * are found at its hello, and the prompt waits for its next poll.
+   * that waits for a command of its own or ended its turn for a compaction
+   * (1.6.13). deliver() has such a host of this machine loaded again; a cut
+   * turn, and a command that is gone, are found at its hello, and the prompt
+   * waits for its next poll.
    */
   private unfinishedOffline(): string[] {
     const busy = this.db
@@ -359,7 +400,8 @@ export class Delivery {
       .query(
         `SELECT r.id FROM runs r JOIN sessions s ON s.id = r.session_id
          JOIN hosts h ON h.id = s.host_id
-         WHERE r.state = 'running' AND r.waits > 0 AND h.online = 0
+         WHERE r.state = 'running' AND h.online = 0
+           AND (r.waits > 0 OR r.compact_state = 2)
            AND s.deleted_at IS NULL`,
       )
       .all() as { id: string }[]
@@ -487,6 +529,69 @@ export class Delivery {
     }
   }
 
+  // Whether an agent had one notice of its compaction so far, and asked for
+  // none itself.
+  private firstNotice(agent: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM agents WHERE id = ? AND compact_notified = 1 " +
+          "AND compact_wanted = 0",
+      )
+      .get(agent)
+  }
+
+  /*
+   * A run's turn ended before the plugin fetched what was to tell it
+   * (1.6.13): the first notice of its compaction, so it was told of nothing
+   * (not after an earlier notice that it had); the prompt that says how it
+   * goes on; a note about its cost, which is no reason for a turn. They are
+   * taken back, and come again when they are due.
+   */
+  dropUnread(agent: string) {
+    if (!this.costs) return
+    const first = this.costs.runTold(agent) && this.firstNotice(agent)
+    for (const inj of this.db
+      .query(
+        "SELECT * FROM injections WHERE agent_id = ? AND settled_at IS NULL",
+      )
+      .all(agent) as any[]) {
+      const what = this.reasonsOf(inj)
+      const notice = first && what.compact_notice
+      if (!notice && !what.run_word && what.run_cost === undefined) continue
+      if (this.takeBack(inj) && notice) this.costs.runUntold(agent)
+    }
+  }
+
+  // What a prompt was to tell a run of a job, and did not (1.6.13).
+  private unsaid(inj: any) {
+    const what = this.reasonsOf(inj)
+    if (what.run_word) this.costs?.runUnsaid(inj.agent_id)
+    if (what.run_cost !== undefined)
+      this.costs?.runCostUntold(inj.agent_id, what.run_cost)
+  }
+
+  // Takes back a prompt that the plugin has not fetched yet: what it carried
+  // goes back in line.
+  private takeBack(inj: any): boolean {
+    if (!this.hosts.cancel(inj.instruction_id)) return false
+    this.db
+      .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
+      .run(this.now(), "cancelled", inj.id)
+    if (this.reasonsOf(inj).steer) this.messages().undelivered(inj.id)
+    else
+      this.db
+        .query(
+          "UPDATE sessions SET busy = 0, inject_pending_at = NULL " +
+            "WHERE id = ?",
+        )
+        .run(inj.session_id)
+    this.requeue(inj)
+    this.resumeAgain(inj, 0)
+    this.unsaid(inj)
+    if (this.isRetry(inj)) this.retries.unsent(inj.agent_id, false)
+    return true
+  }
+
   // An injection that did not arrive was a resume prompt: it comes again
   // (1.6.13), in the session that it was for.
   private resumeAgain(inj: any, wait: number) {
@@ -517,6 +622,8 @@ export class Delivery {
     this.messages().undelivered(inj.id)
     if (this.isRetry(inj)) this.retries.unsent(inj.agent_id, true)
     // a compaction notice that did not arrive: told again, not compacted
+    if (this.reasonsOf(inj).compact_notice && this.firstNotice(inj.agent_id))
+      this.costs?.runNotTold(inj.agent_id)
     if (this.reasonsOf(inj).compact_notice)
       this.db
         .query(
@@ -534,6 +641,7 @@ export class Delivery {
         .run(inj.session_id)
     this.requeue(inj)
     this.resumeAgain(inj, RESUME_AGAIN_MS)
+    this.unsaid(inj)
     this.history.record("injection.failed", {
       agent: inj.agent_id,
       session: inj.session_id,
@@ -573,6 +681,7 @@ export class Delivery {
       .run(inj.session_id, inj.id)
     this.hosts.working(inj.session_id)
     this.requeue(inj)
+    this.unsaid(inj)
     this.costs?.resumeNotTyped(inj.agent_id)
   }
 
@@ -650,6 +759,9 @@ export class Delivery {
 
   // A prompt that started no turn within two minutes frees its session.
   private watchdog() {
+    // 1.6.13: nor does a run wait longer for a compaction that never came
+    for (const run of this.costs?.runsUncompacted(NO_TURN_MS) ?? [])
+      this.costs!.compactFailed(run, "it started no turn")
     const stuck = this.db
       .query(
         `SELECT s.id, a.id AS agent FROM sessions s
@@ -664,6 +776,7 @@ export class Delivery {
         )
         .run(s.id)
       if (s.agent) this.retries.noTurn(s.agent)
+      if (s.agent) this.costs?.runUnsaid(s.agent)
       this.history.record("injection.no_turn", {
         agent: s.agent ?? null,
         session: s.id,
@@ -681,22 +794,7 @@ export class Delivery {
         "SELECT * FROM injections WHERE agent_id = ? AND settled_at IS NULL",
       )
       .all(agent) as any[]
-    for (const inj of open)
-      if (this.hosts.cancel(inj.instruction_id)) {
-        this.db
-          .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
-          .run(this.now(), "cancelled", inj.id)
-        if (!this.reasonsOf(inj).steer)
-          this.db
-            .query(
-              "UPDATE sessions SET busy = 0, inject_pending_at = NULL " +
-                "WHERE id = ?",
-            )
-            .run(inj.session_id)
-        this.requeue(inj)
-        this.resumeAgain(inj, 0)
-        if (this.isRetry(inj)) this.retries.unsent(agent, false)
-      }
+    for (const inj of open) this.takeBack(inj)
     for (const q of this.db
       .query(
         "SELECT id, check_instruction FROM queue " +
@@ -791,7 +889,7 @@ export class Delivery {
       this.inject(row, [], {
         n: 0,
         of: 0,
-        ...this.costs!.compactNotice(due),
+        ...this.costs!.compactNotice(due, agent),
       })
       this.costs!.compactNoticed(agent, due)
       return
@@ -858,6 +956,8 @@ export class Delivery {
           session: row.session_id,
         })
         this.retries.compactSent(agent, id)
+        // (a run that was told of one: this is another, 1.6.13)
+        this.costs?.runRecovers(agent)
         this.db
           .query(
             "UPDATE sessions SET busy = 1, inject_pending_at = ? WHERE id = ?",
@@ -925,7 +1025,7 @@ export class Delivery {
       this.inject(
         row,
         [],
-        { n: 0, of: 0, ...this.costs!.compactNotice(due) },
+        { n: 0, of: 0, ...this.costs!.compactNotice(due, row.id) },
         true,
       )
       this.costs!.compactNoticed(row.id, due, true)
@@ -945,7 +1045,7 @@ export class Delivery {
       this.inject(
         row,
         [],
-        { n: 0, of: 0, ...this.costs!.compactRepeat(again) },
+        { n: 0, of: 0, ...this.costs!.compactRepeat(again, row.id) },
         true,
       )
       this.costs!.compactNoticed(row.id, again.due, true, again.n)
@@ -968,7 +1068,26 @@ export class Delivery {
           "ORDER BY id",
       )
       .all(row.id) as any[]
-    if (items.length) this.inject(row, items, undefined, true)
+    // a run's cost passed a mark (1.6.13): with what waits, if any does
+    // and not while the one before is on its way (a Subagent works for long)
+    const cost = this.messages().coming(row.id).includes("cost so far")
+      ? null
+      : this.costs?.runCostDue(row.id)
+    if (items.length || cost)
+      this.inject(
+        row,
+        items,
+        cost
+          ? {
+              n: 0,
+              of: 0,
+              header: cost.header,
+              text: cost.text,
+              before: this.costs!.runCostTold(row.id, cost),
+            }
+          : undefined,
+        true,
+      )
   }
 
   /*
@@ -1278,6 +1397,10 @@ export class Delivery {
         (m.reply_to ? `, in reply to ${m.reply_to}` : "")
       sections.push(`${head}:\n${quote(m.body)}`)
     }
+    // 1.6.13: a run that ended its turn for a compaction, and how it goes on
+    // or ends: with whatever prompt comes first
+    const word = this.costs?.runWord(row.id) ?? null
+    if (word) sections.push(word)
     const text =
       `[autocode] ${reasons.join(", ")}\n\n` +
       (steer && !retry
@@ -1285,7 +1408,12 @@ export class Delivery {
           "go on with your work.\n\n"
         : "") +
       `${sections.join("\n\n")}\n\n` +
-      statusLine(this.now(), tz, this.costs?.view(row.id))
+      statusLine(
+        this.now(),
+        tz,
+        this.costs?.view(row.id),
+        this.costs?.runWorking(row.id),
+      )
     const now = this.now()
     const id = promptId(now)
     const instruction = this.hosts.enqueue(row.host_id, "inject", {
@@ -1310,6 +1438,8 @@ export class Delivery {
       ...(retry?.header === RESUME
         ? { resume: retry.behind ? "commands" : "turn" }
         : {}),
+      ...(word ? { run_word: true } : {}),
+      ...(retry?.before === undefined ? {} : { run_cost: retry.before }),
       // the compaction notice (tier 0g): sent again if it does not arrive
       ...(retry?.header?.startsWith(COMPACT_NEXT)
         ? { compact_notice: true }
@@ -1362,6 +1492,7 @@ export class Delivery {
         )
         .run(now, row.session_id)
     })()
+    if (word) this.costs?.runSaid(row.id)
     for (const m of all)
       this.messages().markRead(m.id, steer ? "steer" : "prompt")
     /*

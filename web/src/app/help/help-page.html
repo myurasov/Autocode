@@ -695,7 +695,9 @@
         An agent can ask for a compaction itself, with
         <code>autocode_me action=compact</code>. If OpenCode cannot do that
         one, the agent gets <code>[autocode] compaction failed</code> and can
-        ask again.
+        ask again. A job's run that ended its turn for a compaction gets it
+        too, and goes on; when no compaction comes after all, it gets
+        <code>[autocode] compaction not needed</code>.
       </li>
     </ul>
     <p>
@@ -1568,7 +1570,13 @@ autocode job set daily-report --host HOST --model MODEL \
         while a command of its own still runs in the background, or while
         OpenCode's image tool is still making an image for it. A run that
         calls <code>finish</code> waits for none of these: they are stopped
-        with its session.
+        with its session. A run that ends its turn for a compaction goes on
+        after it.
+      </li>
+      <li>
+        A run knows what it spent as it goes: its first prompt names its cap,
+        it is told at 25, 50, 75 and 90% of it (without a cap at $5 and at
+        each doubling), and the last line of every prompt has the number.
       </li>
       <li>
         A run that calls <code>finish</code> is over at once, and its turn
@@ -1691,6 +1699,8 @@ autocode job set daily-report --host HOST --model MODEL \
 [autocode] compaction next
 [autocode] compaction done
 [autocode] compaction failed
+[autocode] compaction not needed
+[autocode] cost so far, during your turn
 [autocode] 1 message, during your turn</pre
     >
     <p>Below that line come the parts:</p>
@@ -3609,6 +3619,20 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
             >
           </td>
           <td>take a value away</td>
+        </tr>
+        <tr>
+          <td>
+            <code
+              >autocode settings move PATTERN --first / --last / --before
+              OTHER</code
+            >
+          </td>
+          <td>
+            move a pattern's rule: only the first rule that matches an agent
+            counts, and a new one goes last;
+            <code>settings set ... --match PATTERN --first</code> puts it
+            there at once
+          </td>
         </tr>
         <tr>
           <td>

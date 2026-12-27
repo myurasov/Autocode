@@ -858,6 +858,18 @@ export async function startServer(
     // told, whatever turn ends meanwhile
     const lost = costs.commandsLost(agent)
     if (!lost) costs.uncut(agent)
+    const worked = outcome === "succeeded" && !empty
+    /*
+     * 1.6.13: what the turn says about the run's commands. OpenCode lists
+     * them when the model's work is done: not for a turn that failed or was
+     * interrupted, nor for a compaction (2.4.5), unless the model went on in
+     * that same turn.
+     */
+    const says = worked && (commands > 0 || !!reply || !compactionTurn(agent))
+    // 1.6.13: a run that was told to end its turn for a compaction, or
+    // asked for one, goes on after it
+    if (says) delivery.dropUnread(agent)
+    const compacts = costs.runHeld(agent, says)
     costs.turnEnded(agent, outcome)
     /*
      * A run of a job: past run_usd it fails; idle with its reply it ends,
@@ -870,6 +882,7 @@ export async function startServer(
       // 1.6.13: nor a command of its own
       commands > 0 ||
       lost ||
+      compacts ||
       !!db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) ||
       !!db.query("SELECT 1 FROM wakes WHERE agent_id = ?").get(agent) ||
       !!db
@@ -884,14 +897,6 @@ export async function startServer(
           .get(agent) as any
       )?.inject_pending_at ||
       asks.of(agent).length > 0
-    const worked = outcome === "succeeded" && !empty
-    /*
-     * 1.6.13: what the turn says about the run's commands. OpenCode lists
-     * them when the model's work is done: not for a turn that failed or was
-     * interrupted, nor for a compaction (2.4.5), unless the model went on in
-     * that same turn.
-     */
-    const says = worked && (commands > 0 || !!reply || !compactionTurn(agent))
     jobs.turnEnded(
       agent,
       worked ? reply : null,

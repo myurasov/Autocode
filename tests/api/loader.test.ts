@@ -13,6 +13,7 @@ import {
   instructions,
   registered,
   report,
+  sessionToken,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -200,6 +201,8 @@ test("an OpenCode that is not the background service, gone with agents waiting: 
 for (const [what, commands, loads] of [
   ["that waits for a command of its own", 1, 1],
   ["that waits for a Subagent only", 0, 0],
+  ["that ended its turn for a compaction", 2, 1],
+  ["that ended its turn for a compaction, not sent yet", 3, 1],
 ] as const)
   test(`a run ${what}: its offline host's folder is ${loads ? "loaded" : "left alone"}`, async () => {
     const say = (more: Record<string, unknown>) =>
@@ -229,14 +232,37 @@ for (const [what, commands, loads] of [
     }
     await report(t, "m:1", [
       { type: "turn.started", session: "ses_run1" },
-      {
-        type: "turn.ended",
-        session: "ses_run1",
-        outcome: "succeeded",
-        reply: "I wait.",
-        ...(commands ? { commands } : { background: 1 }),
-      },
+      ...(commands > 1
+        ? []
+        : [
+            {
+              type: "turn.ended",
+              session: "ses_run1",
+              outcome: "succeeded",
+              reply: "I wait.",
+              ...(commands ? { commands } : { background: 1 }),
+            },
+          ]),
     ])
+    // (it asked for one; it went out, and OpenCode went before it ran)
+    if (commands > 1) {
+      const token = await sessionToken(t, "m:1", "ses_run1")
+      await call(t.url, token, "POST", "/v1/me/compact", {})
+      await report(t, "m:1", [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "State saved.",
+        },
+      ])
+    }
+    if (commands === 2) {
+      t.server.tick()
+      const out = await instructions(t, "m:1")
+      expect(out.map((i) => i.type)).toEqual(["compact"])
+      await ack(t, "m:1", out[0].id, { ok: true })
+    }
     t.server.tick()
     await Bun.sleep(100)
     expect(asked).toEqual([])

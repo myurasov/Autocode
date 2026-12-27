@@ -16,6 +16,9 @@ const SWITCHES = new Set([
   "report",
   // fallback defaults --yes, plugin install --yes
   "yes",
+  // settings set and move: a rule's place (1.6.13)
+  "first",
+  "last",
 ])
 
 export class CliError extends Error {

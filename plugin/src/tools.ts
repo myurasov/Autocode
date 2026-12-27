@@ -748,7 +748,8 @@ export async function runMe(
       await call("POST", "/v1/me/compact")
       return (
         "Your session is compacted after this turn ends (a summary " +
-        "replaces the conversation; keep your state in files)."
+        "replaces the conversation; keep your state in files). " +
+        '"compaction done" tells you to go on.'
       )
     case "help":
       return deps.guide

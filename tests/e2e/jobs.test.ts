@@ -63,6 +63,8 @@ afterAll(async () => {
     `${job}-on`,
     `${job}-sub`,
     `${job}-waits`,
+    `${job}-compacts`,
+    `${job}-costs`,
     `${job}-asks`,
     `${job}-effort`,
     `${job}-failed`,
@@ -355,6 +357,143 @@ describe("jobs across machines", () => {
       { outcome: "succeeded" },
     ])
   }, 120_000)
+
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "b", to a run that goes on after its
+   * compaction). Through 1.6.12 "State saved" was the run's result.
+   */
+  test("a run that asks for a compaction and ends its turn is compacted by OpenCode, goes on, and ends with its real result", async () => {
+    const name = `${job}-compacts`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Compact ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+    })
+    await new FakeModel(nodes.at(-1)!).script(
+      [
+        {
+          kind: "compaction",
+          match: `Compact ${run}.`,
+          reply: `## Objective\n- the summary of ${run}\n`,
+        },
+        {
+          kind: "primary",
+          match: `> State saved ${run}`,
+          reply: `the real result ${run}`,
+        },
+        {
+          kind: "primary",
+          match: "is compacted after this turn ends",
+          reply: `State saved ${run}`,
+        },
+        {
+          kind: "primary",
+          match: `Compact ${run}.`,
+          tool_calls: [
+            { name: "autocode_me", arguments: { action: "compact" } },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await until(
+      async () => {
+        const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+        return r && r.state !== "running" && r.state !== "starting"
+          ? r
+          : undefined
+      },
+      { timeoutMs: 150_000, intervalMs: 500, what: "the run to end" },
+    )
+    expect(done).toMatchObject({
+      state: "succeeded",
+      result: `the real result ${run}`,
+    })
+    const kinds = (
+      await admin("GET", `/v1/history?match=${enc(done.id)}&limit=100`)
+    ).history.map((h: any) => h.kind)
+    expect(kinds.filter((k: string) => k === "session.compact.done")).toEqual([
+      "session.compact.done",
+    ])
+  }, 200_000)
+
+  /*
+   * 1.6.13 (the owner, 2026-12-26: "job runs should know about their
+   * spending as they go"): the note goes into the running turn.
+   */
+  test("a run is told of its cap at its start, and into its running turn what it spent of it", async () => {
+    const name = `${job}-costs`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Spend ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+      run_usd: 0.4,
+    })
+    const fake = new FakeModel(nodes.at(-1)!)
+    // a step that costs a quarter of the cap at least, and then steps that
+    // take their time, until the note is there
+    await fake.script(
+      [
+        {
+          kind: "primary",
+          match: "This run has spent $",
+          reply: `told ${run}`,
+        },
+        ...Array.from({ length: 12 }, () => ({
+          kind: "primary" as const,
+          match: "waited-a-little",
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: "sleep 2; echo waited-a-little",
+                description: "w",
+              },
+            },
+          ],
+        })),
+        {
+          kind: "primary",
+          match: `Spend ${run}.`,
+          usage: { prompt_tokens: 1_000, completion_tokens: 60_000 },
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: "sleep 2; echo waited-a-little",
+                description: "w",
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await until(
+      async () => {
+        const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+        return r && r.state !== "running" && r.state !== "starting"
+          ? r
+          : undefined
+      },
+      { timeoutMs: 120_000, intervalMs: 500, what: "the run to end" },
+    )
+    expect(done).toMatchObject({ state: "succeeded", result: `told ${run}` })
+    const last = JSON.stringify(
+      (await fake.requests()).filter((r: any) => r.session === done.session),
+    )
+    expect(last).toContain("This run may spend $0.40 (run_usd)")
+    expect(last).toMatch(
+      /\[autocode\] cost so far, during your turn.{0,40}This run has spent \$\d\.\d\d of its \$0\.40 cap \((25|50|75)%\)/,
+    )
+    expect(last).toMatch(/This run: \$\d\.\d\d so far of its \$0\.40 cap\./)
+  }, 180_000)
 
   test("a run past its time limit fails; its session is kept until the owner deletes it", async () => {
     const name = `${job}-slow`

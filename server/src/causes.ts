@@ -74,7 +74,7 @@ export function promptCause(summary: unknown): Cause {
     return "job"
   if (header.some((h) => /^(approval|question|permission) /.test(h)))
     return "ask"
-  if (header.some((h) => /^compaction (done|failed)/.test(h)))
+  if (header.some((h) => /^compaction (done|failed|not needed)/.test(h)))
     return "compaction"
   return "other"
 }

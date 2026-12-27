@@ -1822,9 +1822,31 @@ describe("store", () => {
    * a command of its own still runs): how many a run waits for, since when,
    * and that OpenCode restarted meanwhile.
    */
-  test("migration 47: what a run waits for, empty for every run there is", () => {
+  test("migration 47: what a run waits for, empty for every run there is; one that was told of a compaction is told", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 46))
+    // (their sessions and hosts are not this test's subject)
+    old.run("PRAGMA foreign_keys = OFF")
+    for (const [id, notified, wanted] of [
+      ["works", 0, 0],
+      ["told", 2, 0],
+      ["asked", 0, 1],
+    ])
+      old.run(
+        "INSERT INTO agents (id, session_id, registered_at, last_active, " +
+          "compact_notified, compact_wanted) VALUES (?, ?, 1, 1, ?, ?)",
+        [id, `ses_${id}`, notified, wanted] as any,
+      )
+    for (const [id, state] of [
+      ["told", "running"],
+      ["asked", "running"],
+      ["over", "succeeded"],
+    ])
+      old.run(
+        "INSERT INTO runs (id, job, started_by, state, started_at) " +
+          "VALUES (?, 'job', 'owner', ?, 10)",
+        [id, state] as any,
+      )
     old.run(
       "INSERT INTO runs (id, job, started_by, state, started_at) " +
         "VALUES ('works', 'job', 'owner', 'running', 10)",
@@ -1834,8 +1856,31 @@ describe("store", () => {
     expect(schemaVersion(db)).toBe(47)
     expect(MIGRATIONS.length).toBe(47)
     expect(
-      db.query("SELECT id, waits, waits_at, waits_lost FROM runs").all(),
-    ).toEqual([{ id: "works", waits: null, waits_at: null, waits_lost: null }])
+      db
+        .query(
+          "SELECT id, waits, waits_at, waits_lost, compact_since, " +
+            "compact_fails, cost_told, cost_cap, compact_state FROM runs " +
+            "ORDER BY id",
+        )
+        .all(),
+    ).toEqual(
+      [
+        ["asked", 1],
+        ["over", 0],
+        ["told", 1],
+        ["works", 0],
+      ].map(([id, compact_state]) => ({
+        id,
+        waits: null,
+        waits_at: null,
+        waits_lost: null,
+        compact_since: null,
+        compact_fails: 0,
+        cost_told: 0,
+        cost_cap: null,
+        compact_state,
+      })),
+    )
     db.close()
   })
 

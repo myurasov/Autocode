@@ -47,18 +47,12 @@ import {
 import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
+import { quote } from "./quote.ts"
 
 const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
 const PROMPT_KEPT = 4000
 const MAX_RESULT = 32_000
-
-// A text as a quotation, for a prompt or a notice.
-const quoted = (text: string) =>
-  text
-    .split("\n")
-    .map((l) => `> ${l}`)
-    .join("\n")
 const DEFAULT_TIMEOUT = 3_600_000
 // The most runs of a job that may work at the same time (max_runs).
 const MAX_RUNS = 20
@@ -1055,9 +1049,10 @@ export class Jobs {
   private prompt(run: any, job: any): string {
     const who = this.starter(run)
     const dest = this.dest(run, job)
+    const cap = this.limits(run, job).usd
     const parts = [job.prompt]
     if (run.extra) {
-      parts.push(`Added by ${who}:\n${quoted(String(run.extra))}`)
+      parts.push(`Added by ${who}:\n${quote(String(run.extra))}`)
     }
     if (run.ask_id) {
       const ask = this.d.askText(run.ask_id)
@@ -1066,7 +1061,13 @@ export class Jobs {
     parts.push(
       `— You are the run ${run.id} of job ${job.name}, started by ` +
         "Autocode. End it with autocode_me action=finish result=<your " +
-        `result>; the result goes to ${dest === "owner" ? "the owner" : dest}.`,
+        `result>; the result goes to ${dest === "owner" ? "the owner" : dest}.` +
+        // 1.6.13: it learned of its cap when it was stopped
+        (cap
+          ? ` This run may spend $${cap.toFixed(2)} (run_usd): past that it ` +
+            "is stopped when its turn ends, and counts as failed. Autocode " +
+            "tells you what it has spent as it goes."
+          : ""),
     )
     return parts.join("\n\n")
   }
@@ -1178,12 +1179,15 @@ export class Jobs {
         )?.error
         // 1.6.13: and one that waited for a command of its own
         const waited = !error && this.waitsFor(run) > 0
+        // or for its compaction
+        const held = !error && !waited && run.compact_state === 2
         // (the interrupt is the first try to stop its session: 1.6.6)
         this.fail(
           run,
           `time limit (${formatDuration(limit)})` +
             (error ? `; its last turn failed (${error})` : "") +
-            (waited ? "; it still waited for a command of its own" : ""),
+            (waited ? "; it still waited for a command of its own" : "") +
+            (held ? "; it had ended its turn for a compaction" : ""),
           true,
           waited,
         )
@@ -1321,7 +1325,13 @@ export class Jobs {
     if (!run) return
     const job = this.row(run.job)
     const spent = this.d.spent(agent)
-    this.db.query("UPDATE runs SET cost = ? WHERE id = ?").run(spent, run.id)
+    // its last reply is kept while it works (1.6.13): when the run fails
+    // later, it is not lost
+    this.db
+      .query(
+        "UPDATE runs SET cost = ?, result = COALESCE(?, result) WHERE id = ?",
+      )
+      .run(spent, reply, run.id)
     const cap = this.limits(run, job).usd
     if (cap && spent > cap) {
       this.fail(
@@ -1335,17 +1345,14 @@ export class Jobs {
       return
     }
     /*
-     * 1.6.13: it waits for commands of its own. Its last reply is kept: a
-     * run that did its work and left one running for good fails at its
-     * time limit, and its report must not be lost.
+     * 1.6.13: it goes on, with commands of its own at work or none. (Its
+     * last reply is kept above: a run that did its work and left a command
+     * running for good fails at its time limit.)
      */
     if (commands === null) return
     this.db
-      .query(
-        "UPDATE runs SET waits = ?, waits_at = ?, " +
-          "result = COALESCE(?, result) WHERE id = ?",
-      )
-      .run(commands || null, commands ? this.d.now() : null, reply, run.id)
+      .query("UPDATE runs SET waits = ?, waits_at = ? WHERE id = ?")
+      .run(commands || null, commands ? this.d.now() : null, run.id)
   }
 
   /*
@@ -1881,7 +1888,7 @@ export class Jobs {
 
   // `stopped`: its session was interrupted just now (the time limit)
   // (`waited`, 1.6.13: at its time limit while it waited for a command of
-  // its own; its last reply is its result then, and is told)
+  // its own, which may still run)
   private fail(run: any, reason: string, stopped = false, waited = false) {
     const job = this.row(run.job)
     const cost = this.d.spent(run.id)
@@ -1893,7 +1900,9 @@ export class Jobs {
     const time = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
     const keep = time === 0 && !this.holds(run) ? null : time
     const until = keep ? now + keep : null
-    const last: string | null = waited ? (run.result ?? null) : null
+    // what it said last (1.6.13): it may be the report of a run that was
+    // done and waited, for a command or for its compaction
+    const last: string | null = this.runRow(run.id)?.result ?? null
     this.db
       .query(
         "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
@@ -1917,7 +1926,7 @@ export class Jobs {
           dest,
           `run ${run.id} failed`,
           `It failed: ${reason}. It cost $${cost.toFixed(2)}.${still}` +
-            (last ? ` Its last reply:\n${quoted(last)}` : ""),
+            (last ? ` Its last reply:\n${quote(last)}` : ""),
         )
       } catch {}
     const other = this.takenBy(run)
@@ -1937,7 +1946,12 @@ export class Jobs {
                 "session to keep it, or delete it now on the Jobs page or " +
                 `${by}.`
               : `Its session ${session} is kept for you to look at; delete ` +
-                `it on the Jobs page or ${by}.`) + still,
+                `it on the Jobs page or ${by}.`) +
+        still +
+        (last
+          ? " What it said last is kept as its result (the Jobs page, or " +
+            `autocode job runs ${run.job} --json).`
+          : ""),
     )
     this.end(run, keep === 0, stopped)
   }

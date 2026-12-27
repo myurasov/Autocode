@@ -344,7 +344,8 @@ test("the reference and the README show a prompt's status line, its last line", 
   expect(ref).toContain(
     "| Status line | the server's time in its zone; the agent's context " +
       "and its share of `agent.compact_at`, once a step has reported one; " +
-      "today's spend, and the daily cap where the agent has one.",
+      "today's spend, and the daily cap where the agent has one; for a " +
+      "job's run, what the run spent so far and its own cap (since 1.6.13).",
   )
   expect(ref).toContain(
     'It ends with how an agent gets help: `"autocode_me action=help" ' +
@@ -1899,13 +1900,14 @@ test("the reference and the guide of the one who sets it up say what plugin inst
 test("the reference and the agents' guide say that a run waits for its commands, that finish does not, and how to leave a process behind", () => {
   const ref = flat("reference.md")
   for (const part of [
-    "and, since 1.6.13, a command of the run that still runs.",
+    "and, since 1.6.13, a command of the run that still runs,",
     "**A run that waits for a command** (1.6.13).",
     "**`finish` does not wait.**",
     "`nohup PROGRAM > out.log 2>&1 &`",
     "**When OpenCode restarts meanwhile,** the command ends with it",
     "**It takes the Autocode plugin of 1.6.13** on the run's machine.",
-    "When it only waited for a command of its own, the reason says so",
+    "When it only waited for a command of its own, or for its compaction, " +
+      "the reason says so",
     // the review: who brings OpenCode back, and what a time limit leaves
     "a job's run that waits for a command of its own.",
     "The command itself runs on until the run's session is deleted",
@@ -1923,6 +1925,43 @@ test("the reference and the agents' guide say that a run waits for its commands,
     "a command of yours that still runs there, count as waiting",
     "you may end your turn to wait for a long command",
     "`finish` waits for nothing",
+  ])
+    expect(guide, part).toContain(part)
+})
+
+/*
+ * 1.6.13, its second part (the owner, 2026-12-26: "b", to the fix of a run
+ * that ends its turn for a compaction; "I think autocode misses a way to
+ * set rule priority from cli").
+ */
+test("the reference and the agents' guide say that a run goes on after its compaction, and how the rules are put in order", () => {
+  const ref = flat("reference.md")
+  for (const part of [
+    "and a compaction that the run was told of or asked for.",
+    "**A run and its compaction** (1.6.13).",
+    // its review
+    "**When no compaction comes after all,** the run gets `[autocode] " +
+      "compaction not needed` and goes on",
+    "**When compactions do not help:**",
+    // (the owner, 2026-12-26: "job runs should know about their spending
+    // as they go")
+    "**A run knows what it spent as it goes** (1.6.13).",
+    "at 25, 50, 75 and 90% of the cap; without a cap at $5, and at each " +
+      "doubling",
+    "**What a run said last is kept** when it fails (1.6.13)",
+    "**A note says what a new order takes away.**",
+    "Only that one rule holds, as a whole",
+    "**The order of the rules** (1.6.13).",
+    "autocode settings move 'kaggle:*' --last",
+    "**A warning says when a value does not hold:**",
+    // (the owner, 2026-12-26: a run "receives its cost as 0.00")
+    "for a job's run, what the run spent so far and its own cap",
+  ])
+    expect(ref, part).toContain(part)
+  const guide = flat("autocode.consumer.agent.md")
+  for (const part of [
+    "A compaction does not end the run",
+    "If your work is done, call `finish` with your whole result instead.",
   ])
     expect(guide, part).toContain(part)
 })

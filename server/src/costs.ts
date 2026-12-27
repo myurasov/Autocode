@@ -24,6 +24,7 @@ import {
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
+import { quote } from "./quote.ts"
 import type { SettingsStore } from "./settings-store.ts"
 import { LEARNED_SHARE, type Windows } from "./windows.ts"
 
@@ -111,6 +112,57 @@ export interface CompactAgain {
 export const RESUME_WAIT_MS = 5000
 // The resume prompt's word in a prompt's first line.
 export const RESUME = "resume"
+// The header of a run's note about its cost (1.6.13).
+const RUN_COST = "cost so far"
+const RUN_ON = "Go on with your work."
+/*
+ * A run of a job and its compaction (1.6.13; the owner, 2026-12-26: "b").
+ * What a run says last is its result, and "compaction next" tells it to end
+ * its turn: runs.compact_state holds it open from then on, until a prompt
+ * has brought it on and that turn has ended.
+ */
+const RUN_TOLD = 1 // a compaction comes when its turn ends
+const RUN_HELD = 2 // its turn ended, and it has heard nothing since
+const RUN_SAID = 3 // a prompt went out that says how it goes on, or ends
+// So many times in a row its context was past the threshold again within
+// RUN_HELPED_STEPS steps of a compaction (or of one that failed): no more.
+const RUN_COMPACT_FAILS = 3
+const RUN_HELPED_STEPS = 5
+// The shares of its cap, or the dollars without one (and each doubling), at
+// which a run is told what it spent; from RUN_COST_LATE on, to end in time.
+// Past its cap at each further RUN_COST_PAST of it.
+const RUN_COST_MARKS = [0.25, 0.5, 0.75, 0.9]
+const RUN_COST_LATE = 0.75
+const RUN_COST_PAST = 0.25
+const RUN_COST_FROM = 5
+const RUN_FINISH =
+  "You are a job's run: if your work is done, call autocode_me " +
+  "action=finish with your whole result now, also if you had already given " +
+  "it. Else the run goes on after the compaction."
+const RUN_OVER =
+  "You are a job's run, and what you say last is its result. If nothing is " +
+  "left to do, call autocode_me action=finish with your whole result. While " +
+  "a command or a Subagent of yours still works in the background, end your " +
+  "turn instead: its end brings you back."
+
+interface Run {
+  job: string
+  compact_state: number
+  compact_since: number | null
+  compact_fails: number
+  cost_told: number
+  cost_cap: number | null
+  run_usd: number | null
+  result: string | null
+}
+
+// A run's note about its cost, and what it is told with it.
+interface RunCost {
+  mark: number
+  cap: number
+  header: string
+  text: string
+}
 /*
  * How long after a turn's start said a smaller window for the model an
  * agent has the next start must say it again for it to be taken (1.4.1).
@@ -317,6 +369,100 @@ export class Costs {
       .get(run) as { id: string; cap: number | null } | null
     if (!row) return null
     return { id: row.id, usd: this.runCost(run), run_usd: row.cap ?? null }
+  }
+
+  // The same, of a run that works (1.6.13: the last line of its prompts).
+  runWorking(agent: string) {
+    return this.runOf(agent) ? this.runOwn(agent) : null
+  }
+
+  // The runs with a step that was not looked at for its cost yet.
+  private readonly spending = new Set<string>()
+
+  /*
+   * What a run is to be told of its cost now (1.6.13; the owner, 2026-12-26:
+   * "job runs should know about their spending as they go"): the highest
+   * mark that it passed since it was last told, or that its cap is another
+   * now. Without it a run learned its cost only when it asked, and that it
+   * had a cap when it was stopped. Not between the notice of a compaction
+   * and its turn's end (unless the threshold went up meanwhile): the last
+   * thing it reads then is to end the turn.
+   */
+  runCostDue(agent: string): RunCost | null {
+    const run = this.runOf(agent)
+    if (!run) return null
+    if (run.compact_state === RUN_TOLD && this.compactDue(agent)) return null
+    const own = this.runOwn(agent)
+    if (!own) return null
+    const cap = own.run_usd ?? 0
+    // (worked out, not counted up: a cap may be next to nothing)
+    let mark = 0
+    if (!cap) for (let m = RUN_COST_FROM; m <= own.usd; m *= 2) mark = m
+    else if (own.usd < cap)
+      mark =
+        RUN_COST_MARKS.map((share) => share * cap)
+          .filter((m) => m <= own.usd)
+          .at(-1) ?? 0
+    else {
+      const past = Math.floor((own.usd / cap - 1) / RUN_COST_PAST)
+      mark = cap * (1 + past * RUN_COST_PAST)
+    }
+    const knew = run.cost_cap ?? run.run_usd ?? 0
+    if (cap === knew && mark <= run.cost_told) return null
+    const spent = `This run has spent ${usd(own.usd)}`
+    const parts: string[] = []
+    if (cap !== knew)
+      parts.push(
+        (cap
+          ? `The cap of this run is ${usd(cap)} now`
+          : "This run has no cap any more") +
+          (knew ? ` (it was ${usd(knew)}).` : "."),
+      )
+    if (!cap)
+      parts.push(`${spent} so far${knew ? "" : " (it has no cap)"}.`, RUN_ON)
+    else if (own.usd >= cap)
+      parts.push(
+        `${spent}, past its cap of ${usd(cap)}. Call autocode_me ` +
+          "action=finish with your whole result now, in this turn: if the " +
+          "turn ends without it, the run counts as failed.",
+      )
+    else
+      parts.push(
+        `${spent} of its ${usd(cap)} cap ` +
+          `(${Math.floor((own.usd / cap) * 100 + 1e-6)}%).`,
+        mark >= RUN_COST_LATE * cap
+          ? "Go on with what matters most, and call autocode_me " +
+              "action=finish with your result before the cap: past it the " +
+              "run is stopped when its turn ends, and counts as failed."
+          : "Go on with your work, and plan the rest with that.",
+      )
+    return { mark, cap, header: RUN_COST, text: parts.join(" ") }
+  }
+
+  // The runs whose cost passed a mark; the others are looked at again at
+  // their next step.
+  runsToTell(): string[] {
+    for (const run of [...this.spending])
+      if (!this.runCostDue(run)) this.spending.delete(run)
+    return [...this.spending]
+  }
+
+  // The note goes out; what the run had been told before it, for a note that
+  // does not arrive.
+  runCostTold(agent: string, cost: RunCost): [number, number | null] {
+    const run = this.runOf(agent)
+    this.db
+      .query("UPDATE runs SET cost_told = ?, cost_cap = ? WHERE id = ?")
+      .run(cost.mark, cost.cap, agent)
+    return [run?.cost_told ?? 0, run?.cost_cap ?? null]
+  }
+
+  runCostUntold(agent: string, before: unknown) {
+    if (!Array.isArray(before) || !this.runOf(agent)) return
+    this.db
+      .query("UPDATE runs SET cost_told = ?, cost_cap = ? WHERE id = ?")
+      .run(Number(before[0]) || 0, before[1] ?? null, agent)
+    this.spending.add(agent)
   }
 
   // Of an agent's spend, its runs' (today, in total).
@@ -569,6 +715,7 @@ export class Costs {
     // a run's step: its own spend, and it counts for its bill_to (the owner,
     // 2026-11-09: once, in one row)
     const billTo = this.billTo(agent)
+    if (billTo) this.spending.add(agent)
     if (billTo)
       this.db
         .query(
@@ -657,6 +804,8 @@ export class Costs {
             "ELSE context_limit END WHERE id = ?",
         )
         .run(context, window, window, other ? 1 : 0, took, agent)
+      // 1.6.13: whether a run's last compaction helped
+      this.runMeasured(agent, context)
       // 1.6.4: a step of a turn that was told of its compaction
       this.db
         .query(
@@ -1242,6 +1391,11 @@ export class Costs {
       this.forgetNotice(agent, row)
       return null
     }
+    // 1.6.13: a run that compactions do not help is not told of more
+    if ((this.runOf(agent)?.compact_fails ?? 0) >= RUN_COMPACT_FAILS) {
+      this.forgetNotice(agent, row)
+      return null
+    }
     return {
       context,
       limit,
@@ -1301,7 +1455,10 @@ export class Costs {
    * next, so the agent brings its work to a stable state first. The
    * compaction goes when the turn it starts ends.
    */
-  compactNotice(due: CompactDue): { header: string; text: string } {
+  compactNotice(
+    due: CompactDue,
+    agent: string,
+  ): { header: string; text: string } {
     const n = (x: number) => x.toLocaleString("en-US")
     return {
       header: "compaction next",
@@ -1320,7 +1477,8 @@ export class Costs {
         "what waits for you comes with it. " +
         // 1.6.4
         "If this turn goes on instead, Autocode tells you again, three " +
-        "times, and then compacts the session in the middle of the turn.",
+        "times, and then compacts the session in the middle of the turn." +
+        (this.runOf(agent) ? ` ${RUN_FINISH}` : ""),
     }
   }
 
@@ -1339,7 +1497,10 @@ export class Costs {
    * 1.6.4: the notice again, for a turn that goes on past the threshold
    * (the owner, 2026-12-22: "repeat 3 times, forcefully compact after").
    */
-  compactRepeat(again: CompactAgain): { header: string; text: string } {
+  compactRepeat(
+    again: CompactAgain,
+    agent: string,
+  ): { header: string; text: string } {
     const n = (x: number) => x.toLocaleString("en-US")
     const left = NOTICE_REPEATS - again.n
     return {
@@ -1364,7 +1525,8 @@ export class Costs {
             (again.near
               ? "at your next step"
               : `${NOTICE_STEPS} steps from now`) +
-            ", Autocode compacts the session in the middle of it."),
+            ", Autocode compacts the session in the middle of it.") +
+        (this.runOf(agent) ? ` ${RUN_FINISH}` : ""),
     }
   }
 
@@ -1377,6 +1539,7 @@ export class Costs {
           "WHERE id = ?",
       )
       .run(again + 1, agent)
+    this.runState(agent, RUN_TOLD)
     this.history.record("session.compact.noticed", {
       agent,
       data: {
@@ -1411,6 +1574,11 @@ export class Costs {
       )
       // one the agent asked for has no threshold (compactDue)
       .run(instruction, due.limit === 0 ? 1 : 0, forced ? 1 : 0, agent)
+    this.db
+      .query(
+        "UPDATE runs SET compact_since = 0 WHERE id = ? AND state = 'running'",
+      )
+      .run(agent)
     this.history.record("session.compacted", {
       agent,
       data: {
@@ -1431,6 +1599,10 @@ export class Costs {
       agent,
       ...(forced ? { data: { forced: true } } : {}),
     })
+    // (how a run ends then goes with the prompt: runWord)
+    const run = this.runOf(agent)
+    if (run) this.runState(agent, RUN_HELD)
+    const over = run ? "" : " If nothing is left to do, end your turn."
     try {
       this.notify({
         agent,
@@ -1441,14 +1613,12 @@ export class Costs {
             "the turn went on past its compaction threshold after four " +
             "notices. A summary now stands for the conversation before " +
             "it. Go on with what you were doing: first read the notes you " +
-            "wrote down (the task, where you are, what comes next). If " +
-            "nothing is left to do, end your turn."
+            `wrote down (the task, where you are, what comes next).${over}`
           : "Autocode compacted this session: a summary now stands for the " +
             "conversation before it. If work was planned or in progress, " +
             "carry on with the steps that are left, without waiting to be " +
             "asked: first read the notes you wrote down (the task, where " +
-            "you are, what comes next). If nothing is left to do, end " +
-            "your turn.",
+            `you are, what comes next).${over}`,
       })
     } catch {}
   }
@@ -1535,6 +1705,9 @@ export class Costs {
       .query("SELECT compact_asked, compact_forced FROM agents WHERE id = ?")
       .get(agent) as any
     this.injected(agent)
+    // 1.6.13: a run that ended its turn for it is told, else nothing brings
+    // it on (one whose turn runs goes on by itself)
+    const run = this.runOf(agent)?.compact_state === RUN_HELD
     this.history.record("session.compact.failed", {
       agent,
       data: { error, ...(row?.compact_forced ? { forced: true } : {}) },
@@ -1567,15 +1740,19 @@ export class Costs {
           "more notices. A step that its model refuses as too long is " +
           "recovered by a compaction and a retry (agent.overflow_recovery).",
       })
-    if (!row?.compact_asked) return
+    if (!row?.compact_asked && !run) return
     try {
       this.notify({
         agent,
         subject: "compaction failed",
         text:
           `Autocode could not compact this session (${error}). Nothing ` +
-          "changed. Ask again with autocode_me action=compact if you " +
-          "still want it.",
+          "changed." +
+          (row?.compact_asked
+            ? " Ask again with autocode_me action=compact if you still " +
+              "want it."
+            : "") +
+          (run ? " Go on with your work." : ""),
       })
     } catch {}
   }
@@ -1590,11 +1767,224 @@ export class Costs {
       .all() as { id: string; instruction: string }[]
   }
 
+  // The run of a job that works under this ID (1.6.13).
+  private runOf(agent: string): Run | null {
+    return this.db
+      .query(
+        "SELECT job, compact_state, compact_since, compact_fails, " +
+          "cost_told, cost_cap, run_usd, result FROM runs " +
+          "WHERE id = ? AND state = 'running'",
+      )
+      .get(agent) as Run | null
+  }
+
+  private runState(agent: string, state: number) {
+    this.db
+      .query(
+        "UPDATE runs SET compact_state = ? WHERE id = ? " +
+          "AND state = 'running' AND compact_state != ?",
+      )
+      .run(state, agent, state)
+  }
+
+  /*
+   * A turn of an agent ended: whether it is a run that goes on for its
+   * compaction (1.6.13). `worked`: the turn ended well and was more than a
+   * compaction. (What a prompt said how it goes on stays said when that turn
+   * fails: it is in the conversation.) Through 1.6.12 "State saved" was the
+   * run's result, as nothing else held it open.
+   */
+  runHeld(agent: string, worked: boolean): boolean {
+    const state = this.runOf(agent)?.compact_state
+    if (!state) return false
+    if (worked && state === RUN_TOLD) this.runState(agent, RUN_HELD)
+    return state !== RUN_SAID
+  }
+
+  // The notice of the compaction never reached the run (delivery): nobody
+  // told it to stop, and its reply is its result.
+  runUntold(agent: string) {
+    this.db
+      .query(
+        "UPDATE agents SET compact_notified = 0, compact_steps = 0 " +
+          "WHERE id = ?",
+      )
+      .run(agent)
+    this.runState(agent, 0)
+  }
+
+  // A run was told of a compaction, and it still works in that turn.
+  runTold(agent: string): boolean {
+    return this.runOf(agent)?.compact_state === RUN_TOLD
+  }
+
+  // The first notice of a compaction did not arrive: it was told of nothing.
+  runNotTold(agent: string) {
+    if (this.runTold(agent)) this.runState(agent, 0)
+  }
+
+  // Its session is compacted another way (a blocked reply, a context that is
+  // too long: retries.ts): not the one it was told of, and what a prompt said
+  // how it goes on goes with the conversation, as does a reply that it gave
+  // before (it waits for a command): the retry says both again. The context
+  // measured is the one from before.
+  runRecovers(agent: string) {
+    const run = this.runOf(agent)
+    if (!run) return
+    this.db
+      .query(
+        "UPDATE agents SET context_tokens = NULL, compact_wanted = 0, " +
+          "compact_notified = 0, compact_steps = 0 WHERE id = ?",
+      )
+      .run(agent)
+    this.runNotTold(agent)
+    if (run.result) this.runState(agent, RUN_HELD)
+    else this.runUnsaid(agent)
+  }
+
+  /*
+   * What the first prompt to a run says that ended its turn for a compaction
+   * and has heard nothing since: how it ends, and what it said last, which
+   * the compaction may have taken from it. Not while that is still to come:
+   * the run was told that it goes on after it.
+   */
+  runWord(agent: string): string | null {
+    const run = this.runOf(agent)
+    if (run?.compact_state !== RUN_HELD || this.compactDue(agent)) return null
+    return run.result
+      ? `${RUN_OVER} Your last reply was:\n${quote(run.result)}`
+      : RUN_OVER
+  }
+
+  runSaid(agent: string) {
+    this.runState(agent, RUN_SAID)
+  }
+
+  // That prompt did not arrive, or started no turn: the next one says it.
+  runUnsaid(agent: string) {
+    this.db
+      .query(
+        "UPDATE runs SET compact_state = ? WHERE id = ? " +
+          "AND state = 'running' AND compact_state = ?",
+      )
+      .run(RUN_HELD, agent, RUN_SAID)
+  }
+
+  /*
+   * The runs that ended their turn for a compaction and are at rest, with
+   * nothing on its way that would bring them on: the threshold was raised
+   * meanwhile, the context fell below it, the compaction was interrupted.
+   */
+  runsLeft(): string[] {
+    return (
+      this.db
+        .query(
+          "SELECT r.id FROM runs r " +
+            "JOIN agents a ON a.id = r.id " +
+            "JOIN sessions s ON s.id = a.session_id " +
+            "JOIN hosts h ON h.id = s.host_id " +
+            "WHERE r.state = 'running' AND r.compact_state = ? " +
+            "AND a.compacting = 0 AND a.paused = '' AND a.error IS NULL " +
+            "AND a.cut_at IS NULL AND s.busy = 0 AND h.online = 1 " +
+            "AND NOT EXISTS (SELECT 1 FROM queue q WHERE q.agent_id = r.id)",
+        )
+        .all(RUN_HELD) as { id: string }[]
+    )
+      .map((r) => r.id)
+      .filter((id) => !this.compactDue(id))
+  }
+
+  runGoesOn(agent: string) {
+    try {
+      this.notify({
+        agent,
+        subject: "compaction not needed",
+        text:
+          "Autocode does not compact this session now, though you ended your " +
+          "turn for it. Go on with your work.",
+      })
+    } catch {}
+  }
+
+  /*
+   * The runs whose compaction went out and that are at rest since `after`
+   * ms: OpenCode started none, or restarted before it did. Nothing else
+   * would bring them on. (Not one that the plugin has yet to fetch, or has
+   * just fetched.)
+   */
+  runsUncompacted(after: number): string[] {
+    const before = this.now() - after
+    return (
+      this.db
+        .query(
+          "SELECT a.id FROM agents a " +
+            "JOIN runs r ON r.id = a.id AND r.state = 'running' " +
+            "JOIN sessions s ON s.id = a.session_id " +
+            "JOIN hosts h ON h.id = s.host_id " +
+            "LEFT JOIN instructions i ON i.id = a.compact_instruction " +
+            "WHERE a.compacting > 0 AND s.busy = 0 AND h.online = 1 " +
+            "AND s.idle_since < ? AND (i.id IS NULL OR i.acked_at < ?)",
+        )
+        .all(before, before) as { id: string }[]
+    ).map((r) => r.id)
+  }
+
+  /*
+   * A run's step after a compaction went out: past its threshold again
+   * within RUN_HELPED_STEPS, the compaction did not help (it failed, or what
+   * the run needs to go on is more than that). Three in a row, and it is
+   * compacted no more: it would only save its state for ever.
+   */
+  private runMeasured(agent: string, context: number) {
+    const run = this.runOf(agent)
+    if (!run || run.compact_since === null) return
+    const row = this.db
+      .query("SELECT context_limit FROM agents WHERE id = ?")
+      .get(agent) as { context_limit: number | null }
+    const limit = this.limitOf(agent, row.context_limit).at
+    const past = limit !== null && context > limit
+    const steps = run.compact_since + 1
+    const over = past || steps >= RUN_HELPED_STEPS
+    const fails = past ? run.compact_fails + 1 : over ? 0 : run.compact_fails
+    this.db
+      .query(
+        "UPDATE runs SET compact_since = ?, compact_fails = ? WHERE id = ?",
+      )
+      .run(over ? null : steps, fails, agent)
+    if (!past) return
+    if (fails !== RUN_COMPACT_FAILS) return
+    const title = `Job ${run.job}: a run is compacted no more`
+    this.history.record("session.compact.stopped", {
+      agent,
+      data: { context, limit, times: fails },
+    })
+    if (
+      this.db
+        .query("SELECT 1 FROM inbox WHERE title = ? AND closed_at IS NULL")
+        .get(title)
+    )
+      return
+    const n = (x: number) => x.toLocaleString("en-US")
+    this.inbox.open("alert", {
+      agent,
+      title,
+      body:
+        `Run ${agent} was past its compaction threshold of ${n(limit ?? 0)} ` +
+        `tokens (agent.compact_at) again within ${RUN_HELPED_STEPS} steps ` +
+        `of a compaction, ${fails} times in a row; now with ${n(context)}. ` +
+        "What it needs to go on is more than that, or its compactions fail " +
+        "(History: session.compact.failed). It works on without one. " +
+        "For its job's next runs, set a higher threshold: autocode settings " +
+        `set agent.compact_at VALUE --match '${run.job}:*' --first`,
+    })
+  }
+
   // autocode_me compact: after the current turn.
   wantCompact(agent: string) {
     this.db
       .query("UPDATE agents SET compact_wanted = 1 WHERE id = ?")
       .run(agent)
+    this.runState(agent, RUN_TOLD)
     this.history.record("session.compact.asked", { agent })
   }
 

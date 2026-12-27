@@ -595,6 +595,8 @@ describe('HelpPage', () => {
       // the 1.0.0 pass: the commands the tasks need were not in the table
       'autocode settings set KEY VALUE [--agent ID | --match PATTERN]',
       'autocode settings unset KEY [--agent ID | --match PATTERN]',
+      // 1.6.13 (the owner, 2026-12-26: "a way to set rule priority from cli")
+      'autocode settings move PATTERN --first / --last / --before OTHER',
       'autocode token rotate AGENT',
       'autocode token rotate --admin / --consumer',
       'autocode job cancel RUN [--text WHY]',
@@ -1667,6 +1669,11 @@ describe('HelpPage', () => {
         'command of its own still runs in the background, or while ' +
         "OpenCode's image tool is still making an image for it",
       'A run that calls finish waits for none of these',
+      // (the owner, 2026-12-26: "b")
+      'A run that ends its turn for a compaction goes on after it.',
+      // (the owner, 2026-12-26: "job runs should know about their spending
+      // as they go")
+      'A run knows what it spent as it goes: its first prompt names its cap',
     ])
       expect(section(page, 'jobs')).toContain(part);
     // the owner, 2026-11-17: a registered session's title is its ID
@@ -1796,6 +1803,7 @@ describe('HelpPage', () => {
       'It waits while the agent is paused or offline',
       'autocode_me action=compact',
       '[autocode] compaction failed',
+      '[autocode] compaction not needed',
     ])
       expect(context, part).toContain(part);
     // the daily cap for one agent, in the web UI and with the CLI
@@ -1819,6 +1827,7 @@ describe('HelpPage', () => {
     expect(sees).toContain('[autocode] compaction next');
     expect(sees).toContain('[autocode] compaction done');
     expect(sees).toContain('[autocode] compaction failed');
+    expect(sees).toContain('[autocode] cost so far, during your turn');
     expect(sees).toContain(
       'The three compaction notices are explained under Context and ' +
         'Compaction',
