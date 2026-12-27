@@ -966,6 +966,11 @@ describe("review of 0f", () => {
         reason: "time limit (30m)",
         result: null,
       })
+      const alert = (await owner("GET", "/v1/inbox")).body.items.find(
+        (i: any) => i.title.includes("time limit (30m)"),
+      )
+      expect(alert.body).toContain("is kept")
+      expect(alert.body).not.toContain("may still run")
     })
 
     test("a number that is none is no command at work", async () => {
@@ -1016,6 +1021,26 @@ describe("review of 0f", () => {
       })
     })
 
+    test("another host's OpenCode is new: nothing is said; its own says hello twice before the run is told: cut once, told once", async () => {
+      await begin()
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      const cuts = async () =>
+        (await owner("GET", "/v1/history?kind=turn.cut")).body.history.length
+      await hello(t, "m:other", { active: [], process: { pid: 8, up: 3 } })
+      expect(await cuts()).toBe(0)
+      await hello(t, HOST, { active: [], process: { pid: 9, up: 3 } })
+      expect(await cuts()).toBe(1)
+      t.clock.advance(4000)
+      await hello(t, HOST, { active: [], process: { pid: 9, up: 7 } })
+      expect(await cuts()).toBe(1)
+      // 5 seconds after the first of the two
+      t.clock.advance(1000)
+      expect((await prompts()).length).toBe(1)
+      t.clock.advance(MIN)
+      expect(await prompts()).toEqual([])
+    })
+
     test("the prompt that says so did not arrive, or was taken back by a pause: it comes again", async () => {
       const id = encodeURIComponent(await begin())
       await turn({ reply: "I wait.", commands: 1 })
@@ -1049,6 +1074,64 @@ describe("review of 0f", () => {
       expect(await run()).toMatchObject({
         state: "succeeded",
         result: "Green.",
+      })
+    })
+
+    // The next prompt goes out, and the plugin cannot type it.
+    const failing = async () => {
+      t.server.tick()
+      const [first] = await instructions(t, HOST)
+      await ack(t, HOST, first.id, null, false)
+      t.server.tick()
+      return first.payload.text as string
+    }
+    test("the prompt of a run's plain cut turn did not arrive: it comes again as what it was", async () => {
+      await begin()
+      await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])
+      await hello(t, HOST, { active: [], process: { pid: 8, up: 3 } })
+      t.clock.advance(6000)
+      expect(await failing()).toContain("Your last turn was cut off")
+      t.clock.advance(2 * MIN)
+      const [again] = await prompts()
+      expect(again).toContain("Your last turn was cut off")
+      await turn({ reply: "Done." })
+      expect((await run()).state).toBe("succeeded")
+    })
+
+    test("the prompt did not arrive, and it had started another command: that one still counts once it was told", async () => {
+      await begin({ timeout: "30m" })
+      await turn({ reply: "I wait.", commands: 1 })
+      t.clock.advance(MIN)
+      await hello(t, HOST, {
+        active: ["ses_run1"],
+        process: { pid: 8, up: 3 },
+      })
+      t.clock.advance(MIN)
+      await report(t, HOST, [
+        {
+          type: "turn.ended",
+          session: "ses_run1",
+          outcome: "succeeded",
+          reply: "Another one runs, I wait.",
+          commands: 1,
+        },
+      ])
+      expect(await failing()).toContain(LOST)
+      t.clock.advance(2 * MIN)
+      expect((await prompts()).join("\n")).toContain(LOST)
+      await interrupted()
+      t.clock.advance(MIN)
+      await hello(t, HOST, { active: [], process: { pid: 9, up: 3 } })
+      t.clock.advance(6000)
+      expect((await prompts()).join("\n")).toContain(LOST)
+      // told of both: it waits for none any more
+      await interrupted()
+      t.clock.advance(31 * MIN)
+      await sent()
+      expect(await run()).toMatchObject({
+        state: "failed",
+        reason: "time limit (30m)",
+        result: null,
       })
     })
 

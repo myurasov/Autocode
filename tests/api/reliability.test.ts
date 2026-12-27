@@ -600,6 +600,36 @@ describe("resume", () => {
     expect(await prompts()).toEqual({})
   })
 
+  test("only a resume prompt comes again as one, and only in its own session", async () => {
+    // a message's prompt fails: the message comes again, and no more
+    await owner("POST", "/v1/messages", {
+      to: "team:a",
+      subject: "s",
+      text: "Look here.",
+    })
+    t.server.tick()
+    const [message] = await instructions(t, HOST)
+    await ack(t, HOST, message.id, null, false)
+    t.server.tick()
+    t.clock.advance(5 * MIN)
+    const again = (await prompts()).ses_a
+    expect(again).toContain("Look here.")
+    expect(again).not.toContain("was cut off")
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    // the agent is in another session before the failure is heard
+    await hello(t, HOST, { active: [] })
+    t.clock.advance(5000)
+    t.server.tick()
+    const [first] = await instructions(t, HOST)
+    expect(first.payload.resume).toBe(true)
+    await owner("DELETE", "/v1/agents/team:a")
+    await registered(t, HOST, "ses_new", "team:a")
+    await ack(t, HOST, first.id, null, false)
+    t.server.tick()
+    t.clock.advance(5 * MIN)
+    expect(JSON.stringify(await prompts())).not.toContain("was cut off")
+  })
+
   test("a session that was idle is not resumed", async () => {
     await hello(t, HOST, { active: [] })
     expect(await prompts()).toEqual({})
