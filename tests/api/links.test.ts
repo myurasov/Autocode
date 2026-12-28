@@ -19,6 +19,7 @@ import {
   hello,
   instructions,
   registered,
+  report,
   type TestServer,
   testServer,
 } from "../helpers/server.ts"
@@ -1245,4 +1246,143 @@ test("two servers, each with the other's agents: nothing crosses without a link"
   expect(await waiting(B, b)).toEqual([])
   // the wait helper is here for the tests above
   expect(await until(async () => true)).toBe(true)
+})
+
+/*
+ * Buffered messages and reply deadlines over a link (1.7.0): the receiver's
+ * server keeps and reminds, the sender's watches the hour.
+ */
+describe("not urgent, and an answer by a set time", () => {
+  // what a server's folder is sent now
+  const prompted = async (t: TestServer) => {
+    t.server.tick()
+    const out = await instructions(t, HOST)
+    for (const i of out) await ack(t, HOST, i.id, { ok: true })
+    const prompts = out.filter((i) => i.type === "inject")
+    // (each starts a turn, which ends)
+    for (const { payload } of prompts)
+      for (const event of [
+        { type: "turn.started", session: payload.session },
+        {
+          type: "turn.ended",
+          session: payload.session,
+          outcome: "succeeded",
+        },
+      ])
+        await report(t, HOST, [event])
+    return prompts.map((i) => String(i.payload.text))
+  }
+  const quiet = async () => {
+    for (const t of [A, B]) {
+      await admin(t, "PATCH", "/v1/settings", {
+        server: { "agent.min_interval": "1s" },
+      })
+      await prompted(t)
+    }
+    clock.advance(5000)
+  }
+
+  test("a buffered one is kept where its receiver is; its rule by sender works across the link", async () => {
+    await linked()
+    await quiet()
+    expect(
+      (await send(A, a, "ci-b/lab:b", "One.", { buffer: true })).status,
+    ).toBe(201)
+    await tick(A)
+    expect((await waiting(B, b))[0]).toMatchObject({ buffered: true })
+    expect(await prompted(B)).toEqual([])
+    clock.advance(10 * 60_000)
+    expect((await prompted(B))[0]).toStartWith("[autocode] 1 buffered message")
+    await admin(B, "PATCH", "/v1/settings", {
+      server: { "agent.buffer_from": "ci-a/*" },
+    })
+    await send(A, a, "ci-b/lab:b", "Two.")
+    await send(A, a, "ci-b/lab:b", "Three.", { buffer: false })
+    await tick(A)
+    expect(
+      (await waiting(B, b))
+        .filter((m) => m.from === "ci-a/team:a")
+        .map((m) => !!m.buffered),
+    ).toEqual([true, false])
+  })
+
+  test("the sender is told by its own server; the other one says the hour and reminds", async () => {
+    await linked()
+    await quiet()
+    const id = (
+      await send(A, a, "ci-b/lab:b", "Ready?", {
+        answer_by: "40m",
+        remind: true,
+      })
+    ).body.messages[0].id as string
+    await tick(A)
+    expect((await prompted(B))[0]).toContain(", answer by ")
+    clock.advance(31 * 60_000)
+    expect((await prompted(B)).join()).toContain("[autocode] answer due ")
+    expect(await prompted(A)).toEqual([])
+    clock.advance(10 * 60_000)
+    expect((await prompted(A)).join()).toContain(
+      "[autocode] no answer from ci-b/lab:b",
+    )
+    expect(await prompted(B)).toEqual([])
+    // with an answer: nothing
+    const two = (
+      await send(A, a, "ci-b/lab:b", "Ready now?", { answer_by: "40m" })
+    ).body.messages[0].id as string
+    await tick(A)
+    await prompted(B)
+    await send(B, b, "ci-a/team:a", "Yes.", { reply_to: two })
+    await tick(B)
+    clock.advance(60 * 60_000)
+    const heard = (await prompted(A)).join()
+    expect(heard).toContain("> Yes.")
+    expect(heard).not.toContain("no answer")
+    expect(id).not.toBe(two)
+  })
+
+  test("a server from before 1.7.0 gets it without what it does not know", async () => {
+    await linked()
+    const got: any[] = []
+    const old = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const path = new URL(req.url).pathname
+        if (path === "/v1/links/messages") {
+          const m = ((await req.json()) as any).message
+          got.push(m)
+          const extra = Object.keys(m).find((k) =>
+            ["buffer", "answer_by", "remind"].includes(k),
+          )
+          if (extra)
+            return Response.json(
+              {
+                error: {
+                  code: "bad_request",
+                  message: `unknown field ${extra}`,
+                },
+              },
+              { status: 400 },
+            )
+          return Response.json({ id: m.id, to: m.to }, { status: 201 })
+        }
+        return fetch(B.url + path, { headers: req.headers })
+      },
+    })
+    try {
+      await admin(A, "DELETE", "/v1/links/ci-b")
+      expect(
+        (await link(A, "ci-b", `http://127.0.0.1:${old.port}`)).status,
+      ).toBe(201)
+      const res = await send(A, a, "ci-b/lab:b", "One.", { buffer: true })
+      expect(res.status).toBe(201)
+      await tick(A)
+      expect(got.map((m) => m.buffer)).toEqual([true, undefined])
+      expect(await seen(A, res.body.messages[0].id)).toMatchObject({
+        state: "processed",
+        processed_via: "link",
+      })
+    } finally {
+      old.stop(true)
+    }
+  })
 })

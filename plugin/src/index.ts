@@ -99,7 +99,7 @@ import {
   type WakeInput,
 } from "./tools.ts"
 import { Outside, type Ping, pingEvent } from "./usage.ts"
-import { waitInCalls } from "./waits.ts"
+import { readCall, waitInCalls } from "./waits.ts"
 
 type Ctx = any
 
@@ -1227,14 +1227,18 @@ export default {
             waitInCalls({
               seconds: Number(body.wait),
               most: () => maxToolWait(sessionID),
-              ask: (seconds) =>
-                callAs(
-                  sessionID,
-                  "POST",
-                  "/v1/me/messages/read",
-                  { ...body, wait: seconds },
-                  (seconds + 15) * 1000,
-                  signal,
+              ask: (seconds, more) =>
+                readCall(
+                  (field) =>
+                    callAs(
+                      sessionID,
+                      "POST",
+                      "/v1/me/messages/read",
+                      { ...body, wait: seconds, ...field },
+                      (seconds + 15) * 1000,
+                      signal,
+                    ),
+                  more,
                 ),
               // (1.6.5: or the server ended it for what is on its way
               // into the turn)

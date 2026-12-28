@@ -13,6 +13,7 @@
  */
 
 import {
+  formatDuration,
   JOB_SETTINGS,
   jobChangeLine,
   jobSettingName,
@@ -550,8 +551,15 @@ export async function runMe(
       if (me.waiting !== undefined)
         lines.push(
           me.waiting
-            ? `Messages waiting: ${me.waiting}. See autocode_message list ` +
-                "or read."
+            ? `Messages waiting: ${me.waiting}` +
+                (me.kept
+                  ? ` (${me.kept === me.waiting ? "all" : me.kept} not ` +
+                    "urgent: they come " +
+                    (Date.parse(me.kept_until) > c.now
+                      ? `by ${localTime(Date.parse(me.kept_until), c.tz)})`
+                      : "after this turn)")
+                  : "") +
+                ". See autocode_message list or read."
             : "Messages waiting: none.",
         )
       // spend today and in total, the cap and what is left, the context and
@@ -564,6 +572,7 @@ export async function runMe(
           ...runLines(me.cost),
         )
       lines.push(...startedLine(me.runs_started))
+      lines.push(...answerLines(me.answers, c))
       // open questions, permissions and approvals (tier 0d)
       if (me.asks?.length)
         lines.push(
@@ -900,6 +909,10 @@ export interface MessageInput {
   seconds?: number
   // to the owner: it needs no answer (1.1.0)
   report?: boolean
+  buffer?: boolean
+  answer_by?: string
+  remind?: boolean
+  replaces?: string
 }
 
 export const MESSAGE_TOOL = {
@@ -910,15 +923,18 @@ export const MESSAGE_TOOL = {
     "prompt. Actions: send (to: an agent ID, a pattern like team:*, a comma " +
     "list, owner, or SERVER/AGENT for an agent of a linked server; subject; " +
     "text; reply_to; report: true for one to the owner that needs no " +
-    "answer), list (what waits for you; from, reply_to), read (take what " +
-    "waits now, whole: id, from, reply_to; then it is not injected), wait " +
-    "(read that waits for a message: seconds, up to agent.max_tool_wait; " +
-    "costs no tokens), answer (id, text: answer a question, permission or " +
-    "approval another agent sent you), escalate (id, text: say why you " +
+    "answer; buffer: true for one that is not urgent; answer_by: when you " +
+    "want an answer, remind; replaces), list (what waits for you; from, " +
+    "reply_to), read (take what waits now, whole: id, from, reply_to; then " +
+    "it is not injected), wait (read that waits for a message: seconds, up " +
+    "to agent.max_tool_wait; costs no tokens), answer (id, text: answer a " +
+    "question, permission or approval another agent sent you), escalate " +
+    "(id, text: say why you " +
     "cannot; the owner takes it), close (id, text: close what you put in the " +
     "owner's Inbox once it no longer matters, as when the owner answered in " +
     "the session: a message or report you sent, or an approval you asked " +
-    "for; text: why, required).",
+    "for; or take back a message to an agent that still waits, or stop " +
+    "waiting for its answer; text: why, required).",
   input: {
     type: "object",
     properties: {
@@ -952,8 +968,8 @@ export const MESSAGE_TOOL = {
         type: "string",
         description:
           "read, wait: one message's ID; answer, escalate: the ask's ID; " +
-          "close: the ID of a message you sent to the owner, or of an " +
-          "approval you asked for",
+          "close: the ID of a message you sent, or of an approval you " +
+          "asked for",
       },
       from: {
         type: "string",
@@ -971,6 +987,33 @@ export const MESSAGE_TOOL = {
           "send to owner: true when the message needs no answer or " +
           "decision (what you did or found): the owner's Inbox files it " +
           "as a report",
+      },
+      buffer: {
+        type: "boolean",
+        description:
+          "send to an agent: true when it is not urgent: it is kept and " +
+          "comes with others, in one prompt (within 10 minutes unless the " +
+          "receiver's setting is another), which saves the receiver a " +
+          "turn; false: urgent, also where the receiver buffers yours",
+      },
+      answer_by: {
+        type: "string",
+        description:
+          "send: when you need an answer: 22:30, 2026-12-28 09:00 or 40m; " +
+          "without one by then you are told once",
+      },
+      remind: {
+        type: "boolean",
+        description:
+          "send with answer_by: true to remind the receiver once, shortly " +
+          "before",
+      },
+      replaces: {
+        type: "string",
+        description:
+          "send: the ID of an earlier message of yours to the same agent " +
+          "that this one stands for: that one is taken back if it still " +
+          "waits",
       },
     },
     required: ["action"],
@@ -1284,6 +1327,34 @@ const RUNS_SHOWN = 12
 const RUNS_AT_WORK_SHOWN = 50
 // How many of the runs at work that it started of others' jobs it names.
 const STARTED_SHOWN = 20
+
+// The answers it waits for by a set time, and those that others wait for
+// from it (1.7.0).
+function answerLines(answers: any, c: Clock): string[] {
+  const line = (a: any, who: string) =>
+    `${a.id} ${who}${a.subject ? ` ("${a.subject}")` : ""} by ` +
+    localTime(Date.parse(a.by), c.tz)
+  const mine: any[] = answers?.mine ?? []
+  const others: any[] = answers?.others ?? []
+  return [
+    ...(mine.length
+      ? [
+          `Answers you wait for: ${mine
+            .map((a) => line(a, `to ${a.to}`))
+            .join("; ")}. One that you need no more: autocode_message ` +
+            "action=close id=ID.",
+        ]
+      : []),
+    ...(others.length
+      ? [
+          `Others wait for your answer: ${others
+            .map((a) => line(a, `from ${sender(a.from)}`))
+            .join("; ")}. Answer with autocode_message action=send ` +
+            "reply_to=ID.",
+        ]
+      : []),
+  ]
+}
 
 // A run's own session (1.4.3): what the run spent so far, and its cap.
 // Its steps count for its payer: its own spend above shows none of them.
@@ -1618,8 +1689,18 @@ function messageHead(m: any): string {
   return (
     `${m.id} from ${sender(m.from)}` +
     (m.subject ? `, subject "${m.subject}"` : "") +
-    (m.reply_to ? `, in reply to ${m.reply_to}` : "")
+    (m.reply_to ? `, in reply to ${m.reply_to}` : "") +
+    // 1.7.0
+    (m.buffered ? `, sent ${ago(m.created_at)}, not urgent` : "") +
+    (m.answer_by
+      ? `, answer wanted ${fromNow(Date.parse(m.answer_by), Date.now())}`
+      : "")
   )
+}
+
+const ago = (iso: string) => {
+  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000)
+  return `${formatDuration(Math.max(1, minutes) * 60_000)} ago`
 }
 
 // The messages read returned, whole and quoted, and how many more wait.
@@ -1691,6 +1772,11 @@ export async function runMessage(
         text: input.text,
         // to the owner, needing no answer (1.1.0)
         ...(input.report === true ? { report: true } : {}),
+        // 1.7.0: not urgent, an answer by a set time, in an earlier one's place
+        ...(typeof input.buffer === "boolean" ? { buffer: input.buffer } : {}),
+        ...(input.answer_by ? { answer_by: input.answer_by } : {}),
+        ...(input.remind === true ? { remind: true } : {}),
+        ...(input.replaces ? { replaces: input.replaces } : {}),
       })
       const ids = res.messages.map((m: any) => m.id).join(", ")
       const skipped: string[] = res.skipped ?? []
@@ -1703,15 +1789,48 @@ export async function runMessage(
        * that was not reached, and what was not sent, each with its reason.
        */
       const waits: any[] = res.waiting ?? []
-      const tz = waits.length
-        ? clockOf(await call("GET", "/v1/me")).tz
-        : undefined
+      const copies: any[] = res.messages
+      const kept = copies.filter((m) => m.kept_until)
+      const until = copies.find((m) => m.answer_by)?.answer_by
+      const tz =
+        waits.length || kept.length || until
+          ? clockOf(await call("GET", "/v1/me")).tz
+          : undefined
+      const hour = (iso: string) => localTime(Date.parse(iso), tz!)
+      const more =
+        (kept.length
+          ? ` Kept as not urgent${
+              kept.length < copies.length
+                ? ` for ${kept.map((m) => m.to).join(", ")}`
+                : ""
+            }: it comes with others, by ${hour(
+              kept
+                .map((m) => m.kept_until)
+                .sort()
+                .at(-1),
+            )}, or after a turn that runs then.`
+          : "") +
+        (until
+          ? ` Without an answer (a message with reply_to) by ${hour(until)} ` +
+            "you are told."
+          : "") +
+        (res.replaced
+          ? res.replaced.taken_back
+            ? ` ${res.replaced.id} is taken back.`
+            : ` ${res.replaced.id} ${
+                res.replaced.state === "dropped"
+                  ? "was taken back or dropped before."
+                  : res.replaced.state === "queued"
+                    ? "is on its way already: it stays."
+                    : "was delivered already: it stays."
+              }`
+          : "")
       const waiting = waits
         .map(
           (w) =>
             ` Waiting: ${w.id} to ${w.to} is not handed over yet ` +
             `(${w.reason}); Autocode keeps trying until ` +
-            `${localTime(Date.parse(w.until), tz!)} and tells you if it ` +
+            `${hour(w.until)} and tells you if it ` +
             "gives up.",
         )
         .join("")
@@ -1719,6 +1838,7 @@ export async function runMessage(
       return (
         `Sent to ${res.recipients.join(", ")} (${ids})` +
         (input.report === true ? ", as a report." : ".") +
+        more +
         (skipped.length
           ? ` Skipped (not registered): ${skipped.join(", ")}.`
           : "") +
@@ -1817,14 +1937,30 @@ async function closeOwn(
 ): Promise<string> {
   if (!id)
     return (
-      "error: close needs the id of a message you sent to the owner, or " +
-      "of an approval you asked for"
+      "error: close needs the id of a message you sent, or of an approval " +
+      "you asked for"
     )
   // the owner reads it in History: there must be one
   if (!why?.trim())
     return "error: close needs text: why it no longer matters, in a line"
   const res = await call("POST", "/v1/me/inbox/close", { id, text: why })
+  // one to an agent (1.7.0): taken back, or its answer waited for no more
+  if (res.message)
+    return res.taken_back
+      ? `Took back ${id}: ${res.message.to} does not get it.`
+      : `You wait no more for an answer to ${id}; ` +
+          (res.message.state === "dropped"
+            ? `it was dropped before ${res.message.to} got it.`
+            : res.message.state === "queued"
+              ? `it is on its way to ${res.message.to}.`
+              : `${res.message.to} has the message.`)
   const item = res.item
+  // (the owner had closed it: 1.7.0)
+  if (item.deadline_ended)
+    return (
+      `You wait no more for an answer to ${item.message_id ?? item.id}; the ` +
+      "owner had closed it."
+    )
   // a job or a wake it asked to set never made it wait
   if (item.kind === "approval" && item.job)
     return (

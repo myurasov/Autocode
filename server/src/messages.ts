@@ -18,6 +18,7 @@ import type { Database } from "bun:sqlite"
 import {
   AutocodeError,
   addressOf,
+  buffersFrom,
   checkId,
   isReservedId,
   matchesGlob,
@@ -26,6 +27,7 @@ import {
   parseAddress,
   parsePattern,
 } from "@autocode/shared"
+import type { Answers } from "./answers.ts"
 import type { History } from "./history.ts"
 import {
   type HandOver,
@@ -61,6 +63,8 @@ export interface Linked {
   // a copy that waits is handed over now, if its link is free: how its
   // first try went, by `deadline` (real time) at the latest
   send(server: string, id: string, deadline: number): Promise<HandOver>
+  // a copy that waits, and is not on its way now, waits no more
+  withdraw(id: string): boolean
   overLimit(server: string): boolean
 }
 
@@ -99,7 +103,22 @@ export interface MessageView {
   processed_at: string | null
   processed_via: ProcessedVia | null
   report: boolean
+  // not urgent (1.7.0)
+  buffered?: true
+  // when its sender wants an answer, while none has come (1.7.0)
+  answer_by?: string
   text?: string
+}
+
+// What a send says beside its text and its recipients.
+interface Fields {
+  subject: string
+  content: string
+  replyTo: string | null
+  // not urgent, urgent, or as the receiver's rule has it (1.7.0)
+  buffer?: boolean
+  answerBy: number | null
+  remind: boolean
 }
 
 export function messageView(row: any, body = false): MessageView {
@@ -117,6 +136,13 @@ export function messageView(row: any, body = false): MessageView {
     processed_via: row.processed_via ?? null,
     // to the owner, marked as a report: it needs no answer (1.1.0)
     report: !!row.report,
+    // (one for a linked server's agent is kept there, if at all)
+    ...(row.buffered > 0 && !parseAddress(row.to_id)
+      ? { buffered: true as const }
+      : {}),
+    ...(row.answer_by && !row.answer_done
+      ? { answer_by: iso(row.answer_by)! }
+      : {}),
     ...(body ? { text: row.body } : {}),
   }
 }
@@ -147,6 +173,15 @@ const SAID_GRACE_MS = 2000
 // One whose delivery was never reported goes after a day.
 const ON_WAY_KEPT_MS = 24 * 60 * 60_000
 
+// A send's copy for one of this server's recipients, as its answer has it.
+interface Copy {
+  id: string
+  to: string
+  // not urgent: it comes by then (1.7.0)
+  kept_until?: string
+  answer_by?: string
+}
+
 export class Messages {
   // Calls waiting for an agent's messages (its wait), by agent.
   private readonly waiters = new Map<string, Set<() => void>>()
@@ -170,7 +205,53 @@ export class Messages {
     private readonly announce: (agent: string, message: string) => void,
     private readonly inbox: () => Inbox,
     private readonly links: () => Linked,
+    private readonly answers: () => Answers,
+    // how the receiver takes messages that are not urgent (1.7.0): how long
+    // they are kept at most, and whose are
+    private readonly buffer: (agent: string) => { every: number; from: string },
   ) {}
+
+  /*
+   * Whether a message to an agent is kept for a while (1.7.0): marked as
+   * not urgent, or by the receiver's rule for its sender. Not one that wants
+   * an answer by a set time, nor the answer that is waited for, whatever
+   * it says.
+   */
+  private keeps(to: string, from: string, f: Fields): boolean {
+    if (to === "owner" || parseAddress(to) || f.answerBy) return false
+    const answer = this.answers().isAnswer(f.replyTo, from, to)
+    if (answer === "open") return false
+    const { every, from: rule } = this.buffer(to)
+    if (every <= 0) return false
+    if (f.buffer !== undefined) return f.buffer
+    // (nor is a further or a late answer kept by the rule)
+    return !answer && from !== "owner" && buffersFrom(rule, from)
+  }
+
+  // What a message's head says of the answer it asks for.
+  deadline(row: any): string {
+    return this.answers().head(row)
+  }
+
+  // An agent waits for no answer to a message of its own any more; whether
+  // it did.
+  waitsNoMore(message: string): boolean {
+    return this.answers().end(message)
+  }
+
+  // What an agent has of them, and when they come at the latest.
+  kept(agent: string): { n: number; until: number } | null {
+    const row = this.db
+      .query(
+        "SELECT COUNT(*) AS n, MIN(m.created_at) AS at FROM queue q " +
+          "JOIN messages m ON m.id = q.message_id " +
+          "WHERE q.agent_id = ? AND q.later = 1",
+      )
+      .get(agent) as { n: number; at: number | null }
+    return row.n
+      ? { n: row.n, until: row.at! + this.buffer(agent).every }
+      : null
+  }
 
   private registered(): string[] {
     return (
@@ -271,9 +352,29 @@ export class Messages {
   private fields(from: string, body: any) {
     if (!body || typeof body !== "object")
       throw new AutocodeError("bad_request", "the body must be an object")
-    onlyFields(body, ["to", "subject", "text", "reply_to", "report"])
-    if (body.report !== undefined && typeof body.report !== "boolean")
-      throw new AutocodeError("bad_request", "report is true or false")
+    onlyFields(body, [
+      "to",
+      "subject",
+      "text",
+      "reply_to",
+      "report",
+      "buffer",
+      "answer_by",
+      "remind",
+      "replaces",
+    ])
+    for (const flag of ["report", "buffer", "remind"])
+      if (body[flag] !== undefined && typeof body[flag] !== "boolean")
+        throw new AutocodeError("bad_request", `${flag} is true or false`)
+    const answerBy = this.answers().parse(body.answer_by)
+    if (answerBy && body.buffer)
+      throw new AutocodeError(
+        "bad_request",
+        "a message that wants an answer by a set time is urgent: buffer does " +
+          "not go with answer_by",
+      )
+    if (body.remind && !answerBy)
+      throw new AutocodeError("bad_request", "remind goes with answer_by")
     const { subject, content } = this.content(body.subject, body.text)
     let replyTo: string | null = null
     if (body.reply_to !== undefined && body.reply_to !== null) {
@@ -293,7 +394,15 @@ export class Messages {
         throw new AutocodeError("no_message", `no message ${replyTo}`, 404)
     }
     // a report (1.1.0) is the owner's copy: it needs no answer
-    return { subject, content, replyTo, report: body.report === true }
+    return {
+      subject,
+      content,
+      replyTo,
+      report: body.report === true,
+      buffer: body.buffer as boolean | undefined,
+      answerBy,
+      remind: body.remind === true,
+    }
   }
 
   private static readonly REPORT =
@@ -302,22 +411,23 @@ export class Messages {
   // A send's copies for this server's recipients: stored and announced.
   private copies(
     from: string,
-    f: { subject: string; content: string; replyTo: string | null },
+    f: Fields,
     report: boolean,
     to: string[],
     sendId: string,
     toSpec: string,
-  ): { id: string; to: string }[] {
+  ): Copy[] {
     const now = this.now()
     const insert = this.db.prepare(
       `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
-         reply_to, body, size, created_at, report)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_to, body, size, created_at, report, buffered, answer_by, remind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    const messages: { id: string; to: string }[] = []
+    const messages: Copy[] = []
     this.db.transaction(() => {
       for (const recipient of to) {
         const id = randomId("m_")
+        const keep = this.keeps(recipient, from, f)
         insert.run(
           id,
           sendId,
@@ -330,9 +440,19 @@ export class Messages {
           f.content.length,
           now,
           report && recipient === "owner" ? 1 : 0,
+          keep ? 1 : 0,
+          f.answerBy,
+          f.remind ? 1 : 0,
         )
-        messages.push({ id, to: recipient })
+        messages.push({
+          id,
+          to: recipient,
+          ...(f.answerBy ? { answer_by: iso(f.answerBy)! } : {}),
+        })
       }
+      if (f.replyTo)
+        for (const m of messages)
+          this.answers().answered(f.replyTo, from, m.to, m.id)
     })()
     for (const m of messages) {
       // the owner's copy is read once its inbox item is answered or closed
@@ -349,9 +469,112 @@ export class Messages {
       else {
         this.announce(m.to, m.id)
         this.wake(m.to)
+        // (with those that are kept already: when they come at the latest)
+        const kept = this.row(m.id).buffered && this.kept(m.to)
+        if (kept) m.kept_until = iso(kept.until)!
       }
     }
     return messages
+  }
+
+  // A message that the agent (or the owner) sent, by its ID.
+  private own(from: string, id: unknown): any {
+    const own = ownIds(this.db, from)
+    const row =
+      typeof id === "string"
+        ? this.db
+            .query(
+              "SELECT * FROM messages WHERE id = ? " +
+                `AND from_id IN (${own.map(() => "?").join(", ")})`,
+            )
+            .get(id, ...own)
+        : null
+    if (!row)
+      throw new AutocodeError("no_message", `no message ${id} of yours`, 404)
+    return row
+  }
+
+  /*
+   * One of the sender's own messages that still waits here for its receiver,
+   * or for its link, is dropped (1.7.0). false: it was delivered, or it is on
+   * its way to another server now.
+   */
+  private drop(row: any, by: string, why: string): boolean {
+    if (row.to_id === "owner") return false
+    if (parseAddress(row.to_id) && !this.links().withdraw(row.id)) return false
+    const done =
+      this.db
+        .query(
+          "UPDATE messages SET state = 'dropped' " +
+            "WHERE id = ? AND state = 'queued'",
+        )
+        .run(row.id).changes > 0
+    if (!done) return false
+    this.db.query("DELETE FROM queue WHERE message_id = ?").run(row.id)
+    this.answers().unanswered(row)
+    this.history.record("message.dropped", {
+      agent: row.to_id,
+      data: { id: row.id, from: row.from_id, by, why },
+    })
+    return true
+  }
+
+  /*
+   * The sender's close of a message to an agent (1.7.0): one that still
+   * waits is taken back; with one that was delivered, the wait for its
+   * answer ends. null: no message of that ID from it to an agent.
+   */
+  takeBack(from: string, id: string, why: string) {
+    let row: any
+    try {
+      row = this.own(from, id)
+    } catch {
+      return null
+    }
+    // (an item of the Inbox, which ends it too: Inbox.closeOwn)
+    if (row.to_id === "owner") return null
+    const taken = this.drop(row, from, why)
+    const ended = this.answers().end(id)
+    if (!taken && !ended)
+      throw new AutocodeError(
+        "closed",
+        row.state === "dropped"
+          ? `${id} was taken back or dropped already`
+          : row.state === "queued"
+            ? `${id} is on its way to ${row.to_id} right now`
+            : `${id} was delivered to ${row.to_id} already, and no answer ` +
+              "to it is waited for",
+        409,
+      )
+    return {
+      message: messageView(this.row(id)),
+      taken_back: taken,
+      ...(ended ? { deadline_ended: true } : {}),
+    }
+  }
+
+  // A send in place of an earlier one (1.7.0): that one, to the same agent,
+  // and nothing of it is waited for any more.
+  private replaced(from: string, id: unknown, to: string[], spec: string) {
+    if (id === undefined || id === null) return undefined
+    const row = this.own(from, id)
+    if (to.length !== 1 || spec.includes("*") || spec.includes(","))
+      throw new AutocodeError(
+        "bad_request",
+        "replaces goes with a message to one agent",
+      )
+    if (!ownIds(this.db, to[0]!).includes(row.to_id))
+      throw new AutocodeError(
+        "bad_request",
+        `${row.id} went to ${row.to_id}: replaces goes with a message to it`,
+      )
+    const taken = this.drop(row, from, "replaced by its sender")
+    this.answers().end(row.id)
+    return {
+      id: row.id as string,
+      taken_back: taken,
+      ...(taken ? {} : { state: this.row(row.id).state as string }),
+    }
   }
 
   send(from: string, body: any) {
@@ -361,6 +584,7 @@ export class Messages {
       throw new AutocodeError("bad_request", Messages.REPORT)
     const sendId = randomId("s_")
     const toSpec = Array.isArray(body.to) ? body.to.join(",") : String(body.to)
+    const replaced = this.replaced(from, body.replaces, to, toSpec)
     const messages = this.copies(from, f, f.report, to, sendId, toSpec)
     this.history.record("message.sent", {
       agent: from === "owner" ? null : from,
@@ -377,6 +601,7 @@ export class Messages {
       recipients: to,
       skipped,
       messages,
+      ...(replaced ? { replaced } : {}),
       // old IDs that forwarded to renamed agents (1.1.0)
       ...(Object.keys(renamed).length ? { renamed } : {}),
     }
@@ -425,6 +650,11 @@ export class Messages {
           : body,
       )
     const f = this.fields(from, body)
+    if (body.replaces !== undefined && body.replaces !== null)
+      throw new AutocodeError(
+        "bad_request",
+        "replaces goes with a message to one agent of this server",
+      )
     if (from === "owner")
       throw new AutocodeError(
         "bad_request",
@@ -471,8 +701,8 @@ export class Messages {
     const deadline = Date.now() + SEND_WAIT_MS
     const insert = this.db.prepare(
       `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
-         reply_to, body, size, state, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`,
+         reply_to, body, size, state, created_at, buffered, answer_by, remind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
     )
     type Outcome =
       | { r: (typeof remote)[number]; refused: string }
@@ -519,7 +749,9 @@ export class Messages {
         }),
       )
     ).flat()
-    const sent: { id: string; to: string }[] = []
+    const sent: Copy[] = []
+    // (until when an answer is waited for: 1.7.0)
+    const by = f.answerBy ? { answer_by: iso(f.answerBy)! } : {}
     const forwarded: { id: string; to: string; server: string }[] = []
     const refused: { to: string; reason: string }[] = []
     const waiting: { id: string; to: string; until: string; reason: string }[] =
@@ -547,7 +779,7 @@ export class Messages {
         const to = addressOf(r.server, o.result.to)
         if (to !== r.text) renamed[r.text] = to
         forwarded.push({ id: o.id, to, server: r.server })
-        sent.push({ id: o.id, to })
+        sent.push({ id: o.id, to, ...by })
         continue
       }
       waiting.push({
@@ -556,7 +788,7 @@ export class Messages {
         until: iso(o.until)!,
         reason: o.result.reason,
       })
-      sent.push({ id: o.id, to: r.text })
+      sent.push({ id: o.id, to: r.text, ...by })
     }
     if (!own.length && !sent.length)
       throw new AutocodeError(
@@ -610,7 +842,7 @@ export class Messages {
       sendId: string
       from: string
       toSpec: string
-      f: { subject: string; content: string; replyTo: string | null }
+      f: Fields
       now: number
     },
   ): number {
@@ -626,7 +858,14 @@ export class Messages {
         of.f.content,
         of.f.content.length,
         of.now,
+        // (whether it is kept there is the other server's: its receiver's
+        // settings)
+        of.f.buffer === undefined ? 0 : of.f.buffer ? 1 : -1,
+        of.f.answerBy,
+        of.f.remind ? 1 : 0,
       )
+      if (of.f.replyTo)
+        this.answers().answered(of.f.replyTo, of.from, r.text, id)
       return this.links().wait(id, r.server)
     })()
   }
@@ -665,7 +904,14 @@ export class Messages {
       "subject",
       "text",
       "reply_to",
+      "buffer",
+      "answer_by",
+      "remind",
     ])
+    for (const flag of ["buffer", "remind"])
+      if (m[flag] !== undefined && typeof m[flag] !== "boolean")
+        throw new AutocodeError("bad_request", `${flag} is true or false`)
+    const answerBy = this.answers().handed(m.answer_by)
     if (typeof m.id !== "string" || !MESSAGE_ID.test(m.id))
       throw new AutocodeError(
         "bad_request",
@@ -723,11 +969,19 @@ export class Messages {
         `no agent ${named} is registered on server ${own}`,
         404,
       )
+    const f: Fields = {
+      subject,
+      content,
+      replyTo: m.reply_to ?? null,
+      buffer: m.buffer,
+      answerBy,
+      remind: m.remind === true,
+    }
     this.db
       .query(
         `INSERT INTO messages (id, send_id, from_id, to_id, to_spec, subject,
-           reply_to, body, size, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           reply_to, body, size, created_at, buffered, answer_by, remind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         m.id,
@@ -740,7 +994,11 @@ export class Messages {
         content,
         content.length,
         this.now(),
+        this.keeps(to, from, f) ? 1 : 0,
+        f.answerBy,
+        f.remind ? 1 : 0,
       )
+    if (f.replyTo) this.answers().answered(f.replyTo, from, to, m.id)
     this.announce(to, m.id)
     this.wake(to)
     this.history.record("message.received", {
@@ -764,6 +1022,9 @@ export class Messages {
       subject: row.subject,
       text: row.body,
       reply_to: row.reply_to ?? null,
+      ...(row.buffered ? { buffer: row.buffered > 0 } : {}),
+      ...(row.answer_by ? { answer_by: row.answer_by } : {}),
+      ...(row.remind ? { remind: true } : {}),
     }
   }
 
@@ -793,6 +1054,8 @@ export class Messages {
   // A copy that its send still waits for will not go: nothing is kept of
   // it, and the send says why.
   unsent(id: string) {
+    const row = this.row(id)
+    if (row) this.answers().unanswered(row)
     this.db
       .query("DELETE FROM messages WHERE id = ? AND state = 'queued'")
       .run(id)
@@ -814,6 +1077,9 @@ export class Messages {
         )
         .run(id).changes > 0
     if (!done) return
+    // no answer to it comes, and it was none (1.7.0)
+    this.answers().end(id)
+    this.answers().unanswered(row)
     this.history.record("message.forward_failed", {
       agent: row.from_id,
       data: { id, to: row.to_id, server, reason, expired },
@@ -1040,16 +1306,25 @@ export class Messages {
     filter: ReadFilter,
     seconds: number,
     signal?: AbortSignal,
+    more = false,
   ): Promise<{ messages: MessageView[]; left: number; coming?: string[] }> {
     const deadline =
       Date.now() + Math.min(Math.max(0, seconds), MAX_WAIT_SECONDS) * 1000
     for (;;) {
       if (signal?.aborted) return { messages: [], left: this.waiting(agent) }
-      const got = this.take(agent, filter, "wait")
+      // (1.7.0: kept messages do not end a wait for anything: they come
+      // along with what does, or as it ends; `more`: another call goes on
+      // with this wait)
+      const over = this.closed || Date.now() >= deadline
+      const any = !filter.id && !filter.from && !filter.reply_to
+      const got =
+        any && (!over || more || this.closed) && !this.urgent(agent)
+          ? { messages: [], left: this.waiting(agent) }
+          : this.take(agent, filter, "wait")
       if (got.messages.length) return got
       const coming = this.coming(agent, true)
       if (coming.length) return { ...got, coming }
-      if (this.closed || Date.now() >= deadline) return got
+      if (over) return got
       await new Promise<void>((resolve) => {
         const set = this.waiters.get(agent) ?? new Set()
         this.waiters.set(agent, set)
@@ -1065,6 +1340,15 @@ export class Messages {
         set.add(done)
       })
     }
+  }
+
+  private urgent(agent: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM messages WHERE to_id = ? AND state = 'queued' " +
+          "AND buffered = 0 LIMIT 1",
+      )
+      .get(agent)
   }
 
   // Whether the agent waits for its messages now (then nothing steers).
@@ -1354,10 +1638,14 @@ export class Messages {
     }))
   }
 
-  // Message bodies go with the history (server.history_days).
+  // Message bodies go with the history (server.history_days); one whose
+  // answer is still waited for, after that (1.7.0).
   trim(days: number) {
     this.db
-      .query("DELETE FROM messages WHERE created_at < ?")
+      .query(
+        "DELETE FROM messages WHERE created_at < ? " +
+          "AND NOT (COALESCE(answer_by, 0) > 0 AND answer_done IS NULL)",
+      )
       .run(this.now() - days * 86_400_000)
   }
 }
@@ -1385,6 +1673,8 @@ export interface InboxItem {
   answer: string | null
   // a message marked as a report: it needs no answer (1.1.0)
   report: boolean
+  // until when its sender wants an answer, while none has come (1.7.0)
+  answer_by?: string
 }
 
 export class Inbox {
@@ -1440,6 +1730,7 @@ export class Inbox {
       closed_at: iso(row.closed_at),
       answer: row.answer ?? null,
       report: !!row.report,
+      ...(row.answer_by ? { answer_by: iso(row.answer_by)! } : {}),
     }
   }
 
@@ -1447,8 +1738,11 @@ export class Inbox {
   list(all = false): InboxItem[] {
     const rows = this.db
       .query(
-        `SELECT * FROM inbox ${all ? "" : "WHERE closed_at IS NULL"}
-         ORDER BY created_at, rowid`,
+        `SELECT i.*, m.answer_by FROM inbox i LEFT JOIN messages m
+           ON m.id = i.message_id AND m.answer_done IS NULL
+             AND i.closed_at IS NULL
+         ${all ? "" : "WHERE i.closed_at IS NULL"}
+         ORDER BY i.created_at, i.rowid`,
       )
       .all() as any[]
     return rows.map((r) => this.view(r))
@@ -1511,7 +1805,11 @@ export class Inbox {
    * history says who closed it and why, so nothing leaves the Inbox without
    * a trace.
    */
-  closeOwn(agent: string, id: string, why: string): InboxItem {
+  closeOwn(
+    agent: string,
+    id: string,
+    why: string,
+  ): InboxItem & { deadline_ended?: true } {
     const row = this.db
       .query(`SELECT * FROM inbox WHERE ${OWN} AND (id = ? OR message_id = ?)`)
       .get(agent, agent, id, id) as any
@@ -1522,16 +1820,24 @@ export class Inbox {
         `no item of yours has the ID ${id}`,
         404,
       )
-    if (row.closed_at)
+    if (row.closed_at) {
+      // the owner closed it, and it still waited for an answer (1.7.0)
+      if (row.message_id && this.messages().waitsNoMore(row.message_id))
+        return { ...this.view(row), deadline_ended: true }
       throw new AutocodeError(
         "closed",
         `${id} was answered or closed already`,
         409,
       )
+    }
     this.db
       .query("UPDATE inbox SET closed_at = ? WHERE id = ?")
       .run(this.now(), row.id)
-    if (row.message_id) this.messages().markRead(row.message_id, "inbox")
+    if (row.message_id) {
+      this.messages().markRead(row.message_id, "inbox")
+      // its sender waits for no answer any more (1.7.0)
+      this.messages().waitsNoMore(row.message_id)
+    }
     this.history.record("inbox.closed", {
       agent,
       data: {

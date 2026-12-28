@@ -1830,6 +1830,7 @@ describe('HelpPage', () => {
     expect(sees).toContain('[autocode] compaction failed');
     expect(sees).toContain('[autocode] cost so far, during your turn');
     expect(sees).toContain('[autocode] time left, during your turn');
+    expect(sees).toContain('[autocode] 3 buffered messages');
     expect(sees).toContain(
       'The three compaction notices are explained under Context and ' +
         'Compaction',

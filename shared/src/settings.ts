@@ -44,6 +44,7 @@ type Kind =
   | "timezone"
   | "listen"
   | "models"
+  | "senders"
 
 export interface SettingDef {
   kind: Kind
@@ -73,6 +74,25 @@ export const SETTINGS: Record<string, SettingDef> = {
     topic: "Delivery",
     default: "5m",
     help: "the longest a tool waits inside a turn",
+  },
+  // 1.7.0 (the owner, 2026-12-27: "a"): messages that are not urgent
+  "agent.buffer_every": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Delivery",
+    default: "10m",
+    help:
+      "messages that are not urgent come together, in one prompt, at most " +
+      "this often; 0: as all others",
+  },
+  "agent.buffer_from": {
+    kind: "senders",
+    scope: "agent",
+    topic: "Delivery",
+    default: "none",
+    help:
+      "whose messages count as not urgent: agents' IDs or patterns with " +
+      "commas between them, or none",
   },
   // Tier 0d: who handles an ask; also agent:<id> (another agent) and
   // job:<name> (a run of a job, tier 0f). The values that answer at once
@@ -659,6 +679,15 @@ export function isFreeModel(setting: SettingValue, model: string): boolean {
   )
 }
 
+// Whether agent.buffer_from names a sender.
+export function buffersFrom(setting: SettingValue, from: string): boolean {
+  const list = String(setting)
+  return (
+    list !== "none" &&
+    list.split(",").some((part) => matchesGlob(part.trim(), from))
+  )
+}
+
 export function normalizeSetting(key: string, value: unknown): SettingValue {
   const def = settingDef(key)
   if (!def) {
@@ -711,6 +740,7 @@ export function normalizeSetting(key: string, value: unknown): SettingValue {
       if (typeof text !== "string" || !text || text.length > 2000)
         fail(key, "expected text of 1 to 2000 characters")
       return text
+    case "senders":
     case "models": {
       if (text === "none") return "none"
       const parts =
@@ -727,7 +757,9 @@ export function normalizeSetting(key: string, value: unknown): SettingValue {
       )
         fail(
           key,
-          "expected models' IDs (provider/model), with * wildcards and " +
+          (def.kind === "senders"
+            ? "expected agents' IDs, with * wildcards and "
+            : "expected models' IDs (provider/model), with * wildcards and ") +
             `commas between them, or none (got ${JSON.stringify(value)})`,
         )
       return [...new Set(parts)].join(", ")

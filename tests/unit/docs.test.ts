@@ -650,7 +650,7 @@ test("the reference has reports: the mark, the Inbox's box, the setting, the com
   for (const part of [
     "### Reports",
     "`report=true`",
-    "[--report]`",
+    "[--report] [--buffer]",
     "| `server.report_close_after` | `7d` |",
     "**Reports**",
   ])

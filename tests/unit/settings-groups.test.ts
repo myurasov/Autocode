@@ -20,6 +20,8 @@ import {
 const NAMES = [
   "agent.min_interval",
   "agent.max_tool_wait",
+  "agent.buffer_every",
+  "agent.buffer_from",
   "agent.question_mode",
   "agent.auto_answer_text",
   "agent.permission_mode",
@@ -67,8 +69,9 @@ describe("the settings' names and groups", () => {
     expect(
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
       // 24 since 1.6.0: agent.overflow_recovery; 25 since 1.6.6:
-      // agent.run_stop_after; 26 since 1.6.7: agent.run_keep_failed
-    ).toBe(26)
+      // agent.run_stop_after; 26 since 1.6.7: agent.run_keep_failed; 28
+      // since 1.7.0: agent.buffer_every, agent.buffer_from
+    ).toBe(28)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -88,6 +91,8 @@ describe("the settings' names and groups", () => {
     expect(of("Delivery")).toEqual([
       "agent.min_interval",
       "agent.max_tool_wait",
+      "agent.buffer_every",
+      "agent.buffer_from",
     ])
     expect(of("Asks")).toEqual([
       "agent.question_mode",
@@ -267,6 +272,8 @@ describe("a name from before 1.3.0", () => {
       "agent.run_stop_after",
       "agent.run_keep_failed",
       "server.free_models",
+      "agent.buffer_every",
+      "agent.buffer_from",
     ]
     for (const name of NAMES) {
       const old = name.slice(name.indexOf(".") + 1)

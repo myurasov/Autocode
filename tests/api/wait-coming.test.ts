@@ -443,6 +443,8 @@ describe("a wait whose connection broke", () => {
       () => {},
       () => undefined as any,
       () => undefined as any,
+      () => undefined as any,
+      () => ({ every: 0, from: "none" }),
     )
     const res = await messages.wait("team:b", {}, 5, AbortSignal.abort())
     expect(res.messages).toEqual([])

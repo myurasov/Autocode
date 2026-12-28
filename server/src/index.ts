@@ -29,6 +29,7 @@ import {
   VERSION,
 } from "@autocode/shared"
 import { Agents } from "./agents.ts"
+import { Answers } from "./answers.ts"
 import { Asks } from "./asks.ts"
 import { promptCause, usageCause } from "./causes.ts"
 import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
@@ -345,6 +346,23 @@ export async function startServer(
     delivery.enqueueMessage,
     () => inbox,
     () => links,
+    () => answers,
+    (agent) => {
+      const values = resolveSettings(settings.layers(), agent).values
+      return {
+        every: parseDuration(String(values["agent.buffer_every"])),
+        from: String(values["agent.buffer_from"]),
+      }
+    },
+  )
+  // Reply deadlines (1.7.0).
+  const answers = new Answers(
+    db,
+    history,
+    now,
+    tz,
+    () => inbox,
+    (agent, subject, text) => messages.notice(agent, subject, text),
   )
   // Links between servers (1.2.0): an agent here writes to SERVER/AGENT.
   const links = new Links(
@@ -875,7 +893,8 @@ export async function startServer(
      * A run of a job: past run_usd it fails; idle with its reply it ends,
      * unless something of its own is pending (spec: no queued injection, no
      * open question or approval, no lock wait, no wake of its own, no
-     * Subagent of its own still working in the background: OpenCode 2.3).
+     * answer that it waits for by a set time, no Subagent of its own still
+     * working in the background: OpenCode 2.3).
      */
     const pending =
       background > 0 ||
@@ -896,7 +915,10 @@ export async function startServer(
           )
           .get(agent) as any
       )?.inject_pending_at ||
-      asks.of(agent).length > 0
+      asks.of(agent).length > 0 ||
+      // an answer that it waits for by a set time (1.7.0): it comes, or
+      // the word that none did
+      answers.waits(agent)
     jobs.turnEnded(
       agent,
       worked ? reply : null,
@@ -1338,6 +1360,18 @@ export async function startServer(
   const comingOf = (agent: string): { coming?: string[] } => {
     const coming = messages.coming(agent)
     return coming.length ? { coming } : {}
+  }
+  // 1.7.0: how many of an agent's waiting messages are not urgent, and when
+  // they come at the latest
+  const keptOf = (agent: string): { kept?: number; kept_until?: string } => {
+    const kept = messages.kept(agent)
+    return kept
+      ? { kept: kept.n, kept_until: new Date(kept.until).toISOString() }
+      : {}
+  }
+  const answersOf = (agent: string) => {
+    const open = answers.of(agent)
+    return open ? { answers: open } : {}
   }
   const waitingForOwner = (): number =>
     inbox.list().filter((i) => !i.report).length +
@@ -1982,10 +2016,16 @@ export async function startServer(
                 wakes: wakes.summary(agent),
                 // the messages waiting for a prompt, a steer or a read
                 waiting: messages.waiting(agent),
+                // of which not urgent, and when they come at the latest
+                // (1.7.0)
+                ...keptOf(agent),
                 locks: locks.of(agent),
                 // the runs that work which it started, and whose cost
                 // counts for another (1.6.8); its own are in cost
                 runs_started: jobs.startedElsewhere(agent),
+                // the answers it waits for by a set time, and those that
+                // others wait for from it (1.7.0)
+                ...answersOf(agent),
                 asks: asks.of(agent),
                 // its open messages and reports in the owner's Inbox, which
                 // it may close once they no longer matter (1.1.0-rc4)
@@ -2713,7 +2753,9 @@ export async function startServer(
       summary:
         "read the calling agent's waiting messages now, whole ({id, from, " +
         "reply_to}; wait: seconds to wait for one, up to " +
-        "agent.max_tool_wait); they are read and never injected; a wait " +
+        "agent.max_tool_wait; more: another call goes on with this wait, " +
+        "so messages that are not urgent stay kept as it ends); they are " +
+        "read and never injected; a wait " +
         "with nothing to take ends at once while something is on its way " +
         "into the running turn (coming)",
       handler: async ({ caller, body, req }) => {
@@ -2721,7 +2763,9 @@ export async function startServer(
         const b = (await body()) ?? {}
         if (typeof b !== "object" || Array.isArray(b))
           throw new AutocodeError("bad_request", "the body must be an object")
-        onlyFields(b, ["id", "from", "reply_to", "wait"])
+        onlyFields(b, ["id", "from", "reply_to", "wait", "more"])
+        if (b.more !== undefined && typeof b.more !== "boolean")
+          throw new AutocodeError("bad_request", "more is true or false")
         for (const key of ["id", "from", "reply_to"] as const)
           if (b[key] !== undefined && typeof b[key] !== "string")
             throw new AutocodeError("bad_request", `${key} must be a string`)
@@ -2738,7 +2782,31 @@ export async function startServer(
           filter,
           Math.min(wait, most),
           req.signal,
+          b.more === true,
         )
+      },
+    },
+    {
+      method: "POST",
+      path: "/v1/messages/:id/close",
+      access: ["admin"],
+      summary:
+        "take back a message that the owner sent, while it waits, or stop " +
+        "waiting for its answer {text: why}",
+      handler: async ({ params, body }) => {
+        const b = (await body()) ?? {}
+        onlyFields(b, ["text"])
+        if (b.text !== undefined && typeof b.text !== "string")
+          throw new AutocodeError("bad_request", "text must be a string")
+        const id = String(params.id)
+        const back = messages.takeBack("owner", id, b.text?.trim() ?? "")
+        if (!back)
+          throw new AutocodeError(
+            "no_message",
+            `no message ${id} of yours`,
+            404,
+          )
+        return back
       },
     },
     {
@@ -2895,8 +2963,9 @@ export async function startServer(
         "the calling agent closes an open item of its own in the owner's " +
         "Inbox that no longer matters {id, text: why}: a message or report " +
         "it sent (the message's ID or the item's), or an approval it asked " +
-        "for (it stops waiting; closed is not approved); text is required " +
-        "and goes to the history",
+        "for (it stops waiting; closed is not approved); or takes back a " +
+        "message of its own to an agent, while it waits, or stops waiting " +
+        "for its answer; text is required and goes to the history",
       handler: async ({ caller, body }) => {
         const agent = me(caller)
         const b = await body()
@@ -2906,8 +2975,8 @@ export async function startServer(
         if (typeof b.id !== "string" || !b.id.trim() || b.id.length > 255)
           throw new AutocodeError(
             "bad_request",
-            "close needs the id of a message you sent to the owner, or of " +
-              "an approval you asked for",
+            "close needs the id of a message you sent, or of an approval " +
+              "you asked for",
           )
         // the reason, on one line: what the owner reads in History
         const why =
@@ -2925,6 +2994,10 @@ export async function startServer(
             "text (why) is at most 500 characters",
           )
         const id = b.id.trim()
+        // one of its own to an agent: taken back, or no answer to it is
+        // waited for any more (1.7.0)
+        const back = messages.takeBack(agent, id, why)
+        if (back) return back
         return {
           item: id.startsWith("ask_")
             ? asks.closeOwn(agent, id, why)
@@ -3332,6 +3405,7 @@ export async function startServer(
       costs.tick()
       jobs.tick()
       links.tick()
+      answers.tick()
     } catch (err) {
       log(`locks, asks, caps and links: ${(err as Error).message}`)
     }
@@ -3361,6 +3435,7 @@ export async function startServer(
       costs.tick()
       jobs.tick()
       links.tick()
+      answers.tick()
       delivery.tick()
     },
     linksIdle: () => links.idle(),

@@ -14,6 +14,9 @@ const SWITCHES = new Set([
   "consumer",
   // send owner TEXT --report
   "report",
+  // send ... --buffer, --remind (1.7.0)
+  "buffer",
+  "remind",
   // fallback defaults --yes, plugin install --yes
   "yes",
   // settings set and move: a rule's place (1.6.13)

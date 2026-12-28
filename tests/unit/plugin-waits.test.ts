@@ -6,7 +6,7 @@
  * wait of 900 s lasted 900 s.
  */
 import { describe, expect, test } from "bun:test"
-import { waitInCalls } from "../../plugin/src/waits.ts"
+import { readCall, waitInCalls } from "../../plugin/src/waits.ts"
 
 // A server that answers nothing: each call lasts what it was asked for, or
 // what the server's own cap allows.
@@ -36,6 +36,24 @@ describe("a tool's wait", () => {
     await waitInCalls({ seconds: 3600, most: async () => 1800, ...long, done })
     expect(long.elapsed()).toBe(1800)
     expect(Math.max(...long.calls)).toBe(240)
+  })
+
+  test("says of each call whether another one goes on after it (1.7.0)", async () => {
+    const told: [number, boolean][] = []
+    const s = server()
+    const ask = async (seconds: number, more: boolean) => {
+      told.push([seconds, more])
+      return s.ask(seconds)
+    }
+    await waitInCalls({ seconds: 500, most: async () => 900, ...s, ask, done })
+    expect(told).toEqual([
+      [240, true],
+      [240, true],
+      [20, false],
+    ])
+    told.length = 0
+    await waitInCalls({ seconds: 240, most: async () => 900, ...s, ask, done })
+    expect(told).toEqual([[240, false]])
   })
 
   test("lasts its seconds when they are fewer", async () => {
@@ -82,4 +100,23 @@ describe("a tool's wait", () => {
     expect(cut.calls).toEqual([240])
     expect(cut.elapsed()).toBe(60)
   })
+})
+
+test("a call says that another one goes on after it; a server that does not know that is asked without (1.7.0)", async () => {
+  const asked: object[] = []
+  const read = (refuses?: string) => async (field: object) => {
+    asked.push(field)
+    if (refuses && Object.keys(field).length) throw new Error(refuses)
+    return "messages"
+  }
+  expect(await readCall(read(), true)).toBe("messages")
+  expect(await readCall(read(), false)).toBe("messages")
+  expect(asked).toEqual([{ more: true }, {}])
+  asked.length = 0
+  expect(await readCall(read("unknown field more"), true)).toBe("messages")
+  expect(asked).toEqual([{ more: true }, {}])
+  // any other refusal is one
+  await expect(readCall(read("not registered"), true)).rejects.toThrow(
+    "not registered",
+  )
 })

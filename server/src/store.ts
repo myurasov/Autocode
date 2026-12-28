@@ -1398,6 +1398,24 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN time_told INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE runs ADD COLUMN time_limit INTEGER;
   `,
+  /*
+   * 49 (1.7.0; the owner, 2026-12-27: "a", to buffered messages and a reply
+   * deadline): a message that is not urgent (its place in the queue: later);
+   * when its sender wants an answer, whether the receiver is to be reminded
+   * and was, and when that ended (an answer, a close, or the sender told),
+   * with the answer's ID.
+   */
+  `
+  ALTER TABLE messages ADD COLUMN buffered INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN answer_by INTEGER;
+  ALTER TABLE messages ADD COLUMN remind INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN reminded INTEGER;
+  ALTER TABLE messages ADD COLUMN answer_done INTEGER;
+  ALTER TABLE messages ADD COLUMN answer_id TEXT;
+  CREATE INDEX messages_answer ON messages (answer_by)
+    WHERE answer_by > 0 AND answer_done IS NULL;
+  ALTER TABLE queue ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

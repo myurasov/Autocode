@@ -154,6 +154,15 @@ describe('InboxPage', () => {
     expect(button(alert, 'Close')).toBeDefined();
   });
 
+  it('says until when an answer is wanted (1.7.0)', async () => {
+    const by = '2026-10-28T12:30:00.000Z';
+    const page = await open([{ ...ITEMS[0]!, answer_by: by }, ITEMS[1]!]);
+    expect(text(row(page, 'ib_1').querySelector('.answer-by'))).toBe(
+      `Answer wanted by ${localTime(by)}`,
+    );
+    expect(row(page, 'ib_2').querySelector('.answer-by')).toBeNull();
+  });
+
   it('admin answers a message: the answer goes out and the list refreshes without it', async () => {
     const page = await open();
     const message = row(page, 'ib_1');

@@ -7,7 +7,7 @@
  *   agents.id; wakes.agent_id and set_by; queue.agent_id and fired_by;
  *   injections.agent_id; lock_entries.agent_id; asks.agent_id, answered_by,
  *   routed (agent:<id>) and job_def; inbox.agent_id; messages.to_id of the
- *   ones that still wait; costs, cost_totals and wake_stats (added to what
+ *   ones that still wait, and both IDs of those that want an answer; costs, cost_totals and wake_stats (added to what
  *   the new ID had); settings (the agent's own, and agent:<id> values);
  *   jobs.name (<id>:<name>), created_by and dest; runs.job, started_by and
  *   bill_to.
@@ -158,6 +158,16 @@ export function renameAgent(
       to,
       from,
     )
+    // and the answers that it waits for, and those that others wait for
+    // from it (1.7.0), are its own under the new ID: the old one may be
+    // another agent's soon
+    for (const column of ["from_id", "to_id"])
+      run(
+        `UPDATE messages SET ${column} = ? WHERE ${column} = ? ` +
+          "AND answer_by > 0 AND answer_done IS NULL",
+        to,
+        from,
+      )
     // its spend, added to what the new ID spent before (an ID used before)
     run(
       `INSERT INTO costs (agent_id, day, usd, steps)

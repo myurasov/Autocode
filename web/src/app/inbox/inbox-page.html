@@ -104,6 +104,13 @@
         </td>
         <td class="item">
           <div class="title">{{ titleText(item) }}</div>
+          <!-- until when its sender wants an answer (1.7.0) -->
+          @if (item.answer_by; as by) {
+            <div class="note answer-by">
+              <span class="muted">Answer wanted by </span
+              ><span class="time" [appTime]="by"></span>
+            </div>
+          }
           <!-- An agent the ask was sent to could not answer it. -->
           @for (note of item.notes ?? []; track $index) {
             <div class="note"><span class="muted">Note: </span>{{ note }}</div>

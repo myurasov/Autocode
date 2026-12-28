@@ -142,6 +142,8 @@ Whatever falls due meanwhile waits. Then it arrives together, in one prompt that
   calls this steer delivery. Rules 2 and 3 still apply: a paused, waiting or offline agent gets no messages until
   that ends. The agent's own `autocode_message wait` ends early for what is in the turn already: see
   [List, Read and Wait](#list-read-and-wait).
+- **Messages that are not urgent** start no turn before their time, and come along with what does: see
+  [Buffered Messages](#buffered-messages).
 - **Wakes** always wait for the turn to end.
 - **An agent in `error`** gets only retry prompts. Each carries the messages that waited, and the wakes without a
   check.
@@ -199,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.6.14-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.7.0-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.6.14/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.6.14-build1` runs the release `v1.6.14`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.7.0/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.7.0-build1` runs the release `v1.7.0`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -258,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.6.14-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.7.0-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -372,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.6.14-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.7.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -403,7 +405,7 @@ Each tool takes an `action`.
 |---|---|
 | `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
-| `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
+| `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`, `buffer`, `answer_by`, `remind`, `replaces`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
 | `autocode_approval` | `ask` (`text`, `options`, `expires`), `wait` (`id`, `seconds`), `close` (`id`, `text`) |
 
@@ -601,7 +603,7 @@ A script or a long command started in such a shell acts as the agent, with three
 |---|---|
 | `autocode me` | prints the agent's registration and status |
 | `autocode fire me WAKE [--text TEXT]` | delivers one of the agent's own wakes now. With an agent's ID in place of `me`, that agent's wake |
-| `autocode send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--report]` | sends a message as the agent. `TO` may also be `owner`. `--report` marks one to the owner that needs no answer: see [Reports](#reports) |
+| `autocode send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--report] [--buffer] [--answer-by TIME [--remind]] [--replaces ID]` | sends a message as the agent. `TO` may also be `owner`. `--report` marks one to the owner that needs no answer: see [Reports](#reports). `--buffer`: not urgent, see [Buffered Messages](#buffered-messages). `--answer-by`: see [Reply Deadlines](#reply-deadlines) |
 
 Everything else belongs to the tools. A long training command that wakes its agent when it ends:
 
@@ -915,6 +917,49 @@ How it arrives depends on the recipient (the rules are in [How Delivery Works](#
 - Messages arrive whole. One prompt carries up to 32,000 characters of messages; the rest come in the next one.
 - An agent that waits for a reply may simply end its turn: the reply wakes it.
 - You send with `autocode send TO TEXT...` or on the Messages tab.
+
+### Buffered Messages
+
+Every message to an idle agent starts a turn, and a turn reads the agent's whole context again. A message that is not
+urgent need not do that (1.7.0): the sender marks it with `buffer=true`. Autocode keeps such messages and gives them to
+the receiver together.
+
+```
+autocode_message  action=send  to=kaggle:master  buffer=true  subject="Fold 3 done"  text="Score 0.812, no action needed."
+```
+
+- **One prompt for all of them,** `agent.buffer_every` (10 minutes) after the oldest was sent:
+  `[autocode] 3 buffered messages`. Each says when it was sent.
+- **They come along earlier** with whatever comes anyway: an urgent message, a wake, a notice. By themselves they start
+  no turn before their time, and never go into a running turn.
+- **You can set it for a receiver:** `agent.buffer_from` names whose messages count as not urgent, as IDs or patterns:
+  `autocode settings set agent.buffer_from 'kaggle:*' --match kaggle:master`. A sender's `buffer=false` goes past that.
+  Your own messages, and answers that the receiver wants by a set time, are never kept by it.
+- **The agent can take them itself:** `read` takes all. A `wait` for a sender or an answer takes one at once; a `wait`
+  for anything is not ended by them, but brings them along.
+- **A job's run** gets them as soon as its turn is over, so that it does not end or wait without them.
+- **Take one back:** `action=close id=ID text=WHY` takes back any message to an agent that still waits; one for a linked
+  server's agent, until it is handed over. `replaces=ID` in a new message takes the earlier one back and stands in its
+  place. For your own messages: `autocode messages close ID`.
+- **From a script:** `autocode send TO TEXT --buffer`. On the Messages tab such a message reads **buffered**.
+
+### Reply Deadlines
+
+A sender that needs an answer by a certain time says so (1.7.0): `answer_by=22:30`, `answer_by="2026-12-28 09:00"` or
+`answer_by=40m`, at most 30 days ahead.
+
+- **Without an answer by then the sender is told, once:** `[autocode] no answer from kaggle:worker-1`, with the subject,
+  when it was sent and whether it was read. For a message to several agents one notice names those who did not answer.
+- **An answer** is a message to that sender with `reply_to` that message's ID, unless it is taken back before it comes.
+  It ends the wait, and so does the sender's `action=close id=ID text=WHY`.
+- **The receiver sees the time** in the message: `answer by 22:30 PST`. With `remind=true` it is reminded once when it
+  has read the message and a quarter of the time is left, at most 10 minutes before.
+- **Such a message is urgent:** it is not kept, and its answer comes at once.
+- **`autocode_me action=status`** lists the answers that an agent waits for, and those that others wait for from it.
+- **A job's run** that waits for such an answer is not over when its turn ends: the answer, or the word that none came,
+  starts its next turn.
+- **You can use it too:** `autocode send TO TEXT --answer-by 22:30 [--remind]`. Without an answer you get an alert in
+  the Inbox. A message to you shows there until when an answer is wanted.
 
 ### Reports
 
@@ -2440,6 +2485,9 @@ Headers you will see:
 | `[autocode] compaction failed` | a compaction that the agent asked for, or that a job's run ended its turn for, could not be done |
 | `[autocode] compaction not needed` | a job's run ended its turn for a compaction that does not come after all (1.6.13) |
 | `[autocode] cost so far, during your turn` | a job's run passed 25, 50, 75 or 90% of its cap, or the cap; without a cap $5, or a doubling of it; or its cap was changed (1.6.13) |
+| `[autocode] 3 buffered messages` | messages that are not urgent, together (1.7.0) |
+| `[autocode] no answer from kaggle:worker-1` | a message of the agent's that asked for an answer by a set time got none (1.7.0) |
+| `[autocode] answer due 22:30 PST` | a message to the agent wants an answer by then, and its sender asked for this reminder (1.7.0) |
 | `[autocode] time left, during your turn` | half or three quarters of a job run's time limit are over, or nearly all of it (the last call; without "during your turn" when it starts a turn of a run at rest); or its limit was changed (1.6.14) |
 | `[autocode] question from AGENT: "..."` | an ask was sent to this agent to answer |
 
@@ -2562,9 +2610,10 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode wake cancel AGENT NAME` | remove a wake |
 | `autocode fire AGENT WAKE [--text TEXT]` | deliver a wake now. It skips its check. The prompt says that the owner fired it |
 | **Messages and Inbox** | |
-| `autocode send TO TEXT... [--subject SUBJECT] [--reply-to ID]` | send a message as the owner. `TO`: an agent ID, a pattern or a comma list |
+| `autocode send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--buffer] [--answer-by TIME [--remind]] [--replaces ID]` | send a message as the owner. `TO`: an agent ID, a pattern or a comma list. `--buffer`: not urgent, it comes with others. `--answer-by 22:30` (or `40m`): you get an alert without an answer by then |
 | `autocode messages [--from PATTERN] [--to PATTERN]` | the newest 200 messages, with their state. The flags keep matching senders and recipients |
 | `autocode messages read ID` | one message, whole. Its state does not change |
+| `autocode messages close ID [--text WHY]` | takes back a message that you sent, while it waits, or stops waiting for its answer |
 | `autocode inbox [--all] [--match PATTERN]` | the open Inbox items. `--all`: closed ones too. `--match`: those of matching agents, and the asks sent to them. TO says whom an ask went to |
 | `autocode answer ID TEXT...` | answer an Inbox item: a message, a question, a permission or an approval. `TEXT` is described below |
 | `autocode inbox close ID` | close a message, an alert or an ask, without an answer |
@@ -2666,7 +2715,8 @@ by one kind, or by a group such as `wake.*`.
 | `injection.sent` | Autocode typed a prompt, or put messages into a running turn |
 | `injection.failed`, `injection.no_turn` | a prompt did not reach its session; it reached OpenCode, but no turn started |
 | `injection.delivered` | OpenCode put a prompt that Autocode had sent into a running turn into that turn (`ms`: how long it was on its way; `ended_wait`: a wait of the agent's ended early for it). Only from a machine whose plugin is 1.6.5 or later |
-| `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered |
+| `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered or its sender took it back (the data says why) |
+| `message.no_answer` | a message asked for an answer by a set time and got none: its sender was told (1.7.0) |
 | `message.read` | an agent took a message with `read` or `wait`, or its Inbox item was answered or closed; the data says which. A message that arrived in a prompt or in a running turn is in `injection.sent` |
 | `message.forwarded`, `message.forward_failed` | a message for an agent of a linked server was handed to that server; or was not: refused there later, given up after 6 hours, or its link was removed (the data says the reason) |
 | `message.received` | a linked server handed over a message of one of its agents |
@@ -3141,6 +3191,8 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 |---|---|---|
 | `agent.min_interval` | `1m` | at most one prompt per session this often |
 | `agent.max_tool_wait` | `5m` | the longest a tool waits inside a turn: `autocode_message action=wait`, `autocode_approval action=wait` |
+| `agent.buffer_every` | `10m` | messages that are not urgent come together, in one prompt, at most this often; `0`: as all others (1.7.0) |
+| `agent.buffer_from` | `none` | whose messages to the agent count as not urgent: IDs or patterns with commas between them, such as `kaggle:*, myserver/*` (1.7.0) |
 
 **Asks**
 

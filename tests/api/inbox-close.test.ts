@@ -144,7 +144,10 @@ describe("a message to the owner", () => {
     const copies: any[] = res.body.messages
     const mine = copies.find((m) => m.to === "owner").id
     const other = copies.find((m) => m.to === "team:lead").id
-    expect((await close(a, other)).status).toBe(404)
+    // the agent's copy still waits: closing it takes it back (1.7.0), and
+    // leaves the owner's
+    expect((await close(a, other)).body.taken_back).toBe(true)
+    expect((await inbox()).length).toBe(1)
     expect((await close(a, mine)).status).toBe(200)
     expect(await inbox()).toEqual([])
   })

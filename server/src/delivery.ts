@@ -329,10 +329,39 @@ export class Delivery {
   enqueueMessage = (agent: string, message: string) => {
     this.db
       .query(
-        `INSERT INTO queue (agent_id, kind, message_id, created_at)
-         VALUES (?, 'message', ?, ?)`,
+        `INSERT INTO queue (agent_id, kind, message_id, created_at, later)
+         VALUES (?1, 'message', ?2, ?3,
+           COALESCE((SELECT buffered FROM messages WHERE id = ?2), 0))`,
       )
       .run(agent, message, this.now())
+  }
+
+  /*
+   * Whether all that waits for an agent are messages that are not urgent,
+   * and it is not their time (1.7.0): agent.buffer_every after the oldest
+   * was sent.
+   */
+  private held(agent: string): boolean {
+    const row = this.db
+      .query(
+        "SELECT COUNT(*) AS n, SUM(later) AS later FROM queue " +
+          "WHERE agent_id = ?",
+      )
+      .get(agent) as { n: number; later: number | null }
+    return !!row.n && row.later === row.n && this.early(agent)
+  }
+
+  // Whether it is not yet the time of its kept messages. A job's run at rest
+  // would end, or wait for them: it gets them at once.
+  private early(agent: string): boolean {
+    if (
+      this.db
+        .query("SELECT 1 FROM runs WHERE id = ? AND state = 'running'")
+        .get(agent)
+    )
+      return false
+    const kept = this.messages().kept(agent)
+    return !!kept && this.now() < kept.until
   }
 
   tick() {
@@ -352,7 +381,9 @@ export class Delivery {
           this.db
             .query("SELECT DISTINCT agent_id FROM queue ORDER BY agent_id")
             .all() as { agent_id: string }[]
-        ).map((r) => r.agent_id),
+        )
+          .map((r) => r.agent_id)
+          .filter((id) => !this.held(id)),
         ...this.retries.due(),
         // a cut turn to resume, a compaction asked for (tier 0e) or told
         // of (tier 0g)
@@ -924,7 +955,8 @@ export class Delivery {
       // with nothing waiting (the owner's own turns passed it), the notice
       // is like a wake: at most one per agent.min_interval
       const waits =
-        !!this.db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) ||
+        (!!this.db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) &&
+          !this.held(agent)) ||
         !!this.db
           .query("SELECT 1 FROM agents WHERE id = ? AND cut_at IS NOT NULL")
           .get(agent)
@@ -1035,13 +1067,16 @@ export class Delivery {
     if (this.lastCall(row, ready)) return
     if (row.last_injection_at && now < row.last_injection_at + minInterval)
       return
+    // (kept messages only: they wait for their time, or for what comes)
+    if (this.held(agent)) return
     const timeout = parseDuration(String(values["agent.check_timeout"]))
     const running = this.checks(row, values, timeout)
     const items = this.db
       .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
       .all(agent) as any[]
     if (!running) {
-      if (items.length) this.inject(row, items)
+      // (a check that skipped its wake may leave kept messages alone)
+      if (items.length && !this.held(agent)) this.inject(row, items)
       return
     }
     // checks still run: what does not wait for them (a message, a fired
@@ -1050,7 +1085,9 @@ export class Delivery {
     // own, longer one (1.1.0): a check that does the routine pass for
     // minutes never holds the rest back; its result comes after that turn
     const free = items.filter((i) => !i.check_cmd)
-    if (free.some((i) => now - i.created_at >= timeout)) this.inject(row, free)
+    const early = this.early(agent)
+    if (free.some((i) => now - i.created_at >= timeout && !(i.later && early)))
+      this.inject(row, free)
   }
 
   /*
@@ -1153,7 +1190,8 @@ export class Delivery {
               "ORDER BY id",
           )
           .all(row.id) as any[])
-    if (items.length || note)
+    // (1.7.0: messages that are not urgent go in with others, not alone)
+    if (note || items.some((i) => !i.later))
       this.inject(
         row,
         items,
@@ -1431,26 +1469,29 @@ export class Delivery {
     /*
      * Messages come whole (Phase 1): one prompt carries their text up to
      * MESSAGES_PER_PROMPT characters together, oldest first (one always
-     * fits); the rest stay queued for the next one.
+     * fits); the rest stay queued for the next one. Those that are not
+     * urgent take the room that the others leave (1.7.0).
      */
     let room = MESSAGES_PER_PROMPT
     let full = false
     const later = new Set<number>()
-    const all = items
+    const waiting = items
       .filter((i) => i.kind === "message")
       .map((i) => ({ item: i, m: this.messages().row(i.message_id) }))
-      .filter(({ item, m }) => {
-        if (!m) return false
-        const first = room === MESSAGES_PER_PROMPT
-        // in their order: once one waits, so do the ones after it
-        if (full || (!first && m.size > room)) {
-          full = true
-          later.add(item.id)
-          return false
-        }
-        room -= m.size
-        return true
-      })
+      .filter(({ m }) => !!m)
+    for (const { item, m } of [
+      ...waiting.filter(({ item }) => !item.later),
+      ...waiting.filter(({ item }) => item.later),
+    ]) {
+      const first = room === MESSAGES_PER_PROMPT
+      // in their order: once one waits, so do the ones after it
+      if (full || (!first && m.size > room)) {
+        full = true
+        later.add(item.id)
+      } else room -= m.size
+    }
+    const all = waiting
+      .filter(({ item }) => !later.has(item.id))
       .map(({ m }) => m)
     // Autocode's own notices first, then what others sent
     const notices = all.filter((m) => m.from_id === "autocode")
@@ -1465,10 +1506,10 @@ export class Delivery {
             : ""),
       ),
     )
-    if (messages.length)
-      reasons.push(
-        `${messages.length} message${messages.length > 1 ? "s" : ""}`,
-      )
+    const plain = messages.filter((m) => !m.buffered).length
+    const late = messages.length - plain
+    if (plain) reasons.push(`${plain} message${plain > 1 ? "s" : ""}`)
+    if (late) reasons.push(`${late} buffered message${late > 1 ? "s" : ""}`)
     if (retry) reasons.unshift(retry.header)
     if (steer && reasons.length)
       reasons[reasons.length - 1] += ", during your turn"
@@ -1491,8 +1532,11 @@ export class Delivery {
     for (const m of messages) {
       const head =
         `Message ${m.id} from ${who(m.from_id)}` +
+        // (one that was kept: when it was sent, 1.7.0)
+        (m.buffered ? `, sent ${localTime(m.created_at, tz)}` : "") +
         (m.subject ? `, subject "${m.subject}"` : "") +
-        (m.reply_to ? `, in reply to ${m.reply_to}` : "")
+        (m.reply_to ? `, in reply to ${m.reply_to}` : "") +
+        this.messages().deadline(m)
       sections.push(`${head}:\n${quote(m.body)}`)
     }
     // 1.6.13: a run that ended its turn for a compaction, and how it goes on

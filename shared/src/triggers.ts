@@ -355,3 +355,16 @@ function nextOf(
       return null
   }
 }
+
+/*
+ * One moment, as `at` and `in` name it, without the word (1.7.0: a message's
+ * answer_by): HH:MM (the next one), a day and an hour, an ISO time, or a
+ * duration from now.
+ */
+export function parseMoment(text: string, tz: string, now: number): number {
+  const word = text.trim().replace(/^(in|at|by)\s+/i, "")
+  const c = clock(word)
+  if (c) return nextClock(c, tz, now)
+  if (/^\d{4}-/.test(word)) return instant(word, tz, text)
+  return now + parseDuration(word)
+}

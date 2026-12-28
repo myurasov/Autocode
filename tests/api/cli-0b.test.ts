@@ -176,6 +176,57 @@ describe("agent commands, from a script in an agent's shell", () => {
     expect(file.code).toBe(2)
   })
 
+  // 1.7.0: not urgent, an answer by a set time, taken back for a newer one
+  test("send --buffer, --answer-by, --remind and --replaces", async () => {
+    const first = await cli(
+      ["send", "kaggle:worker", "one", "--buffer"],
+      asLead(),
+    )
+    expect(first.stdout).toMatch(
+      /^sent to kaggle:worker \(m_\w+\); not urgent: with others, by 2026-\d\d-\d\d \d\d:\d\d/m,
+    )
+    const id = /(m_\w+)/.exec(first.stdout)![1]!
+    const second = await cli(
+      [
+        ...["send", "kaggle:worker", "two", "--answer-by", "40m"],
+        ...["--remind", "--replaces", id],
+      ],
+      asLead(),
+    )
+    expect(second.stdout).toMatch(
+      new RegExp(
+        "^sent to kaggle:worker \\(m_\\w+\\); an answer is wanted by " +
+          `2026-\\d\\d-\\d\\d \\d\\d:\\d\\d.*; ${id} is taken back$`,
+        "m",
+      ),
+    )
+    const newer = /(m_\w+)/.exec(second.stdout)![1]!
+    const list = JSON.parse(
+      (await cli(["messages", "--to", "kaggle:worker", "--json"], asAdmin()))
+        .stdout,
+    )
+    const rows = (list.messages ?? list) as any[]
+    expect(rows.find((m) => m.id === id).state).toBe("dropped")
+    expect(rows.find((m) => m.id === newer).answer_by).toBeString()
+    // the owner takes back their own
+    const mine = /(m_\w+)/.exec(
+      (await cli(["send", "kaggle:worker", "three", "--buffer"], asAdmin()))
+        .stdout,
+    )![1]!
+    const back = await cli(["messages", "close", mine], asAdmin())
+    expect(back.stdout).toBe(
+      `took back ${mine}: kaggle:worker does not get it\n`,
+    )
+    expect((await cli(["messages", "close"], asAdmin())).code).toBe(2)
+    // the two do not go together
+    const both = await cli(
+      ["send", "kaggle:worker", "x", "--buffer", "--answer-by", "40m"],
+      asLead(),
+    )
+    expect(both.code).toBe(1)
+    expect(both.stderr).toContain("buffer")
+  })
+
   // The review of 0b2: a list's unknown names are named.
   test("send to a list: the names skipped are named", async () => {
     const sent = await cli(

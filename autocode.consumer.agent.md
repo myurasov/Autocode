@@ -327,6 +327,23 @@ working state in files, not only in the conversation.
   prompt carries up to 32,000 characters of messages; more come in the
   next one. Autocode's own notices too (a lock granted, an ask to
   answer, an approval's answer).
+- **Not urgent? Send it with `buffer=true`:** a result, a status, a note
+  that changes nothing for the receiver right now. Each message that
+  comes by itself starts a turn that reads the receiver's whole context
+  again; buffered ones come together, in one prompt, within 10 minutes
+  (its own setting), or with whatever comes earlier. Leave it out for a
+  question you wait for, a blocker, a stop. `buffer=false` says that one
+  is urgent, also to a receiver that buffers what you send. A `wait`
+  without `from` or `reply_to` is not ended by a buffered one; it brings
+  what is kept along when it ends.
+- **You need an answer by a set time?** `answer_by=22:30` (or `40m`): without
+  a reply by then you are told once, so set no wake of your own for it;
+  `remind=true` reminds the receiver shortly before. When a message to
+  you says `answer by 22:30`, reply with `reply_to` its ID by then, also
+  when all you can say is when you will know.
+- `close id=ID text=WHY` takes back a message of yours that still waits,
+  or ends your wait for its answer. `replaces=ID` sends a new one in its
+  place.
 - `autocode_message list` shows what waits for you (no text; it marks
   nothing). `autocode_message read` takes what waits now, whole, oldest
   first (up to 32,000 characters a call; it says how many more wait).

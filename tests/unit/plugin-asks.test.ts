@@ -247,8 +247,9 @@ describe("closing what the agent put into the owner's Inbox", () => {
     expect(MESSAGE_TOOL.description).toContain(
       "close (id, text: close what you put in the owner's Inbox once it " +
         "no longer matters, as when the owner answered in the session: a " +
-        "message or report you sent, or an approval you asked for; text: " +
-        "why, required)",
+        "message or report you sent, or an approval you asked for; or take " +
+        "back a message to an agent that still waits, or stop waiting for " +
+        "its answer; text: why, required)",
     )
     expect(APPROVAL_TOOL.description).toContain(
       "close (id; text: why, required: take back one that no longer " +
@@ -259,8 +260,7 @@ describe("closing what the agent put into the owner's Inbox", () => {
       "what you have open in the owner's Inbox",
     )
     expect((MESSAGE_TOOL.input.properties.id as any).description).toContain(
-      "close: the ID of a message you sent to the owner, or of an " +
-        "approval you asked for",
+      "close: the ID of a message you sent, or of an approval you asked for",
     )
     expect((MESSAGE_TOOL.input.properties.text as any).description).toContain(
       "close: why it no longer matters",
@@ -346,7 +346,7 @@ describe("closing what the agent put into the owner's Inbox", () => {
       await runApproval({ action: "close", text: "why" }, call),
     ])
       expect(out).toBe(
-        "error: close needs the id of a message you sent to the owner, or " +
+        "error: close needs the id of a message you sent, or " +
           "of an approval you asked for",
       )
     // no call without a reason: the owner reads it in History

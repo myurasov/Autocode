@@ -12,12 +12,29 @@
 // The longest one call holds (the server's own limit).
 export const CALL_SECONDS = 240
 
+/*
+ * One call of a wait for messages (1.7.0): `more` says that another one goes
+ * on after it, and is left out for a server from before that, which refuses
+ * what it does not know.
+ */
+export async function readCall<T>(
+  read: (field: { more?: true }) => Promise<T>,
+  more: boolean,
+): Promise<T> {
+  if (!more) return read({})
+  return read({ more: true }).catch((err: Error) => {
+    if (/unknown field/.test(err.message)) return read({})
+    throw err
+  })
+}
+
 export async function waitInCalls<T>(o: {
   seconds: number
   // agent.max_tool_wait, in seconds
   most: () => Promise<number | undefined>
-  // one call that waits at most so many seconds
-  ask: (seconds: number) => Promise<T>
+  // one call that waits at most so many seconds; `more`: another one goes
+  // on after it (1.7.0: messages that are not urgent do not end it then)
+  ask: (seconds: number, more: boolean) => Promise<T>
   // whether an answer came
   done: (res: T) => boolean
   now?: () => number
@@ -32,7 +49,7 @@ export async function waitInCalls<T>(o: {
     const left = Math.ceil((end - now()) / 1000)
     const call = Math.max(1, Math.min(left, CALL_SECONDS))
     const asked = now()
-    const res = await o.ask(call)
+    const res = await o.ask(call, left - call > 1)
     if (
       o.done(res) ||
       now() >= end - 1000 ||

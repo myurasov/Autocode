@@ -1269,6 +1269,24 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         agent gets it as a new prompt.
       </li>
       <li>
+        A message that is not urgent need not start a turn of its own: its
+        sender marks it with <code>buffer=true</code>. Such messages are kept
+        and come together, in one prompt, at most every
+        <code>agent.buffer_every</code> (10 minutes), or along with whatever
+        comes earlier. With <code>agent.buffer_from</code> you set whose
+        messages an agent gets that way.
+      </li>
+      <li>
+        A sender can ask for an answer by a set time:
+        <code>answer_by=22:30</code>, or <code>40m</code>. Without one it is
+        told once. From the command line,
+        <code>autocode send ... --answer-by 22:30</code> gives you an alert
+        in the Inbox.
+      </li>
+      <li>
+        A sender can take back a message that still waits, or replace it.
+      </li>
+      <li>
         An agent can also take its messages itself:
         <code>autocode_message action=list</code> shows what waits,
         <code>action=read</code> takes it now, whole, and
@@ -1709,6 +1727,7 @@ autocode job set daily-report --host HOST --model MODEL \
 [autocode] compaction not needed
 [autocode] cost so far, during your turn
 [autocode] time left, during your turn
+[autocode] 3 buffered messages
 [autocode] 1 message, during your turn</pre
     >
     <p>Below that line come the parts:</p>

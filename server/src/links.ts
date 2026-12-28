@@ -77,7 +77,14 @@ export interface Outgoing {
   subject: string
   text: string
   reply_to: string | null
+  // 1.7.0: not urgent (or urgent, said), when an answer is wanted, and
+  // whether the receiver is to be reminded; an older server knows none
+  buffer?: boolean
+  answer_by?: number
+  remind?: true
 }
+
+const SINCE_170 = ["buffer", "answer_by", "remind"] as const
 
 // What handing a message over came to.
 export type HandOver =
@@ -164,6 +171,15 @@ export class Links {
     return !!this.db
       .query("SELECT 1 FROM link_outbox WHERE message_id = ?")
       .get(id)
+  }
+
+  /*
+   * Whether a copy may still be taken back by its sender (1.7.0): not one
+   * that is on its way now. Its place in the outbox goes with the next pass,
+   * which finds it dropped, and tells a send that still waits for it.
+   */
+  withdraw(id: string): boolean {
+    return !this.flying.has(id) && this.waits(id)
   }
 
   private leave(id: string) {
@@ -426,8 +442,9 @@ export class Links {
       while (!done && !this.closed && !over) {
         this.start(server)
         const pass = this.running.get(server)
-        // no pass: the link pauses after a failure, or it is gone
-        if (!pass) break
+        // no pass: the link pauses after a failure, or it is gone; or the
+        // copy is: nothing would end this loop
+        if (!pass || !this.waits(id)) break
         await Promise.race([settled, pass, late])
       }
     } finally {
@@ -540,15 +557,29 @@ export class Links {
         this.verified.set(row.server, row.url)
       }
       // a redirect is not followed: the token stays at the link's URL
-      const taken = await apiCall(
-        row.url,
-        token,
-        "POST",
-        "/v1/links/messages",
-        { from_server: this.own, to_server: row.server, message },
-        left(),
-        "manual",
-      )
+      const post = (m: Outgoing) =>
+        apiCall(
+          row.url,
+          token,
+          "POST",
+          "/v1/links/messages",
+          { from_server: this.own, to_server: row.server, message: m },
+          left(),
+          "manual",
+        )
+      const taken = await post(message).catch((err) => {
+        // a server from before 1.7.0 refuses fields that it does not know:
+        // it gets the message without them
+        const plain = { ...message }
+        for (const field of SINCE_170) delete plain[field]
+        if (
+          err instanceof ApiError &&
+          err.status === 400 &&
+          SINCE_170.some((f) => f in message && err.message.includes(f))
+        )
+          return post(plain)
+        throw err
+      })
       if (this.closed) return stopping
       /*
        * The other server answered. What it said of the message holds also

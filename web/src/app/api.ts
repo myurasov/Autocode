@@ -596,6 +596,10 @@ export interface Message {
   // how it was processed: in a prompt, into a running turn, by the agent's
   // read or wait, or (the owner's) when its Inbox item was answered or closed
   processed_via: 'prompt' | 'steer' | 'read' | 'wait' | 'inbox' | null;
+  // not urgent: kept, to come with others (1.7.0)
+  buffered?: boolean;
+  // when its sender wants an answer, while none has come (1.7.0)
+  answer_by?: string;
 }
 
 // A message whole, as the owner reads it: its text.
@@ -640,6 +644,8 @@ export interface InboxItem {
   closed_at?: string | null;
   // a message marked as a report: it needs no answer (1.1.0)
   report?: boolean;
+  // until when its sender wants an answer, while none has come (1.7.0)
+  answer_by?: string;
   // a message's answer (its text); an ask's (its decision, option, text...)
   answer?: unknown;
   // An ask's: who it went to (owner, agent:<id>; auto_answer or allow when

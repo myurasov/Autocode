@@ -159,7 +159,10 @@ export async function send(args: Parsed): Promise<number> {
   const [to, ...words] = args.words
   const f = args.flags
   if (!to || !words.length || f.file)
-    usage("send TO TEXT... [--subject S] [--reply-to ID] [--report]")
+    usage(
+      "send TO TEXT... [--subject S] [--reply-to ID] [--report] [--buffer] " +
+        "[--answer-by TIME [--remind]] [--replaces ID]",
+    )
   // --report: to the owner, needing no answer (1.1.0)
   const report = args.switches.has("report")
   const res = await connect(args).call("POST", "/v1/messages", {
@@ -168,7 +171,14 @@ export async function send(args: Parsed): Promise<number> {
     ...(f["reply-to"] ? { reply_to: f["reply-to"] } : {}),
     text: words.join(" "),
     ...(report ? { report: true } : {}),
+    // 1.7.0: not urgent, an answer by a set time, in an earlier one's place
+    ...(args.switches.has("buffer") ? { buffer: true } : {}),
+    ...(f["answer-by"] ? { answer_by: f["answer-by"] } : {}),
+    ...(args.switches.has("remind") ? { remind: true } : {}),
+    ...(f.replaces ? { replaces: f.replaces } : {}),
   })
+  const kept = res.messages.map((m: any) => m.kept_until).filter(Boolean)
+  const by = res.messages.find((m: any) => m.answer_by)?.answer_by
   print(
     args,
     res,
@@ -176,6 +186,18 @@ export async function send(args: Parsed): Promise<number> {
       `sent to ${res.recipients.join(", ")} ` +
       `(${res.messages.map((m: any) => m.id).join(", ")})` +
       (report ? ", as a report" : "") +
+      (kept.length
+        ? `; not urgent: with others, by ${local(kept.sort().at(-1))}`
+        : "") +
+      (by ? `; an answer is wanted by ${local(by)}` : "") +
+      (res.replaced
+        ? `; ${res.replaced.id} ` +
+          (res.replaced.taken_back
+            ? "is taken back"
+            : res.replaced.state === "dropped"
+              ? "was taken back or dropped before"
+              : "was delivered already and stays")
+        : "") +
       (res.skipped?.length
         ? `; skipped (not registered): ${res.skipped.join(", ")}`
         : "") +
@@ -217,7 +239,23 @@ export async function messages(args: Parsed): Promise<number> {
     )
     return 0
   }
-  if (sub) usage("messages [--from P] [--to P] | messages read ID")
+  // 1.7.0: the owner's own is taken back, or its answer waited for no more
+  if (sub === "close") {
+    if (!id) usage("messages close ID [--text WHY]")
+    const res = await c.call(
+      "POST",
+      `/v1/messages/${enc(id)}/close`,
+      args.flags.text ? { text: args.flags.text } : {},
+    )
+    print(args, res, () =>
+      res.taken_back
+        ? `took back ${id}: ${res.message.to} does not get it`
+        : `no answer to ${id} is waited for any more`,
+    )
+    return 0
+  }
+  if (sub)
+    usage("messages [--from P] [--to P] | messages read ID | messages close ID")
   // by sender and recipient: ID patterns (the owner, 2026-11-17)
   const query = new URLSearchParams()
   for (const key of ["from", "to"] as const) {

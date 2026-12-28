@@ -29,7 +29,12 @@ import { FILTER_DELAY_MS, REFRESH_MS } from '../agents/agents-page';
 import type { Message } from '../api';
 import { contains } from '../filter';
 import { localTime } from '../format';
-import { MessagesPage, recipients } from './messages-page';
+import {
+  MessagesPage,
+  recipients,
+  stateText,
+  stateTitle,
+} from './messages-page';
 
 const MESSAGES: Message[] = [
   {
@@ -673,5 +678,31 @@ describe('MessagesPage', () => {
       fixture.destroy();
       vi.useRealTimers();
     }
+  });
+});
+
+// 1.7.0: one that is not urgent, and one whose sender wants an answer.
+describe("a message's state in words", () => {
+  const [queued, processed] = MESSAGES as [Message, Message];
+  const by = '2026-10-28T12:30:00.000Z';
+
+  it('says buffered while it is kept, and until when an answer is wanted', () => {
+    expect(stateText(queued)).toBe('queued');
+    expect(stateText({ ...queued, buffered: true })).toBe('buffered');
+    expect(stateTitle({ ...queued, buffered: true })).toContain('Not urgent');
+    // delivered: as any other
+    expect(stateText({ ...processed, buffered: true })).toBe(
+      'processed (inbox)',
+    );
+    expect(stateText({ ...processed, answer_by: by })).toBe(
+      `processed (inbox), answer by ${localTime(by)}`,
+    );
+    expect(stateText({ ...queued, answer_by: by })).toBe(
+      `queued, answer by ${localTime(by)}`,
+    );
+    // dropped: nobody waits for it
+    const dropped = { ...queued, state: 'dropped' as const, answer_by: by };
+    expect(stateText(dropped)).toBe('dropped');
+    expect(stateTitle(dropped)).toContain('took it back');
   });
 });

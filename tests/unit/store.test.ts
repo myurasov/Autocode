@@ -985,7 +985,8 @@ describe("store", () => {
     old.close()
     const db = openStore(path)
     expect(schemaVersion(db)).toBeGreaterThanOrEqual(36)
-    expect(rows(db)).toEqual(before)
+    // (with the columns that later versions add)
+    expect(rows(db)).toMatchObject(before as object[])
     expect(indexes(db)).toContain("messages_from")
     expect(
       (
@@ -1892,13 +1893,51 @@ describe("store", () => {
         "VALUES ('works', 'job', 'owner', 'running', 10)",
     )
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 48))
     expect(schemaVersion(db)).toBe(48)
-    expect(MIGRATIONS.length).toBe(48)
     expect(db.query("SELECT time_told, time_limit FROM runs").get()).toEqual({
       time_told: 0,
       time_limit: null,
     })
+    db.close()
+  })
+
+  test("migration 49: what waits is urgent, and nobody waits for an answer", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 48))
+    old.run("PRAGMA foreign_keys = OFF")
+    old.run(
+      "INSERT INTO messages (id, send_id, from_id, to_id, to_spec, body, " +
+        "size, created_at) " +
+        "VALUES ('m_1', 's_1', 'a:b', 'a:c', 'a:c', 'Hi.', 3, 10)",
+    )
+    old.run(
+      "INSERT INTO queue (kind, agent_id, message_id, created_at) " +
+        "VALUES ('message', 'a:c', 'm_1', 10)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(49)
+    expect(MIGRATIONS.length).toBe(49)
+    expect(
+      db
+        .query(
+          "SELECT body, buffered, answer_by, remind, reminded, " +
+            "answer_done, answer_id FROM messages",
+        )
+        .get(),
+    ).toEqual({
+      body: "Hi.",
+      buffered: 0,
+      answer_by: null,
+      remind: 0,
+      reminded: null,
+      answer_done: null,
+      answer_id: null,
+    })
+    expect(db.query("SELECT message_id, later FROM queue").all()).toEqual([
+      { message_id: "m_1", later: 0 },
+    ])
     db.close()
   })
 
@@ -1966,7 +2005,7 @@ describe("store", () => {
     old.close()
     const db = openStore(path)
     expect(schemaVersion(db)).toBeGreaterThanOrEqual(32)
-    expect(db.query("SELECT * FROM messages ORDER BY id").all()).toEqual([
+    expect(db.query("SELECT * FROM messages ORDER BY id").all()).toMatchObject([
       {
         id: "m_1",
         send_id: "s_1",
@@ -2011,7 +2050,7 @@ describe("store", () => {
       db.run("UPDATE messages SET processed_via = 'mail' WHERE id = 'm_2'"),
     ).toThrow()
     // the indexes came back with the table (messages_from is schema
-    // 36's, for the Graph tab)
+    // 36's, for the Graph tab; messages_answer is schema 49's)
     expect(
       (
         db
@@ -2022,7 +2061,12 @@ describe("store", () => {
           )
           .all() as { name: string }[]
       ).map((r) => r.name),
-    ).toEqual(["messages_at", "messages_from", "messages_to"])
+    ).toEqual([
+      "messages_answer",
+      "messages_at",
+      "messages_from",
+      "messages_to",
+    ])
     // a link: the other server's ID, its URL, the token's hash, how the
     // last tries went; one per server
     db.run(

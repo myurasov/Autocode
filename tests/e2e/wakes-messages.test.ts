@@ -434,6 +434,71 @@ describe("messages", () => {
       ),
     ).toBe(false)
   }, 120_000)
+
+  // 1.7.0 (the owner, 2026-12-27): one turn for what is not urgent
+  test("buffered messages come together, in one prompt, or along with an urgent one", async () => {
+    const from = agents[0]!
+    const to = nodes.length > 1 ? agents[2]! : agents[1]!
+    const rules = ((await admin("GET", "/v1/settings")).rules ?? []) as any[]
+    await admin("PATCH", "/v1/settings", {
+      rules: [
+        ...rules,
+        { match: to.id, settings: { "agent.buffer_every": "20s" } },
+      ],
+    })
+    try {
+      await settingsTold(to.id, to.oc, to.session)
+      const send = (text: string, more: Record<string, unknown> = {}) =>
+        callTool(from.oc, from.session, "autocode_message", {
+          action: "send",
+          to: to.id,
+          text: `${text} ${run}.`,
+          ...more,
+        })
+      const of = async (text: string) =>
+        (await prompts(to.node, to.session)).filter(
+          (p) => p.startsWith("[autocode]") && p.includes(`> ${text} ${run}.`),
+        )
+      expect(await send("Kept one", { buffer: true })).toContain(
+        "Kept as not urgent",
+      )
+      await send("Kept two", { buffer: true })
+      await Bun.sleep(4000)
+      expect(await of("Kept one")).toEqual([])
+      const prompt = await promptWith(to, `> Kept one ${run}.`)
+      expect(prompt).toStartWith("[autocode] 2 buffered messages\n")
+      expect(prompt).toContain(`> Kept two ${run}.`)
+      expect(new Set(await of("Kept two")).size).toBe(1)
+      // along with one that is urgent
+      await send("Kept three", { buffer: true })
+      await send("Now")
+      const now = await promptWith(to, `> Now ${run}.`)
+      expect(now).toStartWith("[autocode] 1 message, 1 buffered message\n")
+      expect(now).toContain(`> Kept three ${run}.`)
+    } finally {
+      await admin("PATCH", "/v1/settings", { rules })
+    }
+  }, 180_000)
+
+  test("without an answer by the set time the sender is told, once; the receiver saw the time", async () => {
+    const from = agents[0]!
+    const to = nodes.length > 1 ? agents[2]! : agents[1]!
+    const out = await callTool(from.oc, from.session, "autocode_message", {
+      action: "send",
+      to: to.id,
+      subject: `by a set time ${run}`,
+      text: `Ready? ${run}`,
+      answer_by: "1m",
+    })
+    expect(out).toContain("Without an answer (a message with reply_to) by ")
+    expect(await promptWith(to, `> Ready? ${run}`)).toContain(", answer by ")
+    const told = await promptWith(
+      from,
+      `[autocode] no answer from ${to.id}`,
+      100_000,
+    )
+    expect(told).toContain(`by a set time ${run}`)
+  }, 200_000)
 })
 
 describe("turn status", () => {

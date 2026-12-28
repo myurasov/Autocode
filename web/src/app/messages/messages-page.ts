@@ -40,15 +40,26 @@ const VIA: Record<string, string> = {
 
 // A message's state as shown: processed with how ("processed (inbox)").
 export function stateText(m: Message): string {
-  return m.state === 'processed' && m.processed_via
-    ? `processed (${m.processed_via})`
-    : m.state;
+  const state =
+    m.state === 'processed' && m.processed_via
+      ? `processed (${m.processed_via})`
+      : m.state === 'queued' && m.buffered
+        ? 'buffered'
+        : m.state;
+  // (1.7.0: while no answer has come)
+  return m.answer_by && m.state !== 'dropped'
+    ? `${state}, answer by ${localTime(m.answer_by)}`
+    : state;
 }
 
 // Its tooltip: when and how it was processed, or what it waits for.
 export function stateTitle(m: Message): string {
-  if (m.state === 'queued') return 'Waiting for its recipient';
-  if (m.state === 'dropped') return 'Dropped: its agent unregistered first';
+  if (m.state === 'queued')
+    return m.buffered
+      ? 'Not urgent: kept for its recipient, to come with others'
+      : 'Waiting for its recipient';
+  if (m.state === 'dropped')
+    return 'Dropped: its agent unregistered first, or its sender took it back';
   const how = m.processed_via
     ? `, ${VIA[m.processed_via] ?? m.processed_via}`
     : '';

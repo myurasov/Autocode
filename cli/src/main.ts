@@ -126,12 +126,19 @@ Wakes
                              deliver a wake now
 
 Messages and Inbox
-  send TO TEXT... [--subject SUBJECT] [--reply-to ID]
+  send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--buffer]
+       [--answer-by TIME [--remind]] [--replaces ID]
                              send a message as the owner; TO: an agent ID,
-                             a pattern or a comma list
+                             a pattern or a comma list. --buffer: not urgent,
+                             it comes with others; --answer-by 22:30 or 40m:
+                             you get an alert without an answer by then,
+                             --remind: the agent is reminded before
   messages [--from PATTERN] [--to PATTERN]
                              the newest 200 messages, with their state
   messages read ID           one message, whole
+  messages close ID [--text WHY]
+                             take back one that you sent, while it waits, or
+                             stop waiting for its answer
   inbox [--all] [--match PATTERN]
                              the open Inbox items; --all: closed ones too;
                              --match: only those of matching agents
@@ -239,8 +246,12 @@ In an Agent's Shell
                              deliver one of this agent's wakes now, or
                              another agent's
   send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--report]
+       [--buffer] [--answer-by TIME [--remind]] [--replaces ID]
                              send a message; TO may also be owner
-                             (--report: to the owner, needing no answer)
+                             (--report: to the owner, needing no answer;
+                             --buffer: not urgent, it comes with others;
+                             --answer-by 22:30 or 40m: you are told without
+                             an answer by then)
 
 Flags Everywhere
   --json                     print the data as JSON, not as a table
