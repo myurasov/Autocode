@@ -11,6 +11,7 @@
  */
 import {
   type APIRequestContext,
+  type Dialog,
   expect,
   type Locator,
   type Page,
@@ -5654,6 +5655,223 @@ test("Jobs: Edit fills the form and sets only what was changed in it; Delete ask
       `Deleted job ${name}.`,
     )
     await expect(row).toHaveCount(0)
+  } finally {
+    await deleteJob(api, name)
+    await api.dispose()
+  }
+})
+
+// The dialogs of one click, answered in their order (null: Cancel); what
+// each asked, and the value it offered.
+async function answering(
+  page: Page,
+  answers: (string | null)[],
+  click: () => Promise<void>,
+) {
+  const asked: { message: string; value: string }[] = []
+  const answer = (dialog: Dialog) => {
+    const text = answers[asked.length]
+    asked.push({ message: dialog.message(), value: dialog.defaultValue() })
+    void (text === null || text === undefined
+      ? dialog.dismiss()
+      : dialog.accept(text))
+  }
+  page.on("dialog", answer)
+  try {
+    await click()
+    await expect.poll(() => asked.length).toBe(answers.length)
+  } finally {
+    page.off("dialog", answer)
+  }
+  return asked
+}
+
+/*
+ * 1.8.0 (the owner, 2026-12-27: "a", to batches of runs): the batches under
+ * the jobs. A batch of three texts for a job on a host of the test's own,
+ * which has no plugin, so its runs stay starting: how far it is and what it
+ * spent of its ceiling; a line for each run that started; Change (both
+ * questions, and the server's refusal in the toolbar); Cancel Rest; Cancel
+ * All. Refresh reads the batches too. The owner cancelled it: no alert.
+ */
+test("Jobs: a batch shows how far it is and opens a line for each run; Change, Cancel Rest and Cancel All", async ({
+  page,
+}) => {
+  const api = await request.newContext({ baseURL: base, timeout: 10_000 })
+  const name = `smoke-batch-${Date.now()}`
+  const host = "smoke:batch:1"
+  try {
+    const hello = await api.post(`/v1/hosts/${host}/hello`, {
+      headers: bearer(consumer),
+      data: { instance: "i-batch", machine: "smoke", directory: "/work/batch" },
+    })
+    expect(hello.ok(), await hello.text()).toBe(true)
+    await setJob(api, name, { host, max_runs: 2, run_usd: 5 })
+    await signIn(page, admin)
+    await openTab(page, "Jobs")
+    const started = await api.post(`/v1/jobs/${name}/batch`, {
+      headers: bearer(admin),
+      data: { texts: ["Seed 1.", "Seed 2.", "Seed 3."], at_once: 2, usd: 20 },
+    })
+    expect(started.status(), await started.text()).toBe(201)
+    const id: string = (await started.json()).batch.id
+    const now = async () =>
+      (
+        await (
+          await api.get(`/v1/batches/${id}`, { headers: bearer(admin) })
+        ).json()
+      ).batch
+    // a run a second starts, two at a time
+    await expect
+      .poll(async () => (await now()).working, { timeout: 10_000 })
+      .toBe(2)
+    await page.getByRole("button", { name: "Refresh", exact: true }).click()
+    const row = page.locator(`table.batches tr[data-batch="${id}"]`)
+    // (by Refresh: the list's own next reading is 10 s after the page's)
+    await expect(row).toBeVisible({ timeout: 4000 })
+    // the job's own row counts the batch's runs
+    const places = page.locator(
+      `table.jobs tr[data-job="${name}"] td.last .places`,
+    )
+    await expect(places).toHaveText("2 of 2 running")
+    await expect(page.locator("#frame h2")).toHaveText(["Batches"])
+    await expect(page.locator("table.batches > thead th")).toHaveText([
+      "Batch",
+      "Job",
+      "Started By",
+      "State",
+      "Runs",
+      "Cost",
+      "Started",
+      "Ended",
+      "",
+    ])
+    const progress = row.locator("td.progress")
+    const buttons = row.locator("td.actions button")
+    await expect(row.locator("td.name code")).toHaveText(id)
+    await expect(row.locator("td.by")).toHaveText("owner")
+    await expect(row.locator("td.state")).toHaveText("Working")
+    await expect(progress).toContainText("0 of 3 over, 2 at work, 1 waiting")
+    await expect(progress.locator(".muted")).toHaveText("at most 2 at a time")
+    await expect(row.locator("td.num")).toHaveText("$0.00 of $20.00")
+    await expect(buttons).toHaveText(["Change", "Cancel Rest", "Cancel All"])
+    // a click on the row opens a line for each run that started
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    await row.locator("td.state").click()
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    const sub = page.locator(`table.batches tr.detail[data-detail="${id}"]`)
+    await expect(sub.locator("thead th")).toHaveText([
+      "No.",
+      "Run",
+      "State",
+      "Cost",
+      "Text",
+      "Result",
+    ])
+    const runs: string[] = (await now()).runs
+      .map((r: any) => r.run)
+      .filter(Boolean)
+    expect(runs.length).toBe(2)
+    const lines = sub.locator("tr[data-line]")
+    await expect(lines).toHaveCount(2)
+    for (const [i, run] of runs.entries())
+      await expect(lines.nth(i).locator("td")).toHaveText([
+        String(i + 1),
+        run,
+        "Starting",
+        "$0.00",
+        `Seed ${i + 1}.`,
+        "",
+      ])
+    await expect(lines.nth(0).locator("a")).toHaveAttribute(
+      "href",
+      /^\/jobs\?run=/,
+    )
+    // with its row open the page still fits
+    expect(await overflow(page)).toEqual({ frame: 0, page: 0 })
+    // Change asks for both. More at a time than the job allows: the
+    // server's words, in the toolbar
+    const change = row.getByRole("button", { name: "Change", exact: true })
+    let asked = await answering(page, ["5", "20"], () => change.click())
+    expect(asked.map((a) => a.value)).toEqual(["2", "20"])
+    expect(asked[0]!.message).toContain(
+      `Batch ${id}: at most how many of its runs at a time?`,
+    )
+    expect(asked[1]!.message).toContain(
+      `Batch ${id}: a ceiling in dollars for all its runs?`,
+    )
+    await expect(page.locator(".toolbar .errmsg")).toHaveText(
+      `the job ${name} runs at most 2 at a time (max_runs): ` +
+        "at_once cannot be more",
+    )
+    // one at a time, which stops no run, and a higher ceiling
+    await answering(page, ["1", "$30"], () => change.click())
+    await expect(page.locator(".toolbar .notice")).toHaveText(
+      `Changed batch ${id}.`,
+    )
+    await expect(progress).toContainText("0 of 3 over, 2 at work, 1 waiting")
+    await expect(progress.locator(".muted")).toHaveText("at most 1 at a time")
+    await expect(row.locator("td.num")).toHaveText("$0.00 of $30.00")
+    expect(await now()).toMatchObject({ at_once: 1, usd: 30, working: 2 })
+    // the second question cancelled: nothing changes
+    await answering(page, ["2", null], () => change.click())
+    expect(await now()).toMatchObject({ at_once: 1, usd: 30 })
+    // Cancel Rest: what waits never starts, what works goes on
+    asked = await answering(page, ["enough"], () =>
+      row.getByRole("button", { name: "Cancel Rest", exact: true }).click(),
+    )
+    expect(asked[0]!.message).toBe(
+      `Cancel batch ${id}?\n\nOK does not start the one that waits; what ` +
+        "works goes on.\n\nWhy (optional):",
+    )
+    await expect(page.locator(".toolbar .notice")).toHaveText(
+      `Cancelled batch ${id}.`,
+    )
+    await expect(row.locator("td.state")).toContainText("Ending")
+    await expect(row.locator("td.state .why")).toHaveText(
+      "cancelled by the owner: enough",
+    )
+    await expect(progress).toContainText(
+      "0 of 3 over, 2 at work, 1 never started",
+    )
+    await expect(buttons).toHaveText(["Cancel All"])
+    // Cancel All ends the runs that work
+    asked = await answering(page, [""], () =>
+      row.getByRole("button", { name: "Cancel All", exact: true }).click(),
+    )
+    expect(asked[0]!.message).toContain(
+      "OK ends its 2 working runs now, with no result, and starts none of " +
+        "the others.",
+    )
+    await expect(row.locator("td.state")).toContainText("Cancelled")
+    await expect(places).toHaveText("0 of 2 running")
+    await expect(progress).toContainText("2 of 3 over, 1 never started")
+    await expect(buttons).toHaveCount(0)
+    await expect(row.locator("td").nth(7)).not.toHaveText("—")
+    for (const [i, run] of runs.entries())
+      await expect(lines.nth(i).locator("td")).toHaveText([
+        String(i + 1),
+        run,
+        "Cancelled",
+        "$0.00",
+        `Seed ${i + 1}.`,
+        `by the owner: its batch ${id} was cancelled`,
+      ])
+    expect(await now()).toMatchObject({
+      state: "cancelled",
+      cancelled: 2,
+      not_started: 1,
+    })
+    // the owner did it: nothing about it in the Inbox
+    const inbox = (
+      await (await api.get("/v1/inbox", { headers: bearer(admin) })).json()
+    ).items
+    expect(
+      inbox.filter((i: any) => `${i.title} ${i.body ?? ""}`.includes(id)),
+    ).toEqual([])
+    // a click on its row closes it
+    await row.locator("td.state").click()
+    await expect(sub).toHaveCount(0)
   } finally {
     await deleteJob(api, name)
     await api.dispose()

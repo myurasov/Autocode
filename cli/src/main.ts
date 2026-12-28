@@ -17,6 +17,7 @@ import {
   VERSION,
 } from "@autocode/shared"
 import { CliError, type Parsed, parseArgs } from "./args.ts"
+import { batch } from "./batch.ts"
 import {
   agents,
   costs,
@@ -168,6 +169,20 @@ Jobs
   job runs [NAME]            the runs: who started each, state, cost, result
   job delete NAME            delete a job
   job delete-session RUN     delete the session that a failed run left
+  batch start JOB --texts FILE [--at-once N] [--usd DOLLARS] [--tell STEPS]
+                             a run of JOB for each text (FILE: one a line, or
+                             a JSON list; - from a pipe), at most N at a time;
+                             DOLLARS: a ceiling for all; one notice at the end,
+                             and at STEPS: "first 4, every 25%, failed"
+  batch list [--job JOB]     the batches: state, runs, cost
+  batch show ID              one, with a line for each run
+  batch set ID [--at-once N] [--usd DOLLARS] [--tell STEPS] [--go-on]
+                             change one that works; --go-on: one that holds
+                             after 5 failed runs goes on
+  batch cancel ID [--text WHY] [--running]
+                             what has not started never does; --running: the
+                             runs that work are cancelled too
+  batch save ID DIR          write every result into a file in DIR/ID
 
 Settings and History
   settings                   every setting, the rules, agents' own values
@@ -283,6 +298,7 @@ const SHELL_COMMANDS = new Set([
   "me",
   "fire",
   "send",
+  "batch",
   "info",
   "serve",
   "install",
@@ -365,16 +381,16 @@ async function main(argv: string[]): Promise<number> {
   // commands, which take no token)
   if (!SETUP_COMMANDS.has(command)) tokenFromFile(args)
   /*
-   * A script in an agent's shell acts as that agent with me, fire and send
-   * only (the owner, 2026-11-07); a token passed with --token or
+   * A script in an agent's shell acts as that agent with me, fire, send and
+   * (1.8.0) batch only (the owner, 2026-11-07); a token passed with --token or
    * --token-file decides for itself, and the machine's own setup commands
    * stay.
    */
   if (inAgentShell() && !args.flags.token && !SHELL_COMMANDS.has(command))
     throw new CliError(
-      "in an agent's shell the CLI has only me, fire and send (and the " +
-        "machine's own setup: info, serve, install, uninstall, plugin); in " +
-        "the conversation, use the autocode_* tools",
+      "in an agent's shell the CLI has only me, fire, send and batch (and " +
+        "the machine's own setup: info, serve, install, uninstall, plugin); " +
+        "in the conversation, use the autocode_* tools",
       2,
     )
   switch (command) {
@@ -438,6 +454,8 @@ async function main(argv: string[]): Promise<number> {
       return windows(args)
     case "locks":
       return locks(args)
+    case "batch":
+      return batch(args)
     case "job":
       return job(args)
     case "stop-all":

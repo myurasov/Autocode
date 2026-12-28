@@ -380,7 +380,7 @@ describe("an agent's job with several runs at a time (1.6.0)", () => {
     })
     expect(bad.status).toBe(400)
     expect(bad.body.error.message).toBe(
-      "max_runs is a whole number from 1 to 20",
+      "max_runs is a whole number from 1 to 50",
     )
     // without it: one at a time, and nothing said of it
     const plain = await as(lead, "POST", "/v1/me/jobs", {

@@ -32,6 +32,7 @@ export interface MeInput {
     | "compact"
     | "jobs"
     | "run"
+    | "batch"
     | "cancel"
     | "finish"
     | "job_show"
@@ -54,6 +55,14 @@ export interface MeInput {
   keep_session?: boolean
   // 1.6.0: several runs of one job at a time
   max_runs?: number
+  // 1.8.0: batches of runs
+  texts?: string[]
+  at_once?: number
+  batch_usd?: number
+  tell?: string
+  go_on?: boolean
+  running?: boolean
+  n?: number
   result?: string
   id?: string
   description?: string
@@ -82,9 +91,14 @@ export const ME_TOOL = {
     "your session after this turn), jobs (the jobs you can run), " +
     "job_show (job: one whole, with every setting, its prompt, and when " +
     "and by whom it was last changed), run (job, " +
-    "text: start a run; its result comes to you), cancel (id: a run that " +
+    "text: start a run; its result comes to you; or texts: a batch, a run " +
+    "for each text, the next as one ends, with one notice at the end; " +
+    "at_once, batch_usd, tell), batch (id: how far a batch of yours is; n: " +
+    "one run's result, whole; at_once, batch_usd, tell, go_on: change it), " +
+    "cancel (id: a run that " +
     "you started, or one of a job of yours; text: why): it ends at once, " +
-    "with no result; finish (result: a run of " +
+    "with no result; of a batch: what has not started never does, running: " +
+    "also what works; finish (result: a run of " +
     "a job ends with it), job_set (job, model, prompt, trigger, run_usd; " +
     "optional host, to, timeout, variant, opencode_agent, keep_session, " +
     "max_runs, description: set a job of your own, <your ID>:<job>; of " +
@@ -108,6 +122,7 @@ export const ME_TOOL = {
           "compact",
           "jobs",
           "run",
+          "batch",
           "cancel",
           "finish",
           "job_show",
@@ -174,8 +189,48 @@ export const ME_TOOL = {
       max_runs: {
         type: "number",
         description:
-          "job_set: the most runs of it that work at the same time, 1 to 20 " +
+          "job_set: the most runs of it that work at the same time, 1 to 50 " +
           "(a new job: 1); they share its folder",
+      },
+      texts: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "run: starts a batch: a run for each of these texts (1 to 1000), " +
+          "added to the job's prompt. Many or long ones: from a file, with " +
+          "autocode batch start in a shell",
+      },
+      at_once: {
+        type: "number",
+        description:
+          "run with texts, batch: the most of its runs that work at the " +
+          "same time (without it: the job's max_runs)",
+      },
+      batch_usd: {
+        type: "number",
+        description:
+          "run with texts, batch: a ceiling in dollars for all its runs: " +
+          "no run starts whose own cap could pass it",
+      },
+      tell: {
+        type: "string",
+        description:
+          "run with texts, batch: notices before the end: first 4, every " +
+          "10, every 25%, failed (each at once), or several with commas",
+      },
+      go_on: {
+        type: "boolean",
+        description:
+          "batch: true lets one go on that holds after 5 failed runs",
+      },
+      running: {
+        type: "boolean",
+        description:
+          "cancel of a batch: true cancels the runs that work as well",
+      },
+      n: {
+        type: "number",
+        description: "batch: the number of a run, for its whole result",
       },
       text: {
         type: "string",
@@ -191,7 +246,8 @@ export const ME_TOOL = {
         type: "string",
         description:
           "register: your agent ID, like project:role:name (letters, " +
-          "digits, - _ . :); rename: your new ID; cancel: the run's ID",
+          "digits, - _ . :); rename: your new ID; cancel: the run's or the " +
+          "batch's ID; batch: its ID",
       },
       description: {
         type: "string",
@@ -572,6 +628,8 @@ export async function runMe(
           ...runLines(me.cost),
         )
       lines.push(...startedLine(me.runs_started))
+      for (const b of me.batches ?? [])
+        lines.push(`${batchLine(b)} (action=batch id=${b.id})`)
       lines.push(...answerLines(me.answers, c))
       // open questions, permissions and approvals (tier 0d)
       if (me.asks?.length)
@@ -653,6 +711,7 @@ export async function runMe(
     }
     case "run": {
       if (!input.job) return "error: run needs the job's name"
+      if (input.texts !== undefined) return batchStart(input, call)
       const res = await call(
         "POST",
         `/v1/jobs/${encodeURIComponent(input.job)}/run`,
@@ -663,6 +722,8 @@ export async function runMe(
         "from autocode (result of run ...)."
       )
     }
+    case "batch":
+      return batchCall(input, call)
     // 1.6.8: a run that is not wanted any more
     case "cancel": {
       const id = input.id?.trim()
@@ -673,6 +734,19 @@ export async function runMe(
           "runs of today)"
         )
       if (!text) return "error: cancel needs text: why, in a line"
+      // 1.8.0: a batch
+      if (/^b_[0-9a-f]+$/.test(id)) {
+        const res = await call("POST", `/v1/batches/${id}/cancel`, {
+          text,
+          ...(input.running === true ? { running: true } : {}),
+        })
+        return (
+          `Cancelled. ${batchLine(res.batch)}` +
+          (res.batch.state === "ending"
+            ? " You are told when the runs that work are over."
+            : "")
+        )
+      }
       const { run, session_agent } = await call(
         "POST",
         `/v1/runs/${encodeURIComponent(id)}/cancel`,
@@ -1356,6 +1430,131 @@ function answerLines(answers: any, c: Clock): string[] {
   ]
 }
 
+/*
+ * Batches of runs (1.8.0): how far one is, in a line; its start; and the
+ * look at it, which with a setting changes it.
+ */
+function batchLine(b: any): string {
+  return (
+    `Batch ${b.id} of ${b.job}: ${b.state}, ${b.over} of ${b.total} over` +
+    (b.failed ? ` (${b.failed} failed)` : "") +
+    (b.working ? `, ${b.working} at work` : "") +
+    (b.waiting ? `, ${b.waiting} waiting` : "") +
+    (b.not_started ? `, ${b.not_started} never started` : "") +
+    `; ${dollars(b.spent)}` +
+    (b.usd ? ` of its ${dollars(b.usd)}` : "") +
+    (b.at_once ? `; at most ${b.at_once} at a time` : "") +
+    (b.reason ? `; ${b.reason}` : "") +
+    (b.waits ? `; it waits: ${b.waits}` : "") +
+    "."
+  )
+}
+
+const batchFields = (input: MeInput) => ({
+  ...(input.at_once !== undefined ? { at_once: input.at_once } : {}),
+  ...(input.batch_usd !== undefined ? { usd: input.batch_usd } : {}),
+  ...(input.tell !== undefined ? { tell: input.tell } : {}),
+})
+
+async function batchStart(input: MeInput, call: Call): Promise<string> {
+  if (input.text)
+    return (
+      "error: give text (one run) or texts (a batch): what all runs need " +
+      "goes into each text, or into the job's prompt"
+    )
+  const res = await call(
+    "POST",
+    `/v1/jobs/${encodeURIComponent(input.job!)}/batch`,
+    { texts: input.texts, ...batchFields(input) },
+  )
+  const b = res.batch
+  return (
+    `Started batch ${b.id}: ${b.total} run${b.total === 1 ? "" : "s"} of ` +
+    `${b.job}. You are told once, when all are over` +
+    (b.tell ? `, and before that: ${b.tell}` : "") +
+    ". Start none of them yourself, and set no wake to look after them." +
+    (res.note ? ` Note: ${res.note}.` : "")
+  )
+}
+
+// How much of a result the tool gives (the file has all of it), and of a
+// batch's lines.
+const RESULT_SHOWN = 30_000
+const TABLE_SHOWN = 20_000
+
+async function batchCall(input: MeInput, call: Call): Promise<string> {
+  const id = input.id?.trim()
+  if (!id) return "error: batch needs id (action=status lists yours that work)"
+  const path = `/v1/batches/${encodeURIComponent(id)}`
+  if (input.n !== undefined) {
+    const { run } = await call("GET", `${path}/runs/${input.n}`)
+    const result = run.result ?? ""
+    return [
+      `Run ${run.n} of batch ${id}${run.run ? ` (${run.run})` : ""}: ` +
+        `${run.state}${run.reason ? `, ${run.reason}` : ""}, ` +
+        `${dollars(run.cost)}.`,
+      `Its text: ${run.text}`,
+      ...(result
+        ? [
+            "Its result:",
+            result.slice(0, RESULT_SHOWN) +
+              (result.length > RESULT_SHOWN
+                ? `\n(cut; whole in a shell: autocode batch save ${id} DIR)`
+                : ""),
+          ]
+        : []),
+    ].join("\n")
+  }
+  const change = {
+    ...batchFields(input),
+    ...(input.go_on === true ? { go_on: true } : {}),
+  }
+  if (Object.keys(change).length) {
+    const res = await call("PATCH", path, change)
+    return `Changed. ${batchLine(res.batch)}`
+  }
+  const { batch: b } = await call("GET", path)
+  const rows: any[] = b.runs.filter(
+    (r: any) => r.state !== "waiting" && r.state !== "not started",
+  )
+  // what failed first, when not all fit
+  const line = (r: any) =>
+    [r.n, r.run, r.state, dollars(r.cost), r.text, r.line].join(" | ")
+  let lines = rows.map(line)
+  let left = 0
+  if (lines.join("\n").length > TABLE_SHOWN) {
+    lines = [
+      ...rows.filter((r) => r.state !== "succeeded"),
+      ...rows.filter((r) => r.state === "succeeded"),
+    ].map(line)
+    let room = TABLE_SHOWN
+    const fit = lines.findIndex((l) => {
+      room -= l.length + 1
+      return room < 0
+    })
+    left = lines.length - fit
+    lines = lines.slice(0, fit)
+  }
+  return [
+    batchLine(b),
+    ...(rows.length
+      ? ["n | run | state | cost | text | result", ...lines]
+      : []),
+    ...(left
+      ? [
+          `(${left} line${left === 1 ? "" : "s"} left out: in a shell, ` +
+            `autocode batch show ${id})`,
+        ]
+      : []),
+    ...(rows.length
+      ? [
+          `A result whole: action=batch id=${id} n=N; all as files, in a ` +
+            `shell: autocode batch save ${id} DIR.`,
+        ]
+      : []),
+  ].join("\n")
+}
+
 // A run's own session (1.4.3): what the run spent so far, and its cap.
 // Its steps count for its payer: its own spend above shows none of them.
 function runOwnLine(k: any, c: Clock): string[] {
@@ -1406,19 +1605,25 @@ function runLines(k: any): string[] {
   }
   const sum =
     k.runs_today_usd ?? runs.reduce((n, r) => n + (Number(r.today_usd) || 0), 0)
-  const working = runs.filter(works).slice(0, RUNS_AT_WORK_SHOWN)
+  // (a batch has a line of its own: 1.8.0; the list is cut, the counts are
+  // not)
+  const alone = runs.filter((r) => !r.batch)
+  const count = k.runs_today_count ?? runs.length
+  const batched = k.runs_today_batched ?? runs.length - alone.length
+  const working = alone.filter(works).slice(0, RUNS_AT_WORK_SHOWN)
   const shown = [
     ...working,
-    ...runs
+    ...alone
       .filter((r) => !works(r))
       .slice(0, Math.max(0, RUNS_SHOWN - working.length)),
   ]
   return [
-    `Your runs today: ${runs.length}, ${dollars(sum)}.`,
+    `Your runs today: ${count}, ${dollars(sum)}` +
+      (batched ? `; ${batched} of them in batches.` : "."),
     ...shown.map(line),
-    ...(runs.length > shown.length
+    ...(count - batched > shown.length
       ? [
-          `- and ${runs.length - shown.length} more: autocode me --json ` +
+          `- and ${count - batched - shown.length} more: autocode me --json ` +
             "lists them (cost.runs_today, 200 at most)",
         ]
       : []),

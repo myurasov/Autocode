@@ -424,6 +424,49 @@ export interface JobSet {
 }
 
 // A run of a job, newest first.
+// A batch of runs of a job (1.8.0).
+export interface Batch {
+  id: string;
+  job: string;
+  // owner, or the agent that started it
+  started_by: string;
+  // ending: nothing of it starts any more, some of it still works
+  // (stopped: by itself, at its ceiling, or its job or its starter went)
+  state: 'working' | 'held' | 'ending' | 'done' | 'cancelled' | 'stopped';
+  // why the rest is not started, or nothing new for now
+  reason?: string;
+  total: number;
+  waiting: number;
+  working: number;
+  over: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  not_started: number;
+  spent: number;
+  at_once: number | null;
+  // the ceiling for all its runs
+  usd: number | null;
+  tell: string | null;
+  // what it waits for, when that is not just its turn
+  waits: string | null;
+  created_at: string;
+  ended_at: string | null;
+}
+
+export interface BatchLine {
+  n: number;
+  run: string | null;
+  state: string;
+  cost: number;
+  text: string;
+  line: string;
+}
+
+export interface BatchView extends Batch {
+  runs: BatchLine[];
+}
+
 export interface Run {
   id: string;
   job: string;
@@ -946,6 +989,47 @@ export class Api {
         text ? { text } : {},
       ),
     );
+  }
+
+  // The batches of runs (1.8.0), newest first; one with a line a run.
+  async batches(): Promise<Batch[]> {
+    return (await this.call(this.http.get<{ batches: Batch[] }>('/v1/batches')))
+      .batches;
+  }
+
+  async batch(id: string): Promise<BatchView> {
+    return (
+      await this.call(
+        this.http.get<{ batch: BatchView }>(`/v1/batches/${path(id)}`),
+      )
+    ).batch;
+  }
+
+  async changeBatch(
+    id: string,
+    change: { at_once?: number | null; usd?: number | null; go_on?: true },
+  ): Promise<Batch> {
+    return (
+      await this.call(
+        this.http.patch<{ batch: Batch }>(`/v1/batches/${path(id)}`, change),
+      )
+    ).batch;
+  }
+
+  // What has not started never does; `running`: what works ends too.
+  async cancelBatch(
+    id: string,
+    text: string | undefined,
+    running: boolean,
+  ): Promise<Batch> {
+    return (
+      await this.call(
+        this.http.post<{ batch: Batch }>(`/v1/batches/${path(id)}/cancel`, {
+          ...(text ? { text } : {}),
+          ...(running ? { running } : {}),
+        }),
+      )
+    ).batch;
   }
 
   // Deletes a failed run's kept session.

@@ -1,5 +1,6 @@
 <!--
-  The Jobs page: Refresh (an action's result beside it); the Set a Job form
+  The Jobs page: Refresh (of the batches too; an action's result beside it);
+  the Set a Job form
   (collapsed until its title is clicked, opened by Edit); the jobs (where they
   run, model, trigger, next run, destination, last run; Run Now with its text,
   Edit, Delete). A click on a job's row opens a row under it (1.4.0): the
@@ -7,11 +8,14 @@
   cost, result, reason; Cancel Run for one that works, 1.6.8; Delete Session
   for a failed run's kept session); a click on a run's row opens that run: the
   prompt it was sent and its whole result. The runs of deleted jobs have a row
-  of their own at the end. And when the lists last loaded.
+  of their own at the end. Under it the batches of runs, when there are any
+  (1.8.0). And when the lists last loaded.
 -->
 
 <div class="toolbar">
-  <button type="button" (click)="refresh()">Refresh</button>
+  <button type="button" (click)="refresh(); batchList.refresh()">
+    Refresh
+  </button>
   <span class="result">
     @if (failed()) {
       <span class="errmsg" role="alert">{{ failed() }}</span>
@@ -170,7 +174,7 @@
           type="text"
           spellcheck="false"
           inputmode="numeric"
-          placeholder="1 to 20"
+          placeholder="1 to 50"
           title="How many of this job's runs may work at the same time. They share the job's folder."
           [value]="form.maxRuns()"
           (input)="form.maxRuns.set($any($event.target).value)"
@@ -414,6 +418,9 @@
   Click a job to see its prompt and its runs; click a run to see the prompt
   it was sent and its whole result.
 </p>
+
+<!-- The batches of runs (1.8.0): there only when there are any. -->
+<app-batches #batchList (said)="batchSaid($event)" />
 
 <!-- A sub-row's runs: the open job's, or the deleted jobs' (with a Job
      column). One sub-row is open at a time, so there is one such table. -->

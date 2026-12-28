@@ -1,0 +1,165 @@
+@if (batches().length) {
+  <h2>Batches</h2>
+  <table class="batches">
+    <thead>
+      <tr>
+        <th appSort="batch" [sorting]="sorting">Batch</th>
+        <th appSort="job" [sorting]="sorting">Job</th>
+        <th appSort="by" [sorting]="sorting">Started By</th>
+        <th appSort="state" [sorting]="sorting">State</th>
+        <th appSort="runs" [sorting]="sorting">Runs</th>
+        <th class="num" appSort="cost" [sorting]="sorting">Cost</th>
+        <th appSort="started" [sorting]="sorting">Started</th>
+        <th appSort="ended" [sorting]="sorting">Ended</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (b of page().rows; track b.id) {
+        <tr
+          class="expands"
+          [attr.data-batch]="b.id"
+          [class.sel]="open() === b.id"
+          [attr.aria-expanded]="open() === b.id"
+          tabindex="0"
+          (click)="rowClick($event, b)"
+          (keydown.enter)="rowClick($event, b)"
+        >
+          <td class="name id-like">
+            <span class="chevron" aria-hidden="true"></span
+            ><code>{{ b.id }}</code>
+          </td>
+          <td class="id-like"><code [appId]="b.job"></code></td>
+          <td class="by id-like">
+            @if (isAgent(b.started_by)) {
+              <app-agent-link [id]="b.started_by" />
+            } @else {
+              <code [appAgentId]="b.started_by"></code>
+            }
+          </td>
+          <td class="state">
+            {{ stateText(b) }}
+            @if (b.reason ?? b.waits; as why) {
+              &ngsp;<div class="muted why">{{ why }}</div>
+            }
+          </td>
+          <td class="progress">
+            {{ progressText(b) }}
+            @if (b.at_once) {
+              &ngsp;<div class="muted">at most {{ b.at_once }} at a time</div>
+            }
+          </td>
+          <td class="num">{{ costOf(b) }}</td>
+          <td class="time" [appTime]="b.created_at"></td>
+          <td>
+            @if (b.ended_at) {
+              <span class="time" [appTime]="b.ended_at"></span>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td class="actions">
+            @if (b.state === 'held') {
+              <button
+                type="button"
+                [disabled]="busy()"
+                (click)="goOn(b)"
+                title="Start its next runs again"
+              >
+                Go On
+              </button>
+            }
+            @if (works(b)) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                (click)="change(b)"
+                title="How many of its runs work at a time, and its ceiling"
+              >
+                Change
+              </button>
+              @if (b.waiting) {
+                <button
+                  type="button"
+                  [disabled]="busy()"
+                  (click)="cancel(b, false)"
+                  title="Start none of those that wait; what works goes on"
+                >
+                  Cancel Rest
+                </button>
+              }
+            }
+            @if (b.working) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                (click)="cancel(b, true)"
+                title="End its working runs too, with no result"
+              >
+                Cancel All
+              </button>
+            }
+          </td>
+        </tr>
+        @if (open() === b.id) {
+          <tr class="detail" [attr.data-detail]="b.id">
+            <td colspan="9">
+              <table class="runs lines">
+                <thead>
+                  <tr>
+                    <th class="num">No.</th>
+                    <th>Run</th>
+                    <th>State</th>
+                    <th class="num">Cost</th>
+                    <th>Text</th>
+                    <th>Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (r of runsShown().rows; track r.n) {
+                    <tr [attr.data-line]="r.n">
+                      <td class="num">{{ r.n }}</td>
+                      <td>
+                        <a
+                          routerLink="/jobs"
+                          [queryParams]="{ run: r.run }"
+                          >{{ r.run }}</a
+                        >
+                      </td>
+                      <td class="state">{{ runState(r.state) }}</td>
+                      <td class="num">{{ usd(r.cost) }}</td>
+                      <td>{{ r.text }}</td>
+                      <td>{{ r.line }}</td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td class="muted" colspan="6">
+                        {{ detail() ? 'No run has started yet.' : 'Loading...' }}
+                      </td>
+                    </tr>
+                  }
+                  @if (runsShown().left) {
+                    <tr
+                      app-more
+                      [columns]="6"
+                      [left]="runsShown().left"
+                      (more)="paging.more('lines')"
+                    ></tr>
+                  }
+                </tbody>
+              </table>
+            </td>
+          </tr>
+        }
+      }
+      @if (page().left) {
+        <tr
+          app-more
+          [columns]="9"
+          [left]="page().left"
+          (more)="paging.more('batches')"
+        ></tr>
+      }
+    </tbody>
+  </table>
+}

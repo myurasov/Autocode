@@ -31,6 +31,7 @@ import {
 import { Agents } from "./agents.ts"
 import { Answers } from "./answers.ts"
 import { Asks } from "./asks.ts"
+import { Batches } from "./batches.ts"
 import { promptCause, usageCause } from "./causes.ts"
 import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
 import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
@@ -918,7 +919,9 @@ export async function startServer(
       asks.of(agent).length > 0 ||
       // an answer that it waits for by a set time (1.7.0): it comes, or
       // the word that none did
-      answers.waits(agent)
+      answers.waits(agent) ||
+      // a batch of its own that works (1.8.0)
+      batches.works(agent)
     jobs.turnEnded(
       agent,
       worked ? reply : null,
@@ -1249,6 +1252,15 @@ export async function startServer(
       if (h) loader.load(h)
     },
   })
+  const batches = new Batches({
+    db,
+    history,
+    now,
+    jobs,
+    log,
+    tell: (to, subject, text, but) => jobs.tell(to, subject, text, but),
+    alert: (title, body) => inbox.open("alert", { title, body }),
+  })
   asks.jobIdle = (job) => jobs.idle(job)
   asks.setJob = (def, agent) => jobs.approved(def as ProposedJob, agent)
   // 1.6.7: a failed run's session whose time is over was deleted, or not
@@ -1368,6 +1380,10 @@ export async function startServer(
     return kept
       ? { kept: kept.n, kept_until: new Date(kept.until).toISOString() }
       : {}
+  }
+  const batchesOf = (agent: string) => {
+    const open = batches.open(agent)
+    return open.length ? { batches: open } : {}
   }
   const answersOf = (agent: string) => {
     const open = answers.of(agent)
@@ -2023,6 +2039,8 @@ export async function startServer(
                 // the runs that work which it started, and whose cost
                 // counts for another (1.6.8); its own are in cost
                 runs_started: jobs.startedElsewhere(agent),
+                // its batches of runs that work (1.8.0)
+                ...batchesOf(agent),
                 // the answers it waits for by a set time, and those that
                 // others wait for from it (1.7.0)
                 ...answersOf(agent),
@@ -2036,7 +2054,7 @@ export async function startServer(
                   // (1.4.3)
                   ...(costs.runOwn(agent) ? { run: costs.runOwn(agent) } : {}),
                   // its runs of today, each with its cost (1.2.2)
-                  runs_today: costs.runsToday(agent),
+                  ...costs.runsToday(agent),
                   // today's spend by kind and by what started the turn
                   // (1.1.0-rc7)
                   today_split: costParts.split(agent, 1),
@@ -2100,7 +2118,7 @@ export async function startServer(
         "set a job, or replace one whole {host, model, prompt, trigger, " +
         "to, description, variant, agent, timeout, run_usd, " +
         "delete_session, max_runs: how many of its runs may work at the " +
-        "same time, 1 to 20, default 1}; 409 effort_refused when the " +
+        "same time, 1 to 50, default 1}; 409 effort_refused when the " +
         "model does not offer the variant",
       handler: async ({ params, body, req }) => {
         const name = String(params.name)
@@ -2163,6 +2181,85 @@ export async function startServer(
           201,
         )
       },
+    },
+    // 1.8.0: batches of runs
+    {
+      method: "POST",
+      path: "/v1/jobs/:name/batch",
+      access: ["admin", "session"],
+      // 1000 texts of 4000 characters, of up to 4 bytes each
+      maxBody: 18_000_000,
+      summary:
+        "start a batch: a run of the job for each of the texts, the next " +
+        "one as soon as a place is free {texts, at_once, usd: a ceiling for " +
+        "all of them, tell: notices before the end (first 4, every 10, " +
+        "every 25%, failed)}",
+      handler: async ({ caller, params, body }) => {
+        const by = actor(caller)
+        const name = jobs.nameFor(
+          String(params.name),
+          by === "owner" ? undefined : by,
+        )
+        const how = by === "owner" ? "owner" : "agent"
+        return json(batches.start(name, how, by, await body()), 201)
+      },
+    },
+    {
+      method: "GET",
+      path: "/v1/batches",
+      access: ["admin", "session"],
+      summary: "batches, newest first (?job=); an agent's: its own",
+      handler: ({ caller, url }) => ({
+        batches: batches.list(
+          actor(caller),
+          // (an agent's own job by its short name, as for a run)
+          url.searchParams.get("job") &&
+            jobs.nameFor(
+              String(url.searchParams.get("job")),
+              actor(caller) === "owner" ? undefined : actor(caller),
+            ),
+        ),
+      }),
+    },
+    {
+      method: "GET",
+      path: "/v1/batches/:id",
+      access: ["admin", "session"],
+      summary: "one batch, with a line for each run",
+      handler: ({ caller, params }) => ({
+        batch: batches.show(params.id, actor(caller)),
+      }),
+    },
+    {
+      method: "GET",
+      path: "/v1/batches/:id/runs/:n",
+      access: ["admin", "session"],
+      summary: "one run of a batch: its text and its result, whole",
+      handler: ({ caller, params }) => ({
+        run: batches.one(params.id, params.n, actor(caller)),
+      }),
+    },
+    {
+      method: "PATCH",
+      path: "/v1/batches/:id",
+      access: ["admin", "session"],
+      summary:
+        "change a batch that works {at_once, usd, tell; go_on: one that " +
+        "holds after failed runs goes on}",
+      handler: async ({ caller, params, body }) => ({
+        batch: batches.change(params.id, actor(caller), await body()),
+      }),
+    },
+    {
+      method: "POST",
+      path: "/v1/batches/:id/cancel",
+      access: ["admin", "session"],
+      summary:
+        "cancel a batch {text: why; an agent has to say; running: also the " +
+        "runs that work}: what has not started never does",
+      handler: async ({ caller, params, body }) => ({
+        batch: batches.cancel(params.id, actor(caller), await body()),
+      }),
     },
     {
       method: "GET",
@@ -3203,6 +3300,7 @@ export async function startServer(
         const out = agents.stopAll()
         // the last turns of ended runs are no agents' turns (1.6.6)
         jobs.stopLastTurns()
+        batches.stopAll()
         return out
       },
     },
@@ -3211,7 +3309,10 @@ export async function startServer(
       path: "/v1/resume-all",
       access: ["admin"],
       summary: "resume the agents stop-all paused",
-      handler: () => agents.resumeAll(),
+      handler: () => {
+        batches.resumeAll()
+        return agents.resumeAll()
+      },
     },
     // locks and semaphores (tier 0c)
     {
@@ -3376,6 +3477,7 @@ export async function startServer(
     turnWork.trim(days)
     unpriced.trim(costs.day(now() - Math.max(days, 31) * 86_400_000))
     trimAliases(db, now() - days * 86_400_000)
+    batches.trim(days)
     jobs.trim(days)
     // agents past agent.expire_after since their last turn (tier 0e)
     for (const agent of costs.expired())
@@ -3404,6 +3506,7 @@ export async function startServer(
       asks.checkAnswers(answerAck, answerAlert)
       costs.tick()
       jobs.tick()
+      batches.tick()
       links.tick()
       answers.tick()
     } catch (err) {
@@ -3434,6 +3537,7 @@ export async function startServer(
       asks.checkAnswers(answerAck, answerAlert)
       costs.tick()
       jobs.tick()
+      batches.tick()
       links.tick()
       answers.tick()
       delivery.tick()

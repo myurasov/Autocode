@@ -228,6 +228,8 @@ export interface RunToday {
   variant: string | null
   started: string
   ended: string | null
+  // the batch that it is one of (1.8.0)
+  batch?: string
   today_usd: number
   cost: number
   // the cap that holds for a run that works (1.4.3): its job's as it is
@@ -351,7 +353,13 @@ export class Costs {
    * days; which of those were today is settled here, in the server's
    * zone. The runs have an index on bill_to since 1.4.3 (migration 37).
    */
-  runsToday(agent: string): RunToday[] {
+  // Those of a batch come last (1.8.0): it has a line of its own. How many
+  // there are in all, and in batches, as the list is cut.
+  runsToday(agent: string): {
+    runs_today: RunToday[]
+    runs_today_count: number
+    runs_today_batched: number
+  } {
     const day = this.day()
     // a day is 25 hours at most; two days back takes every run of today
     const since = this.now() - 2 * 24 * 60 * 60_000
@@ -359,11 +367,11 @@ export class Costs {
       ms === null || ms === undefined ? null : new Date(ms).toISOString()
     const today = (ms: number | null) =>
       ms !== null && ms !== undefined && this.day(ms) === day
-    return (
+    const all = (
       this.db
         .query(
           `SELECT r.id, r.job, r.state, r.model, r.variant, r.started_at,
-             r.ended_at,
+             r.ended_at, r.batch,
              COALESCE((SELECT c.usd FROM run_costs c
                WHERE c.run_id = r.id AND c.day = ?1), 0) AS today,
              COALESCE((SELECT SUM(c.usd) FROM run_costs c
@@ -375,21 +383,23 @@ export class Costs {
                OR r.started_at >= ?3 OR r.ended_at >= ?3
                OR EXISTS (SELECT 1 FROM run_costs c
                  WHERE c.run_id = r.id AND c.day = ?1 AND c.usd > 0))
-           ORDER BY r.state IN ('starting', 'running') DESC,
+           ORDER BY r.batch IS NOT NULL,
+             r.state IN ('starting', 'running') DESC,
              r.started_at DESC, r.id DESC`,
         )
         .all(day, agent, since) as any[]
+    ).filter(
+      (r) =>
+        r.today > 0 ||
+        r.state === "starting" ||
+        r.state === "running" ||
+        today(r.started_at) ||
+        today(r.ended_at),
     )
-      .filter(
-        (r) =>
-          r.today > 0 ||
-          r.state === "starting" ||
-          r.state === "running" ||
-          today(r.started_at) ||
-          today(r.ended_at),
-      )
-      .slice(0, RUNS_TODAY_MAX)
-      .map((r) => ({
+    return {
+      runs_today_count: all.length,
+      runs_today_batched: all.filter((r) => r.batch).length,
+      runs_today: all.slice(0, RUNS_TODAY_MAX).map((r) => ({
         id: r.id,
         job: r.job,
         state: r.state,
@@ -397,13 +407,16 @@ export class Costs {
         variant: r.variant ?? null,
         started: at(r.started_at)!,
         ended: at(r.ended_at),
+        // one of a batch of runs (1.8.0)
+        ...(r.batch ? { batch: r.batch as string } : {}),
         today_usd: round(r.today),
         cost: round(r.whole),
         run_usd:
           r.state === "starting" || r.state === "running"
             ? (r.cap ?? null)
             : null,
-      }))
+      })),
+    }
   }
 
   /*
@@ -2496,7 +2509,8 @@ export class Costs {
 
   // Agents whose session's last turn ended agent.expire_after ago. Not a
   // run of a job that still works: it keeps its ID until it ends (1.6.8),
-  // also when it waits for a Subagent for longer than that.
+  // also when it waits for a Subagent for longer than that. Nor an agent
+  // that waits for a batch of runs (1.8.0).
   expired(): string[] {
     const out: string[] = []
     for (const row of this.db
@@ -2508,7 +2522,9 @@ export class Costs {
                            AND k.state = 'open' AND k.job_def IS NULL
                            AND k.wake_def IS NULL)
            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.id
-                           AND r.state = 'running')`,
+                           AND r.state = 'running')
+           AND NOT EXISTS (SELECT 1 FROM batches b WHERE b.started_by = a.id
+                           AND b.how = 'agent' AND b.state != 'over')`,
       )
       .all() as any[]) {
       const after = parseDuration(

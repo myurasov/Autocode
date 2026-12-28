@@ -1916,9 +1916,8 @@ describe("store", () => {
         "VALUES ('message', 'a:c', 'm_1', 10)",
     )
     old.close()
-    const db = openStore(path)
+    const db = openStore(path, MIGRATIONS.slice(0, 49))
     expect(schemaVersion(db)).toBe(49)
-    expect(MIGRATIONS.length).toBe(49)
     expect(
       db
         .query(
@@ -1938,6 +1937,34 @@ describe("store", () => {
     expect(db.query("SELECT message_id, later FROM queue").all()).toEqual([
       { message_id: "m_1", later: 0 },
     ])
+    db.close()
+  })
+
+  test("migration 50: the runs from before are of no batch; a batch goes with its list", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 49))
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('works', 'job', 'owner', 'running', 10)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(50)
+    expect(MIGRATIONS.length).toBe(50)
+    expect(db.query("SELECT batch, batch_n FROM runs").get()).toEqual({
+      batch: null,
+      batch_n: null,
+    })
+    db.run(
+      "INSERT INTO batches (id, job, started_by, how, total, created_at) " +
+        "VALUES ('b_1', 'job', 'owner', 'owner', 1, 10)",
+    )
+    db.run("INSERT INTO batch_runs (batch, n, text) VALUES ('b_1', 1, 'x')")
+    expect(() => db.run("UPDATE batches SET state = 'what'")).toThrow()
+    db.run("DELETE FROM batches")
+    expect(db.query("SELECT COUNT(*) AS n FROM batch_runs").get()).toEqual({
+      n: 0,
+    })
     db.close()
   })
 

@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.7.0-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.8.0-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.7.0/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.7.0-build1` runs the release `v1.7.0`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.8.0/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.8.0-build1` runs the release `v1.8.0`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.7.0-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.8.0-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.7.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.8.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -403,7 +403,7 @@ Each tool takes an `action`.
 
 | Tool | Actions, with their parameters |
 |---|---|
-| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
+| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`; or `texts`, `at_once`, `batch_usd`, `tell`: [a batch](#batches-of-runs)), `batch` (`id`, `n`; `at_once`, `batch_usd`, `tell`, `go_on`), `cancel` (`id`, `text`, `running`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
 | `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`, `buffer`, `answer_by`, `remind`, `replaces`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
@@ -597,13 +597,15 @@ Every session's shells get them, registered or not. In the shells of a session t
 The plugin also puts `~/.autocode/bin` first in the `PATH` of those shells, on every host that has shell values. So
 a script calls `autocode` by name, with no setup.
 
-A script or a long command started in such a shell acts as the agent, with three commands only:
+A script or a long command started in such a shell acts as the agent, with four commands only:
 
 | Command | Does |
 |---|---|
 | `autocode me` | prints the agent's registration and status |
 | `autocode fire me WAKE [--text TEXT]` | delivers one of the agent's own wakes now. With an agent's ID in place of `me`, that agent's wake |
 | `autocode send TO TEXT... [--subject SUBJECT] [--reply-to ID] [--report] [--buffer] [--answer-by TIME [--remind]] [--replaces ID]` | sends a message as the agent. `TO` may also be `owner`. `--report` marks one to the owner that needs no answer: see [Reports](#reports). `--buffer`: not urgent, see [Buffered Messages](#buffered-messages). `--answer-by`: see [Reply Deadlines](#reply-deadlines) |
+
+| `autocode batch start\|list\|show\|set\|cancel\|save` | the agent's own batches of runs (1.8.0): see [Batches of Runs](#batches-of-runs) |
 
 Everything else belongs to the tools. A long training command that wakes its agent when it ends:
 
@@ -2092,7 +2094,7 @@ yours from the ID column of `autocode hosts`.
 | `--agent OPENCODE_AGENT` | the OpenCode agent that the run's session uses. Not an Autocode agent's ID | OpenCode's default |
 | `--timeout DURATION` | the run's time limit, from 1m to 7d | `1h` |
 | `--run-usd DOLLARS` | the run's cost cap in dollars | no cap |
-| `--max-runs N` | how many of the job's runs may work at the same time, from 1 to 20 | `1` |
+| `--max-runs N` | how many of the job's runs may work at the same time, from 1 to 50 | `1` |
 | `--keep-session` | keep the sessions of the job's runs | a run's session is deleted after the run, a failed run's a day later |
 
 The Jobs tab does the same: **Set a Job**, **Edit**, **Run**, **Delete**. `--max-runs` is **Runs at a Time** in its
@@ -2121,12 +2123,12 @@ form.
 - **By an ask:** an ask routed to `job:<name>` starts a run. The run answers the ask with
   `autocode_message action=answer`, then finishes.
 
-A job has one run at a time, unless it says more with `--max-runs` (up to 20). A scheduled run that falls due while
-as many are running as the job allows is recorded as `skipped`. A run that somebody asks for meanwhile is refused
-(`job_busy`), with the IDs of the running runs and who started each.
+A job has one run at a time, unless it says more with `--max-runs` (up to 50; 20 through 1.7.0). A scheduled run that
+falls due while as many are running as the job allows is recorded as `skipped`. A run that somebody asks for meanwhile
+is refused (`job_busy`), with the IDs of the running runs and who started each.
 
 - **Each run is its own:** its session, its agent, its time limit, its `--run-usd` cap and its result. An agent
-  that starts three runs gets three results.
+  that starts three runs gets three results; many runs are better started as [a batch](#batches-of-runs).
 - **Several runs of one job share its folder.** Autocode keeps their sessions apart, not their files. So say in the
   job's prompt which files are a run's own, for example by the run's ID, which the prompt's last line names; or
   let the runs take a lock (`autocode_lock`) around what they share.
@@ -2144,6 +2146,57 @@ as many are running as the job allows is recorded as `skipped`. A run that someb
 
 A run whose host is offline waits for it, up to its time limit. An unloaded folder is loaded again as described in
 [OpenCode Restarts and Unloaded Folders](#opencode-restarts-and-unloaded-folders).
+
+### Batches of Runs
+
+A batch (1.8.0) is a list of texts for one job, up to 1,000. Each text makes one run, which gets it added to the job's
+prompt. The next run starts as soon as one ends, and whoever started the batch is told once, at its end, instead of
+once for each run.
+
+```
+autocode_me  action=run  job=kaggle:lead:build  texts=["Seed 1.", "Seed 2.", "Seed 3."]  at_once=2  batch_usd=20
+```
+
+For many texts, or long ones, start it from a file: one text a line, or a JSON list of texts. It works in an agent's
+shell too, and the texts pass through no model's context:
+
+```sh
+autocode batch start kaggle:lead:build --texts seeds.txt --at-once 8 --usd 80 --tell "first 4, every 25%"
+```
+
+- **How many work at a time:** `at_once` (`--at-once`), and never more than the job's `max_runs` for all its runs
+  together. Of several batches of a job the older one goes first. At most one run a second starts.
+- **A ceiling for all its runs:** `batch_usd` (`--usd`). Autocode stops no run for it: the next one starts only if its
+  own cap (`run_usd`) still fits beside what is spent and what the running ones may still spend. So fewer work at once
+  near the end. When none works and the next one does not fit, the batch ends. A run is stopped for its own cap only
+  when its turn ends, so one that passes it may pass the ceiling too. For a job without `run_usd` runs start while less
+  than the ceiling is spent.
+- **The notice at the end:** `[autocode] batch b_1a2b3c4d done` (or `cancelled`; `stopped` when it ended early by
+  itself), with the sums and a line for each run: its number, ID,
+  state and cost, the start of its text, and the first line of its result, or why it failed. The run knows that, and
+  puts its outcome into that line.
+- **Notices before the end:** `tell` (`--tell`): `first 4` (when four are over), `every 10`, `every 25%`, `failed` (each
+  failed run at once), or several with commas.
+- **The results whole:** `autocode_me action=batch id=b_... n=12` gives one. `autocode batch save b_... DIR` writes each
+  into a file in a folder of the batch's own, like `DIR/b_1a2b3c4d/012-succeeded.md`.
+- **It holds itself** after 5 failed runs in a row: nothing new starts, those that work go on, and its starter is told.
+  `go_on=true` (`autocode batch set ID --go-on`, **Go On** on the Jobs tab) lets it go on.
+- **It waits** while its starter, or the agent that its runs' cost counts for, is paused or at its daily cap; while
+  other runs take the job's places; and while the job's folder is not open in OpenCode (after an hour of that its
+  starter is told, once). The batch says for what. **Stop All** holds every batch, **Resume All** lets them go on.
+- **Change it while it works:** `autocode_me action=batch id=b_...` with `at_once`, `batch_usd` or `tell`, or
+  `autocode batch set`. A lower `at_once` stops no run. A job that is set again holds for the runs that start later.
+- **Cancel it:** `autocode_me action=cancel id=b_... text=WHY`, `autocode batch cancel ID`, or **Cancel Rest**: what has
+  not started never does, and the runs that work go on. With `running=true` (`--running`, **Cancel All**) they are
+  cancelled too.
+- **It ends early** at its ceiling, when its job is deleted, or when its starter is not registered any more: the rest
+  does not start. In the last case you get an alert.
+- **Failed runs** of a batch make no alert each: you get one at its end that says how many failed.
+- **A run that started a batch** is not over when its turn ends, as long as the batch works. It cannot start one of its
+  own job, nor of a job whose run waits for it: each would wait for the other. An agent that waits for a batch does not
+  expire.
+
+The Jobs tab lists the batches under the jobs. An agent sees and changes its own; you see all of them.
 
 ### How a Run Ends
 
@@ -2485,6 +2538,7 @@ Headers you will see:
 | `[autocode] compaction failed` | a compaction that the agent asked for, or that a job's run ended its turn for, could not be done |
 | `[autocode] compaction not needed` | a job's run ended its turn for a compaction that does not come after all (1.6.13) |
 | `[autocode] cost so far, during your turn` | a job's run passed 25, 50, 75 or 90% of its cap, or the cap; without a cap $5, or a doubling of it; or its cap was changed (1.6.13) |
+| `[autocode] batch b_1a2b3c4d done` | a batch of runs is over: `done`, `cancelled` or `stopped`; or `: 10 of 40 runs are over` at a step it asked for, `holds: 5 failed in a row`, `waits for its folder` (1.8.0) |
 | `[autocode] 3 buffered messages` | messages that are not urgent, together (1.7.0) |
 | `[autocode] no answer from kaggle:worker-1` | a message of the agent's that asked for an answer by a set time got none (1.7.0) |
 | `[autocode] answer due 22:30 PST` | a message to the agent wants an answer by then, and its sender asked for this reminder (1.7.0) |
@@ -2626,6 +2680,12 @@ the client config. It reads no `.env` file and no `bunfig.toml` from the folder 
 | `autocode job list` | the jobs: name, where, model, trigger, next run, last run, who set it |
 | `autocode job run NAME [--text TEXT]` | start a run now |
 | `autocode job cancel RUN [--text WHY]` | end a run now, with no result (1.6.8) |
+| `autocode batch start JOB --texts FILE [--at-once N] [--usd DOLLARS] [--tell STEPS]` | start a [batch of runs](#batches-of-runs) (1.8.0): a run for each text of FILE (one a line, or a JSON list; `-`: from a pipe) |
+| `autocode batch list [--job JOB]` | the batches: state, runs, cost |
+| `autocode batch show ID` | one batch, with a line for each run |
+| `autocode batch set ID [--at-once N] [--usd DOLLARS] [--tell STEPS] [--go-on]` | change one that works (`off`: no limit of its own); `--go-on`: one that holds goes on |
+| `autocode batch cancel ID [--text WHY] [--running]` | what has not started never does; with `--running` the runs that work are cancelled too |
+| `autocode batch save ID DIR` | write each result into a file in `DIR/ID` |
 | `autocode job runs [NAME]` | the runs: ID, who started each, state, start, the model it started with (its effort in parentheses), cost, and the result or the reason of a failure |
 | `autocode job delete NAME` | delete a job. The history of its runs stays |
 | `autocode job delete-session RUN` | delete the session that an ended run left |
@@ -2739,6 +2799,8 @@ by one kind, or by a group such as `wake.*`.
 | `job.set` | a job was set. `by`: `owner`, or the agent; `changes`: each setting that changed, with `from` and `to` (of a long prompt the first 4,000 characters; since 1.6.7). With a consumer token: a prompt's length alone |
 | `job.deleted` | a job was deleted: `by`, and `was`, its settings (since 1.6.7; with a consumer token its prompt's length alone) |
 | `run.started`, `run.finished`, `run.failed` | a run started, succeeded or failed |
+| `batch.started`, `batch.changed`, `batch.ended` | a batch of runs was started, changed, or is over (1.8.0) |
+| `batch.stopped`, `batch.held` | the rest of a batch does not start any more, with why; a batch holds itself: after 5 failed runs in a row, or as its next run could not start (1.8.0) |
 | `run.cancelled` | a run was cancelled (1.6.8). `by`: `owner` or the agent; empty when its session was deleted in OpenCode. `reason`: why |
 | `run.stopped` | Autocode interrupted the session of a run that had ended (`after`: how long after the run's end). `why`: its last turn worked on (`agent.run_stop_after`, `time limit`, `stop-all`), or a turn began by itself (`after its end`). `tries`: an earlier stop did not take; with `removed`, the session was removed then |
 | `run.skipped`, `run.session_deleted` | a scheduled run was skipped, because one was running; the kept session of a run was deleted, by the owner or, with `by: agent.run_keep_failed`, after its time |
@@ -3934,7 +3996,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 | A lock stays held | `autocode locks` shows the holder and when the hold runs out. It is freed then, or at once with `autocode locks release NAME AGENT`. Unregistering an agent releases its locks |
 | The database file is large | It never shrinks by itself: see [What the Database Keeps](#what-the-database-keeps) and [Shrink the Database](#shrink-the-database) |
 | The CLI says "the server at ... is X, not Y" | The address answers with another server ID than expected. No token was sent. Fix `--url`, or the expected ID |
-| The CLI says "in an agent's shell the CLI has only me, fire and send" | You ran an owner command in an agent's shell. Run it in your own terminal, or pass `--token` |
+| The CLI says "in an agent's shell the CLI has only me, fire, send and batch" | You ran an owner command in an agent's shell. Run it in your own terminal, or pass `--token` |
 | The CLI prints `refused (unauthorized)` | The token is not accepted: it was replaced, or the client config points at another server |
 
 ## Development

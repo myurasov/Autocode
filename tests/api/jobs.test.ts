@@ -2281,24 +2281,24 @@ describe("several runs of one job at a time (1.6.0)", () => {
       (j: any) => j.name === "mail",
     )
 
-  test("max_runs is a job's field: 1 by default, a whole number from 1 to 20; the job says it, and how many of its runs work", async () => {
+  test("max_runs is a job's field: 1 by default, a whole number from 1 to 50; the job says it, and how many of its runs work", async () => {
     const set = await owner("PUT", "/v1/jobs/mail", JOB)
     expect(set.body.job).toMatchObject({ max_runs: 1, running: 0 })
     const more = await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 3 })
     expect(more.status).toBe(200)
     expect(more.body.job).toMatchObject({ max_runs: 3, running: 0 })
     expect(
-      (await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 20 })).status,
+      (await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: 50 })).status,
     ).toBe(200)
-    for (const bad of [0, 21, 1.5, -1, "2", true, null]) {
+    for (const bad of [0, 51, 1.5, -1, "2", true, null]) {
       const res = await owner("PUT", "/v1/jobs/mail", { ...JOB, max_runs: bad })
       expect(res.status, String(bad)).toBe(400)
       expect(res.body.error, String(bad)).toMatchObject({
         code: "bad_request",
-        message: "max_runs is a whole number from 1 to 20",
+        message: "max_runs is a whole number from 1 to 50",
       })
     }
-    expect(await job()).toMatchObject({ max_runs: 20 })
+    expect(await job()).toMatchObject({ max_runs: 50 })
     // set again without it: one at a time
     await owner("PUT", "/v1/jobs/mail", JOB)
     expect(await job()).toMatchObject({ max_runs: 1 })
@@ -2538,7 +2538,7 @@ describe("several runs of one job at a time (1.6.0)", () => {
       "set a job, or replace one whole {host, model, prompt, trigger, to, " +
         "description, variant, agent, timeout, run_usd, delete_session, " +
         "max_runs: how many of its runs may work at the same time, 1 to " +
-        "20, default 1}; 409 effort_refused when the model does not offer " +
+        "50, default 1}; 409 effort_refused when the model does not offer " +
         "the variant",
     )
     expect(api.paths["/v1/jobs/{name}/run"].post.summary).toBe(

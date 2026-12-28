@@ -14,6 +14,7 @@
 
 import type { HttpTestingController } from '@angular/common/http/testing';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import {
   apiError,
@@ -30,6 +31,7 @@ import {
 import { REFRESH_MS } from '../agents/agents-page';
 import type { Host, Job, Run } from '../api';
 import { localTime } from '../format';
+import { BatchesPanel } from './batches-panel';
 import { costText, DELETED, JobsPage, OPEN_KEY, stateText } from './jobs-page';
 
 const at = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -184,6 +186,8 @@ describe('JobsPage', () => {
   });
 
   afterEach(() => {
+    // (the batches' own requests: batches-panel.spec.ts)
+    http.match('/v1/batches');
     http.verify();
     localStorage.removeItem(OPEN_KEY);
   });
@@ -1216,11 +1220,11 @@ describe('JobsPage', () => {
       bad,
       400,
       'bad_request',
-      'max_runs is a whole number from 1 to 20',
+      'max_runs is a whole number from 1 to 50',
     );
     await settle(fixture);
     expect(text(panel.querySelector('.errmsg'))).toBe(
-      'max_runs is a whole number from 1 to 20',
+      'max_runs is a whole number from 1 to 50',
     );
     expect(value(page, '#job-max-runs')).toBe('many');
   });
@@ -1468,6 +1472,28 @@ describe('JobsPage', () => {
     await settle(fixture);
     await show(page, 'mail', []);
     expect(text(page.querySelector('table.runs tbody'))).toBe('No runs yet.');
+  });
+
+  it('Refresh reads the batches under the jobs too (1.8.0)', async () => {
+    const page = await open();
+    expect(http.match('/v1/batches').length).toBe(1);
+    button(page.querySelector('.toolbar')!, 'Refresh')!.click();
+    await settle(fixture);
+    load();
+    expect(http.match('/v1/batches').length).toBe(1);
+  });
+
+  it('an action on a batch reads the jobs again: its runs may have ended with it (1.8.0)', async () => {
+    const page = await open();
+    const panel = fixture.debugElement.query(By.directive(BatchesPanel))
+      .componentInstance as BatchesPanel;
+    panel.said.emit({ text: 'Cancelled batch b_1a2b3c4d.', failed: false });
+    await settle(fixture);
+    load();
+    await settle(fixture);
+    expect(text(page.querySelector('.toolbar .notice'))).toBe(
+      'Cancelled batch b_1a2b3c4d.',
+    );
   });
 
   it('refreshes every 10 seconds, one refresh at a time', async () => {

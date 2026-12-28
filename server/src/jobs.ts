@@ -54,8 +54,9 @@ const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
 const PROMPT_KEPT = 4000
 const MAX_RESULT = 32_000
-// The most runs of a job that may work at the same time (max_runs).
-const MAX_RUNS = 20
+// The most runs of a job that may work at the same time (max_runs; 20
+// through 1.7.0).
+const MAX_RUNS = 50
 // How long a spawn sent to an online host may go unanswered.
 const SPAWN_GRACE = 120_000
 // a stop of a run's session that did not take is sent again a minute
@@ -793,7 +794,7 @@ export class Jobs {
   }
 
   // A job's runs that work now, oldest first.
-  private active(job: string): any[] {
+  active(job: string): any[] {
     return this.db
       .query(
         "SELECT * FROM runs WHERE job = ? " +
@@ -813,7 +814,8 @@ export class Jobs {
         .query(
           "SELECT id, job, state, started_at, bill_to FROM runs " +
             "WHERE state IN ('starting', 'running') AND started_by = ? " +
-            "AND COALESCE(how, 'agent') = 'agent' " +
+            // (those of a batch are its lines: 1.8.0)
+            "AND batch IS NULL AND COALESCE(how, 'agent') = 'agent' " +
             "AND COALESCE(bill_to, '') != ? " +
             "ORDER BY started_at DESC, id DESC",
         )
@@ -825,6 +827,30 @@ export class Jobs {
       started: iso(r.started_at),
       bill_to: r.bill_to ?? `job:${r.job}`,
     }))
+  }
+
+  // A run by its ID.
+  run_(id: string): any {
+    return this.runRow(id)
+  }
+
+  // The folder of a job is loaded again when it is not open.
+  load(job: string) {
+    const host = this.row(job)?.host_id
+    if (!host) return
+    try {
+      this.d.load(host)
+    } catch {}
+  }
+
+  // A batch's word goes where a run's would.
+  tell(to: string, subject: string, text: string, but?: string | null) {
+    this.d.tell(to, subject, text, but)
+  }
+
+  // What a run spent, all its days.
+  spent(run: string): number {
+    return this.d.spent(run)
   }
 
   // Whether a job can take a run now (an ask routed to it, tier 0d): it
@@ -849,6 +875,8 @@ export class Jobs {
     by: string,
     text?: unknown,
     ask?: string,
+    // the run is one of a batch (1.8.0)
+    batch?: { id: string; n: number },
   ) {
     const name = checkId(nameInput, "job name")
     const job = this.row(name)
@@ -909,9 +937,10 @@ export class Jobs {
      * through 1.5.4 (the review before 1.6.0: that was a brake; an ask
      * routed to a job whose session cannot start gave one failed run and
      * one alert a minute, not one for each ask). One that was cancelled
-     * does not count (1.6.8): somebody wants another in its place now.
+     * does not count (1.6.8): somebody wants another in its place now. Nor
+     * does this hold for a batch's (1.8.0): a batch has a brake of its own.
      */
-    if (most === 1 && last) {
+    if (most === 1 && last && !batch) {
       if (how === "schedule") return skip(`${last} was started this minute`)
       throw new AutocodeError(
         "job_busy",
@@ -923,8 +952,8 @@ export class Jobs {
       .query(
         `INSERT INTO runs (id, job, started_by, how, extra, state,
            started_at, ask_id, bill_to, timeout_ms, run_usd, delete_session,
-           model, variant)
-         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           model, variant, batch, batch_n)
+         VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -943,9 +972,11 @@ export class Jobs {
         // what it runs with, should its job be set again later
         job.model,
         job.variant ?? null,
+        batch?.id ?? null,
+        batch?.n ?? null,
       )
     this.d.history.record("run.started", {
-      data: { id, job: name, by, how },
+      data: { id, job: name, by, how, ...(batch ? { batch: batch.id } : {}) },
     })
     this.spawn(this.runRow(id), job)
     return this.runView(this.runRow(id))
@@ -957,7 +988,7 @@ export class Jobs {
    * (an ask's run); a run started by a run, or asking, counts for whom that
    * run counts for; else (the owner, a schedule) the job's own row.
    */
-  private billTo(job: any, how: How, by: string, ask?: string): string {
+  billTo(job: any, how: How, by: string, ask?: string): string {
     const up = (id: string | null): string | null => {
       if (!id) return null
       const parent = this.runRow(id)
@@ -1061,7 +1092,10 @@ export class Jobs {
     parts.push(
       `— You are the run ${run.id} of job ${job.name}, started by ` +
         "Autocode. End it with autocode_me action=finish result=<your " +
-        `result>; the result goes to ${dest === "owner" ? "the owner" : dest}.` +
+        (run.batch
+          ? `result>. ${this.inBatch(run, who)}`
+          : `result>; the result goes to ` +
+            `${dest === "owner" ? "the owner" : dest}.`) +
         // 1.6.13: it learned of its cap when it was stopped
         (cap
           ? ` This run may spend $${cap.toFixed(2)} (run_usd): past that it ` +
@@ -1075,6 +1109,21 @@ export class Jobs {
         "as the time runs out.",
     )
     return parts.join("\n\n")
+  }
+
+  // What a run of a batch is told of it (1.8.0).
+  private inBatch(run: any, who: string): string {
+    const total = (
+      this.db
+        .query("SELECT total FROM batches WHERE id = ?")
+        .get(run.batch) as { total: number } | null
+    )?.total
+    return (
+      `It is run ${run.batch_n} of ${total ?? "several"} of the batch ` +
+      `${run.batch}: ${who} sees the first line of your result, in a table ` +
+      "with those of the others, and the rest only on asking for it. So put " +
+      "the outcome into that line, in at most 120 characters."
+    )
   }
 
   // The scheduler's part: spawns settle and limits are checked first, then
@@ -1772,8 +1821,9 @@ export class Jobs {
     this.d.history.record("run.stopped", {
       data: { id: run.id, job: run.job, after, why },
     })
-    // told once for a run: its destination knows of a failure already
-    if (run.stopped_at) return
+    // told once for a run: its destination knows of a failure already (and
+    // nothing of one run of a batch: 1.8.0)
+    if (run.stopped_at || run.batch) return
     const text =
       why === "after its end"
         ? "Its session began to work again by itself after the run " +
@@ -1880,6 +1930,8 @@ export class Jobs {
     this.d.history.record("run.finished", {
       data: { id: run.id, job: run.job, result: whole.slice(0, 2000) },
     })
+    // (a batch tells of its runs together: 1.8.0, here and below)
+    if (run.batch) return this.end(run, this.deletes(run, job))
     try {
       this.d.tell(
         this.dest(run, job),
@@ -1922,6 +1974,7 @@ export class Jobs {
     this.d.history.record("run.failed", {
       data: { id: run.id, job: run.job, reason },
     })
+    if (run.batch) return this.end(run, keep === 0, stopped)
     const dest = this.dest(run, job)
     const session = this.runRow(run.id)?.session_id
     // (the interrupt ends no command: OpenCode 2.4.5)
@@ -2080,12 +2133,13 @@ export class Jobs {
         (why ? `: ${why.replace(/\.$/, "")}` : "")
       : "Its session was deleted in OpenCode"
     try {
-      this.d.tell(
-        this.dest(run, job),
-        `run ${run.id} was cancelled`,
-        `${said}. It cost $${cost.toFixed(2)} so far.`,
-        by,
-      )
+      if (!run.batch)
+        this.d.tell(
+          this.dest(run, job),
+          `run ${run.id} was cancelled`,
+          `${said}. It cost $${cost.toFixed(2)} so far.`,
+          by,
+        )
     } catch {}
     if (!run.session_id && run.instruction_id) this.d.unsend(run.instruction_id)
     // (it waits for a host that is offline, as the one at the time limit
@@ -2201,12 +2255,14 @@ export class Jobs {
     )
   }
 
-  // (a run whose session is still to be deleted stays until then, 1.6.7)
+  // (a run whose session is still to be deleted stays until then, 1.6.7, and
+  // one of a batch as long as its batch, 1.8.0)
   trim(days: number) {
     this.db
       .query(
         "DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < ? " +
-          "AND drop_at IS NULL",
+          "AND drop_at IS NULL " +
+          "AND (batch IS NULL OR batch NOT IN (SELECT id FROM batches))",
       )
       .run(this.d.now() - days * 86_400_000)
   }

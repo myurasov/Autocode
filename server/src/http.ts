@@ -22,6 +22,8 @@ export interface Route {
   path: string
   access: Access
   summary: string
+  // the most bytes of its body, when more than others' (a batch's texts)
+  maxBody?: number
   handler: (ctx: RouteContext) => Promise<unknown> | unknown
 }
 
@@ -66,12 +68,12 @@ function match(
   return params
 }
 
-export async function readBody(req: Request): Promise<any> {
+export async function readBody(req: Request, most = MAX_BODY): Promise<any> {
   const length = Number(req.headers.get("content-length") ?? 0)
-  if (length > MAX_BODY)
+  if (length > most)
     throw new AutocodeError("too_large", "the request body is too large", 413)
   const text = await req.text()
-  if (text.length > MAX_BODY)
+  if (text.length > most)
     throw new AutocodeError("too_large", "the request body is too large", 413)
   if (!text.trim()) return {}
   try {
@@ -118,7 +120,7 @@ export function router(
           url,
           params,
           caller,
-          body: () => readBody(req),
+          body: () => readBody(req, route.maxBody),
         })
         return result instanceof Response ? result : json(result)
       }

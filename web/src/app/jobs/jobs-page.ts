@@ -48,6 +48,7 @@ import { AgentLink, highlightParam, scrollToHighlight } from '../links';
 import { leftText } from '../locks/locks-page';
 import { TRIGGER_HINT } from '../wakes/wakes-page';
 import { ModelText, shown } from '../model';
+import { BatchesPanel } from './batches-panel';
 import { MoreRow, Paged, paged } from '../more';
 import { SortHead, Sorting } from '../sort';
 import { Updated } from '../updated';
@@ -164,6 +165,7 @@ function store(job: string): void {
   imports: [
     AgentId,
     AgentLink,
+    BatchesPanel,
     Breaks,
     IdParts,
     ModelText,
@@ -559,6 +561,14 @@ export class JobsPage {
       return `Deleted the session of run ${run.id}.`;
     });
     await this.refresh();
+  }
+
+  // How an action on a batch went (1.8.0): in the toolbar, as the others.
+  // Its runs may have ended with it: the jobs' rows are read again.
+  protected batchSaid(said: { text: string; failed: boolean }): void {
+    this.notice.set(said.failed ? '' : said.text);
+    this.failed.set(said.failed ? said.text : '');
+    void this.refresh();
   }
 
   // A result in its row: its first 200 characters; the run's sub-row has

@@ -215,6 +215,78 @@ describe("jobs across machines", () => {
   }, 240_000)
 
   /*
+   * 1.8.0 (the owner, 2026-12-27: "a", to batches of runs): the agent's tool
+   * takes a list, the runs start by themselves, and it is told once.
+   */
+  test("an agent starts a batch: its runs start one after the other, and it is told once, with a line for each", async () => {
+    const name = `${job}-batch`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Batch ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+      max_runs: 4,
+      run_usd: 2,
+    })
+    const model = new FakeModel(nodes.at(-1)!)
+    await model.script(
+      [1, 2, 3, 4].map((n) => ({
+        // (as the run's prompt quotes it: the starter's own turn has it too)
+        match: `> part ${n} of ${run}`,
+        reply: `Score 0.${n} ${run}\nand the long rest of ${n}`,
+      })),
+      true,
+    )
+    const me = (args: Record<string, unknown>) =>
+      callTool(starter.oc, starter.session, "autocode_me", args)
+    const started = await me({
+      action: "run",
+      job: name,
+      texts: [1, 2, 3, 4].map((n) => `part ${n} of ${run}`),
+      at_once: 2,
+      batch_usd: 50,
+    })
+    const id = /b_[0-9a-f]{8}/.exec(started)?.[0]
+    expect(started).toContain(`: 4 runs of ${name}. You are told once`)
+    // never more than two at once
+    let most = 0
+    const over = await until(
+      async () => {
+        const { batch } = await admin("GET", `/v1/batches/${id}`)
+        most = Math.max(most, batch.working)
+        return batch.state === "done" ? batch : undefined
+      },
+      { timeoutMs: 200_000, intervalMs: 500, what: "the batch to end" },
+    )
+    expect(most).toBeLessThanOrEqual(2)
+    expect(over).toMatchObject({ succeeded: 4, failed: 0, not_started: 0 })
+    expect(over.runs.map((r: any) => r.line)).toEqual(
+      [1, 2, 3, 4].map((n) => `Score 0.${n} ${run}`),
+    )
+    const texts = async () =>
+      (await new FakeModel(starter.node).requests())
+        .filter((r) => r.session === starter.session && r.kind === "primary")
+        .map((r) => JSON.stringify(r.messages))
+    const told = await until(
+      async () => (await texts()).find((x) => x.includes(`batch ${id} done`)),
+      { timeoutMs: 60_000, intervalMs: 500, what: "the batch's notice" },
+    )
+    for (const n of [1, 2, 3, 4])
+      expect(told).toContain(`| part ${n} of ${run} | Score 0.${n} ${run}`)
+    expect(told).not.toContain("and the long rest")
+    for (const r of over.runs)
+      expect(told).not.toContain(`result of run ${r.run} `)
+    // one whole, from the tool; all as files, from the agent's shell
+    expect(await me({ action: "batch", id, n: 3 })).toContain(
+      `Score 0.3 ${run}\nand the long rest of 3`,
+    )
+    // the run was told what it is one of
+    const first = (await admin("GET", `/v1/runs/${enc(over.runs[0].run)}`)).run
+    expect(first.prompt).toContain(`It is run 1 of 4 of the batch ${id}`)
+  }, 300_000)
+
+  /*
    * OpenCode 2.3 (the minimum: the owner, 2026-11-17) runs Subagents in the
    * background: the run's first turn ends as soon as its Subagent is
    * launched. The run does not end there (its "launched" is not its result):

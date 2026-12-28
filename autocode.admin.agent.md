@@ -63,7 +63,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
    ./autocode --version
    ```
 
-   It worked if the second line prints the release and its build, like `v1.7.0-build1`. `SHA256SUMS` beside the
+   It worked if the second line prints the release and its build, like `v1.8.0-build1`. `SHA256SUMS` beside the
    archives has their sums: `reference.md`, Get the Binary, says how to check a download. To build it from source
    instead, see [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
@@ -107,7 +107,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
    - The first line takes the archive of `machine-b`'s own kind, as in step 1: a Mac takes
      `autocode-darwin-arm64.tar.gz`. Every machine runs the same release as the server: if the server is not the
-     newest release, write `download/v1.7.0` in place of `latest/download`, with the server's release: the
+     newest release, write `download/v1.8.0` in place of `latest/download`, with the server's release: the
      version that `autocode info` prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no
      binaries: upgrade the server first.
    - `plugin install` copies the binary to `~/.autocode/bin/autocode`. Delete `./autocode` afterwards.
@@ -128,7 +128,7 @@ Tailscale encrypts it, and on a plain LAN the tokens travel unencrypted.
 
 | Run | It worked if |
 |---|---|
-| `autocode info` | it prints `server home, autocode v1.7.0-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
+| `autocode info` | it prints `server home, autocode v1.8.0-build1, for OpenCode v2.3.0 or later, at ...`, with your build's number |
 | `systemctl --user status autocode` on `machine-a` | it says `active (running)` |
 | `autocode hosts`, after OpenCode has opened a project folder | that machine and folder are listed, with `yes` under ONLINE and the plugin's version under PLUGIN |
 | in an OpenCode session: "what is your Autocode status?" | the agent calls `autocode_me` and answers; it is not registered at first |
@@ -304,7 +304,7 @@ terminal, not in a session's shell.
 | `autocode: command not found` | Type `~/.autocode/bin/autocode`, or add the folder to the `PATH` as in Install, step 2. |
 | `autocode hosts` says `no hosts yet`, or lacks a machine | A folder is listed only after OpenCode has opened it, after the restart of Install, step 4. Then read `~/.autocode/logs/plugin.log` on that machine. |
 | `refused (forbidden): this route is not open to a consumer token` | This machine has no admin token: run the command on `machine-a`, or connect this machine with `--admin-token-file`. |
-| "in an agent's shell the CLI has only me, fire and send" | The shell was started by OpenCode for a session: the owner runs that command in a terminal. |
+| "in an agent's shell the CLI has only me, fire, send and batch" | The shell was started by OpenCode for a session: the owner runs that command in a terminal. |
 | "the server at ... is X, not Y" | The server's ID is not the expected one: compare `--id` on the server with `--server-id` on that machine. |
 | `autocode install` waits, then fails with "the service did not answer" | `journalctl --user -u autocode -n 20`: a port in use, an address in `--listen` that this machine does not have, or a `--listen` without `localhost`: `install` checks the service at 127.0.0.1. |
 | after a reboot or a power cut the agents stay `offline` | `autocode history --kind host.load_failed`. "Failed to start server": Autocode did not find OpenCode's binary. Run `opencode service restart` once in a terminal (ask the owner first); the plugin then records the binary and Autocode starts it by itself from then on. See `reference.md`, A Power Cut or a Reboot. |

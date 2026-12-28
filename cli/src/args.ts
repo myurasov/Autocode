@@ -17,6 +17,9 @@ const SWITCHES = new Set([
   // send ... --buffer, --remind (1.7.0)
   "buffer",
   "remind",
+  // batch cancel --running, batch set --go-on (1.8.0)
+  "running",
+  "go-on",
   // fallback defaults --yes, plugin install --yes
   "yes",
   // settings set and move: a rule's place (1.6.13)

@@ -390,7 +390,7 @@ describe("autocode_me cancel", () => {
       "cancel (id: a run that you started, or one of a job of yours; text: " +
         "why): it ends at once, with no result",
     )
-    expect(id.description).toContain("cancel: the run's ID")
+    expect(id.description).toContain("cancel: the run's or the batch's ID")
     expect(text.description).toContain("cancel: why, in a line")
   })
 
@@ -482,7 +482,7 @@ describe("autocode_me job_set and job_delete", () => {
     expect(props.max_runs).toEqual({
       type: "number",
       description:
-        "job_set: the most runs of it that work at the same time, 1 to 20 " +
+        "job_set: the most runs of it that work at the same time, 1 to 50 " +
         "(a new job: 1); they share its folder",
     })
     expect(ME_TOOL.description).toContain(
@@ -860,7 +860,7 @@ describe("the guide's jobs part", () => {
       "one run at a time",
       // 1.6.0: unless the job says more
       "A job has one run at a time unless it says more (`max_runs`, 1 to " +
-        "20)",
+        "50)",
       "At its limit, starting one is refused, with the runs that work.",
       // (the review before 1.6.0: one start a minute stays for a job
       // with one run at a time)

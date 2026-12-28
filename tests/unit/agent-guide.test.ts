@@ -1023,7 +1023,7 @@ describe("the guide", () => {
   })
 
   // The owner, 2026-11-07: no files, no end dates, no lock waits, and the
-  // shell's CLI is me, fire and send.
+  // shell's CLI is me, fire and send (and batch, 1.8.0).
   test("says nothing of what was taken out", () => {
     for (const gone of [
       "file from",

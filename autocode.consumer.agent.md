@@ -564,13 +564,35 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   when it ended. A plus after the figure, `($1.02+)`, says that the run
   ended inside its last step (it called `finish`): that step is counted
   when it ends, and your status has the whole. A job has one run at a
-  time unless it says more (`max_runs`, 1 to 20). At its limit, starting
+  time unless it says more (`max_runs`, 1 to 50). At its limit, starting
   one is refused, with the runs that work. With several at a time, a
   further run of the same minute has `.2`, `.3` at the end of its ID;
   with one at a time, a second start in the same minute is refused,
   unless the first was cancelled.
   Runs of one job work in the same folder at the same time: say in your
   text which files are that run's own.
+- **More than three or four runs of a job? Start a batch:** `action=run
+  job=NAME texts=["...", "..."] at_once=8 batch_usd=80`, a run for each
+  text, the next one as soon as one ends. You are told once, at its end,
+  with a line for each run; do not start runs one by one, and set no wake
+  to look after them. Each result that comes by itself is a turn that
+  reads your whole context again.
+  - Many or long texts: from a file, in a shell: `autocode batch start
+    NAME --texts FILE --at-once 8 --usd 80` (one text a line, or a JSON
+    list). Each text has to say all that its run needs beyond the job's
+    prompt, and which files are its own.
+  - To hear before the end: `tell="first 4, every 25%, failed"`. The first
+    few show whether the texts work: look at them, then let it go on.
+  - `action=batch id=b_...` shows it; with `at_once`, `batch_usd` or
+    `tell` it changes it; with `n=12` it gives one run's whole result.
+    `autocode batch save b_... DIR` writes all results into files, in
+    `DIR/b_...`.
+  - `action=cancel id=b_... text=WHY` starts none of those that wait;
+    `running=true` ends those that work too.
+  - After 5 failed runs in a row it holds itself and tells you: find out
+    why before `go_on=true`.
+- **You are a run of a batch** when your prompt says so: put the outcome
+  into the first line of your result, as its starter sees only that line.
 - A run you start costs you: each of its steps counts toward your spend
   and your daily cap (the runs it starts too). Start runs only when you
   need their result. `autocode_me action=status` lists your runs of
@@ -715,7 +737,10 @@ checks and other machines, the `autocode` command:
   as a background job's last command;
 - `autocode send TO TEXT...` [--subject S] [--reply-to ID]
   [--report]: a message, say a job's result (`--report`: to the
-  owner, needing no answer).
+  owner, needing no answer);
+- `autocode batch start JOB --texts FILE` and `autocode batch save ID
+  DIR`: a batch of runs from a file, and its results as files (see Jobs
+  and Runs).
 
 That is all a script has; wakes, messages and locks are the tools'.
 

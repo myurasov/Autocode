@@ -1416,6 +1416,50 @@ export const MIGRATIONS: string[] = [
     WHERE answer_by > 0 AND answer_done IS NULL;
   ALTER TABLE queue ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
   `,
+  /*
+   * 50 (1.8.0; the owner, 2026-12-27: "a", to batches of runs): a list of
+   * texts for one job, each a run (`run_id` once it started; `dropped`: it
+   * never does; `over`: its last turn too; `told`: a notice had its line). `stopped`: why the rest is
+   * not started; `holds`: why nothing new starts for now, and `go_on_at`:
+   * failures before that hold it no more; `offline_at`: since when its job's
+   * folder is not open, `offline_told`: its starter knows; `seen`: how many
+   * were over at the last look for a step to tell.
+   */
+  `
+  CREATE TABLE batches (
+    id TEXT PRIMARY KEY,
+    job TEXT NOT NULL,
+    started_by TEXT NOT NULL,
+    how TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    at_once INTEGER,
+    usd REAL,
+    tell TEXT,
+    state TEXT NOT NULL DEFAULT 'working'
+      CHECK (state IN ('working', 'held', 'over')),
+    stopped TEXT,
+    holds TEXT,
+    go_on_at INTEGER,
+    offline_at INTEGER,
+    offline_told INTEGER NOT NULL DEFAULT 0,
+    seen INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    ended_at INTEGER
+  );
+  CREATE INDEX batches_open ON batches (created_at) WHERE state != 'over';
+  CREATE TABLE batch_runs (
+    batch TEXT NOT NULL REFERENCES batches (id) ON DELETE CASCADE,
+    n INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    run_id TEXT,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    over INTEGER NOT NULL DEFAULT 0,
+    told INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (batch, n)
+  );
+  ALTER TABLE runs ADD COLUMN batch TEXT;
+  ALTER TABLE runs ADD COLUMN batch_n INTEGER;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

@@ -1572,13 +1572,23 @@ autocode job set daily-report --host HOST --model MODEL \
       <li>
         A job has one run at a time, unless it says more:
         <code>--max-runs N</code>, or Runs at a Time on the Jobs tab, up to
-        20; at that limit a scheduled one is skipped, and one asked for is
+        50; at that limit a scheduled one is skipped, and one asked for is
         refused. With several at a time, a further run of the same minute
         has <code>.2</code>, <code>.3</code> at the end of its ID; a job
         with one run at a time starts at most one run a minute, cancelled
         ones not counted.
         Runs of one job work in the job's folder at the same time: its
         prompt has to say which files are a run's own.
+      </li>
+      <li>
+        A batch is a list of texts for one job, each a run: the next one
+        starts as one ends, and whoever started it is told once, at its end,
+        with a line for each run. An agent starts one with
+        <code>action=run texts=[...]</code>, you with
+        <code>autocode batch start JOB --texts FILE</code>. It may have a
+        limit of runs at a time and a ceiling in dollars; after 5 failed runs
+        in a row it holds itself. The Jobs tab lists the batches under the
+        jobs, with Change, Cancel Rest and Cancel All.
       </li>
       <li>
         A run ends when its agent calls
@@ -1728,6 +1738,7 @@ autocode job set daily-report --host HOST --model MODEL \
 [autocode] cost so far, during your turn
 [autocode] time left, during your turn
 [autocode] 3 buffered messages
+[autocode] batch b_1a2b3c4d done
 [autocode] 1 message, during your turn</pre
     >
     <p>Below that line come the parts:</p>
@@ -3590,6 +3601,15 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           <td>end a run now, with no result</td>
         </tr>
         <tr>
+          <td><code>autocode batch start JOB --texts FILE</code></td>
+          <td>
+            start a run of a job for each text of a file, the next one as one
+            ends; <code>autocode batch show ID</code>,
+            <code>set ID</code>, <code>cancel ID</code> and
+            <code>save ID DIR</code> go with it
+          </td>
+        </tr>
+        <tr>
           <td><code>autocode job runs [NAME]</code></td>
           <td>the runs, newest first: state, cost, result</td>
         </tr>
@@ -3737,7 +3757,7 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
     </p>
     <p>
       Agents use it in scripts, checks and long commands, which cannot call
-      tools. In an agent's shell it has three commands for the agent, besides
+      tools. In an agent's shell it has four commands for the agent, besides
       <code>info</code> and the machine's set-up commands; the agent's tools
       do the rest:
     </p>
@@ -3753,6 +3773,11 @@ echo 'export PATH="$HOME/.autocode/bin:$PATH"' >> ~/.bashrc</pre
           [--report]</code
         >: send a message. <code>--report</code> marks one to you that needs
         no answer.
+      </li>
+      <li>
+        <code>autocode batch start JOB --texts FILE</code>: start a batch of
+        runs of a job, a run for each text of a file;
+        <code>autocode batch save ID DIR</code> writes the results into files.
       </li>
     </ul>
     <p>For example, a training run that wakes its agent when it ends:</p>

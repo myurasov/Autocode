@@ -10,7 +10,7 @@
  *   ones that still wait, and both IDs of those that want an answer; costs, cost_totals and wake_stats (added to what
  *   the new ID had); settings (the agent's own, and agent:<id> values);
  *   jobs.name (<id>:<name>), created_by and dest; runs.job, started_by and
- *   bill_to.
+ *   bill_to; batches.job and started_by.
  * History keeps the old ID and gets agent.renamed. The old ID forwards
  * (agent_aliases): a message to it and a fire by it reach the new ID, until
  * somebody registers the old ID again or server.history_days pass.
@@ -145,6 +145,7 @@ export function renameAgent(
       ["jobs", "changed_by"],
       ["runs", "started_by"],
       ["runs", "bill_to"],
+      ["batches", "started_by"],
     ] as const)
       run(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`, to, from)
     run(
@@ -254,6 +255,7 @@ export function renameAgent(
         `job:${j.old}`,
       )
       run("UPDATE runs SET job = ? WHERE job = ?", j.new, j.old)
+      run("UPDATE batches SET job = ? WHERE job = ?", j.new, j.old)
       run(
         "UPDATE runs SET bill_to = ? WHERE bill_to = ?",
         `job:${j.new}`,

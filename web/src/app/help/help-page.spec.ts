@@ -600,6 +600,7 @@ describe('HelpPage', () => {
       'autocode token rotate AGENT',
       'autocode token rotate --admin / --consumer',
       'autocode job cancel RUN [--text WHY]',
+      'autocode batch start JOB --texts FILE',
       'autocode job delete-session RUN',
       'autocode messages read ID',
     ])
@@ -607,7 +608,7 @@ describe('HelpPage', () => {
     // Gone (the owner, 2026-11-07): files, a wake's end, a read to a file.
     for (const flag of ['--file', '--end', '--out'])
       expect(commands.join(' '), flag).not.toContain(flag);
-    // In an agent's shell the CLI is me, fire and send only.
+    // In an agent's shell the CLI is me, fire, send and batch (1.8.0) only.
     expect(
       [...page.querySelectorAll('ul.scripts li > code:first-child')].map((c) =>
         text(c),
@@ -617,6 +618,7 @@ describe('HelpPage', () => {
       'autocode fire me NAME [--text TEXT]',
       // 1.1.0: --report marks a message to the owner that needs no answer
       'autocode send TO TEXT... [--subject S] [--reply-to ID] [--report]',
+      'autocode batch start JOB --texts FILE',
     ]);
     expect(text(page.querySelector('#scripts ~ pre'))).toContain(
       'autocode fire me',
@@ -645,7 +647,7 @@ describe('HelpPage', () => {
         'checks',
     );
     expect(section(page, 'scripts')).toContain(
-      "three commands for the agent, besides info and the machine's set-up " +
+      "four commands for the agent, besides info and the machine's set-up " +
         'commands',
     );
     // how to type an answer, one form per kind
@@ -1031,7 +1033,7 @@ describe('HelpPage', () => {
       // 1.6.0 (the owner, 2026-12-19: "cant we just allow multiple runs
       // of the same job in parallel?")
       'A job has one run at a time, unless it says more: --max-runs N, ' +
-        'or Runs at a Time on the Jobs tab, up to 20',
+        'or Runs at a Time on the Jobs tab, up to 50',
       'at that limit a scheduled one is skipped, and one asked for is ' +
         'refused',
       // (the review before 1.6.0: one start a minute stays for a job

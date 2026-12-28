@@ -469,7 +469,7 @@ describe("autocode CLI", () => {
         // the owner's commands are not there (the owner, 2026-11-07)
         const rm = await cli(["agents", "rm", "cli:victim"], shell, own)
         expect(rm.code).toBe(2)
-        expect(rm.stderr).toContain("only me, fire and send")
+        expect(rm.stderr).toContain("only me, fire, send and batch")
         // the agent's own ones need its token, never the owner's
         const me = await cli(["me"], shell, own)
         expect(me.code).toBe(1)

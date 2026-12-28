@@ -1590,7 +1590,7 @@ test("the reference says how a job has several runs at the same time, what their
   const ref = flat("reference.md")
   for (const part of [
     "| `--max-runs N` | how many of the job's runs may work at the same " +
-      "time, from 1 to 20 | `1` |",
+      "time, from 1 to 50 | `1` |",
     "A job has one run at a time, unless it says more with `--max-runs`",
     "A scheduled run that falls due while as many are running as the job " +
       "allows is recorded as `skipped`.",
@@ -1761,7 +1761,7 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
     "**When you delete the session of a run in OpenCode while it works, " +
       "the run is cancelled as well.**",
     "**To end one run now,** cancel it",
-    "`run` (`job`, `text`), `cancel` (`id`, `text`), `finish` (`result`)",
+    "`cancel` (`id`, `text`, `running`), `finish` (`result`)",
     "| `run_over` | `job cancel`, or `action=cancel`: the run has ended " +
       "already.",
     // where an agent finds the ID

@@ -105,7 +105,7 @@ describe("agent commands, from a script in an agent's shell", () => {
 
   // The owner, 2026-11-07: a script in an agent's shell has me, fire and
   // send; the rest is the tools' (or the owner's).
-  test("in an agent's shell, only me, fire and send", async () => {
+  test("in an agent's shell, only me, fire, send and batch", async () => {
     for (const args of [
       ["wakes"],
       ["wake", "set", "me", "x", "--trigger", "every 1h", "--text", "x"],
@@ -119,7 +119,7 @@ describe("agent commands, from a script in an agent's shell", () => {
       const res = await cli(args, asLead())
       expect(res.code, args.join(" ")).toBe(2)
       expect(res.stderr, args.join(" ")).toContain(
-        "in an agent's shell the CLI has only me, fire and send (and the " +
+        "in an agent's shell the CLI has only me, fire, send and batch (and the " +
           "machine's own setup: info, serve, install, uninstall, plugin)",
       )
     }
@@ -254,7 +254,7 @@ describe("agent commands, from a script in an agent's shell", () => {
   test("an agent's shell never acts as the owner", async () => {
     const res = await cli(["pause", "kaggle:worker"], asLead())
     expect(res.code).toBe(2)
-    expect(res.stderr).toContain("only me, fire and send")
+    expect(res.stderr).toContain("only me, fire, send and batch")
     // with the agent's token passed on, the server refuses it
     const passed = await cli(["pause", "kaggle:worker", "--token", lead], {
       AUTOCODE_URL: t.url,
@@ -667,7 +667,7 @@ describe("owner commands", () => {
       asAdmin(),
     )
     expect(bad.code).toBe(1)
-    expect(bad.stderr).toContain("max_runs is a whole number from 1 to 20")
+    expect(bad.stderr).toContain("max_runs is a whole number from 1 to 50")
     // (the review before 1.6.0) two runs at work, then one at a time:
     // the list still says that more than one works
     for (const _ of [1, 2])
