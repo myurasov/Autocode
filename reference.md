@@ -2191,7 +2191,8 @@ once for each run.
 autocode_me  action=run  job=kaggle:lead:build  texts=["Seed 1.", "Seed 2.", "Seed 3."]  at_once=2  batch_usd=20
 ```
 
-For many texts, or long ones, start it from a file: one text a line, or a JSON list of texts. It works in an agent's
+For many texts, or long ones, start it from a file: one text a line, or a JSON list of texts (a file that is one JSON
+object, over several lines or with a list of texts in it, is refused). It works in an agent's
 shell too, and the texts pass through no model's context:
 
 ```sh
@@ -2200,7 +2201,8 @@ autocode batch start kaggle:lead:build --texts seeds.txt --at-once 8 --usd 80 --
 
 - **How many work at a time:** `at_once` (`--at-once`), and never more than the job's `max_runs` for all its runs
   together. Of several batches of a job the older one goes first. At most one run a second starts.
-- **A ceiling for all its runs:** `batch_usd` (`--usd`). Autocode stops no run for it: the next one starts only if its
+- **A ceiling for all its runs:** `batch_usd` in the tool, `--usd` in the CLI. The answer to the start says it:
+  `ceiling $80.00`, or `no ceiling` (1.8.1). Autocode stops no run for it: the next one starts only if its
   own cap (`run_usd`) still fits beside what is spent and what the running ones may still spend. So fewer work at once
   near the end. When none works and the next one does not fit, the batch ends. A run is stopped for its own cap only
   when its turn ends, so one that passes it may pass the ceiling too. For a job without `run_usd` runs start while less
@@ -2661,6 +2663,16 @@ In this table, CAPITALS stand for a value you supply, and `[...]` marks an optio
 are those of `autocode --help`.
 
 **Flags Everywhere, and the Environment**
+
+A command refuses an option that it does not know, says which one was probably meant, and does nothing (1.8.1): `unknown
+option --batch-usd (autocode batch start): did you mean --usd?`, exit code 2. Through 1.8.0 it ignored the option
+without a word. The same holds for a word too many (`autocode stop-all kaggle:*`), and for an option in the place of
+another one's value (`--description --run-usd 5`).
+
+- A text for an agent that has an option in it goes in quotes. After a lone `--` everything is a word, also one that
+  begins with dashes: `autocode send TO -- "--usd is the option"`. A value like that is given as `--text=--usd`.
+- `--help` or `-h` after a command prints the help and does nothing else. In a message's text they are words.
+- `serve`, `install`, `uninstall` and `plugin` take only the options in their rows below, not the flags of this table.
 
 | Flag | Variable | Meaning |
 |---|---|---|

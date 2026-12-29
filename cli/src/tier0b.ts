@@ -9,6 +9,7 @@
 import { CliError, type Parsed } from "./args.ts"
 import { local, table } from "./commands.ts"
 import { type Connection, connect } from "./connect.ts"
+import { numberOf } from "./options.ts"
 
 const enc = encodeURIComponent
 
@@ -158,7 +159,7 @@ export async function fire(args: Parsed): Promise<number> {
 export async function send(args: Parsed): Promise<number> {
   const [to, ...words] = args.words
   const f = args.flags
-  if (!to || !words.length || f.file)
+  if (!to || !words.length)
     usage(
       "send TO TEXT... [--subject S] [--reply-to ID] [--report] [--buffer] " +
         "[--answer-by TIME [--remind]] [--replaces ID]",
@@ -303,7 +304,7 @@ export async function messages(args: Parsed): Promise<number> {
 export async function inbox(args: Parsed): Promise<number> {
   const [sub, id] = args.words
   const c = connect(args)
-  const all = args.switches.has("all") || args.flags.all !== undefined
+  const all = args.switches.has("all")
   // an agent pattern, as on the Inbox tab (the owner, 2026-11-17)
   const match = typeof args.flags.match === "string" ? args.flags.match : ""
   if (sub === "close" && all && !id) {
@@ -529,10 +530,19 @@ export async function job(args: Parsed): Promise<number> {
       ...(f.variant ? { variant: f.variant } : {}),
       ...(f.agent ? { agent: f.agent } : {}),
       ...(f.timeout ? { timeout: f.timeout } : {}),
-      ...(f["run-usd"] ? { run_usd: Number(f["run-usd"]) } : {}),
-      // 1.6.0: how many runs of it may work at the same time (what is
-      // no number is sent as none, and the server says what it takes)
-      ...(f["max-runs"] ? { max_runs: Number(f["max-runs"]) } : {}),
+      // (1.8.1: a cap that is no number is refused; it was no cap)
+      ...(f["run-usd"] !== undefined
+        ? {
+            run_usd:
+              f["run-usd"].trim().toLowerCase() === "off"
+                ? "off"
+                : numberOf("run-usd", f["run-usd"]),
+          }
+        : {}),
+      // 1.6.0: how many runs of it may work at the same time
+      ...(f["max-runs"] !== undefined
+        ? { max_runs: numberOf("max-runs", f["max-runs"]) }
+        : {}),
       ...(args.switches.has("keep-session") ? { delete_session: false } : {}),
     })
     const j = res.job

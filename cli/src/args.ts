@@ -3,7 +3,7 @@
  * boolean switches.
  */
 
-const SWITCHES = new Set([
+export const SWITCHES = new Set([
   "json",
   "force",
   "help",
@@ -40,15 +40,31 @@ export interface Parsed {
   words: string[]
   flags: Record<string, string>
   switches: Set<string>
+  // options at the end that are no switch and have no value (1.8.1: whether
+  // the command knows them is said first)
+  bare?: string[]
+  // options whose value was the next word, not after an equals sign
+  apart?: string[]
+  // where the words after a lone -- begin: those are no options
+  literal?: number
 }
 
 export function parseArgs(argv: string[]): Parsed {
   const words: string[] = []
   const flags: Record<string, string> = {}
   const switches = new Set<string>()
+  const bare: string[] = []
+  const apart: string[] = []
+  let literal: number | undefined
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? ""
-    if (!arg.startsWith("--")) {
+    if (arg === "--") {
+      literal = words.length
+      words.push(...argv.slice(i + 1))
+      break
+    }
+    // (an option's name has no space: a text in quotes may begin with one)
+    if (!arg.startsWith("--") || /^[^=]*\s/.test(arg)) {
       words.push(arg)
       continue
     }
@@ -58,10 +74,21 @@ export function parseArgs(argv: string[]): Parsed {
     else if (SWITCHES.has(name)) switches.add(name)
     else {
       const value = argv[i + 1]
-      if (value === undefined) throw new CliError(`--${name} needs a value`, 2)
+      if (value === undefined) {
+        bare.push(name)
+        break
+      }
       flags[name] = value
+      apart.push(name)
       i++
     }
   }
-  return { words, flags, switches }
+  return {
+    words,
+    flags,
+    switches,
+    ...(bare.length ? { bare } : {}),
+    ...(apart.length ? { apart } : {}),
+    ...(literal === undefined ? {} : { literal }),
+  }
 }

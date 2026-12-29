@@ -722,8 +722,17 @@ describe("owner commands", () => {
       ["job", "set", "pool", ...def, "--max-runs", "many"],
       asAdmin(),
     )
-    expect(bad.code).toBe(1)
-    expect(bad.stderr).toContain("max_runs is a whole number from 1 to 50")
+    // (1.8.1: the CLI refuses it itself; the server, one out of its range)
+    expect([bad.code, bad.stderr]).toEqual([
+      2,
+      "--max-runs many is no number\n",
+    ])
+    const most = await cli(
+      ["job", "set", "pool", ...def, "--max-runs", "51"],
+      asAdmin(),
+    )
+    expect(most.code).toBe(1)
+    expect(most.stderr).toContain("max_runs is a whole number from 1 to 50")
     // (the review before 1.6.0) two runs at work, then one at a time:
     // the list still says that more than one works
     for (const _ of [1, 2])
@@ -738,6 +747,71 @@ describe("owner commands", () => {
   })
 
   // 1.6.8: a run is ended before its time
+  // 1.8.1: nothing is done with an option that a command does not know
+  test("an unknown option, or --help after a command, does nothing: no agent is paused, no job set, no message sent", async () => {
+    const paused = async () =>
+      (
+        t.server.db
+          .query("SELECT COUNT(*) AS n FROM agents WHERE paused != ''")
+          .get() as { n: number }
+      ).n
+    const before = await paused()
+    const dry = await cli(["stop-all", "--dry-run"], asAdmin())
+    expect([dry.code, dry.stderr.slice(0, 26)]).toEqual([
+      2,
+      "unknown option --dry-run (",
+    ])
+    for (const help of ["--help", "-h"]) {
+      const res = await cli(["stop-all", help], asAdmin())
+      expect([res.code, res.stdout.slice(0, 15)]).toEqual([
+        0,
+        "usage: autocode",
+      ])
+    }
+    expect(await paused()).toBe(before)
+    // a text with an option in it, without quotes, was sent without it
+    const sent = await cli(
+      ["send", "kaggle:worker", "use", "--usd", "22", "next", "time"],
+      asLead(),
+    )
+    expect([sent.code, sent.stdout]).toEqual([2, ""])
+    expect(sent.stderr).toContain("A text with an option in it goes in quotes;")
+    // (also --help in it: that is no question for help)
+    const asks = await cli(["send", "kaggle:worker", "try", "--help"], asLead())
+    expect(asks.code).toBe(2)
+    // a cap that is no number was no cap
+    const def = ["--host", "m:1", "--model", "fake/main", "--prompt", "Work."]
+    for (const flags of [
+      ["--run-usd", "5 dollars"],
+      ["--run-usd", ""],
+      ["--max-runs", "two"],
+    ]) {
+      const set = await cli(
+        ["job", "set", "capped", ...def, "--trigger", "fire-only", ...flags],
+        asAdmin(),
+      )
+      expect([set.code, set.stderr], flags.join(" ")).toEqual([
+        2,
+        flags[1]
+          ? `${flags[0]} ${flags[1]} is no number\n`
+          : `${flags[0]} needs a number\n`,
+      ])
+    }
+    const jobs = async () =>
+      JSON.parse((await cli(["job", "list", "--json"], asAdmin())).stdout)
+    expect((await jobs()).some((j: any) => j.name === "capped")).toBe(false)
+    const good = await cli(
+      [
+        ...["job", "set", "capped", ...def, "--trigger", "fire-only"],
+        ...["--run-usd", "$5"],
+      ],
+      asAdmin(),
+    )
+    expect(good.code, good.stderr).toBe(0)
+    expect((await jobs()).find((j: any) => j.name === "capped").run_usd).toBe(5)
+    await cli(["job", "delete", "capped"], asAdmin())
+  })
+
   test("job cancel ends a run, with a reason or without; job runs says who and why", async () => {
     const def = ["--host", "m:1", "--model", "fake/main", "--prompt", "Work."]
     await cli(

@@ -1470,7 +1470,10 @@ async function batchStart(input: MeInput, call: Call): Promise<string> {
   const b = res.batch
   return (
     `Started batch ${b.id}: ${b.total} run${b.total === 1 ? "" : "s"} of ` +
-    `${b.job}. You are told once, when all are over` +
+    `${b.job}, with ` +
+    // (1.8.1: a ceiling that was meant and not given is seen here)
+    (b.usd ? `a ceiling of ${dollars(b.usd)}` : "NO ceiling (batch_usd)") +
+    ". You are told once, when all are over" +
     (b.tell ? `, and before that: ${b.tell}` : "") +
     ". Start none of them yourself, and set no wake to look after them." +
     (res.note ? ` Note: ${res.note}.` : "")

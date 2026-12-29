@@ -84,6 +84,28 @@ test("a file's texts: one a line, without empty lines, or a JSON list", () => {
   expect(textsOf('[ "one\\nmore", "two" ]')).toEqual(["one\nmore", "two"])
   expect(() => textsOf("[1]")).toThrow("no JSON list of texts")
   expect(() => textsOf('["a", ]')).toThrow("no JSON list")
+  // 1.8.1 (seen live: a JSON object was read line by line, 7 empty runs)
+  for (const object of [
+    '{\n  "texts": [\n    "a",\n    "b"\n  ]\n}\n',
+    '{"texts": ["a", "b"]}',
+    '{ "texts": ["a", ]\n}',
+    '{"prompts": ["a", "b"]}',
+    "{\n}",
+  ])
+    expect(() => textsOf(object), object).toThrow(
+      'the texts are a JSON object: give a list, like ["one", "two"], or ' +
+        "one text a line",
+    )
+  // a JSON object on each line is a text on each line
+  expect(textsOf('{"seed": 1}\n{"seed": 2}')).toEqual([
+    '{"seed": 1}',
+    '{"seed": 2}',
+  ])
+  expect(textsOf('{"seed": 1}')).toEqual(['{"seed": 1}'])
+  expect(textsOf('{"seeds": [1, 2]}').length).toBe(1)
+  // (the review: lines that only begin and end like one)
+  expect(textsOf('{"seed": 1} build {a}\n{"seed": 2} build {b}').length).toBe(2)
+  expect(textsOf("{seed} one\n{seed} two").length).toBe(2)
   // lines that begin with a bracket
   expect(textsOf("[lane 1] seed 2\nseed 3")).toEqual([
     "[lane 1] seed 2",
@@ -102,7 +124,7 @@ test("in an agent's shell: start, show, set, save and cancel, of its own only", 
   )
   expect(started.stderr).toBe("")
   expect(started.stdout).toMatch(
-    /^started batch b_[0-9a-f]{8}: 3 runs of build\n$/,
+    /^started batch b_[0-9a-f]{8}: 3 runs of build; ceiling \$20\.00\n$/,
   )
   const id = idIn(started.stdout)
   t.clock.advance(1000)
@@ -161,6 +183,8 @@ test("the owner: texts from a pipe, the list, and usage", async () => {
     t.admin,
     '["a", "b"]',
   )
+  // 1.8.1: that it has no ceiling is said
+  expect(started.stdout).toEndWith("2 runs of build; no ceiling\n")
   const id = idIn(started.stdout)
   const list = await cli(["list", "--job", "build"])
   expect(list.stdout).toContain(id)
@@ -189,10 +213,28 @@ test("the owner: texts from a pipe, the list, and usage", async () => {
     const res = await cli(["start", "build", "--texts", "one.txt", ...flags])
     expect([res.code, res.stderr], flags.join(" ")).toEqual([
       2,
-      `${flags[0]} ${flags[1]} is no number\n`,
+      flags[1]
+        ? `${flags[0]} ${flags[1]} is no number\n`
+        : `${flags[0]} needs a number\n`,
     ])
     expect((await cli(["set", id, ...flags])).code).toBe(2)
   }
+  expect(await count()).toBe(before)
+  // 1.8.1: an option that it does not know is refused, and starts nothing
+  // (seen live: the batch ran with no ceiling)
+  const live = await cli([
+    ...["start", "build", "--texts", "one.txt", "--batch-usd", "22"],
+  ])
+  expect(live.code).toBe(2)
+  expect(live.stdout).toBe("")
+  expect(live.stderr).toStartWith("unknown option --batch-usd (autocode ")
+  expect(await count()).toBe(before)
+  // help after a command is help, and does nothing
+  const help = await cli(["start", "build", "--texts", "one.txt", "--help"])
+  expect([help.code, help.stdout.slice(0, 24)]).toEqual([
+    0,
+    "usage: autocode <command",
+  ])
   expect(await count()).toBe(before)
   // dollars with their sign; off: none
   const set = await cli(["set", id, "--usd", "$30", "--json"])

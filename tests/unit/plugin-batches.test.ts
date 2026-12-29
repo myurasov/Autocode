@@ -64,14 +64,20 @@ test("run with texts starts a batch, with what was given and nothing else", asyn
     ],
   ])
   expect(text).toBe(
-    "Started batch b_1a2b3c4d: 40 runs of build. You are told once, when " +
-      "all are over, and before that: first 4, every 25%. Start none of " +
-      "them yourself, and set no wake to look after them. Note: it may be " +
-      "passed.",
+    "Started batch b_1a2b3c4d: 40 runs of build, with a ceiling of $80.00. " +
+      "You are told once, when all are over, and before that: first 4, " +
+      "every 25%. Start none of them yourself, and set no wake to look " +
+      "after them. Note: it may be passed.",
   )
-  await run(
-    { action: "run", job: "build", texts: ["one"] },
-    { batch: { ...BATCH, total: 1, tell: null } },
+  // 1.8.1: that it has no ceiling is said
+  expect(
+    await run(
+      { action: "run", job: "build", texts: ["one"] },
+      { batch: { ...BATCH, total: 1, tell: null, usd: null } },
+    ),
+  ).toStartWith(
+    "Started batch b_1a2b3c4d: 1 run of build, with NO ceiling (batch_usd). " +
+      "You are told once,",
   )
   expect(calls[0][2]).toEqual({ texts: ["one"] })
   // one run, or a batch: not both

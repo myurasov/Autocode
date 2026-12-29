@@ -32,6 +32,7 @@ import { fallback } from "./fallback.ts"
 import webFiles from "./generated/web.ts"
 import { install, uninstall } from "./install.ts"
 import { link, links } from "./links.ts"
+import { checkOptions, wantsHelp } from "./options.ts"
 import { pluginInstall, pluginUninstall } from "./plugin.ts"
 import {
   answer,
@@ -76,7 +77,8 @@ Set Up
                              remove the plugin; the client config stays.
                              It asks first as plugin install does
   version                    this binary's version (also --version, -v)
-  help                       this text (also --help, -h)
+  help                       this text (also --help, -h; after a command
+                             too, which then does nothing)
 
 Look
   info                       the server's ID and version
@@ -172,7 +174,8 @@ Jobs
   batch start JOB --texts FILE [--at-once N] [--usd DOLLARS] [--tell STEPS]
                              a run of JOB for each text (FILE: one a line, or
                              a JSON list; - from a pipe), at most N at a time;
-                             DOLLARS: a ceiling for all; one notice at the end,
+                             DOLLARS: a ceiling for all (it says which it has,
+                             or that it has none); one notice at the end,
                              and at STEPS: "first 4, every 25%, failed"
   batch list [--job JOB]     the batches: state, runs, cost
   batch show ID              one, with a line for each run
@@ -268,7 +271,9 @@ In an Agent's Shell
                              --answer-by 22:30 or 40m: you are told without
                              an answer by then)
 
-Flags Everywhere
+Flags Everywhere (but serve, install, uninstall and plugin have their own)
+  A flag or a word that a command does not know is refused, and nothing is
+  done. After a lone -- everything is a word, also one that begins with --.
   --json                     print the data as JSON, not as a table
   --url URL                  the server's address
   --token TOKEN              the token to use
@@ -377,6 +382,12 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   const args = parseArgs(rest)
+  // (before anything is done: `stop-all --help` paused every agent)
+  if (wantsHelp(command, args)) {
+    console.log(USAGE)
+    return 0
+  }
+  checkOptions(command, args)
   // --token-file counts as --token (not for the machine's own setup
   // commands, which take no token)
   if (!SETUP_COMMANDS.has(command)) tokenFromFile(args)

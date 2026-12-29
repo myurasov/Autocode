@@ -8,6 +8,7 @@ import { resolve } from "node:path"
 import { CliError, type Parsed } from "./args.ts"
 import { local, table } from "./commands.ts"
 import { connect } from "./connect.ts"
+import { numberOf } from "./options.ts"
 
 const enc = encodeURIComponent
 const usd = (n: unknown) => `$${Number(n ?? 0).toFixed(2)}`
@@ -22,9 +23,35 @@ function usage(text: string): never {
   throw new CliError(`usage: autocode batch ${text}`, 2)
 }
 
+/*
+ * Whether a file is one JSON object (1.8.1; seen live: its lines became
+ * runs): over several lines, also a broken one, or with a list of texts in
+ * it. An object on each line is a text on each line.
+ */
+function isObject(text: string): boolean {
+  if (!/^\{\s*("|\}|$)/.test(text) || !text.endsWith("}")) return false
+  const lines = text.split("\n")
+  try {
+    const whole = JSON.parse(text)
+    return (
+      lines.length > 1 ||
+      Object.values(whole).some(
+        (v) => Array.isArray(v) && v.some((x) => typeof x === "string"),
+      )
+    )
+  } catch {
+    return lines[0]!.trim() === "{" || lines.at(-1)!.trim() === "}"
+  }
+}
+
 // The texts of a file: a JSON list, else one a line, empty lines left out.
 export function textsOf(content: string): string[] {
   const text = content.replace(/^\uFEFF/, "").trim()
+  if (isObject(text))
+    throw new CliError(
+      'the texts are a JSON object: give a list, like ["one", "two"], or ' +
+        "one text a line",
+    )
   // (also one that lost its end: else its lines would start runs)
   if (
     /^\[\s*("|$)/.test(text) ||
@@ -76,10 +103,7 @@ function settings(f: Record<string, string>, change = false) {
     const typed = f[flag]?.trim()
     if (typed === undefined) return undefined
     if (change && typed.toLowerCase() === "off") return null
-    const n = Number(typed.replace(/^\$/, ""))
-    if (!typed || !Number.isFinite(n))
-      throw new CliError(`--${flag} ${typed} is no number`, 2)
-    return n
+    return numberOf(flag, typed)
   }
   const atOnce = number("at-once")
   const ceiling = number("usd")
@@ -115,6 +139,8 @@ export async function batch(args: Parsed): Promise<number> {
       () =>
         `started batch ${res.batch.id}: ${res.batch.total} run` +
         `${res.batch.total === 1 ? "" : "s"} of ${res.batch.job}` +
+        // (1.8.1: a ceiling that was meant and not given is seen here)
+        (res.batch.usd ? `; ceiling ${usd(res.batch.usd)}` : "; no ceiling") +
         (res.note ? `; ${res.note}` : ""),
     )
     return 0

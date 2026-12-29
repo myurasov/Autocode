@@ -585,7 +585,9 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   reads your whole context again.
   - Many or long texts: from a file, in a shell: `autocode batch start
     NAME --texts FILE --at-once 8 --usd 80` (one text a line, or a JSON
-    list). Each text has to say all that its run needs beyond the job's
+    list; here the ceiling is `--usd`). The answer must say `ceiling
+    $80.00`: with `no ceiling`, set one at once (`autocode batch set ID
+    --usd 80`). Each text has to say all that its run needs beyond the job's
     prompt, and which files are its own.
   - To hear before the end: `tell="first 4, every 25%, failed"`. The first
     few show whether the texts work: look at them, then let it go on.
