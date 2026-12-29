@@ -200,9 +200,14 @@ export async function batch(args: Parsed): Promise<number> {
       )
       files.push(file)
       const { run } = await c.call("GET", `${path}/runs/${r.n}`)
+      // (1.8.1: with what OpenCode said of the failed turn)
+      const said = run.error_message
+        ? `. OpenCode said: ${run.error_message}`
+        : ""
       writeFileSync(
         file,
-        run.result ?? `(no result${run.reason ? `: ${run.reason}` : ""})\n`,
+        run.result ??
+          `(no result${run.reason ? `: ${run.reason}` : ""}${said})\n`,
       )
     }
     print(

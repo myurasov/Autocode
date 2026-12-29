@@ -6,6 +6,7 @@
 
 import {
   errorText,
+  failureWords,
   parseDuration,
   readTokenFile,
   writeServiceRecord,
@@ -176,13 +177,15 @@ const TURN_EVENTS = {
  * What a failed turn's report says of OpenCode's message (1.6.0; the owner,
  * 2026-12-19: "implement 2,3,6"): its text as one line, what looks like a
  * key masked, at most 500 characters; nothing for a turn that did not
- * fail, and when OpenCode gave no text.
+ * fail, and when OpenCode gave no text. 1.8.1: with what the provider
+ * itself said, when OpenCode's error carries its answer.
  */
 function failureText(
   outcome: string,
-  message: unknown,
+  // (1.8.1: the whole error, for what its provider said)
+  error: unknown,
 ): { error_message?: string } {
-  const text = outcome === "failed" ? errorText(message) : undefined
+  const text = outcome === "failed" ? failureWords(error) : undefined
   return text ? { error_message: text } : {}
 }
 
@@ -1578,7 +1581,7 @@ export default {
           ...(typeof data?.error?.type === "string"
             ? { error: data.error.type.slice(0, 200) }
             : {}),
-          ...failureText("failed", data?.error?.message),
+          ...failureText("failed", data?.error),
         })
       } catch (err) {
         log(`a failed call of ${sid}: ${(err as Error).message}`)
@@ -2086,7 +2089,7 @@ export default {
                       ...(data.error?.type ? { error: data.error.type } : {}),
                       // 1.6.0: with what OpenCode said of it (one line,
                       // masked, cut): the owner reads it in the alert
-                      ...failureText(outcome, data.error?.message),
+                      ...failureText(outcome, data.error),
                       ...(reply ? { reply } : {}),
                       ...(background ? { background } : {}),
                       ...(commands ? { commands } : {}),

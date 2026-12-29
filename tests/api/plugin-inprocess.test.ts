@@ -1793,6 +1793,45 @@ describe("the plugin in-process, tier 0b", () => {
       outcome: "failed",
       error: "provider.timeout",
     })
+    /*
+     * 1.8.1 (the owner, 2026-12-28: "ф", the "a" key in the Russian layout,
+     * to "Build a small 1.8.1? Six fixes ..."): OpenCode's error carries
+     * the provider's answer; a gateway's has its provider's inside. As a
+     * real OpenCode 2.4.5 sent it (/tmp probe, 2026-12-28).
+     */
+    await fails({
+      type: "provider.invalid-request",
+      message: "Provider returned error",
+      status: 400,
+      response: {
+        body: JSON.stringify({
+          error: {
+            message: "Provider returned error",
+            code: 400,
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  message:
+                    "Exceeded maximum number of images (50) allowed in the request.",
+                  type: "invalid_request_error",
+                },
+              }),
+              provider_name: "Azure",
+            },
+          },
+        }),
+      },
+    })
+    await until(async () => (await text()).length === 5, {
+      what: "the fifth failed turn's end",
+    })
+    expect((await text())[0].data).toEqual({
+      outcome: "failed",
+      error: "provider.invalid-request",
+      message:
+        "Provider returned error. The provider said: Exceeded maximum " +
+        "number of images (50) allowed in the request.",
+    })
   })
 
   /*

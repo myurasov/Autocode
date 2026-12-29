@@ -1888,11 +1888,12 @@ describe('HelpPage', () => {
       'provider.invalid-request',
       'provider.unsupported-operation',
       // 1.6.0 (the owner, 2026-12-19: "implement 2,3,6"): the error's
-      // text, for the owner alone
+      // text; 1.8.1: the starter of a failed run gets it too
       "What OpenCode said of the failed turn is shown under the error's " +
         'type on the Agents tab',
       'what looks like a key is replaced with [masked]',
-      'Autocode gives this text to you alone',
+      'Autocode gives this text to you, and since 1.8.1 to the agent that ' +
+        'started a run which such a turn ended',
       "You get one alert, which gives the error's text",
       // 1.6.0: a context that is too long is compacted and retried
       'A context that is too long for the model.',

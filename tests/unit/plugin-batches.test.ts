@@ -175,6 +175,19 @@ test("batch with n gives one run's text and its whole result", async () => {
   expect(await of(null, { run: null, state: "waiting", cost: 0 })).toBe(
     "Run 3 of batch b_1: waiting, $0.00.\nIts text: seed 3",
   )
+  // 1.8.1: a failed run, with what OpenCode said of the turn that ended it
+  expect(
+    await of(null, {
+      state: "failed",
+      reason: "its turn failed (provider.invalid-request); not retried",
+      error_message: "Provider returned error. The provider said: Too many.",
+    }),
+  ).toBe(
+    "Run 3 of batch b_1 (build:3): failed, its turn failed " +
+      "(provider.invalid-request); not retried, $1.50.\n" +
+      "OpenCode said: Provider returned error. The provider said: Too " +
+      "many.\nIts text: seed 3",
+  )
 })
 
 test("cancel takes a batch's ID: what has not started, or all", async () => {

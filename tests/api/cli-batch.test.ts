@@ -143,6 +143,16 @@ test("in an agent's shell: start, show, set, save and cancel, of its own only", 
   expect(
     readFileSync(join(home, "out", id, "002-cancelled.md"), "utf8"),
   ).toStartWith("(no result: by kaggle:lead: its batch")
+  // a failed one's says why, with what OpenCode said of it (1.8.1)
+  db.run(
+    "UPDATE runs SET state = 'failed', reason = 'its turn failed (x); not " +
+      "retried', error_message = 'Too many pictures.' WHERE batch_n = 2",
+  )
+  await cli(["save", id, "out"], lead)
+  expect(readFileSync(join(home, "out", id, "002-failed.md"), "utf8")).toBe(
+    "(no result: its turn failed (x); not retried. OpenCode said: Too many " +
+      "pictures.)\n",
+  )
 })
 
 test("the owner: texts from a pipe, the list, and usage", async () => {

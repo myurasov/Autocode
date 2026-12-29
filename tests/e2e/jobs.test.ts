@@ -60,6 +60,7 @@ afterAll(async () => {
     job,
     `${job}-owner`,
     `${job}-slow`,
+    `${job}-refused`,
     `${job}-on`,
     `${job}-sub`,
     `${job}-waits`,
@@ -116,6 +117,23 @@ const idle = (oc: OpenCode, session: string) =>
     },
     { timeoutMs: 90_000, intervalMs: 500, what: `${session} idle` },
   )
+
+// A gateway's HTTP 400 with its provider's reason inside (1.8.1).
+const REFUSED = (why: string) => ({
+  status: 400,
+  body: {
+    error: {
+      message: "Provider returned error",
+      code: 400,
+      metadata: {
+        raw: JSON.stringify({
+          error: { message: why, type: "invalid_request_error" },
+        }),
+        provider_name: "Azure",
+      },
+    },
+  },
+})
 
 describe("jobs across machines", () => {
   test("an agent starts a run; it spawns, finishes, its result comes back; the session goes", async () => {
@@ -692,6 +710,120 @@ describe("jobs across machines", () => {
       async () => !(await oc.getSession(failed.session).catch(() => undefined)),
       { timeoutMs: 60_000, intervalMs: 1000, what: "the session deleted" },
     )
+  }, 300_000)
+
+  /*
+   * 1.8.1 (the owner, 2026-12-28: "ф", the "a" key in the Russian layout,
+   * to "Build a small 1.8.1? Six fixes for things seen live today"). Seen
+   * that day: a gateway answered 400 "Provider returned error", with its
+   * provider's reason inside (50 pictures at most). The alert and the
+   * starter's notice said only the first; the owner got two alerts; and the
+   * starter was told that the run's session "began to work again".
+   */
+  test("a run that its provider refuses fails once: one alert and one notice, both with the provider's own words", async () => {
+    const name = `${job}-refused`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Read the pictures ${run}.`,
+      trigger: "fire-only",
+    })
+    const why = `Exceeded maximum number of images (50) allowed ${run}.`
+    /*
+     * As it was live: the run works (a command), a note of Autocode's goes
+     * into its running turn, and the request after it is refused. OpenCode
+     * 2.4.5 then follows the failed turn with an empty turn of its own
+     * (probed 2026-12-28: with a prompt that went into the turn; in three
+     * probes without one, failing at the first, second and third step,
+     * none came).
+     */
+    const fake = new FakeModel(nodes.at(-1)!)
+    await fake.script(
+      [
+        ...Array.from({ length: 6 }, () => ({
+          match: `looked-42-${run}`,
+          error: REFUSED(why),
+        })),
+        {
+          match: `Read the pictures ${run}.`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: `sleep 8; echo looked-$((40 + 2))-${run}`,
+                description: "looks",
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    const started = await callTool(starter.oc, starter.session, "autocode_me", {
+      action: "run",
+      job: name,
+    })
+    const id = /Started run (\S+);/.exec(started)![1]!
+    // into its running turn, while its command runs
+    const at = await runOf(name, "running")
+    await until(
+      async () =>
+        (await fake.requests()).some((r: any) => r.session === at.session),
+      { timeoutMs: 60_000, intervalMs: 300, what: "the run's first request" },
+    )
+    await admin("POST", "/v1/messages", {
+      to: id,
+      text: `Mind the limit ${run}.`,
+    })
+    const failed = await until(
+      async () => {
+        const r = (await admin("GET", `/v1/runs?job=${name}`)).runs[0]
+        return r?.state === "failed" ? r : undefined
+      },
+      { timeoutMs: 120_000, intervalMs: 1000, what: "the run to fail" },
+    )
+    // (the note was in the turn that failed)
+    expect(await seen(nodes.at(-1)!, at.session)).toContain(
+      `> Mind the limit ${run}.`,
+    )
+    const said = `Provider returned error. The provider said: ${why}`
+    expect(failed).toMatchObject({
+      id,
+      reason: "its turn failed (provider.invalid-request); not retried",
+      error_message: said,
+    })
+    // the starter reads why
+    const told = async () =>
+      (await seen(starter.node, starter.session)).includes(
+        `[autocode] run ${id} failed`,
+      )
+    await until(told, { timeoutMs: 60_000, what: "the starter to be told" })
+    expect(await seen(starter.node, starter.session)).toContain(
+      `not retried. It cost $0.00. OpenCode said:\n> ${said}`,
+    )
+    // OpenCode's empty turn after the failed one had its time to end
+    await new Promise((r) => setTimeout(r, 12_000))
+    // (it came: the session's last turn ended well, after the failed one)
+    expect(
+      (await new OpenCode(nodes.at(-1)!).getSession(failed.session))?.outcome,
+    ).toBe("succeeded")
+    const mine = (i: any) => JSON.stringify(i).includes(id)
+    const alerts = (await admin("GET", "/v1/inbox")).items.filter(
+      (i: any) => i.kind === "alert" && mine(i),
+    )
+    expect(alerts.map((i: any) => i.title)).toEqual([
+      `Run ${id} failed: its turn failed (provider.invalid-request); not retried`,
+    ])
+    expect(alerts[0].body).toStartWith(`OpenCode said:\n\n    ${said}\n\n`)
+    expect(
+      (
+        (await admin("GET", "/v1/history?kind=run.stopped")).history as any[]
+      ).filter((h) => h.data.id === id),
+    ).toEqual([])
+    expect(await seen(starter.node, starter.session)).not.toContain(
+      `run ${id} was stopped`,
+    )
+    await admin("DELETE", `/v1/runs/${enc(failed.id)}/session`).catch(() => {})
   }, 300_000)
 
   /*

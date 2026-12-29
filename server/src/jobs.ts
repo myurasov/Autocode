@@ -48,6 +48,7 @@ import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
 import { quote } from "./quote.ts"
+import { said } from "./retries.ts"
 import { DEFAULT_TIMEOUT } from "./run-time.ts"
 
 const MAX_PROMPT = 32_000
@@ -344,6 +345,8 @@ export class Jobs {
       reason: r.reason ?? null,
       // (the last reply of a run that works on: 1.6.13, turnEnded)
       result: r.state === "running" ? null : (r.result ?? null),
+      // what OpenCode said of the failed turn that ended it (1.8.1)
+      error_message: r.error_message ?? null,
       cost: r.cost ?? 0,
       started: iso(r.started_at),
       ended: iso(r.ended_at),
@@ -1231,11 +1234,15 @@ export class Jobs {
           this.d.enqueue(host, "interrupt", { session: run.session_id })
         // 1.6.12: a run that stood in the error state says so: its alert
         // about the failure closes with it
-        const error = (
-          this.db
-            .query("SELECT error FROM agents WHERE id = ?")
-            .get(run.id) as { error: string | null } | null
-        )?.error
+        // (1.8.1: with what OpenCode said of that turn: retried until
+        // the limit, it ended the run all the same)
+        const failed = this.db
+          .query("SELECT error, error_message FROM agents WHERE id = ?")
+          .get(run.id) as {
+          error: string | null
+          error_message: string | null
+        } | null
+        const error = failed?.error
         // 1.6.13: and one that waited for a command of its own
         const waited = !error && this.waitsFor(run) > 0
         // or for its compaction
@@ -1249,6 +1256,7 @@ export class Jobs {
             (held ? "; it had ended its turn for a compaction" : ""),
           true,
           waited,
+          error ? failed?.error_message || null : null,
         )
       }
     }
@@ -1467,11 +1475,12 @@ export class Jobs {
   }
 
   // A run's turn failed and will not be retried (or retries ran out).
-  turnsFailed(agent: string, reason: string) {
+  // (`message`, 1.8.1: what OpenCode said of it.)
+  turnsFailed(agent: string, reason: string, message?: string | null) {
     const run = this.db
       .query("SELECT * FROM runs WHERE id = ? AND state = 'running'")
       .get(agent) as any
-    if (run) this.fail(run, reason)
+    if (run) this.fail(run, reason, false, false, message || null)
   }
 
   // (one that is another agent's by now stays: 1.6.8)
@@ -1951,7 +1960,19 @@ export class Jobs {
   // `stopped`: its session was interrupted just now (the time limit)
   // (`waited`, 1.6.13: at its time limit while it waited for a command of
   // its own, which may still run)
-  private fail(run: any, reason: string, stopped = false, waited = false) {
+  /*
+   * (`message`, 1.8.1: what OpenCode and the provider said of the failed
+   * turn that ends it. The run keeps it; its starter and the owner read it.
+   * Through 1.8.0 both read only the error's type: "Provider returned
+   * error" hid a provider's limit of 50 pictures in a request.)
+   */
+  private fail(
+    run: any,
+    reason: string,
+    stopped = false,
+    waited = false,
+    message: string | null = null,
+  ) {
     const job = this.row(run.job)
     const cost = this.d.spent(run.id)
     const now = this.d.now()
@@ -1968,9 +1989,17 @@ export class Jobs {
     this.db
       .query(
         "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
-          "cost = ?, drop_at = ?, result = ? WHERE id = ?",
+          "cost = ?, drop_at = ?, result = ?, error_message = ? WHERE id = ?",
       )
-      .run(reason, now, cost, run.session_id ? until : null, last, run.id)
+      .run(
+        reason,
+        now,
+        cost,
+        run.session_id ? until : null,
+        last,
+        message,
+        run.id,
+      )
     this.d.history.record("run.failed", {
       data: { id: run.id, job: run.job, reason },
     })
@@ -1983,33 +2012,49 @@ export class Jobs {
         ? " The command that it waited for may still run: it ends when the " +
           "run's session is deleted."
         : ""
+    // (the agents of a list with the owner in it: the owner has the run's
+    // own alert below, one for a failed run)
+    // A provider's text goes to the one who started the run, and to nobody
+    // else whom the job reports to (its `to` may be a whole team's pattern).
+    const starter = (run.how ?? "agent") === "agent"
+    const why = !message
+      ? ""
+      : starter
+        ? ` OpenCode said:\n${quote(message)}`
+        : " The owner has what OpenCode said of it."
     if (dest !== "owner")
       try {
         this.d.tell(
           dest,
           `run ${run.id} failed`,
           `It failed: ${reason}. It cost $${cost.toFixed(2)}.${still}` +
-            (last ? ` Its last reply:\n${quote(last)}` : ""),
+            why +
+            (last
+              ? `${message && starter ? "\n" : " "}Its last reply:\n` +
+                quote(last)
+              : ""),
+          "owner",
         )
       } catch {}
     const other = this.takenBy(run)
     const by = `with autocode job delete-session ${run.id}`
     this.d.alert(
       `Run ${run.id} failed: ${reason}`,
-      (!session
-        ? "No session was made."
-        : other
-          ? `Its session ${session} is the agent ${other} now, and stays.`
-          : keep === 0
-            ? "Its session is deleted (agent.run_keep_failed is 0)."
-            : until
-              ? `Its session ${session} is kept until ` +
-                `${localTime(until, this.d.tz())} for you to look at, then ` +
-                "Autocode deletes it (agent.run_keep_failed). Type into the " +
-                "session to keep it, or delete it now on the Jobs page or " +
-                `${by}.`
-              : `Its session ${session} is kept for you to look at; delete ` +
-                `it on the Jobs page or ${by}.`) +
+      said(message) +
+        (!session
+          ? "No session was made."
+          : other
+            ? `Its session ${session} is the agent ${other} now, and stays.`
+            : keep === 0
+              ? "Its session is deleted (agent.run_keep_failed is 0)."
+              : until
+                ? `Its session ${session} is kept until ` +
+                  `${localTime(until, this.d.tz())} for you to look at, then ` +
+                  "Autocode deletes it (agent.run_keep_failed). Type into " +
+                  "the session to keep it, or delete it now on the Jobs " +
+                  `page or ${by}.`
+                : `Its session ${session} is kept for you to look at; delete ` +
+                  `it on the Jobs page or ${by}.`) +
         still +
         (last
           ? " What it said last is kept as its result (the Jobs page, or " +

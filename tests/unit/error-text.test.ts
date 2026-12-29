@@ -4,7 +4,12 @@
  * looks like a key masked, at most 500 characters.
  */
 import { expect, test } from "bun:test"
-import { ERROR_TEXT_MAX, errorText } from "@autocode/shared"
+import {
+  ERROR_TEXT_MAX,
+  errorText,
+  failureWords,
+  providerWords,
+} from "@autocode/shared"
 
 const M = "[masked]"
 
@@ -219,4 +224,283 @@ test("the review: a URL's user and password, an Authorization header of any sche
     "Cookie: none was sent",
   ])
     expect(errorText(text), text).toBe(text)
+})
+
+/*
+ * 1.8.1 (the owner, 2026-12-28: "ф", the "a" key in the Russian layout, to
+ * "Build a small 1.8.1? Six fixes for things seen live today"): the
+ * provider's own words, which OpenCode's error carries in its answer's body.
+ * Seen that day: a gateway said "Provider returned error", and why was two
+ * levels below.
+ */
+const AZURE = JSON.stringify(
+  {
+    error: {
+      message: "Exceeded maximum number of images (50) allowed in the request.",
+      type: "invalid_request_error",
+      param: "input",
+      code: null,
+    },
+  },
+  null,
+  2,
+)
+const GATEWAY = JSON.stringify({
+  error: {
+    message: "Provider returned error",
+    code: 400,
+    metadata: { raw: AZURE, provider_name: "Azure", is_byok: true },
+  },
+  user_id: "org_x",
+})
+
+test("the provider's words: the innermost error message of the answer's body, also inside a gateway's raw text", () => {
+  expect(providerWords(GATEWAY)).toBe(
+    "Exceeded maximum number of images (50) allowed in the request.",
+  )
+  expect(providerWords(AZURE)).toBe(
+    "Exceeded maximum number of images (50) allowed in the request.",
+  )
+  // an error that is a text, a message at the top, a detail
+  expect(providerWords('{"error":"model overloaded"}')).toBe("model overloaded")
+  expect(providerWords('{"message":"Too many requests"}')).toBe(
+    "Too many requests",
+  )
+  expect(providerWords('{"detail":"Not found"}')).toBe("Not found")
+  // a body that is an object already
+  expect(
+    providerWords({ error: { message: "Budget has been exceeded!" } }),
+  ).toBe("Budget has been exceeded!")
+  // a raw text that is no JSON is the provider's word itself
+  expect(
+    providerWords({
+      error: { message: "x", metadata: { raw: "upstream timeout" } },
+    }),
+  ).toBe("upstream timeout")
+})
+
+test("no words: no body, no JSON, nothing that says something, a page, a body nested without end", () => {
+  for (const none of [
+    undefined,
+    null,
+    "",
+    42,
+    "<html><body>502 Bad Gateway</body></html>",
+    "{}",
+    '{"error":{}}',
+    '{"error":{"code":400}}',
+    "[1,2]",
+  ])
+    expect(providerWords(none), String(none)).toBeUndefined()
+  let deep: unknown = { error: { message: "the bottom" } }
+  for (let n = 0; n < 12; n++)
+    deep = {
+      error: { message: "level", metadata: { raw: JSON.stringify(deep) } },
+    }
+  expect(providerWords(deep)).toBe("level")
+})
+
+test("a failed turn's text: OpenCode's message, then what the provider said, unless it says the same", () => {
+  expect(
+    failureWords({
+      type: "provider.invalid-request",
+      message: "Provider returned error",
+      status: 400,
+      response: { body: GATEWAY },
+    }),
+  ).toBe(
+    "Provider returned error. The provider said: Exceeded maximum number " +
+      "of images (50) allowed in the request.",
+  )
+  // the message has them already, or is them
+  expect(
+    failureWords({
+      message: "Budget has been exceeded! Current cost: 10044.24",
+      response: {
+        body: '{"error":{"message":"Budget has been exceeded! Current cost: 10044.24"}}',
+      },
+    }),
+  ).toBe("Budget has been exceeded! Current cost: 10044.24")
+  expect(
+    failureWords({
+      message: "Provider request failed: model overloaded (HTTP 529)",
+      response: { body: '{"error":{"message":"model overloaded"}}' },
+    }),
+  ).toBe("Provider request failed: model overloaded (HTTP 529)")
+  // no message of OpenCode's: the provider's words alone
+  expect(
+    failureWords({ response: { body: '{"error":{"message":"slow down"}}' } }),
+  ).toBe("The provider said: slow down")
+  // as before without a body, and for what is no error
+  expect(failureWords({ message: "slow down" })).toBe("slow down")
+  expect(failureWords({ message: "x", response: { body: "<html>" } })).toBe("x")
+  for (const none of [undefined, null, "text", 5, {}])
+    expect(failureWords(none)).toBeUndefined()
+})
+
+test("the provider's words are one line, masked, and inside the 500 characters with the message", () => {
+  const body = JSON.stringify({
+    error: {
+      message:
+        "Invalid key\n  Authorization: Bearer abc.def-123456 was refused " +
+        "x".repeat(900),
+    },
+  })
+  const text = failureWords({
+    message: "Provider returned error",
+    response: { body },
+  })!
+  expect(text.length).toBe(ERROR_TEXT_MAX)
+  expect(text).toStartWith(
+    "Provider returned error. The provider said: Invalid key " +
+      `Authorization: Bearer ${M} was refused`,
+  )
+  expect(text).not.toContain("abc.def")
+  expect(text).not.toContain("\n")
+})
+
+/*
+ * The review of 1.8.1 (12, 18, 19) and the gaps its mutations found.
+ */
+test("the same words are not said twice: without case, without the mark at the end, or when the message is a part of them", () => {
+  const body = (message: string) => JSON.stringify({ error: { message } })
+  const of = (message: string, said: string) =>
+    failureWords({ message, response: { body: body(said) } })
+  expect(of("Rate limit exceeded", "Rate limit exceeded.")).toBe(
+    "Rate limit exceeded",
+  )
+  expect(of("Rate limit exceeded.", "Rate limit exceeded")).toBe(
+    "Rate limit exceeded.",
+  )
+  expect(of("RATE LIMIT exceeded!", "rate limit Exceeded")).toBe(
+    "RATE LIMIT exceeded!",
+  )
+  // OpenCode's message is a part of the provider's words: those alone
+  expect(of("Rate limit exceeded", "Rate limit exceeded. Retry in 20 s.")).toBe(
+    "Rate limit exceeded. Retry in 20 s.",
+  )
+  // a message that ends with a mark gets no period
+  expect(of("Refused!", "No such model")).toBe(
+    "Refused! The provider said: No such model",
+  )
+  expect(of("Provider error:", "No such model")).toBe(
+    "Provider error: The provider said: No such model",
+  )
+  expect(of("Refused", "No such model")).toBe(
+    "Refused. The provider said: No such model",
+  )
+})
+
+test("the provider's words: a raw text that is JSON of a text, a body that is a list, a raw text at the body's top", () => {
+  expect(
+    providerWords({
+      error: {
+        message: "x",
+        metadata: { raw: JSON.stringify("upstream timeout") },
+      },
+    }),
+  ).toBe("upstream timeout")
+  // (as a streaming API answers)
+  expect(
+    providerWords(
+      JSON.stringify([{ error: { code: 429, message: "Resource exhausted" } }]),
+    ),
+  ).toBe("Resource exhausted")
+  expect(
+    providerWords([5, {}, { error: { message: "second" } }, { error: "x" }]),
+  ).toBe("second")
+  expect(providerWords('"model overloaded"')).toBe("model overloaded")
+  // a text in a text
+  expect(
+    providerWords(JSON.stringify(JSON.stringify({ error: "deep down" }))),
+  ).toBe("deep down")
+  expect(providerWords({ metadata: { raw: '{"error":"at the top"}' } })).toBe(
+    "at the top",
+  )
+  // still nothing: a page as JSON of a text, a list that says nothing, a
+  // body past the bound
+  for (const none of [
+    JSON.stringify("<html>502</html>"),
+    "[[], [1], null]",
+    '""',
+    JSON.stringify({ error: { message: "m".repeat(200_000) } }),
+  ])
+    expect(providerWords(none), none.slice(0, 30)).toBeUndefined()
+})
+
+test("at the 500 characters OpenCode's message gives way, not the provider's words", () => {
+  const said = "Exceeded maximum number of images (50)."
+  const text = failureWords({
+    message: `Provider returned error for the request ${"x ".repeat(240)}`,
+    response: { body: JSON.stringify({ error: { message: said } }) },
+  })!
+  expect(text.length).toBeLessThanOrEqual(ERROR_TEXT_MAX)
+  expect(text.length).toBeGreaterThan(ERROR_TEXT_MAX - 3)
+  expect(text).toStartWith("Provider returned error for the request x x ")
+  expect(text).toEndWith(`x… The provider said: ${said}`)
+  // both long: 200 characters of the message stay, and the words are cut
+  const both = failureWords({
+    message: `Provider returned error ${"y ".repeat(300)}`,
+    response: {
+      body: JSON.stringify({ error: { message: "w ".repeat(400) } }),
+    },
+  })!
+  expect(both.length).toBe(ERROR_TEXT_MAX)
+  expect(both).toMatch(
+    /^Provider returned error (y ){87}y… The provider said: (w )+w?…$/,
+  )
+  // a key in either part is masked before the cut
+  const keys = failureWords({
+    message: `Bearer abc.def-1234567 ${"z ".repeat(300)}`,
+    response: {
+      body: JSON.stringify({ error: { message: "key sk-abcdefgh12345678" } }),
+    },
+  })!
+  expect(keys).toStartWith(`Bearer ${M} z z `)
+  expect(keys).toEndWith(`… The provider said: key ${M}`)
+})
+
+// The second look at 1.8.1: the agent's text goes to a terminal too.
+test("control characters are taken out, and a long row of end marks is compared at once", () => {
+  expect(errorText("bad \u001b[2J\u001b[31mred\u0007\u009b1m end\u0000")).toBe(
+    "bad [2J[31mred1m end",
+  )
+  // (a key with one inside is masked whole)
+  expect(errorText("the key sk-abcdef\u0000gh12345678 is bad")).toBe(
+    `the key ${M} is bad`,
+  )
+  expect(errorText("\u0000\u001b\u0007")).toBeUndefined()
+  const dots = `${".".repeat(19_999)}x`
+  const t0 = performance.now()
+  const text = failureWords({
+    message: dots,
+    response: { body: JSON.stringify({ error: { message: `${dots}y` } }) },
+  })
+  expect(performance.now() - t0).toBeLessThan(200)
+  expect(text!.length).toBeLessThanOrEqual(ERROR_TEXT_MAX)
+})
+
+test("nothing in an odd body throws, and the result stays one line of at most 500 characters", () => {
+  let deep = '{"error":{"message":"bottom"}}'
+  for (let n = 0; n < 5000; n++) deep = `{"error":{"metadata":{"raw":${deep}}}}`
+  for (const odd of [
+    deep,
+    `{"a":${"[".repeat(100_000)}`,
+    "[".repeat(100_000),
+    `[${'"x",'.repeat(50_000)}"y"]`,
+    '{"error":{"message":{"a":1}}}',
+    '{"error":["a"]}',
+    '{"error":{"metadata":{"raw":5}}}',
+    '{"error":{"metadata":{"raw":["x"]}}}',
+    "\u0000{",
+    '"',
+    { error: { message: "y".repeat(2_000_000) } },
+    { error: { metadata: { raw: `{"error":"${"z".repeat(300_000)}"}` } } },
+    { __proto__: null, error: "bare" },
+  ]) {
+    const text = failureWords({ message: "m\nn", response: { body: odd } })
+    expect(typeof text).toBe("string")
+    expect(text!.length).toBeLessThanOrEqual(ERROR_TEXT_MAX)
+    expect(text).not.toContain("\n")
+  }
 })

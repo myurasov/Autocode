@@ -32,6 +32,9 @@ const STOP_ALL = "Stop All stopped everything"
 const MAX_TABLE = 20_000
 const TEXT_SHOWN = 40
 const LINE_SHOWN = 120
+// (a failed run's, with what OpenCode said: the cause stands at its end,
+// and a run keeps 500 characters of it)
+const FAILED_SHOWN = 600
 const LISTED = 100
 
 const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null)
@@ -43,6 +46,17 @@ const cut = (text: string, most: number) => {
   return line.length > most ? `${line.slice(0, most - 1)}…` : line
 }
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
+/*
+ * A failed run's line (1.8.1): its reason, then what OpenCode said, as
+ * code. That is a provider's text, and a notice to the owner is an alert,
+ * whose body is shown as markdown: it must not become a link or a picture
+ * there (the review of 1.8.1), nor end its code or make a column.
+ */
+const failedLine = (reason: string, said: string) => {
+  const head = `${cut(reason, LINE_SHOWN)}: `
+  const text = cut(said, FAILED_SHOWN - head.length - 2)
+  return `${head}\`${text.replace(/`/g, "'").replace(/\|/g, "/")}\``
+}
 
 export interface BatchesDeps {
   db: Database
@@ -280,7 +294,8 @@ export class Batches {
     const row = this.db
       .query(
         "SELECT b.n, b.text, b.run_id, b.dropped, r.state, r.reason, " +
-          "r.result FROM batch_runs b LEFT JOIN runs r ON r.id = b.run_id " +
+          "r.result, r.error_message " +
+          "FROM batch_runs b LEFT JOIN runs r ON r.id = b.run_id " +
           "WHERE b.batch = ? AND b.n = ?",
       )
       .get(b.id, Number(n)) as any
@@ -292,6 +307,10 @@ export class Batches {
       state: this.runState(row),
       text: row.text as string,
       reason: (row.reason ?? null) as string | null,
+      // what OpenCode said of the failed turn that ended it (1.8.1)
+      ...(row.error_message
+        ? { error_message: row.error_message as string }
+        : {}),
       result: (row.result ?? null) as string | null,
       cost: row.run_id ? this.d.jobs.spent(row.run_id) : 0,
     }
@@ -306,6 +325,7 @@ export class Batches {
       this.db
         .query(
           `SELECT b.n, b.run_id, b.dropped, b.told, r.state, r.reason,
+             r.error_message AS said,
              r.ended_at, substr(b.text, 1, 200) AS text,
              substr(ltrim(r.result, char(9, 10, 13, 32)), 1, 1000) AS result,
              COALESCE((SELECT SUM(c.usd) FROM run_costs c
@@ -320,15 +340,19 @@ export class Batches {
       state: this.runState(r),
       cost: r.spent as number,
       text: cut(r.text, TEXT_SHOWN),
-      // the outcome in a line: why it is over, else what it said first
-      line: cut(
-        r.state === "failed" || r.state === "cancelled"
-          ? (r.reason ?? "")
-          : r.state === "succeeded"
-            ? String(r.result ?? "").split("\n")[0]!
-            : "",
-        LINE_SHOWN,
-      ),
+      // the outcome in a line: why it is over (1.8.1: with what OpenCode
+      // said of a failed turn), else what it said first
+      line:
+        r.state === "failed" && r.said
+          ? failedLine(r.reason ?? "failed", r.said)
+          : cut(
+              r.state === "failed" || r.state === "cancelled"
+                ? (r.reason ?? "")
+                : r.state === "succeeded"
+                  ? String(r.result ?? "").split("\n")[0]!
+                  : "",
+              LINE_SHOWN,
+            ),
       told: !!r.told,
     }))
   }
@@ -913,14 +937,20 @@ export class Batches {
     })()
   }
 
-  // A table, and how many lines it has no room for.
+  /*
+   * A table, and how many lines it has no room for. To the owner it goes in
+   * an alert, whose body is markdown: as a code block, since its cells hold
+   * a provider's text and a model's, and one odd backtick in any of them
+   * would open the others (the second look at 1.8.1).
+   */
   private shown(b: any, lines: ReturnType<Batches["lines"]>): string {
     const { text, left } = this.table(lines)
+    const owner = b.how === "owner"
+    const block = owner ? text.replace(/^/gm, "    ") : text
     return left
-      ? `${text}\n(${count(left, "line")} left out: ` +
-          `${b.how === "owner" ? "" : "in a shell, "}autocode batch show ` +
-          `${b.id})`
-      : text
+      ? `${block}\n${owner ? "\n" : ""}(${count(left, "line")} left out: ` +
+          `${owner ? "" : "in a shell, "}autocode batch show ${b.id})`
+      : block
   }
 
   // (all of it or nothing: a crash between them would lose the notice)

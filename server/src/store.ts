@@ -1460,6 +1460,16 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN batch TEXT;
   ALTER TABLE runs ADD COLUMN batch_n INTEGER;
   `,
+  /*
+   * 51 (1.8.1; the owner, 2026-12-28: "ф", the "a" key in the Russian
+   * layout, to "Build a small 1.8.1? Six fixes for things seen live
+   * today"): runs.error_message: what OpenCode and the provider said of the
+   * failed turn that ended a run. Its agent is gone by then, and its alert
+   * and its starter's notice said only the error's type.
+   */
+  `
+  ALTER TABLE runs ADD COLUMN error_message TEXT;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

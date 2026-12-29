@@ -16,6 +16,8 @@
 import type { Database } from "bun:sqlite"
 import {
   AutocodeError,
+  ERROR_TEXT_MAX,
+  errorText,
   localTime,
   parseDuration,
   resolveSettings,
@@ -157,7 +159,8 @@ function recoveryOf(row: any): "retry" | "compact" | null {
 /*
  * An agent row's error state, for its views; undefined when there is none.
  * `text`: with what OpenCode said (the owner's views; an agent's own have
- * the type alone: Autocode gives no provider's text to an agent).
+ * the type alone: an agent gets no provider's text of its own turns. What
+ * the starter of a failed run reads is another thing: Jobs.fail, 1.8.1).
  */
 export function errorView(row: any, text = true): ErrorView | undefined {
   if (!row?.error) return undefined
@@ -186,6 +189,22 @@ export const said = (message: unknown): string =>
     ? `OpenCode said:\n\n    ${message}\n\n`
     : ""
 
+/*
+ * What a run keeps of a failure whose compaction failed too (1.8.1, the
+ * review): the failed turn's text, then the compaction's word. The agent's
+ * alert, which had it, does not come for a run. The turn's text gives way
+ * when both do not fit.
+ */
+function withCompaction(text: string | null | undefined, why: string) {
+  const word = errorText(why) ?? "it failed"
+  const said = word.length > 200 ? `${word.slice(0, 199)}…` : word
+  const tail = `The compaction said: ${said}`
+  if (!text) return tail
+  const room = ERROR_TEXT_MAX - tail.length - 2
+  const head = text.length > room ? `${text.slice(0, room - 1)}…` : text
+  return `${head}${/[.!?:…]$/.test(head) ? "" : "."} ${tail}`
+}
+
 // What a retry prompt says, for Delivery.
 export interface RetryNote {
   n: number
@@ -211,7 +230,9 @@ export class Retries {
 
   // An agent whose failed turns are not retried (or no longer): a run of a
   // job fails then (tier 0f).
-  onGivenUp: (agent: string, reason: string) => void = () => {}
+  // (`message`, 1.8.1: what OpenCode said of the failure, for the run)
+  onGivenUp: (agent: string, reason: string, message?: string | null) => void =
+    () => {}
 
   /*
    * The model fallback (1.5.0, fallback.ts). `onProviderFailed`: a turn
@@ -261,6 +282,18 @@ export class Retries {
 
   private row(agent: string): any {
     return this.db.query("SELECT * FROM agents WHERE id = ?").get(agent)
+  }
+
+  /*
+   * The alert that an agent's turns fail and no retry comes. None for one
+   * that is not registered any more (1.8.1): a run that this failure ended
+   * has its own alert, with what OpenCode said, and nobody can retry its
+   * agent. Seen live: two alerts for one failed run, the second with that
+   * advice.
+   */
+  private alert(agent: string, title: string, body: string) {
+    if (!this.row(agent)) return
+    this.inbox.open("alert", { agent, title, body })
   }
 
   private values(agent: string) {
@@ -481,39 +514,40 @@ export class Retries {
         this.onGivenUp(
           agent,
           "its context is too long and its compaction failed",
+          withCompaction(row.error_message, why),
         )
       } catch {}
       this.history.record("recovery.failed", {
         agent,
         data: { error: row.error, why, overflow: true },
       })
-      this.inbox.open("alert", {
+      this.alert(
         agent,
-        title:
-          `Agent ${agent}: its context is too long (${row.error}) and ` +
+        `Agent ${agent}: its context is too long (${row.error}) and ` +
           "its compaction failed; not retried",
-        body:
-          said(row.error_message) +
+        said(row.error_message) +
           `The compaction said: ${why}. ${larger(agent)}`,
-      })
+      )
       return
     }
     try {
-      this.onGivenUp(agent, `its reply was blocked and its compaction failed`)
+      this.onGivenUp(
+        agent,
+        "its reply was blocked and its compaction failed",
+        withCompaction(row.error_message, why),
+      )
     } catch {}
     this.history.record("recovery.failed", {
       agent,
       data: { error: FILTER, why },
     })
-    this.inbox.open("alert", {
+    this.alert(
       agent,
-      title:
-        `Agent ${agent}: its reply was blocked (${FILTER}) and its ` +
+      `Agent ${agent}: its reply was blocked (${FILTER}) and its ` +
         "compaction failed; not retried",
-      body:
-        `The compaction said: ${why}. Retry from the Agents page or with ` +
+      `The compaction said: ${why}. Retry from the Agents page or with ` +
         `\`autocode retry ${agent}\`.`,
-    })
+    )
   }
 
   /*
@@ -867,23 +901,22 @@ export class Retries {
           this.onGivenUp(
             agent,
             "its context is still too long after a compaction",
+            text,
           )
         } catch {}
         this.history.record("recovery.stopped", {
           agent,
           data: { error: type, overflow: true },
         })
-        this.inbox.open("alert", {
+        this.alert(
           agent,
-          title:
-            `Agent ${agent}: its context is still too long after a ` +
+          `Agent ${agent}: its context is still too long after a ` +
             `compaction (${type}); not retried`,
-          body:
-            said(text) +
+          said(text) +
             "A compaction did not help: one input may be larger than the " +
             "model's window by itself (a file, a command's output). Look " +
             `at its session. ${larger(agent)}`,
-        })
+        )
         return
       }
       // the retries ran out before it: the type's own handling
@@ -895,42 +928,39 @@ export class Retries {
       // a retry sent (step 1): 2 blocks; after the compaction's (3): 3
       const blocks = (row.filter_step ?? 0) >= 3 ? 3 : 2
       try {
-        this.onGivenUp(agent, `its replies were blocked ${blocks} times`)
+        this.onGivenUp(agent, `its replies were blocked ${blocks} times`, text)
       } catch {}
       this.history.record("recovery.stopped", {
         agent,
         data: { error: FILTER, blocks },
       })
-      this.inbox.open("alert", {
+      this.alert(
         agent,
-        title:
-          `Agent ${agent}: its replies were blocked ${blocks} times ` +
+        `Agent ${agent}: its replies were blocked ${blocks} times ` +
           `(${FILTER}); not retried`,
-        body:
-          said(text) +
+        said(text) +
           (blocks > 2
             ? "A retry and a compaction did not help. "
             : "A retry did not help. ") +
           "Look at its session, then retry from the Agents page or with " +
           `\`autocode retry ${agent}\`.`,
-      })
+      )
       return
     }
     if (!retryable(type)) {
       try {
-        this.onGivenUp(agent, `its turn failed (${type}); not retried`)
+        this.onGivenUp(agent, `its turn failed (${type}); not retried`, text)
       } catch {}
       // one alert as the agent comes to an error that is not retried
       if (first || retryable(row.error))
-        this.inbox.open("alert", {
+        this.alert(
           agent,
-          title: `Agent ${agent}: its turn failed (${type}); not retried`,
-          body:
-            said(text) +
+          `Agent ${agent}: its turn failed (${type}); not retried`,
+          said(text) +
             "This error comes back the same way when retried. Fix its " +
             "cause, then retry from the Agents page or with `autocode " +
             `retry ${agent}\`.`,
-        })
+        )
       return
     }
     // 1.5.1: a refused request is retried, and counts as the provider
@@ -964,7 +994,11 @@ export class Retries {
      */
     if (budget && !this.mayMove(failed)) {
       try {
-        this.onGivenUp(agent, `a budget of its provider is used up (${QUOTA})`)
+        this.onGivenUp(
+          agent,
+          `a budget of its provider is used up (${QUOTA})`,
+          text,
+        )
       } catch {}
       if (!this.row(agent)) return
     }
@@ -1119,28 +1153,28 @@ export class Retries {
 
   // The retries ran out: no more come, and the owner is told.
   private exhausted(agent: string, row: any, type: string) {
+    // of the last failed turn, as the agent's row has it
+    const text = this.row(agent)?.error_message
     try {
       this.onGivenUp(
         agent,
         `its turns still fail after ${row.retries} retries (${type})`,
+        text,
       )
     } catch {}
     this.history.record("retry.exhausted", {
       agent,
       data: { error: type, retries: row.retries },
     })
-    this.inbox.open("alert", {
+    this.alert(
       agent,
-      title:
-        `Agent ${agent}: its turns still fail after ${row.retries} ` +
+      `Agent ${agent}: its turns still fail after ${row.retries} ` +
         `retries (${type})`,
-      body:
-        // of the last failed turn, as the agent's row has it
-        said(this.row(agent)?.error_message) +
+      said(text) +
         "Autocode stopped retrying. Retry from the Agents page or with " +
         `\`autocode retry ${agent}\`; agent.retry_attempts sets how many ` +
         "retries come (0: no limit).",
-    })
+    )
   }
 
   // The owner's retry: one now (the count starts again after a stop).

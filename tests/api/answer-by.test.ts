@@ -84,7 +84,9 @@ test("no answer by then: the sender is told once, with whom, what, when and whet
   // the receiver sees the time
   expect((await now("ses_b"))[0]).toMatch(
     new RegExp(
-      `Message ${m.id} from agent team:a, subject "which card\\?", answer by 12:\\d\\d UTC:`,
+      // (1.8.1: and how to give it)
+      `Message ${m.id} from agent team:a, subject "which card\\?", ` +
+        `answer by 12:\\d\\d UTC with reply_to=${m.id}:`,
     ),
   )
   expect(await after(39)).toEqual([])

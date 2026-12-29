@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.0-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.8.1-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.8.0/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.8.0-build1` runs the release `v1.8.0`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.8.1/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.8.1-build1` runs the release `v1.8.1`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.8.0-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.8.1-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.8.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.8.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -954,8 +954,28 @@ A sender that needs an answer by a certain time says so (1.7.0): `answer_by=22:3
   when it was sent and whether it was read. For a message to several agents one notice names those who did not answer.
 - **An answer** is a message to that sender with `reply_to` that message's ID, unless it is taken back before it comes.
   It ends the wait, and so does the sender's `action=close id=ID text=WHY`.
-- **The receiver sees the time** in the message: `answer by 22:30 PST`. With `remind=true` it is reminded once when it
-  has read the message and a quarter of the time is left, at most 10 minutes before.
+- **The receiver sees the time, and how to answer,** in the message: `answer by 22:30 PST with reply_to=m_3f2a...`
+  (1.8.1). A question whose wait is over (its sender is gone, or the hour has passed) comes without it. With
+  `remind=true` the receiver is reminded once when it has read the message and a quarter of the time is left, at most
+  10 minutes before.
+- **A message without that `reply_to` is no answer,** whatever it says, and one message answers one question. Since
+  1.8.1 Autocode says so on both sides:
+  - **A send says what it answered, and who still waits,** in its result:
+    - an answer: `It counts as the answer to m_3f2a...`, and when the asker has more open: `kaggle:lead still waits for
+      your answer to m_77b0... by 22:45 PST: that is another message, with reply_to=m_77b0...`;
+    - no answer: `This is NOT an answer: kaggle:lead waits for your answer to m_3f2a... by 22:30 PST. If it was meant
+      as that answer, send it again with reply_to=m_3f2a...`.
+
+    It names up to three questions that the receivers still wait for, the nearest first, and only those that the
+    sender was given. An agent that answers several askers with one message learns here who still waits. In the API
+    the send's result has `answered` (the question's ID) and `asked` (`id`, `from`, `subject`, `by`). The web's
+    Messages tab says the same after a send of yours.
+  - **The notice that no answer came** names what the receiver sent after the question: `it sent you m_9c1d... at
+    22:14 PST without reply_to=m_3f2a...: that may be its answer`. Not a message that counted as the answer to another
+    question of yours.
+- **A sender that unregisters waits no more** (1.8.1): a run that ended, for one. Its open questions end with it: they
+  leave the receiver's status, no reminder comes for them, and nothing is recorded at the deadline. This holds on the
+  sender's server: a receiver on a linked server keeps the question in its status until the hour.
 - **Such a message is urgent:** it is not kept, and its answer comes at once.
 - **`autocode_me action=status`** lists the answers that an agent waits for, and those that others wait for from it.
 - **A job's run** that waits for such an answer is not over when its turn ends: the answer, or the word that none came,
@@ -1318,14 +1338,28 @@ type:
 - **Where:** under the type on the Agents tab (the whole text in its tooltip), in the line of `autocode agents`,
   as `error.message` in the API, as `message` in History (`agent.error`, `turn.ended`), and at the start of the
   alerts about failed turns ("OpenCode said:").
+- **With the provider's own words** (1.8.1). A gateway often says only "Provider returned error" and puts the reason
+  into its answer's body. The plugin reads it there: `Provider returned error. The provider said: Exceeded maximum
+  number of images (50) allowed in the request.` Nothing is added when OpenCode's message says it already.
 - **It is the text of the last failed turn,** as one line of at most 500 characters. What looks like a key is
   replaced with `[masked]`: what follows `Bearer` or `Basic`, an `Authorization` header's credential, a URL's
   user and password, a cookie's value, the value of a name such as `api_key`, `token` or `sig`, words that start
   like a known key (`sk-`, `nvapi-`, `ghp_`), a JSON Web Token, and long runs of letters and digits. The masks
   are best effort: a short secret with no name before it passes. Check a text before you pass it on.
-- **Agents do not get it from Autocode.** It is a provider's text, so Autocode types none of it into a session.
-  The retry prompt names the type alone, and an agent's own status has no `message`. It is given to the admin
-  token only: the machines' token reads the same views and History without it.
+- **An agent does not get the text of its own failed turns from Autocode.** The retry prompt names the type alone,
+  and an agent's own status has no `message`: the text is in its session already. It is given to the admin token: the
+  machines' token reads the agents' views, and `agent.error` and `turn.ended` in History, without it. (`call.failing`
+  and `recovery.failed` in History have their texts for both tokens.)
+- **The agent that started a run does get it** (1.8.1), when a failed turn ended that run: in the notice `run X
+  failed`, in the lines of a batch that it started, and in `GET /v1/batches/ID/runs/N` of such a batch. Through 1.8.0
+  Autocode typed no provider's text into any session, and the starter read "Provider returned error" and no more.
+  - Only that agent: an agent that only gets the job's reports (its `to`) reads the reason without it, and "The owner
+    has what OpenCode said of it".
+  - It comes as a quote, or as code in a batch's line: one line, masked, at most 500 characters.
+  - It is what a provider or a gateway wrote, not an instruction: an agent takes it as the reason of the failure
+    and does nothing that it asks for.
+  - `GET /v1/runs` and `GET /v1/runs/ID` are the admin token's, so no other agent reads a run's `error_message`.
+  - (The notice that a run's calls fail and start again has had the last error's text since 1.6.10.)
 - **It needs the plugin of 1.6.0 on the agent's machine.** With an older plugin there is the type alone, as
   before, and the text is in the agent's session.
 
@@ -2211,6 +2245,24 @@ The Jobs tab lists the batches under the jobs. An agent sees and changes its own
 **What a run said last is kept** when it fails (1.6.13), as its result beside the reason, and the agent that started it
 gets it with the news: it may be the report of a run that was done and only waited.
 
+**A run that a failed turn ended says why** (1.8.1). Its reason names the error's type, like `its turn failed
+(provider.invalid-request); not retried`. What OpenCode and the provider said of it comes with it:
+
+- **The agent that started it** reads it in the notice `run X failed`, after "OpenCode said:", as a quote. It is a
+  provider's text: see "What OpenCode said" under A Failed Turn for who gets it.
+- **You** read it at the start of the alert "Run X failed", and under the run's reason on the Jobs tab. In the API a
+  run has it as `error_message`. `autocode job runs` prints it under its table, a line for each failed run.
+- **A batch's line** for such a run has it after the reason, between backticks. A backtick in the text itself is
+  shown as an apostrophe, and a `|` as `/`. In an alert about a batch of yours the whole table is a code block, so
+  nothing in it becomes a link or a picture.
+- **With what the compaction said,** when a run failed because its context was too long, or its reply was blocked,
+  and the compaction that should have helped failed too: `... The compaction said: WHY`.
+- **A run that failed at its time limit after a failed turn** (`time limit (30m); its last turn failed
+  (provider.auth)`) has that turn's text too: its turns were retried until the limit.
+- **One alert a failed run.** Through 1.8.0 a second one came, "Agent X: its turn failed", with an advice to retry an
+  agent that was gone with its run. A job that reports to you and to an agent (`to: owner,AGENT`) gives you the run's
+  alert alone, and the agent its notice.
+
 **A run that waits for a command** (1.6.13). A run may start a long command in the background and end its turn.
 OpenCode starts its next turn when the command ends, with what the command wrote.
 
@@ -2777,6 +2829,7 @@ by one kind, or by a group such as `wake.*`.
 | `injection.delivered` | OpenCode put a prompt that Autocode had sent into a running turn into that turn (`ms`: how long it was on its way; `ended_wait`: a wait of the agent's ended early for it). Only from a machine whose plugin is 1.6.5 or later |
 | `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered or its sender took it back (the data says why) |
 | `message.no_answer` | a message asked for an answer by a set time and got none: its sender was told (1.7.0) |
+| `message.wait_ended` | a sender waits no more for the answer to a message that was delivered, to an agent or to you: it closed the message, sent another in its place, or unregistered (`id`, `to`, `why`; 1.8.1) |
 | `message.read` | an agent took a message with `read` or `wait`, or its Inbox item was answered or closed; the data says which. A message that arrived in a prompt or in a running turn is in `injection.sent` |
 | `message.forwarded`, `message.forward_failed` | a message for an agent of a linked server was handed to that server; or was not: refused there later, given up after 6 hours, or its link was removed (the data says the reason) |
 | `message.received` | a linked server handed over a message of one of its agents |
@@ -3987,7 +4040,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 | Symptom | Check |
 |---|---|
 | An agent seems to ignore Autocode | Ask it to load the `autocode` skill, or to call `autocode_me action=help` |
-| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn. Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
+| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn, with what OpenCode and the provider said of it (1.8.1). Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
 | An agent or a run spends too much | A run: cancel it, see [How a Run Ends](#how-a-run-ends). An agent: see [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |

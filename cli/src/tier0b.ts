@@ -190,6 +190,18 @@ export async function send(args: Parsed): Promise<number> {
         ? `; not urgent: with others, by ${local(kept.sort().at(-1))}`
         : "") +
       (by ? `; an answer is wanted by ${local(by)}` : "") +
+      // 1.8.1: what it answered, and what its receivers still wait for
+      // from the sender
+      (res.answered ? `; it counts as the answer to ${res.answered}` : "") +
+      (res.asked ?? [])
+        .map(
+          (x: any) =>
+            (res.answered
+              ? `; ${x.from} still waits for an answer to `
+              : `; not an answer: ${x.from} waits for one to `) +
+            `${x.id} by ${local(x.by)} (--reply-to ${x.id})`,
+        )
+        .join("") +
       (res.replaced
         ? `; ${res.replaced.id} ` +
           (res.replaced.taken_back
@@ -605,6 +617,11 @@ export async function job(args: Parsed): Promise<number> {
       "GET",
       `/v1/runs${name ? `?job=${enc(name)}` : ""}`,
     )
+    // 1.8.1: what OpenCode said of the failed turn that ended a run, a
+    // line for each under the table (the table has the reason's start)
+    const said = res.runs
+      .filter((r: any) => r.error_message)
+      .map((r: any) => `${r.id}: ${r.error_message}`)
     print(args, res.runs, () =>
       res.runs.length
         ? table(
@@ -622,7 +639,7 @@ export async function job(args: Parsed): Promise<number> {
                 .slice(0, 60),
             ]),
             ["RUN", "BY", "STATE", "STARTED", "MODEL", "COST", "RESULT"],
-          )
+          ) + (said.length ? `\n\nOpenCode said:\n${said.join("\n")}` : "")
         : "no runs",
     )
     return 0

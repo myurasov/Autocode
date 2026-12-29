@@ -720,6 +720,34 @@ describe('JobsPage', () => {
     expect(kept.querySelector('pre.prompt')!.textContent).toBe(
       'Only the tests.',
     );
+    // (none said why its turn failed: no such heading)
+    expect(kept.querySelector('pre.said')).toBeNull();
+  });
+
+  // 1.8.1 (the owner, 2026-12-28: "ф", the "a" key in the Russian layout,
+  // to "Build a small 1.8.1? Six fixes for things seen live today")
+  it('a run that a failed turn ended shows what OpenCode and the provider said, under its reason', async () => {
+    const said =
+      'Provider returned error. The provider said: Exceeded maximum ' +
+      'number of images (50) allowed in the request.';
+    const failed = {
+      ...RUNS[1]!,
+      reason: 'its turn failed (provider.invalid-request); not retried',
+      error_message: said,
+    } as Run;
+    const runs = [RUNS[0]!, failed, RUNS[2]!];
+    const page = await open(jobs(), runs);
+    await show(page, 'team:nightly', runs);
+    await showRun(page, failed, null);
+    const detail = page.querySelector('tr.run-detail')!;
+    expect([...detail.querySelectorAll('h3')].map((h) => text(h))).toEqual([
+      'Prompt',
+      'Added Text',
+      'Result',
+      'Reason',
+      'OpenCode Said',
+    ]);
+    expect(detail.querySelector('pre.said')!.textContent).toBe(said);
   });
 
   it('a run that cannot be read says why in its sub-row', async () => {

@@ -227,6 +227,62 @@ describe("agent commands, from a script in an agent's shell", () => {
     expect(both.stderr).toContain("buffer")
   })
 
+  // 1.8.1: a send that is no answer says so, and an answer what it answered
+  test("send says whether it counted as an answer, and who still waits", async () => {
+    const ask = async (subject: string) =>
+      /(m_\w+)/.exec(
+        (
+          await cli(
+            [
+              ...["send", "kaggle:worker", "which?", "--subject", subject],
+              ...["--answer-by", "40m"],
+            ],
+            asLead(),
+          )
+        ).stdout,
+      )![1]!
+    const one = await ask("one")
+    const two = await ask("two")
+    // the worker reads both
+    const read = await call(t.url, worker, "POST", "/v1/me/messages/read", {})
+    expect(read.body.messages.map((m: any) => m.id)).toContain(two)
+    // (an earlier test's question of kaggle:lead may be open as well)
+    const day = "2026-\\d\\d-\\d\\d \\d\\d:\\d\\d \\S+"
+    const waits = (id: string, how: string) =>
+      new RegExp(`; ${how} ${id} by ${day} \\(--reply-to ${id}\\)(;|$)`, "m")
+    const none = "not an answer: kaggle:lead waits for one to"
+    const still = "kaggle:lead still waits for an answer to"
+    const plain = await cli(["send", "kaggle:lead", "busy"], asWorker())
+    expect(plain.stdout).toMatch(/^sent to kaggle:lead \(m_\w+\); not an /)
+    expect(plain.stdout).toMatch(waits(one, none))
+    expect(plain.stdout).toMatch(waits(two, none))
+    expect(plain.stdout).not.toContain("counts as")
+    const first = await cli(
+      ["send", "kaggle:lead", "card 3", "--reply-to", one],
+      asWorker(),
+    )
+    expect(first.stdout).toMatch(
+      new RegExp(
+        `^sent to kaggle:lead \\(m_\\w+\\); it counts as the answer to ` +
+          `${one}; ${still} `,
+      ),
+    )
+    expect(first.stdout).toMatch(waits(two, still))
+    expect(first.stdout).not.toContain("not an answer")
+    const second = await cli(
+      ["send", "kaggle:lead", "card 4", "--reply-to", two],
+      asWorker(),
+    )
+    expect(second.stdout).toMatch(
+      new RegExp(
+        `^sent to kaggle:lead \\(m_\\w+\\); it counts as the answer to ` +
+          `${two}(;|$)`,
+        "m",
+      ),
+    )
+    expect(second.stdout).not.toContain(one)
+  })
+
   // The review of 0b2: a list's unknown names are named.
   test("send to a list: the names skipped are named", async () => {
     const sent = await cli(
@@ -745,6 +801,19 @@ describe("owner commands", () => {
       .run(three)
     expect((await cli(["job", "runs", "long"], asAdmin())).stdout).toMatch(
       / failed .* time limit \(30m\)$/m,
+    )
+    expect(
+      (await cli(["job", "runs", "long"], asAdmin())).stdout,
+    ).not.toContain("OpenCode said")
+    // 1.8.1: and what OpenCode said of the turn that ended it, under the
+    // table
+    t.server.db
+      .query(
+        "UPDATE runs SET error_message = 'Too many pictures.' WHERE id = ?",
+      )
+      .run(three)
+    expect((await cli(["job", "runs", "long"], asAdmin())).stdout).toEndWith(
+      `\n\nOpenCode said:\n${three}: Too many pictures.\n`,
     )
     // (the review: `job run` had lost its description to `job cancel`)
     expect((await cli(["--help"], asAdmin())).stdout).toContain(

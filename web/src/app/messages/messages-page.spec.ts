@@ -626,6 +626,46 @@ describe('MessagesPage', () => {
     expect(value(page, '#send-subject')).toBe('');
   });
 
+  // 1.8.1: this form sends no reply_to: who waits for the owner's answer
+  // reads here that the message was none.
+  it('says when a message of the owner is no answer to a waiter', async () => {
+    const page = await open();
+    type(page.querySelector('#send-to'), 'a:b');
+    type(page.querySelector('#send-text'), 'Card 3.');
+    await settle(fixture);
+    button(page, 'Send')!.click();
+    http.expectOne('/v1/messages').flush({
+      send_id: 'snd_5',
+      recipients: ['a:b'],
+      messages: [{ id: 'msg_5', to: 'a:b' }],
+      asked: [
+        {
+          id: 'msg_1',
+          from: 'a:b',
+          subject: 'which card?',
+          by: '2026-12-28T06:40:00.000Z',
+        },
+        { id: 'msg_2', from: 'a:b', subject: '', by: '2026-12-28T07:00:00Z' },
+      ],
+    });
+    await settle(fixture);
+    load();
+    await settle(fixture);
+    const said = text(
+      page.querySelector('details.panel .buttons button + .notice'),
+    );
+    const waits = (id: string, subject: string) =>
+      `a:b waits for your answer to ${id}${subject} by [^;.]+`;
+    expect(said).toMatch(
+      new RegExp(
+        '^Sent to a:b\\. This is not an answer: ' +
+          `${waits('msg_1', ' \\("which card\\?"\\)')}; ` +
+          `${waits('msg_2', '')}\\. Answer in the Inbox, or with ` +
+          'autocode send --reply-to ID\\.$',
+      ),
+    );
+  });
+
   it('shows why a message was not sent, and keeps what was typed', async () => {
     const page = await open();
     type(page.querySelector('#send-to'), 'x:y');

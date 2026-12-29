@@ -490,6 +490,9 @@ export interface Run {
     | 'skipped';
   // why it failed or was skipped; who cancelled it, and why
   reason: string | null;
+  // what OpenCode and the provider said of the failed turn that ended it
+  // (1.8.1; a server before it sends none)
+  error_message?: string | null;
   result: string | null;
   cost: number;
   started: string;
@@ -660,6 +663,10 @@ export interface Sent {
   send_id: string;
   recipients: string[];
   messages: { id: string; to: string }[];
+  // 1.8.1: the question that this send answered, and what its receivers
+  // still wait for from the sender
+  answered?: string;
+  asked?: { id: string; from: string; subject: string; by: string }[];
 }
 
 // What an agent's turn waits for (tier 0d): an "ask".

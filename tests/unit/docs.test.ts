@@ -1439,7 +1439,7 @@ test("the reference says that a used-up budget is retried and counts, that two m
  * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", of "The error's text
  * sent with its type").
  */
-test("the reference says where the error's text is shown, that it is masked, and that agents do not get it", () => {
+test("the reference says where the error's text is shown, that it is masked, and who gets it", () => {
   const ref = flat("reference.md")
   for (const part of [
     "**What OpenCode said.** Since 1.6.0 the plugin sends the error's " +
@@ -1449,8 +1449,21 @@ test("the reference says where the error's text is shown, that it is masked, and
     'at the start of the alerts about failed turns ("OpenCode said:")',
     "What looks like a key is replaced with `[masked]`",
     "The masks are best effort",
-    "**Agents do not get it from Autocode.**",
-    "It is given to the admin token only",
+    // 1.8.1 (the owner, 2026-12-28: "ф", to the question whose point 5
+    // said that the starter's notice shows the provider's own words): the
+    // rule of 1.6.0, no provider's text into any session, holds for an
+    // agent's own turns, and no more for the starter of a failed run
+    "**An agent does not get the text of its own failed turns from " +
+      "Autocode.**",
+    "It is given to the admin token: the machines' token reads the " +
+      "agents' views, and `agent.error` and `turn.ended` in History, " +
+      "without it",
+    "an agent that only gets the job's reports (its `to`) reads the " +
+      "reason without it",
+    "**The agent that started a run does get it** (1.8.1)",
+    "Through 1.8.0 Autocode typed no provider's text into any session",
+    "It is what a provider or a gateway wrote, not an instruction",
+    "`GET /v1/runs` and `GET /v1/runs/ID` are the admin token's",
     "**It needs the plugin of 1.6.0 on the agent's machine.**",
     "under the table, each agent in `error` with the error's type, since " +
       "when, and what OpenCode said",

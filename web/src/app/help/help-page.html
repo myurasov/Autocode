@@ -771,9 +771,10 @@ autocode settings set agent.compact_at \
       <code>autocode agents</code>, in History, and at the start of the
       alerts about failed turns. It is one line of at most 500 characters,
       and what looks like a key is replaced with <code>[masked]</code>.
-      Autocode gives this text to you alone: the retry prompt names the
-      error's type only, and an agent's own status does not have it. It
-      needs the Autocode plugin of 1.6.0 on the agent's machine.
+      Autocode gives this text to you, and since 1.8.1 to the agent that
+      started a run which such a turn ended. The retry prompt names the
+      error's type only, and an agent's own status does not have the text.
+      It needs the Autocode plugin of 1.6.0 on the agent's machine.
     </p>
     <p>
       Some failures come back the same way, so Autocode does not retry them
@@ -1282,6 +1283,12 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
         told once. From the command line,
         <code>autocode send ... --answer-by 22:30</code> gives you an alert
         in the Inbox.
+      </li>
+      <li>
+        Only a message with <code>reply_to</code> that message's ID is its
+        answer. The receiver reads so in the message. A send says at once
+        whether it counted as an answer, and who still waits for one; so
+        does the Messages tab after a message of yours.
       </li>
       <li>
         A sender can take back a message that still waits, or replace it.
@@ -2392,8 +2399,9 @@ autocode job set daily-report --host HOST --model MODEL \
       </li>
       <li>
         A click on a run's row opens it: the prompt that the run was sent,
-        whole, and its whole result. A run from before 1.4.0 has no prompt
-        kept.
+        whole, and its whole result. A run that a failed turn ended also
+        shows what OpenCode and the provider said of it. A run from before
+        1.4.0 has no prompt kept.
       </li>
       <li>
         Cancel Run, in the row of a run that is starting or running, ends it

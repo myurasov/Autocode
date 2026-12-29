@@ -491,13 +491,33 @@ describe("messages", () => {
       answer_by: "1m",
     })
     expect(out).toContain("Without an answer (a message with reply_to) by ")
-    expect(await promptWith(to, `> Ready? ${run}`)).toContain(", answer by ")
+    const id = /\((m_[0-9a-f]+)\)/.exec(out)![1]!
+    // 1.8.1: the receiver reads how to answer
+    expect(await promptWith(to, `> Ready? ${run}`)).toMatch(
+      new RegExp(`, answer by [^:]+:\\d\\d [A-Z]+ with reply_to=${id}:`),
+    )
+    // and a message of its own that is no answer says so (seen live: 3 of
+    // one agent's 10 answers came without reply_to)
+    const plain = await callTool(to.oc, to.session, "autocode_message", {
+      action: "send",
+      to: from.id,
+      text: `Ready. ${run}`,
+    })
+    expect(plain).toContain(
+      `This is NOT an answer: ${from.id} waits for your answer to ${id}`,
+    )
     const told = await promptWith(
       from,
       `[autocode] no answer from ${to.id}`,
       100_000,
     )
     expect(told).toContain(`by a set time ${run}`)
+    // the sender sees what came instead
+    expect(told).toMatch(
+      new RegExp(
+        `it sent you m_[0-9a-f]+ at [^ ]+ [A-Z]+ without reply_to=${id}`,
+      ),
+    )
   }, 200_000)
 })
 

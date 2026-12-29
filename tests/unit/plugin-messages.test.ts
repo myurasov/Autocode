@@ -182,3 +182,115 @@ test("status says how many are not urgent, and who waits for whose answer", asyn
   const plain = await runMe({ action: "status" }, answer(null) as any)
   expect(plain).not.toContain("Answers you wait for")
 })
+
+/*
+ * 1.8.1 (the owner, 2026-12-28: "ф", the "a" key in the Russian layout, to
+ * "Build a small 1.8.1? Six fixes for things seen live today"): 3 of one
+ * agent's 10 answers came without reply_to and counted as none.
+ */
+test("send says who still waits for an answer that this message is not", async () => {
+  const send = (res: any) =>
+    runMessage(
+      { action: "send", to: "t:x", text: "Card 3." },
+      answer(res) as any,
+    )
+  const base = { recipients: ["t:x"], messages: [{ id: "m_9", to: "t:x" }] }
+  expect(
+    await send({
+      ...base,
+      asked: [
+        {
+          id: "m_1",
+          from: "t:x",
+          subject: "which card?",
+          by: "2026-12-28T06:40:00.000Z",
+        },
+      ],
+    }),
+  ).toBe(
+    "Sent to t:x (m_9). This is NOT an answer: t:x waits for your answer " +
+      'to m_1 ("which card?") by 2026-12-27 22:40 PST. If it was meant as ' +
+      "that answer, send it again with reply_to=m_1; one message answers " +
+      "one question.",
+  )
+  expect(
+    await send({
+      recipients: ["t:x", "t:y"],
+      messages: [
+        { id: "m_8", to: "t:x" },
+        { id: "m_9", to: "t:y" },
+      ],
+      asked: [
+        { id: "m_1", from: "t:x", subject: "", by: "2026-12-28T06:40:00.000Z" },
+        { id: "m_2", from: "t:y", subject: "", by: "2026-12-28T07:00:00.000Z" },
+      ],
+    }),
+  ).toBe(
+    "Sent to t:x, t:y (m_8, m_9). This is NOT an answer: t:x waits for " +
+      "your answer to m_1 by 2026-12-27 22:40 PST; t:y waits for your " +
+      "answer to m_2 by 2026-12-27 23:00 PST. If it was meant as an answer, " +
+      "send it again with reply_to=ID, once for each; one message answers " +
+      "one question.",
+  )
+  expect(await send(base)).toBe("Sent to t:x (m_9).")
+})
+
+// The review of 1.8.1: a counted answer got the words of one that is none,
+// whenever its asker had another question open.
+test("send says what it answered, and only then who still waits", async () => {
+  const send = (res: any) =>
+    runMessage(
+      { action: "send", to: "t:x", text: "Card 3.", reply_to: "m_1" },
+      answer(res) as any,
+    )
+  const base = {
+    recipients: ["t:x"],
+    messages: [{ id: "m_9", to: "t:x" }],
+    answered: "m_1",
+  }
+  const q = (id: string, from: string, subject = "") => ({
+    id,
+    from,
+    subject,
+    by: "2026-12-28T07:00:00.000Z",
+  })
+  expect(await send(base)).toBe(
+    "Sent to t:x (m_9). It counts as the answer to m_1.",
+  )
+  expect(await send({ ...base, asked: [q("m_2", "t:x", "and then?")] })).toBe(
+    "Sent to t:x (m_9). It counts as the answer to m_1. t:x still waits " +
+      'for your answer to m_2 ("and then?") by 2026-12-27 23:00 PST: that ' +
+      "is another message, with reply_to=m_2; one message answers one " +
+      "question.",
+  )
+  expect(
+    await send({ ...base, asked: [q("m_2", "t:x"), q("m_3", "owner")] }),
+  ).toBe(
+    "Sent to t:x (m_9). It counts as the answer to m_1. t:x still waits " +
+      "for your answer to m_2 by 2026-12-27 23:00 PST; owner still waits " +
+      "for your answer to m_3 by 2026-12-27 23:00 PST: those are other " +
+      "messages, with reply_to=ID each; one message answers one question.",
+  )
+})
+
+test("a message that wants an answer says how to give it, in list and read", async () => {
+  const m = {
+    id: "m_1",
+    from: "t:x",
+    subject: "which card?",
+    reply_to: null,
+    size: 1,
+    created_at: new Date(Date.now() - 120_000).toISOString(),
+    answer_by: new Date(Date.now() + 40 * 60_000 + 5000).toISOString(),
+    text: "?",
+  }
+  const head =
+    'm_1 from agent t:x, subject "which card?", answer wanted in 40m ' +
+    "(with reply_to=m_1)"
+  expect(
+    await runMessage({ action: "list" }, answer({ messages: [m] }) as any),
+  ).toBe(`Waiting: ${head}, 1 characters. Read it with autocode_message read.`)
+  expect(
+    await runMessage({ action: "read" }, answer({ messages: [m] }) as any),
+  ).toContain(`${head}:`)
+})

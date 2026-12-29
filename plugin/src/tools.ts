@@ -1493,6 +1493,8 @@ async function batchCall(input: MeInput, call: Call): Promise<string> {
       `Run ${run.n} of batch ${id}${run.run ? ` (${run.run})` : ""}: ` +
         `${run.state}${run.reason ? `, ${run.reason}` : ""}, ` +
         `${dollars(run.cost)}.`,
+      // (1.8.1: what OpenCode said of the failed turn that ended it)
+      ...(run.error_message ? [`OpenCode said: ${run.error_message}`] : []),
       `Its text: ${run.text}`,
       ...(result
         ? [
@@ -1897,8 +1899,11 @@ function messageHead(m: any): string {
     (m.reply_to ? `, in reply to ${m.reply_to}` : "") +
     // 1.7.0
     (m.buffered ? `, sent ${ago(m.created_at)}, not urgent` : "") +
+    // (1.8.1: and how it is given; an answer without reply_to counts
+    // as none)
     (m.answer_by
-      ? `, answer wanted ${fromNow(Date.parse(m.answer_by), Date.now())}`
+      ? `, answer wanted ${fromNow(Date.parse(m.answer_by), Date.now())} ` +
+        `(with reply_to=${m.id})`
       : "")
   )
 }
@@ -1997,8 +2002,11 @@ export async function runMessage(
       const copies: any[] = res.messages
       const kept = copies.filter((m) => m.kept_until)
       const until = copies.find((m) => m.answer_by)?.answer_by
+      // 1.8.1: what it answered, and what its receivers still wait for
+      // from this agent
+      const asked: any[] = res.asked ?? []
       const tz =
-        waits.length || kept.length || until
+        waits.length || kept.length || until || asked.length
           ? clockOf(await call("GET", "/v1/me")).tz
           : undefined
       const hour = (iso: string) => localTime(Date.parse(iso), tz!)
@@ -2018,6 +2026,29 @@ export async function runMessage(
         (until
           ? ` Without an answer (a message with reply_to) by ${hour(until)} ` +
             "you are told."
+          : "") +
+        // (what it answered first: a counted answer is not told "not")
+        (res.answered ? ` It counts as the answer to ${res.answered}.` : "") +
+        (asked.length
+          ? `${res.answered ? "" : " This is NOT an answer:"} ${asked
+              .map(
+                (x) =>
+                  `${x.from} ${res.answered ? "still " : ""}waits for your ` +
+                  `answer to ${x.id}` +
+                  (x.subject ? ` ("${x.subject}")` : "") +
+                  ` by ${hour(x.by)}`,
+              )
+              .join("; ")}` +
+            (res.answered
+              ? asked.length === 1
+                ? `: that is another message, with reply_to=${asked[0].id}`
+                : ": those are other messages, with reply_to=ID each"
+              : asked.length === 1
+                ? ". If it was meant as that answer, send it again with " +
+                  `reply_to=${asked[0].id}`
+                : ". If it was meant as an answer, send it again with " +
+                  "reply_to=ID, once for each") +
+            "; one message answers one question."
           : "") +
         (res.replaced
           ? res.replaced.taken_back

@@ -1159,6 +1159,8 @@ export async function startServer(
       locks.unregistered(agent)
       asks.unregistered(agent)
       messages.dropNotices(agent)
+      // it waits for no answer any more (1.8.1)
+      answers.gone(agent)
       // the jobs it set go with it (the owner, 2026-11-09)
       for (const name of jobs.createdBy(agent))
         jobs.remove(name, agent, "creator unregistered")
@@ -1298,7 +1300,8 @@ export async function startServer(
     asks.dropWakeProposal(agent, name, by, why)
   asks.startJob = (job, ask) =>
     jobs.start(job, "ask", "ask", undefined, ask)?.id ?? null
-  retries.onGivenUp = (agent, reason) => jobs.turnsFailed(agent, reason)
+  retries.onGivenUp = (agent, reason, message) =>
+    jobs.turnsFailed(agent, reason, message)
   hosts.runsOf = (host) => jobs.runSessionsOf(host)
   hosts.lastTurnsOf = (host) => jobs.lastTurnsOf(host)
   // a session cannot register itself while a turn of its ended run runs

@@ -18,7 +18,7 @@ import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FILTER_DELAY_MS, REFRESH_MS } from '../agents/agents-page';
-import { Api, errorText, type Message } from '../api';
+import { Api, errorText, type Message, type Sent } from '../api';
 import { AgentId, IdParts, TimeText } from '../breaks';
 import { FOLD_CHARS, localTime } from '../format';
 import { AgentLink } from '../links';
@@ -50,6 +50,28 @@ export function stateText(m: Message): string {
   return m.answer_by && m.state !== 'dropped'
     ? `${state}, answer by ${localTime(m.answer_by)}`
     : state;
+}
+
+/*
+ * What a send did (1.8.1): to whom it went, and who still waits for an
+ * answer from the owner. This form sends no reply_to, so it never answers.
+ */
+export function sentText(done: Sent): string {
+  const waits = (done.asked ?? [])
+    .map(
+      (x) =>
+        `${x.from} waits for your answer to ${x.id}` +
+        (x.subject ? ` ("${x.subject}")` : '') +
+        ` by ${localTime(x.by)}`,
+    )
+    .join('; ');
+  return (
+    `Sent to ${done.recipients.join(', ')}.` +
+    (waits
+      ? ` This is not an answer: ${waits}. Answer in the Inbox, or with ` +
+        'autocode send --reply-to ID.'
+      : '')
+  );
 }
 
 // Its tooltip: when and how it was processed, or what it waits for.
@@ -335,7 +357,7 @@ export class MessagesPage {
         ...(subject ? { subject } : {}),
         text: this.text(),
       });
-      this.sent.set(`Sent to ${done.recipients.join(', ')}.`);
+      this.sent.set(sentText(done));
       this.subject.set('');
       this.text.set('');
     } catch (err) {

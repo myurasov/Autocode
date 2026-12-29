@@ -24,6 +24,8 @@ const MOST_LINKED_MS = 31 * DAY_MS
 const REMIND_MS = 10 * 60_000
 // How many deadlines status lists of each kind.
 const LISTED = 20
+// And how many a send names that its receivers still wait for.
+const ASKED = 3
 
 export interface OpenAnswer {
   id: string
@@ -101,9 +103,14 @@ export class Answers {
     return text.startsWith(day) ? text.slice(11) : text
   }
 
-  // What a message's head says of it.
+  // What a message's head says of it, and how its answer is given (1.8.1:
+  // 3 of one agent's 10 answers came without reply_to, and counted as none).
+  // Only while the wait is open: an answer to one whose sender is gone
+  // would be refused, and one past its hour counts no more.
   head(row: any): string {
-    return row.answer_by ? `, answer by ${this.hour(row.answer_by)}` : ""
+    return row.answer_by && !row.answer_done
+      ? `, answer by ${this.hour(row.answer_by)} with reply_to=${row.id}`
+      : ""
   }
 
   // Whether a message to `to` reaches whoever asked, also under a new ID.
@@ -149,6 +156,16 @@ export class Answers {
     this.db
       .query("UPDATE messages SET answer_id = ? WHERE id = ?")
       .run(by, message)
+  }
+
+  // Whether one of a send's copies is the answer that `message` waited
+  // for (1.8.1: the send says so).
+  counted(message: string | null, copies: string[]): boolean {
+    if (!message || !copies.length) return false
+    const row = this.db
+      .query("SELECT answer_id FROM messages WHERE id = ?")
+      .get(message) as { answer_id: string | null } | null
+    return !!row?.answer_id && copies.includes(row.answer_id)
   }
 
   /*
@@ -198,6 +215,76 @@ export class Answers {
         )
         .run(this.now(), message).changes > 0
     )
+  }
+
+  /*
+   * What the receivers of a send still wait for from its sender (1.8.1):
+   * the messages of theirs that asked it for an answer by a set time, and
+   * that this send did not answer. One message answers one question: who
+   * writes to several askers at once, or without reply_to, learns here who
+   * still waits. The nearest first, three at most. Only what the sender was
+   * given: a question that still waits for it is none that it left open
+   * (the owner has one in the Inbox at once).
+   */
+  asked(from: string, to: string[]): OpenAnswer[] {
+    if (!to.length) return []
+    const own = ownIds(this.db, from)
+    // (as in status: what an earlier holder of its ID was asked is not its)
+    const since =
+      (
+        this.db
+          .query("SELECT registered_at FROM agents WHERE id = ?")
+          .get(from) as { registered_at: number } | null
+      )?.registered_at ?? 0
+    const marks = (n: number) => Array(n).fill("?").join(", ")
+    return (
+      this.db
+        .query(
+          `SELECT id, from_id, subject, answer_by
+           FROM messages INDEXED BY messages_answer
+           WHERE answer_by > 0 AND answer_done IS NULL
+             AND to_id IN (${marks(own.length)})
+             AND from_id IN (${marks(to.length)}) AND created_at >= ?
+             AND (state = 'processed' OR to_id = 'owner')
+           ORDER BY answer_by, rowid LIMIT ${ASKED}`,
+        )
+        .all(...own, ...to, since) as any[]
+    ).map((r) => ({
+      id: r.id,
+      from: r.from_id,
+      subject: r.subject,
+      by: new Date(r.answer_by).toISOString(),
+    }))
+  }
+
+  /*
+   * An agent unregistered (1.8.1): it waits for no answer any more. Seen
+   * live: a run that had ended still stood in its receiver's status, and
+   * "no answer" was recorded for it a minute later, told to nobody.
+   */
+  gone(agent: string) {
+    // (also under an ID that it had before: a wait that came back after
+    // its rename has the old one)
+    const own = ownIds(this.db, agent)
+    const open = this.db
+      .query(
+        "SELECT id, to_id FROM messages INDEXED BY messages_answer " +
+          "WHERE answer_by > 0 AND answer_done IS NULL " +
+          `AND from_id IN (${own.map(() => "?").join(", ")})`,
+      )
+      .all(...own) as { id: string; to_id: string }[]
+    for (const m of open)
+      if (this.end(m.id))
+        this.ended(agent, m.id, m.to_id, "its sender unregistered")
+  }
+
+  // The history's word that a sender waits for an answer no more (1.8.1:
+  // nothing said it of a message that was delivered).
+  ended(agent: string, id: string, to: string, why: string) {
+    this.history.record("message.wait_ended", {
+      agent: agent === "owner" ? null : agent,
+      data: { id, to, why },
+    })
   }
 
   // What an agent waits for, and what others wait for from it.
@@ -296,7 +383,8 @@ export class Answers {
       return (
         `${r.to_id} (sent ${this.hour(r.created_at, now)}, ` +
         `${formatDuration(minutes * 60_000)} ago; ` +
-        `${gone ? "it is not registered any more; " : ""}${read})`
+        `${gone ? "it is not registered any more; " : ""}${read}` +
+        `${this.instead(r, now)})`
       )
     })
     const text =
@@ -316,6 +404,42 @@ export class Answers {
       })
     const sender = this.registered(first.from_id, first.created_at)
     if (sender) this.notice(sender, `no answer from ${who}`, text)
+  }
+
+  /*
+   * What the receiver sent the asker meanwhile, without that reply_to
+   * (1.8.1): it may be the answer, and the asker sees so at once. Not what
+   * counted as the answer to another question of the asker's, and nothing
+   * from before the question.
+   */
+  private instead(r: any, now: number): string {
+    const marks = (n: number) => Array(n).fill("?").join(", ")
+    const from = ownIds(this.db, r.to_id)
+    const to = ownIds(this.db, r.from_id)
+    const sent = this.db
+      .query(
+        `SELECT m.id, m.created_at FROM messages m
+         WHERE m.from_id IN (${marks(from.length)})
+           AND m.to_id IN (${marks(to.length)})
+           AND m.created_at >= ? AND m.state != 'dropped'
+           AND m.rowid > (SELECT rowid FROM messages WHERE id = ?)
+           AND NOT EXISTS (SELECT 1 FROM messages q
+                           WHERE q.id = m.reply_to AND q.answer_id = m.id)
+         ORDER BY m.created_at DESC, m.rowid DESC`,
+      )
+      .all(...from, ...to, r.created_at, r.id) as {
+      id: string
+      created_at: number
+    }[]
+    const last = sent[0]
+    if (!last) return ""
+    const at = this.hour(last.created_at, now)
+    return sent.length === 1
+      ? `; it sent you ${last.id} at ${at} without reply_to=${r.id}: that ` +
+          "may be its answer"
+      : `; it sent you ${sent.length} messages since without ` +
+          `reply_to=${r.id}, the last ${last.id} at ${at}: one may be its ` +
+          "answer"
   }
 
   private remind(row: any, now: number) {

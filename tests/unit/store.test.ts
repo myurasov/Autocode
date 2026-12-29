@@ -1940,6 +1940,28 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 51: a run from before has no error text; one may be kept", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 50))
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, reason, started_at) " +
+        "VALUES ('failed', 'job', 'owner', 'failed', 'time limit (1h)', 10)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(51)
+    expect(MIGRATIONS.length).toBe(51)
+    expect(db.query("SELECT reason, error_message FROM runs").get()).toEqual({
+      reason: "time limit (1h)",
+      error_message: null,
+    })
+    db.run("UPDATE runs SET error_message = 'slow down' WHERE id = 'failed'")
+    expect(db.query("SELECT error_message FROM runs").get()).toEqual({
+      error_message: "slow down",
+    })
+    db.close()
+  })
+
   test("migration 50: the runs from before are of no batch; a batch goes with its list", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 49))
@@ -1949,8 +1971,7 @@ describe("store", () => {
     )
     old.close()
     const db = openStore(path)
-    expect(schemaVersion(db)).toBe(50)
-    expect(MIGRATIONS.length).toBe(50)
+    expect(schemaVersion(db)).toBe(MIGRATIONS.length)
     expect(db.query("SELECT batch, batch_n FROM runs").get()).toEqual({
       batch: null,
       batch_n: null,

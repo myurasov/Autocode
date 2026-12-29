@@ -998,7 +998,11 @@ export class Hosts {
           ? "typed"
           : by === "compaction"
             ? "compaction"
-            : found
+            : // (1.8.1: OpenCode's empty turn after a failed one is over
+              // at once by itself; in an ended run's session it gets the
+              // time of a turn that was found at work, and is not said to
+              // be the session working again)
+              found || unstarted
               ? "found"
               : undefined,
       )

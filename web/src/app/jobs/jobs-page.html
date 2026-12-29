@@ -568,6 +568,12 @@
                 <h3>Reason</h3>
                 <p class="none">{{ r.reason }}</p>
               }
+              <!-- 1.8.1: what OpenCode and the provider said of the failed
+                   turn that ended it. -->
+              @if (r.error_message) {
+                <h3>OpenCode Said</h3>
+                <pre class="prompt said">{{ r.error_message }}</pre>
+              }
             </td>
           </tr>
         }

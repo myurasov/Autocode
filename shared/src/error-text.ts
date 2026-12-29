@@ -116,17 +116,136 @@ const RULES: Rule[] = [
   [/[0-9a-fA-F]{32,}/g, (run) => (dense(run) ? MASK : run)],
 ]
 
+// A text as one line with its keys masked, whole; "" when it is no text
+// or says nothing.
+function masked(raw: unknown): string {
+  if (typeof raw !== "string") return ""
+  // a text of any length is looked at up to a bound: the masks run on it.
+  // Control characters go, for a terminal would act on them (taken out, not
+  // made a space: a key with one inside is masked whole)
+  let text = raw
+    .slice(0, 20_000)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: those go
+    .replace(/[\x00-\x08\x0e-\x1f\x7f-\x9f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  for (const [pattern, mask] of RULES)
+    text = text.replace(pattern, (...m) => mask(...(m as string[])))
+  return text
+}
+
 /*
  * A failed turn's message as Autocode takes it: undefined when it is no
  * text or says nothing.
  */
 export function errorText(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined
-  // a text of any length is looked at up to a bound: the masks run on it
-  let text = raw.slice(0, 20_000).replace(/\s+/g, " ").trim()
+  const text = masked(raw)
   if (!text) return undefined
-  for (const [pattern, mask] of RULES)
-    text = text.replace(pattern, (...m) => mask(...(m as string[])))
   if (text.length <= ERROR_TEXT_MAX) return text
   return `${text.slice(0, ERROR_TEXT_MAX - 1)}…`
+}
+
+// How deep a provider's answer is looked into: a gateway's around its
+// provider's, around that one's own.
+const WORDS_DEPTH = 6
+const WORDS_MAX = 200_000
+// How many elements of an answer that is a list are looked at.
+const WORDS_LIST = 20
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+
+const words = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined
+
+// A text that is no JSON is the provider's word itself; not a page.
+const said = (value: unknown): string | undefined => {
+  const plain = words(value)
+  return plain && !/^[{<[]/.test(plain) ? plain : undefined
+}
+
+/*
+ * What the provider itself said (1.8.1; the owner, 2026-12-28: "ф", the "a"
+ * key in the Russian layout, to "Build a small 1.8.1? Six fixes for things
+ * seen live today"): the innermost error message of its answer's body, as
+ * OpenCode's error carries it (error.response.body). A gateway puts its
+ * provider's answer into metadata.raw, as a text. Seen that day: "Provider
+ * returned error" was all that an alert said, and "Exceeded maximum number
+ * of images (50) allowed in the request" stood two levels below. undefined:
+ * no body, none that is JSON, or one that says nothing.
+ * (The review of 1.8.1: an answer that is a list says it in an element, as
+ * a streaming API answers `[{"error": {...}}]`; a text that is JSON of a
+ * text is that text.)
+ */
+export function providerWords(body: unknown, depth = 0): string | undefined {
+  if (depth > WORDS_DEPTH) return undefined
+  let value = body
+  if (typeof value === "string") {
+    const text = value.trim()
+    if (!/^[{["]/.test(text) || text.length > WORDS_MAX) return undefined
+    try {
+      value = JSON.parse(text)
+    } catch {
+      return undefined
+    }
+    if (typeof value === "string")
+      return providerWords(value, depth + 1) ?? said(value)
+  }
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, WORDS_LIST)) {
+      const found = providerWords(item, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const all = record(value)
+  if (!all) return undefined
+  const error = record(all.error)
+  const raw = record(error?.metadata)?.raw ?? record(all.metadata)?.raw
+  return (
+    providerWords(raw, depth + 1) ??
+    said(raw) ??
+    words(error?.message) ??
+    words(all.error) ??
+    words(all.message) ??
+    words(all.detail)
+  )
+}
+
+// What OpenCode's message keeps at least when the provider's words are
+// long.
+const MESSAGE_LEAST = 200
+
+// A text as it is compared: without case, and without the marks at its end
+// (from the back: a pattern takes a second on a long row of them).
+const bare = (text: string) => {
+  let end = text.length
+  while (end && /[\s.!?:…]/.test(text[end - 1]!)) end--
+  return text.slice(0, end).toLowerCase()
+}
+
+/*
+ * A failed turn's text from OpenCode's error (1.8.1): its message, then
+ * what the provider said, unless one says what the other does. One line,
+ * masked, at most ERROR_TEXT_MAX characters. When both do not fit,
+ * OpenCode's message gives way first: the cause is in the provider's
+ * words (the review of 1.8.1). undefined: nothing to say.
+ */
+export function failureWords(error: unknown): string | undefined {
+  const e = record(error)
+  if (!e) return undefined
+  const message = masked(e.message)
+  const words = masked(providerWords(record(e.response)?.body))
+  if (!words || bare(message).includes(bare(words))) return errorText(message)
+  if (!message) return errorText(`The provider said: ${words}`)
+  // the message is a part of them: they alone
+  if (bare(words).includes(bare(message))) return errorText(words)
+  const tail = ` The provider said: ${words}`
+  const room = Math.max(MESSAGE_LEAST, ERROR_TEXT_MAX - tail.length)
+  const whole = `${message}${/[.!?:…]$/.test(message) ? "" : "."}`
+  const head =
+    whole.length > room ? `${message.slice(0, room - 1).trimEnd()}…` : whole
+  return errorText(head + tail)
 }

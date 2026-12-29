@@ -233,10 +233,12 @@ export class Messages {
     return this.answers().head(row)
   }
 
-  // An agent waits for no answer to a message of its own any more; whether
-  // it did.
-  waitsNoMore(message: string): boolean {
-    return this.answers().end(message)
+  // An agent waits for no answer to a message of its own to the owner any
+  // more; whether it did.
+  waitsNoMore(message: string, by: string, why: string): boolean {
+    if (!this.answers().end(message)) return false
+    this.answers().ended(by, message, "owner", why)
+    return true
   }
 
   // What an agent has of them, and when they come at the latest.
@@ -535,6 +537,8 @@ export class Messages {
     if (row.to_id === "owner") return null
     const taken = this.drop(row, from, why)
     const ended = this.answers().end(id)
+    // (one that was taken back unread is said as dropped)
+    if (ended && !taken) this.answers().ended(from, id, row.to_id, why)
     if (!taken && !ended)
       throw new AutocodeError(
         "closed",
@@ -550,6 +554,25 @@ export class Messages {
       message: messageView(this.row(id)),
       taken_back: taken,
       ...(ended ? { deadline_ended: true } : {}),
+    }
+  }
+
+  /*
+   * What a send says of answers (1.8.1): the question that it answered, if
+   * one waited for it, and what its receivers still wait for from its
+   * sender.
+   */
+  private asked(from: string, f: Fields, copies: Copy[]) {
+    const ids = copies.map((m) => m.id)
+    const asked = this.answers().asked(
+      from,
+      copies.map((m) => m.to),
+    )
+    return {
+      ...(this.answers().counted(f.replyTo, ids)
+        ? { answered: f.replyTo! }
+        : {}),
+      ...(asked.length ? { asked } : {}),
     }
   }
 
@@ -569,7 +592,8 @@ export class Messages {
         `${row.id} went to ${row.to_id}: replaces goes with a message to it`,
       )
     const taken = this.drop(row, from, "replaced by its sender")
-    this.answers().end(row.id)
+    if (this.answers().end(row.id) && !taken)
+      this.answers().ended(from, row.id, row.to_id, "replaced by its sender")
     return {
       id: row.id as string,
       taken_back: taken,
@@ -601,6 +625,7 @@ export class Messages {
       recipients: to,
       skipped,
       messages,
+      ...this.asked(from, f, messages),
       ...(replaced ? { replaced } : {}),
       // old IDs that forwarded to renamed agents (1.1.0)
       ...(Object.keys(renamed).length ? { renamed } : {}),
@@ -825,6 +850,7 @@ export class Messages {
       recipients,
       skipped: here.skipped,
       messages,
+      ...this.asked(from, f, messages),
       ...(Object.keys(renamed).length ? { renamed } : {}),
       // left out, and why; and what waits for its server (1.2.0)
       ...(refused.length ? { refused } : {}),
@@ -1822,7 +1848,10 @@ export class Inbox {
       )
     if (row.closed_at) {
       // the owner closed it, and it still waited for an answer (1.7.0)
-      if (row.message_id && this.messages().waitsNoMore(row.message_id))
+      if (
+        row.message_id &&
+        this.messages().waitsNoMore(row.message_id, agent, why)
+      )
         return { ...this.view(row), deadline_ended: true }
       throw new AutocodeError(
         "closed",
@@ -1836,7 +1865,7 @@ export class Inbox {
     if (row.message_id) {
       this.messages().markRead(row.message_id, "inbox")
       // its sender waits for no answer any more (1.7.0)
-      this.messages().waitsNoMore(row.message_id)
+      this.messages().waitsNoMore(row.message_id, agent, why)
     }
     this.history.record("inbox.closed", {
       agent,
