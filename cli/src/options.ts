@@ -152,6 +152,8 @@ const WORDS: Record<string, number> = {
   retry: 1,
   // (it says itself how it is written)
   model: Number.POSITIVE_INFINITY,
+  // (these say themselves how they are written)
+  "fallback defaults": Number.POSITIVE_INFINITY,
   "fallback set": 2,
   "fallback rm": 1,
   "fallback down": 1,

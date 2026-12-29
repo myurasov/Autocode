@@ -266,7 +266,9 @@ describe("jobs across machines", () => {
       batch_usd: 50,
     })
     const id = /b_[0-9a-f]{8}/.exec(started)?.[0]
-    expect(started).toContain(`: 4 runs of ${name}. You are told once`)
+    expect(started).toContain(
+      `: 4 runs of ${name}, with a ceiling of $50.00. You are told once`,
+    )
     // never more than two at once
     let most = 0
     const over = await until(
