@@ -25,6 +25,7 @@ import {
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
+import { lacksTools } from "./provider-tools.ts"
 import { quote } from "./quote.ts"
 import {
   DEFAULT_TIMEOUT,
@@ -188,6 +189,10 @@ interface Run {
   // the model it is on now, and the one it started on
   model: string | null
   first_model: string | null
+  // whether it was told at its start that it has none of Autocode's tools
+  // (null: a run from before 1.8.4), and the host that it works on
+  told_bare: number | null
+  host: string | null
   compact_state: number
   compact_since: number | null
   compact_fails: number
@@ -481,12 +486,17 @@ export class Costs {
     const run = this.runOf(agent)
     const own = run && this.runOwn(agent)
     if (!own) return null
-    const tools: "none" | "again" | undefined = toolless(run.model)
+    const tools: "none" | "again" | undefined = this.bare(run)
       ? "none"
-      : toolless(run.first_model)
+      : (run.told_bare ?? toolless(run.first_model))
         ? "again"
         : undefined
     return { ...own, tools }
+  }
+
+  // Whether a run has none of Autocode's tools where it is now.
+  private bare(run: Run): boolean {
+    return lacksTools(this.db, run.model, run.host)
   }
 
   // The runs with a step that was not looked at for its cost yet.
@@ -589,7 +599,7 @@ export class Costs {
       facts: facts.join(" "),
       advice: !cap
         ? RUN_ON
-        : (toolless(run.model) ? RUN_COST_ADVICE_BARE : RUN_COST_ADVICE)[stage],
+        : (this.bare(run) ? RUN_COST_ADVICE_BARE : RUN_COST_ADVICE)[stage],
       mark,
       cap,
     }
@@ -619,7 +629,7 @@ export class Costs {
         stopHour(this.runEnds(run), now, tz),
         limit === knew ? undefined : knew,
       ),
-      advice: timeAdvice(level, toolless(run.model)),
+      advice: timeAdvice(level, this.bare(run)),
       level,
       limit,
     }
@@ -1721,7 +1731,7 @@ export class Costs {
   private runFinish(agent: string): string {
     const run = this.runOf(agent)
     if (!run) return ""
-    return ` ${toolless(run.model) ? RUN_FINISH_BARE : RUN_FINISH}`
+    return ` ${this.bare(run) ? RUN_FINISH_BARE : RUN_FINISH}`
   }
 
   // Which threshold a notice names (1.6.0: the learned window's, when the
@@ -2017,6 +2027,8 @@ export class Costs {
       .query(
         "SELECT r.job, COALESCE((SELECT a.model FROM agents a " +
           "WHERE a.id = r.id), r.model) AS model, r.model AS first_model, " +
+          "r.bare AS told_bare, COALESCE((SELECT s.host_id FROM sessions s " +
+          "WHERE s.id = r.session_id), r.spawn_host) AS host, " +
           "r.compact_state, r.compact_since, r.compact_fails, " +
           "r.cost_told, r.cost_cap, r.run_usd, r.time_told, r.time_limit, " +
           `r.timeout_ms, r.started_at, ${RUN_LIMIT} AS limit_now, r.result ` +
@@ -2099,7 +2111,7 @@ export class Costs {
   runWord(agent: string): string | null {
     const run = this.runOf(agent)
     if (run?.compact_state !== RUN_HELD || this.compactDue(agent)) return null
-    const over = toolless(run.model) ? RUN_OVER_BARE : RUN_OVER
+    const over = this.bare(run) ? RUN_OVER_BARE : RUN_OVER
     return run.result
       ? `${over} Your last reply was:\n${quote(run.result)}`
       : over

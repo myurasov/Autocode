@@ -2429,7 +2429,7 @@ export async function startServer(
         "shift, effort; or always: the effort every agent gets there), " +
         "remove it (remove), or mark its model down or up (down); the " +
         "answer has a warning for a substitute on a provider without " +
-        "Autocode's tools",
+        "Autocode's tools, on every machine or on those that it names",
       handler: async ({ body }) => {
         const done = fallbacks.change(await body())
         return { fallbacks: fallbacks.list(), ...done }
@@ -3215,8 +3215,9 @@ export async function startServer(
       access: ["admin"],
       summary:
         "the models that OpenCode has on an agent's machine, each with its " +
-        "efforts, and its status and price where OpenCode says them, and " +
-        "the agent's session's own model and effort; asked of the plugin " +
+        "efforts, and its status and price where OpenCode says them, " +
+        "the agent's session's own model and effort, and the providers " +
+        "without Autocode's tools there (toolless); asked of the plugin " +
         "there (409 models_unknown, 409 host_offline, 504 no_answer after " +
         "10 s)",
       handler: async ({ params, req }) => {

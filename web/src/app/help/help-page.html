@@ -868,9 +868,13 @@ autocode settings set agent.compact_at \
         <code>--shift N</code> to move the effort up or down by one or two
         steps, or with <code>--always EFFORT</code> to name the effort that
         every agent gets there. A substitute on a provider where a session
-        has none of Autocode's tools (<code>cursor</code>) is set with a
-        warning, and the table marks it: an agent there still gets prompts,
-        but cannot answer a message, set a wake or take a lock. After
+        has none of Autocode's tools is set with a warning, and the table
+        marks it: an agent there still gets prompts, but cannot answer a
+        message, set a wake or take a lock. That is so for
+        <code>cursor</code> with the OpenCode plugin
+        <code>&#64;stablekernel/opencode-cursor</code>, and not with
+        <code>cursor-opencode-provider</code>: Autocode finds out in each
+        open folder. After
         <code>agent.fallback_after</code> failed turns in a row
         (3) the agent goes on with the substitute, and the failed turn is
         retried at once. The model is then marked down on that agent's
@@ -1615,9 +1619,10 @@ autocode job set daily-report --host HOST --model MODEL \
         words. You get an alert only when that is you, or when no agent that
         it reports to is registered. Its session is kept like that of any
         failed run: its Subagents are stopped, and a command that it left in
-        the background runs on until the session is deleted. A run on
-        Cursor's models has none of Autocode's tools: it says the same with a
-        line <code>RUN FAILED: WHY</code> in its last reply.
+        the background runs on until the session is deleted. A run that has
+        none of Autocode's tools (on Cursor's models, with an OpenCode plugin
+        that does not pass them on) says the same with a line
+        <code>RUN FAILED: WHY</code> in its last reply.
       </li>
       <li>
         A run that calls <code>finish</code> while a batch that it started is

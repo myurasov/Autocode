@@ -1549,11 +1549,19 @@ test("the reference says how a row names the substitute's effort, and what a pro
     "It takes the place of `--shift` and `--effort`.",
     "**A substitute on a provider without Autocode's tools gets a " +
       "warning.**",
-    "On the `cursor` provider a session has that provider's own tools " +
-      "only",
+    "still gets Autocode's prompts, but cannot answer a message, write " +
+      "to you, set a wake, take a lock or ask for an approval.",
+    // 1.8.4: it is the OpenCode plugin's doing, on each machine
+    "Whether this is so on `cursor` depends on the machine",
+    "| `@stablekernel/opencode-cursor` | No: Cursor's own agent runs the " +
+      "model, with its own tools |",
+    "| `cursor-opencode-provider` | Yes: the model has OpenCode's tools, " +
+      "Autocode's among them |",
     "The row is set all the same, and the table marks it (`no Autocode " +
       "tools`).",
-    "**Never a model on a provider without Autocode's tools** (`cursor`).",
+    "**Never a model on a provider without Autocode's tools** (`cursor`, " +
+      "unless [its models have them](#cursors-models-and-autocodes-tools) " +
+      "on every machine of the model's agents).",
     "| `autocode fallback set MODEL SUBSTITUTE --always EFFORT` | ",
   ])
     expect(ref, part).toContain(part)

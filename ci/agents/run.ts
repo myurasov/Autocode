@@ -224,7 +224,8 @@ function opencodeConfig(): unknown {
 /*
  * The provider of a model once more under the name of one without
  * Autocode's tools (`bare`, below): what a run is told there, and how its
- * last reply is read, goes by the name.
+ * last reply is read, goes by the name and by the package, which is none
+ * that is known to pass them on (1.8.4).
  */
 const BARE = "cursor"
 const bareId = (model: string) =>

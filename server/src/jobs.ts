@@ -49,6 +49,7 @@ import {
 import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
+import { lacksTools } from "./provider-tools.ts"
 import { clip, quote } from "./quote.ts"
 import { said } from "./retries.ts"
 import { DEFAULT_TIMEOUT, RUN_FAILED, TIME_LAST } from "./run-time.ts"
@@ -1130,7 +1131,8 @@ export class Jobs {
     return job?.dest ?? "owner"
   }
 
-  private prompt(run: any, job: any): string {
+  // `bare`: it has none of Autocode's tools (1.8.3: it was told to call one).
+  private prompt(run: any, job: any, bare: boolean): string {
     const who = this.starter(run)
     const dest = this.dest(run, job)
     const { usd: cap, timeout } = this.limits(run, job)
@@ -1142,8 +1144,6 @@ export class Jobs {
       const ask = this.d.askText(run.ask_id)
       if (ask) parts.push(ask)
     }
-    // 1.8.3: a run without Autocode's tools was told to call one
-    const bare = toolless(run.model)
     const reader = dest === "owner" ? "the owner" : dest
     parts.push(
       `— You are the run ${run.id} of job ${job.name}, started by ` +
@@ -1187,13 +1187,18 @@ export class Jobs {
   }
 
   // Whether a run has no `finish`: what it says last is read for its word
-  // that it failed (1.8.3). It started on such a model, and was told so, or
-  // is on one now (the model fallback).
+  // that it failed (1.8.3). It was told so at its start, or is without
+  // Autocode's tools now (the model fallback; another plugin: 1.8.4).
   private readsReply(run: any): boolean {
+    if (run.bare ?? toolless(run.model)) return true
     const now = this.db
       .query("SELECT model FROM agents WHERE id = ?")
       .get(run.id) as { model: string | null } | null
-    return toolless(run.model) || toolless(now?.model)
+    return lacksTools(
+      this.db,
+      now?.model ?? run.model,
+      this.hostOf(run, this.row(run.job)),
+    )
   }
 
   private canSayFailed(run: any, job: any): boolean {
@@ -1279,15 +1284,16 @@ export class Jobs {
         if (job && host) {
           // the run keeps what it is told, whole (1.4.0): the job may be
           // given another prompt later
-          const text = this.prompt(this.runRow(run.id), job)
+          const bare = lacksTools(this.db, run.model, host)
+          const text = this.prompt(this.runRow(run.id), job, bare)
           // (and knows its limits from it: 1.6.14)
           const { usd, timeout } = this.limits(run, job)
           this.db
             .query(
-              "UPDATE runs SET prompt = ?, cost_cap = ?, time_limit = ? " +
-                "WHERE id = ?",
+              "UPDATE runs SET prompt = ?, cost_cap = ?, time_limit = ?, " +
+                "bare = ? WHERE id = ?",
             )
-            .run(text, usd ?? 0, timeout, run.id)
+            .run(text, usd ?? 0, timeout, Number(bare), run.id)
           this.d.enqueue(host, "inject", {
             session,
             prompt_id: promptId(now),

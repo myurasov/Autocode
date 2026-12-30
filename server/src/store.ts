@@ -1470,6 +1470,18 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN error_message TEXT;
   `,
+  /*
+   * 52 (1.8.4; the owner, 2026-12-30: "to be clear, models on oficcial
+   * cursor plugin stil cant use autocode toools"): of the providers whose
+   * sessions may have none of Autocode's tools, those that have them in a
+   * host's folder, as its plugin said (a JSON list; null: nothing said;
+   * provider-tools.ts). runs.bare: whether a run was told at its start that
+   * it has none (null: a run from before).
+   */
+  `
+  ALTER TABLE hosts ADD COLUMN tool_providers TEXT;
+  ALTER TABLE runs ADD COLUMN bare INTEGER;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

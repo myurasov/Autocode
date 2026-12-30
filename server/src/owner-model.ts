@@ -22,6 +22,7 @@
 import type { Database } from "bun:sqlite"
 import { AutocodeError, onlyFields } from "@autocode/shared"
 import type { Hosts } from "./hosts.ts"
+import { toollessOn } from "./provider-tools.ts"
 
 // The subject of the notice an agent gets when the owner made its model
 // another one (1.4.2).
@@ -255,6 +256,9 @@ export interface ModelsList {
   // the agent's session's own model and effort, as OpenCode says them now
   model: string | null
   effort: string | null
+  // the providers whose sessions have none of Autocode's tools on this
+  // machine (1.8.4)
+  toolless: string[]
 }
 
 // What a plugin that does not know `models` answers (older than the form's
@@ -371,13 +375,14 @@ export async function ownerListsModels(
 ): Promise<ModelsList> {
   const row = d.db
     .query(
-      `SELECT a.session_id, s.host_id, s.deleted_at, h.online
+      `SELECT a.session_id, s.host_id, s.deleted_at, h.online, h.machine
        FROM agents a JOIN sessions s ON s.id = a.session_id
        JOIN hosts h ON h.id = s.host_id WHERE a.id = ?`,
     )
     .get(id) as {
     session_id: string
     host_id: string
+    machine: string
     deleted_at: number | null
     online: number
   } | null
@@ -440,5 +445,6 @@ export async function ownerListsModels(
     models,
     model: text(answer?.model, 200) ?? null,
     effort: text(answer?.effort, 100) ?? null,
+    toolless: toollessOn(d.db, row.machine),
   }
 }

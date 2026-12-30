@@ -78,6 +78,7 @@ import {
   setting,
 } from "./models.ts"
 import { account, compactionSteps, typedThere } from "./past.ts"
+import { toolProviders } from "./provider-tools.ts"
 import { keptToken, SessionTokens, tokenToKeep } from "./sessions.ts"
 import { CompactionRuns, Inputs, Shells, Steered } from "./starts.ts"
 import {
@@ -104,6 +105,9 @@ import { Outside, type Ping, pingEvent } from "./usage.ts"
 import { readCall, waitInCalls } from "./waits.ts"
 
 type Ctx = any
+
+// OpenCode's providers or their models changed (1.8.4: another Cursor plugin).
+const MODEL_EVENTS = ["provider.updated", "model.updated"]
 
 // OpenCode's events of forms (the question tool) and permission requests.
 const ASK_EVENTS = [
@@ -250,6 +254,23 @@ export default {
     // last of each session's answering model (1.1.0-rc7)
     const providers = new Map<string, string>()
     const said = new Said()
+    // whether Cursor's models have Autocode's tools here (1.8.4): said after
+    // each hello, and when it became another
+    let providersSaid: string | undefined
+    let providersRead = 0
+    let providersDone = 0
+    let providersTimer: ReturnType<typeof setTimeout> | undefined
+    const readProviders = async () => {
+      const read = ++providersRead
+      const models = await ctx.model.list({}).catch(() => undefined)
+      // (a newer look that could read it has answered)
+      if (!models || read < providersDone) return
+      providersDone = read
+      const providers = toolProviders(listOf(models))
+      if (String(providers) === providersSaid) return
+      providersSaid = String(providers)
+      channel.report({ type: "provider.tools", providers })
+    }
     // the consumer token was replaced: after the next hello, the sessions'
     // shells get new tokens
     let renewAll = false
@@ -307,6 +328,8 @@ export default {
         registered.clear()
         // the server may have forgotten what it was told: said anew
         said.clear()
+        providersSaid = undefined
+        void readProviders()
         for (const [session, agent] of Object.entries(reply?.registered ?? {}))
           if (typeof agent === "string") {
             registered.set(session, agent)
@@ -1771,6 +1794,8 @@ export default {
       while (!events.signal.aborted) {
         if (subscribed++) {
           void reportActive()
+          // a change of OpenCode's models was missed too (1.8.4)
+          void readProviders()
           // 1.6.5: the deliveries of what was steered before are not
           // known any more: the server stops counting on their reports
           channel.report({ type: "inputs.unknown" })
@@ -1798,12 +1823,21 @@ export default {
             "session.retry.scheduled",
             "session.usage.updated",
             ...Object.keys(COMPACTION_EVENTS),
+            ...MODEL_EVENTS,
           ]
           for await (const event of ctx.event.subscribe({
             types,
             signal: events.signal,
           })) {
             const data = event?.data
+            if (MODEL_EVENTS.includes(event.type)) {
+              // they come in numbers while OpenCode sets its plugins up
+              const dir = event.location?.directory
+              if (dir && dir !== directory) continue
+              clearTimeout(providersTimer)
+              providersTimer = setTimeout(() => void readProviders(), 1000)
+              continue
+            }
             if ((ASK_EVENTS as readonly string[]).includes(event.type)) {
               void onAskEvent(event)
               continue
@@ -2153,6 +2187,7 @@ export default {
     log(`started for ${directory} as ${host}`)
     return async () => {
       events.abort()
+      clearTimeout(providersTimer)
       if (activeTimer) clearInterval(activeTimer)
       await channel.stop()
     }

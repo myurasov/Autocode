@@ -708,3 +708,165 @@ describe("a run without Autocode's tools (provider cursor)", () => {
     expect(after).not.toContain("autocode_me action=finish")
   })
 })
+
+/*
+ * 1.8.4 (the owner, 2026-12-30: "to be clear, models on oficcial cursor
+ * plugin stil cant use autocode toools"): two OpenCode plugins register the
+ * provider cursor, and one gives its models Autocode's tools. It goes by the
+ * folder that is open, and by what our plugin has said there.
+ */
+describe("a run on Cursor's models where Autocode's tools are there (1.8.4)", () => {
+  const CURSOR = { model: "cursor/gpt-9" }
+  // what the plugin of a folder says: the providers that have the tools
+  const says = (providers: unknown, host = HOST) =>
+    report(t, host, [{ type: "provider.tools", providers }])
+  const told = async () => {
+    const { id, session } = await begin()
+    const { prompt } = await run(id)
+    await ends(session, "RUN FAILED: no kit")
+    return {
+      finish: prompt.includes("action=finish"),
+      line: prompt.includes("RUN FAILED"),
+      state: (await run(id)).state,
+    }
+  }
+  const HAS = { finish: true, line: false, state: "succeeded" }
+  const HAS_NOT = { finish: false, line: true, state: "failed" }
+
+  test("nothing said, or the plugin without them: as in 1.8.3; the other: finish, and its reply is not read", async () => {
+    await setJob(CURSOR)
+    expect(await told()).toEqual(HAS_NOT)
+    expect((await says([])).status).toBe(200)
+    expect(await told()).toEqual(HAS_NOT)
+    await says(["cursor"])
+    expect(await told()).toEqual(HAS)
+    // back on the first plugin: without them again
+    await says([])
+    expect(await told()).toEqual(HAS_NOT)
+  })
+
+  test("another folder's word is not this one's, on this machine or another", async () => {
+    await setJob(CURSOR)
+    for (const [host, directory] of [
+      ["m:2", "/other"],
+      ["n:1", "/work"],
+    ] as const) {
+      await hello(t, host, { ...NOW, directory })
+      await says(["cursor"], host)
+    }
+    expect(await told()).toEqual(HAS_NOT)
+    await says(["cursor"])
+    await says([], "m:2")
+    expect(await told()).toEqual(HAS)
+  })
+
+  test("an OpenCode that started again, or an older plugin, has to say it anew; a plugin that only connects again does not", async () => {
+    await setJob(CURSOR)
+    await says(["cursor"])
+    await hello(t, HOST, NOW)
+    expect(await told()).toEqual(HAS)
+    await hello(t, HOST, { ...NOW, instance: "another", takeover: true })
+    const word = () =>
+      t.server.db
+        .query("SELECT tool_providers AS word FROM hosts WHERE id = ?")
+        .get(HOST) as { word: string | null }
+    expect(word().word).toBeNull()
+    await hello(t, HOST, { ...NOW, takeover: true })
+    expect(await told()).toEqual(HAS_NOT)
+  })
+
+  // the second look: two OpenCodes may have one folder open
+  test("only the instance that has the folder now is heard: not one that it took it from, and not one that is refused", async () => {
+    await setJob(CURSOR)
+    await says(["cursor"])
+    const from = (instance: string, providers: string[]) =>
+      call(
+        t.url,
+        t.consumer,
+        "POST",
+        `/v1/hosts/${encodeURIComponent(HOST)}/events`,
+        {
+          instance,
+          events: [{ type: "provider.tools", providers }],
+        },
+      )
+    await from("the-old-one", [])
+    expect(await told()).toEqual(HAS)
+    await says([])
+    await from("the-old-one", ["cursor"])
+    expect(await told()).toEqual(HAS_NOT)
+    // an OpenCode that is too old for Autocode: its host is refused
+    await says(["cursor"])
+    t.server.db.query("UPDATE hosts SET online = 0 WHERE id = ?").run(HOST)
+    await hello(t, HOST, { opencode: { version: "2.1.0" } })
+    expect(
+      t.server.db
+        .query("SELECT tool_providers AS word FROM hosts WHERE id = ?")
+        .get(HOST),
+    ).toEqual({ word: null })
+  })
+
+  test("a word that is none changes nothing; what it does not know is left out", async () => {
+    await setJob(CURSOR)
+    await says(["cursor"])
+    for (const bad of [undefined, null, "cursor", 7, { cursor: false }])
+      expect((await says(bad)).status).toBe(200)
+    expect(await told()).toEqual(HAS)
+    await says(["fake", 7, "other"])
+    expect(await told()).toEqual(HAS_NOT)
+    await setJob({ model: "fake/main" })
+    expect(await told()).toEqual(HAS)
+  })
+
+  // the review of 1.8.4: the word changes while a run works
+  test("a run is read for the line when it was told of it at its start, or has no tools now; its next prompt says what holds", async () => {
+    await setJob(CURSOR)
+    const last = async (session: string) => {
+      await spend(session, 1.3)
+      await passes(2)
+      return read.filter((r) => r.session === session).at(-1)!.text
+    }
+    // told that it has none, then they are there
+    const a = await begin()
+    await says(["cursor"])
+    expect(await last(a.session)).toContain("You have Autocode's tools now")
+    await ends(a.session, "RUN FAILED: no kit")
+    expect((await run(a.id)).state).toBe("failed")
+    // told of finish, then they are gone
+    const b = await begin()
+    await says([])
+    expect(await last(b.session)).toContain('begins with "RUN FAILED:"')
+    await ends(b.session, "RUN FAILED: no kit")
+    expect((await run(b.id)).state).toBe("failed")
+    // told of finish, and they are there: nothing is said of it
+    await says(["cursor"])
+    const c = await begin()
+    const text = await last(c.session)
+    expect(text).not.toContain("You have Autocode's tools now")
+    expect(text).not.toContain("RUN FAILED")
+    await ends(c.session, "Done.")
+    // a run from before 1.8.4: by its model, as it was told then
+    const d = await begin()
+    t.server.db.query("UPDATE runs SET bare = NULL WHERE id = ?").run(d.id)
+    expect(await last(d.session)).toContain("You have Autocode's tools now")
+    await ends(d.session, "RUN FAILED: no kit")
+    expect((await run(d.id)).state).toBe("failed")
+  })
+
+  test("a run that the model fallback moved there goes by its folder too", async () => {
+    await says(["cursor"])
+    await setJob({ model: "fake/main" })
+    const { id, session } = await begin()
+    t.server.db
+      .query("UPDATE agents SET model = ? WHERE id = ?")
+      .run(CURSOR.model, id)
+    await spend(session, 1.3)
+    await passes(2)
+    const text = read.filter((r) => r.session === session).at(-1)!.text
+    expect(text).toContain("cost so far")
+    expect(text).toEndWith('"autocode_me action=help" for more info.')
+    expect(text).not.toContain("RUN FAILED")
+    await ends(session, "RUN FAILED: no kit")
+    expect((await run(id)).state).toBe("succeeded")
+  })
+})

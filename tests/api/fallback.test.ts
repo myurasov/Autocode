@@ -1581,6 +1581,81 @@ describe("a substitute on a provider without Autocode's tools (1.6.0)", () => {
 })
 
 /*
+ * 1.8.4: two OpenCode plugins register the provider cursor, and one gives
+ * its models Autocode's tools: the warning goes by the machines.
+ */
+describe("a substitute on Cursor, by the machines (1.8.4)", () => {
+  const ROW = { model: "gw/gpt-9", substitute: "cursor/gpt-9" }
+  const says = (host: string, tools: boolean) =>
+    report(t, host, [
+      { type: "provider.tools", providers: tools ? ["cursor"] : [] },
+    ])
+
+  test("the tools on every machine: no warning, no mark", async () => {
+    await says(HOST, true)
+    expect("warning" in (await set(ROW)).body).toBe(false)
+    expect("toolless" in (await row(ROW.model))).toBe(false)
+    // the plugin was changed back: the row is marked again
+    await says(HOST, false)
+    expect((await row(ROW.model)).toolless).toBe(true)
+  })
+
+  test("not on every machine: the warning and the row name those without", async () => {
+    await hello(t, "n:1", { directory: "/other" })
+    await says(HOST, true)
+    const res = await set(ROW)
+    expect(res.body.warning).toBe(
+      "On n cursor/gpt-9 is on the provider cursor, where a session has " +
+        "none of Autocode's tools: an agent that goes on with it there still " +
+        "gets Autocode's prompts, but cannot answer a message, write to you, " +
+        "set a wake, take a lock or ask for an approval.",
+    )
+    expect(await row(ROW.model)).toMatchObject({
+      toolless: true,
+      toolless_on: ["n"],
+    })
+    await says("n:1", true)
+    expect("toolless" in (await row(ROW.model))).toBe(false)
+  })
+
+  test("a machine has them when every open folder there has said so; one that is not connected counts by its agents alone", async () => {
+    await hello(t, "n:1", { directory: "/other" })
+    await hello(t, "n:2", { directory: "/third" })
+    for (const h of [HOST, "n:1", "n:2"]) await says(h, true)
+    await set(ROW)
+    expect("toolless" in (await row(ROW.model))).toBe(false)
+    await says("n:2", false)
+    expect((await row(ROW.model)).toolless_on).toEqual(["n"])
+    // (whichever of its folders it is)
+    await says("n:1", false)
+    await says("n:2", true)
+    expect((await row(ROW.model)).toolless_on).toEqual(["n"])
+    await says("n:1", true)
+    await says("n:2", false)
+    // a folder that was closed since does not count beside an open one
+    t.server.db.exec("UPDATE hosts SET online = 0 WHERE id = 'n:2'")
+    await registered(t, "n:2", "ses_n2", "team:n2")
+    t.server.db.exec("UPDATE hosts SET online = 0 WHERE id = 'n:2'")
+    expect("toolless" in (await row(ROW.model))).toBe(false)
+    await call(t.url, t.admin, "DELETE", "/v1/agents/team%3An2")
+    // nothing is open on n, and no agent is there: it does not count
+    t.server.db.exec("UPDATE hosts SET online = 0 WHERE machine = 'n'")
+    expect("toolless" in (await row(ROW.model))).toBe(false)
+    // an agent's folder there, by its last word
+    await registered(t, "n:2", "ses_n2", "team:n2")
+    t.server.db.exec("UPDATE hosts SET online = 0 WHERE machine = 'n'")
+    expect((await row(ROW.model)).toolless_on).toEqual(["n"])
+  })
+
+  test("on none: as before, and no machine is named", async () => {
+    await says(HOST, false)
+    const res = await set(ROW)
+    expect(res.body.warning).toStartWith("cursor/gpt-9 is on the provider")
+    expect("toolless_on" in (await row(ROW.model))).toBe(false)
+  })
+})
+
+/*
  * 1.6.0 (the owner, 2026-12-19: "implement 2,3,6", to a list whose sixth
  * item had "a model marked down per machine"). Through 1.5.4 Autocode's
  * mark held for the whole server: a key that was wrong on one machine

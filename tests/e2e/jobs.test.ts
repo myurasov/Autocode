@@ -470,6 +470,53 @@ describe("jobs across machines", () => {
       { timeoutMs: 60_000, intervalMs: 1000, what: "the notice" },
     )
     await admin("DELETE", `/v1/runs/${enc(id)}/session`)
+    /*
+     * 1.8.4: the same provider from the package that passes the tools on,
+     * as OpenCode's own list names it: a run there has `finish`. (Nothing is
+     * at that address: the run is looked at, and cancelled.)
+     */
+    const other = `${folder}-tools`
+    const passes = config.replace(
+      '"@opencode/ai/providers/openai-compatible"',
+      '"aisdk:file:///opt/cursor-opencode-provider@0.11.0/dist/index.js"',
+    )
+    expect(passes).not.toBe(config)
+    await dockerExec(node, [
+      "sh",
+      "-c",
+      `mkdir -p ${other} && printf '%s' '${passes}' > ${other}/opencode.json`,
+    ])
+    await new OpenCode(node).loadLocation(other)
+    const second = await until(
+      async () =>
+        (await admin("GET", "/v1/hosts")).hosts.find(
+          (h: any) => h.machine === node && h.directory === other && h.online,
+        ),
+      { timeoutMs: 30_000, what: "the other folder's host" },
+    )
+    await admin("PUT", `/v1/jobs/${name}-tools`, {
+      host: second.id,
+      model: "cursor/main",
+      prompt: `Fetch the word with tools ${run}.`,
+      trigger: "fire-only",
+      max_runs: 5,
+    })
+    // (a run that starts before the folder's plugin has spoken is told that
+    // it has none: then the next one)
+    const told = await until(
+      async () => {
+        const next = (await admin("POST", `/v1/jobs/${name}-tools/run`)).run.id
+        const text = await until(
+          async () => (await admin("GET", `/v1/runs/${enc(next)}`)).run.prompt,
+          { timeoutMs: 60_000, intervalMs: 300, what: "the run's prompt" },
+        )
+        await admin("POST", `/v1/runs/${enc(next)}/cancel`, {}).catch(() => {})
+        return text.includes("action=finish") ? text : undefined
+      },
+      { timeoutMs: 90_000, intervalMs: 3000, what: "a run that has finish" },
+    )
+    expect(told).not.toContain("RUN FAILED")
+    await admin("DELETE", `/v1/jobs/${name}-tools`)
   }, 300_000)
 
   /*

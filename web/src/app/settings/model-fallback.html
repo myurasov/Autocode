@@ -62,7 +62,9 @@
                     <span
                       class="toolless"
                       title="A session on this model's provider has none of Autocode's tools: an agent that goes on with it still gets prompts, but cannot answer a message, set a wake, take a lock or ask for an approval."
-                      >no Autocode tools</span
+                      >no Autocode tools{{
+                        r.toolless_on ? ' on ' + r.toolless_on.join(', ') : ''
+                      }}</span
                     >
                   }
                 </td>

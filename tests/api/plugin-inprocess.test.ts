@@ -7,6 +7,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   test,
@@ -87,6 +88,11 @@ const modelsSet = new Map<string, any>()
 const modelRefused = new Set<string>()
 // the plugin's own list of models (ctx.model.list) cannot be read either
 let ownListFails = false
+// models that this OpenCode has besides MODELS (1.8.4: Cursor's)
+let moreModels: any[] = []
+// how often that list was read, and what a look at it waits for
+let ownLists = 0
+let slowList: ReturnType<typeof Promise.withResolvers<void>> | undefined
 
 // The sessions that run a turn now, as OpenCode's local API says them
 // (`undefined`: it does not answer that).
@@ -380,8 +386,11 @@ async function startPlugin(
     // OpenCode's models: the default one, and the one a session may have
     model: {
       list: async () => {
+        ownLists++
         if (ownListFails) throw new Error("no models")
-        return MODELS
+        const now = [...MODELS, ...moreModels]
+        await slowList?.promise
+        return now
       },
       default: async () => MODELS[1],
     },
@@ -494,6 +503,8 @@ async function startPlugin(
         async *[Symbol.asyncIterator]() {
           while (!signal?.aborted) {
             const next = queue.shift()
+            // (this OpenCode's stream ends: the plugin opens another)
+            if (next?.type === "stream.ended") return
             if (next) {
               if (!types || types.includes(next.type)) yield next
               continue
@@ -4596,4 +4607,168 @@ describe("the plugin in-process, tier 0b", () => {
       })
     })
   })
+})
+
+/*
+ * 1.8.4 (the owner, 2026-12-30: "to be clear, models on oficcial cursor
+ * plugin stil cant use autocode toools"): the plugin says whether Cursor's
+ * models have Autocode's tools with the package that serves them.
+ */
+describe("whether Cursor's models have Autocode's tools (1.8.4)", () => {
+  const WITH = "aisdk:file:///p/cursor-opencode-provider@0.11.0/dist/index.js"
+  const WITHOUT = "aisdk:@stablekernel/opencode-cursor@0.10.3"
+  const cursor = (...packages: (string | undefined)[]) =>
+    packages.map((name, i) => ({
+      providerID: "cursor",
+      id: `gpt-${9 + i}`,
+      limit: { context: 200_000 },
+      ...(name ? { package: name } : {}),
+    }))
+  // what the folder's plugin said last; null: nothing yet
+  const word = (dir: string): string[] | null => {
+    const row = t.server.db
+      .query("SELECT tool_providers AS word FROM hosts WHERE directory = ?")
+      .get(dir) as { word: string | null } | null
+    return row?.word ? JSON.parse(row.word) : null
+  }
+  const says = (dir: string, providers: string[]) =>
+    until(async () => JSON.stringify(word(dir)) === JSON.stringify(providers), {
+      what: `the word ${JSON.stringify(providers)} of ${dir}`,
+    })
+  const start = async (name: string) => {
+    const dir = join(root, name)
+    const session = `ses_${name}`
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: session, directory: dir }]),
+    )
+    return { fake, dir, session }
+  }
+  const changed = (fake: Fake, directory?: string) =>
+    fake.emit({
+      type: "model.updated",
+      ...(directory ? { location: { directory } } : {}),
+      data: {},
+    })
+  beforeEach(() => {
+    moreModels = []
+  })
+  afterEach(() => {
+    moreModels = []
+    ownListFails = false
+  })
+
+  test("after its hello it says whether the package is the one that passes them; every model has to have it", async () => {
+    for (const [name, models, providers] of [
+      ["with", cursor(WITH), ["cursor"]],
+      ["without", cursor(WITHOUT), []],
+      ["both", cursor(WITH, WITHOUT), []],
+      ["none", [], []],
+      ["unnamed", cursor(undefined), []],
+    ] as const) {
+      moreModels = models as any[]
+      const { dir } = await start(`work-184-${name}`)
+      await says(dir, [...providers])
+    }
+  })
+
+  test("what OpenCode adds or changes later is said then; a list that cannot be read says nothing", async () => {
+    const { fake, dir } = await start("work-184-late")
+    await says(dir, [])
+    moreModels = cursor(WITH)
+    changed(fake, dir)
+    await says(dir, ["cursor"])
+    ownListFails = true
+    changed(fake, dir)
+    await Bun.sleep(1500)
+    expect(word(dir)).toEqual(["cursor"])
+    // the owner changed the plugin back
+    ownListFails = false
+    moreModels = cursor(WITHOUT)
+    changed(fake)
+    await says(dir, [])
+  }, 30_000)
+
+  // the second look: that change was announced to nobody
+  test("a plugin that was changed while OpenCode's event stream was away is seen once the stream is back", async () => {
+    moreModels = cursor(WITH)
+    const { fake, dir } = await start("work-184-gap")
+    await says(dir, ["cursor"])
+    fake.emit({ type: "stream.ended" })
+    moreModels = cursor(WITHOUT)
+    await says(dir, [])
+  }, 30_000)
+
+  test("many changes at once are read once, and another folder's not at all", async () => {
+    const { fake, dir } = await start("work-184-many")
+    await says(dir, [])
+    await Bun.sleep(200)
+    const before = ownLists
+    for (let n = 0; n < 20; n++) changed(fake, dir)
+    await Bun.sleep(1600)
+    expect(ownLists - before).toBe(1)
+    changed(fake, join(root, "work-184-elsewhere"))
+    await Bun.sleep(1600)
+    expect(ownLists - before).toBe(1)
+  }, 30_000)
+
+  test("a look at the list that ends after a newer one says nothing", async () => {
+    moreModels = cursor(WITH)
+    const { fake, dir } = await start("work-184-slow")
+    await says(dir, ["cursor"])
+    await Bun.sleep(200)
+    const slow = Promise.withResolvers<void>()
+    slowList = slow
+    const before = ownLists
+    changed(fake, dir)
+    await until(() => ownLists > before, { what: "the slow look" })
+    slowList = undefined
+    moreModels = cursor(WITHOUT)
+    changed(fake, dir)
+    await says(dir, [])
+    slow.resolve()
+    await Bun.sleep(300)
+    expect(word(dir)).toEqual([])
+  }, 30_000)
+
+  // the review of 1.8.4: a first build took such a call as proof
+  test("a call of one of Autocode's tools proves nothing: not one that comes after the plugin was changed, nor beside a compaction on another model", async () => {
+    moreModels = cursor(WITH)
+    const { fake, dir, session } = await start("work-184-calls")
+    await says(dir, ["cursor"])
+    const request = (hook: string, providerID: string) =>
+      fake.hooks[`session.${hook}`]!({
+        sessionID: session,
+        model: { providerID, id: "gpt-9" },
+        messages: [],
+        system: [],
+      })
+    await request("context", "cursor")
+    moreModels = cursor(WITHOUT)
+    changed(fake, dir)
+    await says(dir, [])
+    await me(fake).execute({ action: "help" }, { sessionID: session })
+    await request("context", "big")
+    await request("compaction", "cursor")
+    await me(fake).execute({ action: "help" }, { sessionID: session })
+    changed(fake, dir)
+    await Bun.sleep(1600)
+    expect(word(dir)).toEqual([])
+  }, 30_000)
+
+  test("a server that forgot it hears it again at the next hello of the same plugin", async () => {
+    moreModels = cursor(WITH)
+    const { dir } = await start("work-184-again")
+    await says(dir, ["cursor"])
+    // the host's record went: the plugin's next poll is refused, and it
+    // says hello again
+    t.server.db
+      .query(
+        "DELETE FROM sessions WHERE host_id IN " +
+          "(SELECT id FROM hosts WHERE directory = ?)",
+      )
+      .run(dir)
+    t.server.db.query("DELETE FROM hosts WHERE directory = ?").run(dir)
+    expect(word(dir)).toBeNull()
+    await says(dir, ["cursor"])
+  }, 30_000)
 })

@@ -65,6 +65,14 @@ beforeEach(async () => {
 afterEach(() => t.stop())
 
 describe("the owner reads the models of an agent's machine", () => {
+  test("which providers have none of Autocode's tools there goes by what the machine's plugin said (1.8.4)", async () => {
+    await report(t, HOST, [{ type: "provider.tools", providers: ["cursor"] }])
+    const { reply } = await list({
+      models: [{ id: "cursor/gpt-9", efforts: [] }],
+    })
+    expect(reply.body.toolless).toEqual([])
+  })
+
   test("the agent's machine is asked for its session's folder, and the route answers its list: sorted by ID, each with its efforts, and the session's own model and effort", async () => {
     const { reply, payload } = await list({
       models: [
@@ -116,6 +124,8 @@ describe("the owner reads the models of an agent's machine", () => {
       ],
       model: "hub/opus",
       effort: "high",
+      // the providers without Autocode's tools there (1.8.4)
+      toolless: ["cursor"],
     })
     // nothing is left for the machine, and nothing is kept: the answered
     // instruction is gone with the list it carried (the review of 1.4.4:
@@ -177,6 +187,7 @@ describe("the owner reads the models of an agent's machine", () => {
       ],
       model: null,
       effort: null,
+      toolless: ["cursor"],
     })
   })
 
@@ -315,8 +326,9 @@ describe("the owner reads the models of an agent's machine", () => {
     expect(route["x-tokens"]).toEqual(["admin"])
     expect(route.summary).toBe(
       "the models that OpenCode has on an agent's machine, each with its " +
-        "efforts, and its status and price where OpenCode says them, and " +
-        "the agent's session's own model and effort; asked of the plugin " +
+        "efforts, and its status and price where OpenCode says them, " +
+        "the agent's session's own model and effort, and the providers " +
+        "without Autocode's tools there (toolless); asked of the plugin " +
         "there (409 models_unknown, 409 host_offline, 504 no_answer after " +
         "10 s)",
     )

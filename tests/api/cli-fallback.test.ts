@@ -10,7 +10,13 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { generate } from "../../cli/build.ts"
-import { call, type TestServer, testServer } from "../helpers/server.ts"
+import {
+  call,
+  hello,
+  report,
+  type TestServer,
+  testServer,
+} from "../helpers/server.ts"
 
 const root = resolve(import.meta.dir, "../..")
 const main = join(root, "cli/src/main.ts")
@@ -278,5 +284,35 @@ describe("autocode fallback", () => {
       await cli(["fallback", "rm", model])
     // a table without such a row has no warning
     expect((await cli(["fallback"])).stdout).not.toContain("Warning:")
+  })
+
+  // 1.8.4: an OpenCode plugin for that provider may pass the tools on, so
+  // it goes by the machine
+  test("where only some machines lack the tools, the table and the warning name them; where none does, there is neither", async () => {
+    const says = (machine: string, tools: boolean) =>
+      report(t, `${machine}:1`, [
+        { type: "provider.tools", providers: tools ? ["cursor"] : [] },
+      ])
+    for (const m of ["m1", "m2", "m3"]) await hello(t, `${m}:1`)
+    await says("m1", true)
+    let out = await cli(["fallback", "set", "plan/gpt-9", "cursor/gpt-9"])
+    const WARNING =
+      "Warning: On m2, m3 cursor/gpt-9 is on the provider cursor, where a " +
+      "session has none of Autocode's tools: an agent that goes on with it " +
+      "there still gets Autocode's prompts"
+    expect(out.stdout).toContain(WARNING)
+    out = await cli(["fallback"])
+    expect(lines(out.stdout)).toContain(
+      "plan/gpt-9 | cursor/gpt-9 (no Autocode tools on m2, m3) | 0 | " +
+        "(default) | up | 0 | 0",
+    )
+    expect(out.stdout).toContain(WARNING)
+    await says("m2", true)
+    await says("m3", true)
+    out = await cli(["fallback"])
+    expect(out.stdout).toContain("cursor/gpt-9")
+    expect(out.stdout).not.toContain("no Autocode tools")
+    expect(out.stdout).not.toContain("Warning:")
+    await cli(["fallback", "rm", "plan/gpt-9"])
   })
 })

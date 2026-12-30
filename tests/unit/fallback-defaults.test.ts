@@ -264,6 +264,26 @@ describe("the proposal", () => {
     )
   })
 
+  // 1.8.4: two OpenCode plugins register the provider cursor, and one of
+  // them passes Autocode's tools: it goes by the machine
+  test("Cursor is a candidate where its models have the tools: on every machine of the model's agents", () => {
+    const on = (without: Record<string, string[]>, machines = ["m1", "m2"]) =>
+      propose({
+        inUse: { "openai/gpt-9": machines },
+        offered: { m1: [m("cursor/gpt-9")], m2: [m("cursor/gpt-9")] },
+        without,
+        rows: {},
+      })[0]
+    const taken = { substitute: "cursor/gpt-9", why: "same" }
+    const none = { substitute: null, why: "toolless" }
+    expect(on({ m1: [], m2: [] })).toMatchObject(taken)
+    expect(on({ m1: [], m2: ["cursor"] })).toMatchObject(none)
+    expect(on({ m1: [], m2: ["cursor"] }, ["m1"])).toMatchObject(taken)
+    // a machine whose server says nothing of it (older than 1.8.4)
+    expect(on({ m1: [] })).toMatchObject(none)
+    expect(on({})).toMatchObject(none)
+  })
+
   /*
    * 1.6.12 (the owner, 2026-12-25: "yes", to "Let two models cover each
    * other, so that both rows can stay"): through 1.6.11 the second one

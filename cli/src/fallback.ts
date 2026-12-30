@@ -112,6 +112,8 @@ async function defaults(args: Parsed, c: Connection): Promise<number> {
     if (!inUse[model].includes(machine)) inUse[model].push(machine)
   }
   const offered: Record<string, Offered[]> = {}
+  // the providers without Autocode's tools on each machine (1.8.4)
+  const without: Record<string, string[]> = {}
   const unasked: { machine: string; reason: string }[] = []
   await Promise.all(
     [...machines].sort().map(async (machine) => {
@@ -126,6 +128,7 @@ async function defaults(args: Parsed, c: Connection): Promise<number> {
           `/v1/agents/${encodeURIComponent(id)}/models`,
         )
         offered[machine] = list.models ?? []
+        if (Array.isArray(list.toolless)) without[machine] = list.toolless
       } catch (err) {
         unasked.push({
           machine,
@@ -138,6 +141,7 @@ async function defaults(args: Parsed, c: Connection): Promise<number> {
   const all = propose({
     inUse,
     offered,
+    without,
     rows: Object.fromEntries(table.map((r) => [r.model, r.substitute])),
   })
   const proposed = all.filter((p) => p.substitute)
@@ -221,16 +225,24 @@ export async function fallback(args: Parsed): Promise<number> {
         )
       // 1.6.0: a substitute on a provider without Autocode's tools is
       // marked, and warned of under the table, each once
+      // (1.8.4: with the machines, where they are missing on some only)
       const warned = [
         ...new Set(
-          rows.filter((r) => r.toolless).map((r) => r.substitute as string),
+          rows
+            .filter((r) => r.toolless)
+            .map((r) => toollessWarning(r.substitute, r.toolless_on)),
         ),
       ]
       return (
         table_(
           rows.map((r) => [
             r.model,
-            r.substitute + (r.toolless ? " (no Autocode tools)" : ""),
+            r.substitute +
+              (r.toolless_on
+                ? ` (no Autocode tools on ${r.toolless_on.join(", ")})`
+                : r.toolless
+                  ? " (no Autocode tools)"
+                  : ""),
             // 1.6.0: a row that names the effort for every agent
             r.always ? `=${r.always}` : signed(r.shift),
             r.always ? "—" : (r.effort ?? "(default)"),
@@ -249,7 +261,7 @@ export async function fallback(args: Parsed): Promise<number> {
           ],
         ) +
         (warned.length
-          ? `\n\n${warned.map((m) => `Warning: ${toollessWarning(m)}`).join("\n")}`
+          ? `\n\n${warned.map((w) => `Warning: ${w}`).join("\n")}`
           : "")
       )
     })

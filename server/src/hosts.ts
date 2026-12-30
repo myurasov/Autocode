@@ -18,6 +18,7 @@ import {
 } from "@autocode/shared"
 import { unpromptedCause } from "./causes.ts"
 import type { History } from "./history.ts"
+import { noteProviderTools } from "./provider-tools.ts"
 import { middleOut } from "./quote.ts"
 import { revokeSessionTokens } from "./tokens.ts"
 
@@ -600,7 +601,7 @@ export class Hosts {
                process_kind = excluded.process_kind,
                process_pid = excluded.process_pid,
                shell_values = excluded.shell_values,
-               online = 0, last_seen = excluded.last_seen`,
+               tool_providers = NULL, online = 0, last_seen = excluded.last_seen`,
           )
           .run(
             id,
@@ -662,6 +663,8 @@ export class Hosts {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            machine = excluded.machine, directory = excluded.directory,
+           tool_providers = CASE WHEN instance = excluded.instance
+             THEN tool_providers END,
            instance = excluded.instance,
            opencode_version = excluded.opencode_version,
            plugin_version = excluded.plugin_version,
@@ -1530,6 +1533,11 @@ export class Hosts {
         Array.isArray(event.sessions)
       ) {
         this.noteActive(id, event.sessions)
+      } else if (event.type === "provider.tools") {
+        // 1.8.4: whether Cursor's models have Autocode's tools here, as the
+        // instance says that has the folder now
+        if (body.instance === this.row(id)?.instance)
+          noteProviderTools(this.db, id, event.providers)
       } else if (
         event.type === "automations.paused" &&
         typeof event.session === "string" &&

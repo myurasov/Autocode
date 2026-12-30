@@ -465,6 +465,11 @@ describe('ModelFallback', () => {
     expect(tr(page, GW).querySelector('.toolless')).not.toBeNull();
     // a row without the mark has none
     expect((await open()).querySelector('.toolless')).toBeNull();
+    // 1.8.4: missing on some machines only: the mark names them
+    const some = await open([{ ...marked, toolless_on: ['m1', 'm2'] }]);
+    expect(text(tr(some, GW).querySelector('.toolless')!)).toBe(
+      'no Autocode tools on m1, m2',
+    );
   });
 
   it("Edit: the row's values in the form with the model fixed; Save sends them; Cancel leaves the row as it is", async () => {

@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.3-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.8.4-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.8.3/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.8.3-build1` runs the release `v1.8.3`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.8.4/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.8.4-build1` runs the release `v1.8.4`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.8.3-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.8.4-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.8.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.8.4-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -1561,6 +1561,27 @@ same way, so Autocode looks at the model first:
   offers. One Inbox alert says so for the job while it is open. A run's effort is not set back: each run starts
   with the job's own effort, and the job's alert stays until you close it.
 
+### Cursor's Models and Autocode's Tools
+
+Two OpenCode plugins offer Cursor's models, both as the provider `cursor`. Whether a session there can use Autocode's
+tools depends on the plugin:
+
+| OpenCode plugin | Autocode's tools |
+|---|---|
+| `@stablekernel/opencode-cursor` | No: Cursor's own agent runs the model, with its own tools |
+| `cursor-opencode-provider` | Yes: the model has OpenCode's tools, Autocode's among them |
+| Another one | Counts as no |
+
+- **Autocode finds out by itself, in each folder that is open** (1.8.4), from the package that OpenCode names for the
+  models. You set nothing. When you change the plugin, OpenCode loads the other one and Autocode follows.
+- **Without the tools** a session still gets Autocode's prompts but cannot act on them. A fallback row to such a model
+  gets a warning, and a job's run reports a failure with a line in its last reply.
+- **With them** `cursor` is a provider like any other.
+- **It counts as no until it is known:** for a moment after OpenCode starts, and with a plugin of Autocode's that is
+  older than 1.8.4.
+- **A machine counts as yes in the fallback table** when every folder that is open there has the tools. A folder where
+  OpenCode offers no model of Cursor's counts as no.
+
 ### A Model That Keeps Failing
 
 When a provider is down, every turn on its models fails and every retry fails the same way. With a **model
@@ -1585,10 +1606,12 @@ autocode fallback                                    # the table, with each mode
   where efforts have names of their own, which a shift along the ladder cannot reach. It takes the place of
   `--shift` and `--effort`. If the substitute does not offer that effort, the agent gets the nearest one it
   offers, or its default. The agent goes back to its own effort when it goes home.
-- **A substitute on a provider without Autocode's tools gets a warning.** On the `cursor` provider a session has
-  that provider's own tools only: an agent that goes on with such a model still gets Autocode's prompts, but
-  cannot answer a message, write to you, set a wake, take a lock or ask for an approval. The row is set all the
-  same, and the table marks it (`no Autocode tools`). Do not use such a model for an agent.
+- **A substitute on a provider without Autocode's tools gets a warning.** An agent that goes on with such a model
+  still gets Autocode's prompts, but cannot answer a message, write to you, set a wake, take a lock or ask for an
+  approval. The row is set all the same, and the table marks it (`no Autocode tools`). Do not use such a model for
+  an agent. Whether this is so on `cursor` depends on the machine, see
+  [Cursor's models](#cursors-models-and-autocodes-tools). When only some of your machines lack the tools, the
+  warning and the mark name them.
 - **Chains are fine:** A to B, and B to C. An agent on B whose B fails too goes on to C.
 - **Two models may cover each other** (1.6.12): A to B, and B to A. Rows may also form a longer ring. Agents on A then
   go on with B, and agents on B with A. For both down at once see "When every model of a ring is down" below.
@@ -1607,7 +1630,8 @@ that OpenCode offers on their machines, and proposes a row for each model that h
   provider has one, and the proposal says that it is no help while that provider is down.
 - **Two models may get each other:** the same model on two providers, both in use. Where a third provider has it too,
   the proposal takes that one first, since a longer way round covers more.
-- **Never a model on a provider without Autocode's tools** (`cursor`).
+- **Never a model on a provider without Autocode's tools** (`cursor`, unless
+  [its models have them](#cursors-models-and-autocodes-tools) on every machine of the model's agents).
 - A substitute must be offered on every machine where the model's agents run, and must not be deprecated. The
   command asks one agent a machine, of the machines that answer. A folder with an OpenCode config of its own may
   offer other models: a move that its OpenCode cannot make is refused, and you get an alert.
@@ -2263,7 +2287,8 @@ done and found something bad is a success. Through 1.8.1 every `finish` was a su
   but those of a run without its tools, see next.
 - **Both sides need 1.8.2:** the server, and the plugin on the run's machine.
 
-**A run on a provider without Autocode's tools** (`cursor`) has no `finish`. Since 1.8.3 its prompt says so: its last
+**A run on a provider without Autocode's tools** (`cursor`, see
+[Cursor's models](#cursors-models-and-autocodes-tools)) has no `finish`. Since 1.8.3 its prompt says so: its last
 reply is its result, and a run that could not do its work writes a line of its own into that reply:
 
 ```text

@@ -1940,6 +1940,28 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 52: no host has said anything of a provider's tools, and it is not known what a run from before was told of them", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 51))
+    old.run(
+      "INSERT INTO runs (id, job, started_by, state, started_at) " +
+        "VALUES ('works', 'job', 'owner', 'running', 10)",
+    )
+    old.run(
+      "INSERT INTO hosts (id, machine, directory, instance, first_seen, " +
+        "last_seen) VALUES ('m:1', 'm', '/work', 'i', 1, 1)",
+    )
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(52)
+    expect(MIGRATIONS.length).toBe(52)
+    expect(db.query("SELECT bare FROM runs").get()).toEqual({ bare: null })
+    expect(db.query("SELECT tool_providers FROM hosts").all()).toEqual([
+      { tool_providers: null },
+    ])
+    db.close()
+  })
+
   test("migration 51: a run from before has no error text; one may be kept", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 50))
@@ -1949,8 +1971,7 @@ describe("store", () => {
     )
     old.close()
     const db = openStore(path)
-    expect(schemaVersion(db)).toBe(51)
-    expect(MIGRATIONS.length).toBe(51)
+    expect(schemaVersion(db)).toBe(MIGRATIONS.length)
     expect(db.query("SELECT reason, error_message FROM runs").get()).toEqual({
       reason: "time limit (1h)",
       error_message: null,

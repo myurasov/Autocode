@@ -239,6 +239,36 @@ describe("autocode fallback defaults", () => {
     expect((await table()).length).toBe(2)
   })
 
+  // 1.8.4: Cursor's models have Autocode's tools with one OpenCode plugin,
+  // and not with the other
+  test("Cursor is proposed where its models have Autocode's tools, as the machine's plugin said; else the proposal says why not", async () => {
+    const was = LISTS["two:1"]!
+    LISTS["two:1"] = [...was, { id: "cursor/qwen3-coder", efforts: [] }]
+    const of = async () => {
+      const out = await cli(["fallback", "defaults", "--json"])
+      expect(out.code, out.stderr).toBe(0)
+      const { proposed, none } = JSON.parse(out.stdout)
+      return [...proposed, ...none].find(
+        (p: any) => p.model === "local/qwen3-coder",
+      )
+    }
+    try {
+      expect(await of()).toEqual({
+        model: "local/qwen3-coder",
+        why: "toolless",
+      })
+      await report(t, "two:1", [
+        { type: "provider.tools", providers: ["cursor"] },
+      ])
+      expect(await of()).toMatchObject({
+        substitute: "cursor/qwen3-coder",
+        why: "same",
+      })
+    } finally {
+      LISTS["two:1"] = was
+    }
+  })
+
   test("a wrong use says the use", async () => {
     const out = await cli(["fallback", "defaults", "extra"])
     expect(out.code).toBe(2)

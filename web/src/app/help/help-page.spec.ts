@@ -808,7 +808,11 @@ describe('HelpPage', () => {
       'or with --always EFFORT to name the effort that every agent gets ' +
         'there',
       "A substitute on a provider where a session has none of Autocode's " +
-        'tools (cursor) is set with a warning, and the table marks it',
+        'tools is set with a warning, and the table marks it',
+      // 1.8.4 (the owner, 2026-12-30): it is the OpenCode plugin's doing
+      'That is so for cursor with the OpenCode plugin ' +
+        '@stablekernel/opencode-cursor, and not with ' +
+        'cursor-opencode-provider: Autocode finds out in each open folder.',
     ])
       expect(section(page, 'retries'), part).toContain(part);
     // 1.6.13 (the owner, 2026-12-26: "yes"): a run and its commands

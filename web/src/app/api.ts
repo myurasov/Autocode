@@ -132,6 +132,8 @@ export interface Fallback {
   // 1.6.0: the substitute is on a provider where a session has none of
   // Autocode's tools
   toolless?: boolean;
+  // 1.8.4: only on these machines
+  toolless_on?: string[];
   down: { since: string; by: string; machines?: string[] } | null;
   agents: number;
   away: number;

@@ -124,6 +124,9 @@ export function propose(input: {
   inUse: Record<string, string[]>
   // what OpenCode offers on each machine that answered
   offered: Record<string, Offered[]>
+  // the providers without Autocode's tools on each of them (1.8.4), as its
+  // server says; a machine that is not here: those of TOOLLESS_PROVIDERS
+  without?: Record<string, string[]>
   // the table's rows: a model and its substitute
   rows: Record<string, string>
 }): Proposal[] {
@@ -167,7 +170,13 @@ export function propose(input: {
     }
     // 1.6.0: a model on a provider where a session has none of
     // Autocode's tools is no substitute for an agent
-    const usable = related.filter((o) => !toolless(o.id))
+    // (1.8.4: on one of the machines of the model's agents)
+    const usable = related.filter(
+      (o) =>
+        !(input.inUse[model] ?? []).some((m) =>
+          toolless(o.id, input.without?.[m]),
+        ),
+    )
     if (!usable.length) {
       out.push({ model, substitute: null, why: "toolless" })
       continue

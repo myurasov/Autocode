@@ -47,11 +47,11 @@ import {
   parseDuration,
   resolveSettings,
   shiftEffort,
-  toolless,
   toollessWarning,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
+import { machinesWithout } from "./provider-tools.ts"
 import { NO_ROUTE, retryable, said } from "./retries.ts"
 import type { SettingsStore } from "./settings-store.ts"
 
@@ -77,6 +77,8 @@ export interface FallbackView {
   always?: string
   // 1.6.0: the substitute is on a provider without Autocode's tools
   toolless?: true
+  // the machines where that is so, when it is not so on all (1.8.4)
+  toolless_on?: string[]
   // by the owner: for the whole server. By Autocode (1.6.0): on those
   // machines, since the earliest of their marks
   down: { since: string; by: string; machines?: string[] } | null
@@ -179,6 +181,16 @@ function knows(version: string | null | undefined): boolean {
   if (!m) return false
   const [major, minor] = [Number(m[1]), Number(m[2])]
   return major > 1 || (major === 1 && minor >= 5)
+}
+
+// A substitute whose sessions have none of Autocode's tools (1.6.0), and on
+// which machines when only on some (1.8.4).
+function withoutTools(at: { all: boolean; on: string[] }): {
+  toolless?: true
+  toolless_on?: string[]
+} {
+  if (at.all) return { toolless: true }
+  return at.on.length ? { toolless: true, toolless_on: at.on } : {}
 }
 
 export class Fallbacks {
@@ -367,12 +379,12 @@ export class Fallbacks {
     return (
       this.db.query("SELECT * FROM fallbacks ORDER BY model").all() as Row[]
     ).map((r) => ({
+      ...withoutTools(machinesWithout(this.db, r.substitute)),
       model: r.model,
       substitute: r.substitute,
       shift: r.shift,
       effort: r.effort,
       ...(r.always ? { always: r.always } : {}),
-      ...(toolless(r.substitute) ? { toolless: true as const } : {}),
       down: this.down(r),
       agents: count("model", r.model),
       away: count("home_model", r.model),
@@ -502,7 +514,11 @@ export class Fallbacks {
       data: { model, substitute, shift, effort, ...(always ? { always } : {}) },
     })
     // 1.6.0: set all the same, and said: an agent there cannot act
-    return toolless(substitute) ? { warning: toollessWarning(substitute) } : {}
+    // (1.8.4: on the machines where it cannot)
+    const { toolless, toolless_on } = withoutTools(
+      machinesWithout(this.db, substitute),
+    )
+    return toolless ? { warning: toollessWarning(substitute, toolless_on) } : {}
   }
 
   /*
