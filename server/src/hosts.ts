@@ -263,8 +263,10 @@ export class Hosts {
     result: any,
     error: string | null,
   ) => void = () => {}
-  // A session's turn ended (registered or not; its forms are gone).
-  onSessionTurnEnded: (session: string) => void = () => {}
+  // A session's turn ended (registered or not; its forms are gone). `left`
+  // (1.8.2): how many of its Subagents still work; null: not known, as only
+  // a turn that succeeded says it.
+  onSessionTurnEnded: (session: string, left: number | null) => void = () => {}
   // The plugin paused OpenCode automations of an agent's session (1.4.0).
   onAutomations: (
     session: string,
@@ -1093,7 +1095,10 @@ export class Hosts {
           .run(this.now(), outcome, error, failed, session)
     if (!res.changes) return
     try {
-      this.onSessionTurnEnded(session)
+      this.onSessionTurnEnded(
+        session,
+        outcome === "succeeded" ? background : null,
+      )
     } catch {}
     const agent = (
       this.db

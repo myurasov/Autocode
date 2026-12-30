@@ -375,6 +375,36 @@ describe("autocode_me jobs, run and finish", () => {
       ["POST /v1/me/finish", { result: "five lines" }],
     ])
   })
+
+  // 1.8.2 (the owner, 2026-12-29: "2 yes"): a run says that it failed
+  test("finish with failed: said to the server, and in the answer", async () => {
+    const { failed } = ME_TOOL.input.properties as any
+    expect(failed.type).toBe("boolean")
+    expect(failed.description).toContain("could not do its work")
+    expect(ME_TOOL.description).toContain(
+      "failed: true if it could not do its work",
+    )
+    const calls: any[] = []
+    const c = call({ "POST /v1/me/finish": { finished: "mail:x" } }, calls)
+    const finish = (more: unknown) =>
+      runMe({ action: "finish", result: "no access", ...(more as any) }, c)
+    expect(await finish({ failed: true })).toBe(
+      "Finished run mail:x as failed; the result is on its way. End your " +
+        "turn now, with no further tool call: a session that works on is " +
+        "stopped.",
+    )
+    expect(await finish({ failed: false })).toStartWith("Finished run mail:x;")
+    // (a model's word for it goes to the server, which refuses it)
+    await finish({ failed: "true" })
+    expect(calls.map(([, b]) => b)).toEqual([
+      { result: "no access", failed: true },
+      { result: "no access" },
+      { result: "no access", failed: "true" },
+    ])
+    expect(await runMe({ action: "finish", failed: true }, c)).toBe(
+      "error: finish needs your result",
+    )
+  })
 })
 
 // The owner, 2026-11-09 (rc2): agents set jobs of their own.
@@ -871,7 +901,11 @@ describe("the guide's jobs part", () => {
       "Runs of one job work in the same folder at the same time",
       "`opencode_agent`, `keep_session`, `max_runs`, `description`",
       "autocode_me action=finish result=",
-      "its last reply is the result",
+      "its last reply is the result, and the run a success.",
+      // 1.8.2: a run says itself that it failed, and when
+      "Then `autocode_me action=finish failed=true result=WHY`, the reason " +
+        "in the first line",
+      '"Failed" in the result alone counts as a success.',
       "time limit",
       "`run_usd`",
     ])

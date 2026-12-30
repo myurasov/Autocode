@@ -1609,6 +1609,15 @@ autocode job set daily-report --host HOST --model MODEL \
         after it.
       </li>
       <li>
+        A run that could not do its work says so with
+        <code>autocode_me action=finish failed=true result=WHY</code>: it
+        counts as failed, in a batch too, and whoever it reports to gets its
+        words. You get an alert only when that is you, or when no agent that
+        it reports to is registered. Its session is kept like that of any
+        failed run: its Subagents are stopped, and a command that it left in
+        the background runs on until the session is deleted.
+      </li>
+      <li>
         A run knows what it spent as it goes: its first prompt names its cap,
         it is told at 25, 50, 75 and 90% of it (without a cap at $5 and at
         each doubling), and the last line of every prompt has the number.

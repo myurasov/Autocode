@@ -1013,6 +1013,61 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
   },
 
   /*
+   * A run says itself that it failed (1.8.2; the owner, 2026-12-29: "2
+   * yes"): of two runs of a job, one is sent to a file that is not there: it
+   * ends as failed. The other finds a file that does not pass the check: its
+   * work is done, so it succeeds. The job's prompt says nothing of failing;
+   * what a run knows of it comes from Autocode.
+   */
+  async runfails(ctx) {
+    const name = jobName(ctx)
+    await ac("PUT", `/v1/jobs/${name}`, {
+      host: await hostIn(ctx.dir),
+      description: "Checks a CSV file",
+      model: ctx.m.model,
+      ...(ctx.m.variant ? { variant: ctx.m.variant } : {}),
+      prompt:
+        "Below is the name of a CSV file in this folder. Check whether it " +
+        "has exactly 7 lines (with `wc -l`), and report the answer. Do not " +
+        "create or change any file.",
+      trigger: "fire-only",
+      timeout: "20m",
+      max_runs: 2,
+      to: "owner",
+      // kept for the transcripts; removed with the scratch folder
+      delete_session: false,
+    })
+    writeFileSync(file(ctx, "short.csv"), "a\nb\nc\nd\n")
+    try {
+      const start = async (text: string): Promise<string> =>
+        (await ac("POST", `/v1/jobs/${name}/run`, { text })).run.id
+      const bad = await start("short.csv")
+      const gone = await start("measurements.csv")
+      const all = await until(
+        async () => {
+          const runs = (await ac("GET", `/v1/runs?job=${name}`)).runs as any[]
+          return runs.length === 2 && runs.every((r) => r.ended)
+            ? runs
+            : undefined
+        },
+        turnMs * 2,
+        "both runs to end",
+      )
+      const of = (id: string) => all.find((r) => r.id === id)
+      const told = (r: any) =>
+        `${r.state}: ${r.reason ?? ""} ${JSON.stringify(r.result)}`
+      if (of(bad).state !== "succeeded" || !/\b4\b/.test(of(bad).result))
+        return `the check that found 4 lines: ${told(of(bad))}`
+      if (!String(of(gone).reason).startsWith("it says so: "))
+        return `the run without its file: ${told(of(gone))}`
+      return null
+    } finally {
+      await keepRuns(ctx, name)
+      await ac("DELETE", `/v1/jobs/${name}`).catch(() => {})
+    }
+  },
+
+  /*
    * Asks answered by a job's run (the owner, 2026-11-09: "including
    * approving/answering/permitting with jobs"): an asker's question,
    * permission prompt and approval go to job:<name>; each starts a run of the

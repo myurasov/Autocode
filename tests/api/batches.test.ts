@@ -400,12 +400,26 @@ describe("a batch's ceiling", () => {
     // 14 spent, nothing works, the next does not fit: over
     expect(await show(id)).toMatchObject({
       state: "stopped",
-      reason: "its ceiling of $16.00 is reached ($14.00 spent)",
+      // (1.8.2: through 1.8.1 "is reached", with $2.00 of it left)
+      reason:
+        "its ceiling of $16.00 has no room for another run of up to $5.00 " +
+        "($14.00 spent)",
       over: 4,
       not_started: 2,
     })
     expect(told.length).toBe(1)
     expect(told[0]).toContain("2 were not started: its ceiling of $16.00")
+  })
+
+  test("all of it spent: it is reached, for a job with a cap too", async () => {
+    const id = (await start(texts(3), { usd: 5 })).body.batch.id
+    await passes(3)
+    await spend(await runOf(id, 1), 5)
+    await ends(id, 1)
+    await passes(3)
+    expect((await show(id)).reason).toBe(
+      "its ceiling of $5.00 is reached ($5.00 spent)",
+    )
   })
 
   test("raised while it waits, it goes on; less than one run's cap is refused", async () => {

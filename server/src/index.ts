@@ -322,9 +322,9 @@ export async function startServer(
     if (body?.pending && typeof body.pending === "object")
       asks.stillPending(heldBy(host, body.pending))
   }
-  hosts.onSessionTurnEnded = (session) => {
+  hosts.onSessionTurnEnded = (session, left) => {
     asks.turnEnded(session)
-    jobs.sessionTurnEnded(session)
+    jobs.sessionTurnEnded(session, left)
     // 1.6.5: nothing is on its way into a turn that ended
     messages.turnOver(session)
   }
@@ -1226,13 +1226,17 @@ export async function startServer(
           body: text,
         })
       const agentParts = parts.filter((x) => x && x !== "owner")
-      if (!agentParts.length) return
+      let told = 0
+      if (!agentParts.length) return told
       for (const id of db
         .query("SELECT id FROM agents ORDER BY id")
         .all()
         .map((r: any) => r.id as string))
-        if (id !== but && agentParts.some((p) => matchesPattern([p], id)))
+        if (id !== but && agentParts.some((p) => matchesPattern([p], id))) {
           messages.notice(id, subject, text)
+          told++
+        }
+      return told
     },
     alert: (title, body) => inbox.open("alert", { title, body }),
     spent: (agent) => costs.runCost(agent),
@@ -2382,7 +2386,7 @@ export async function startServer(
       method: "POST",
       path: "/v1/me/finish",
       access: ["session"],
-      summary: "a run ends with its result {result}",
+      summary: "a run ends with its result {result, failed}",
       handler: async ({ caller, body }) =>
         jobs.finish(me(caller), await body()),
     },

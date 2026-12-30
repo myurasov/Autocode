@@ -27,6 +27,7 @@ import {
   readySession,
   settingsTold,
 } from "../helpers/autocode.ts"
+import { dockerExec } from "../helpers/docker.ts"
 import { nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
@@ -200,6 +201,191 @@ describe("jobs across machines", () => {
       async () => !(await oc.getSession(done.session).catch(() => undefined)),
       { timeoutMs: 60_000, intervalMs: 1000, what: "the session removed" },
     )
+  }, 300_000)
+
+  /*
+   * 1.8.2 (the owner, 2026-12-29: "2 yes"): a run that could not do its work
+   * says so. Through 1.8.1 it counted as succeeded.
+   */
+  test("a run says itself that it failed: it is failed, its starter reads why, its session stays, and nobody is alerted", async () => {
+    const name = `${job}-says`
+    const why = `no access to ${run}`
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Fetch the word ${run}.`,
+      trigger: "fire-only",
+    })
+    const fake = new FakeModel(nodes.at(-1)!)
+    await fake.script(
+      [
+        {
+          match: `Fetch the word ${run}.`,
+          tool_calls: [
+            {
+              name: "autocode_me",
+              arguments: {
+                action: "finish",
+                failed: true,
+                result: `${why}\nI tried twice.`,
+              },
+            },
+          ],
+        },
+        { match: "Finished run", reply: "done" },
+      ],
+      true,
+    )
+    const started = await callTool(starter.oc, starter.session, "autocode_me", {
+      action: "run",
+      job: name,
+    })
+    const id = /Started run (\S+);/.exec(started)![1]!
+    const failed = await runOf(name, "failed")
+    expect(failed).toMatchObject({
+      id,
+      reason: `it says so: ${why}`,
+      result: `${why}\nI tried twice.`,
+      session_kept: true,
+    })
+    await until(
+      async () =>
+        (await seen(starter.node, starter.session)).includes(
+          `[autocode] run ${id} failed`,
+        ),
+      { timeoutMs: 60_000, intervalMs: 1000, what: "the notice" },
+    )
+    expect(await seen(starter.node, starter.session)).toContain(
+      "It says itself that it failed.",
+    )
+    // its session stays when its last turn is over, and its agent is gone
+    const oc = new OpenCode(nodes.at(-1)!)
+    await idle(oc, failed.session)
+    expect(await oc.getSession(failed.session)).toBeTruthy()
+    expect(
+      (await admin("GET", "/v1/agents")).agents.map((a: any) => a.id),
+    ).not.toContain(id)
+    expect(
+      (await admin("GET", "/v1/inbox?all=1")).items.filter((i: any) =>
+        String(i.title).includes(id),
+      ),
+    ).toEqual([])
+    await admin("DELETE", `/v1/runs/${enc(id)}/session`)
+  }, 300_000)
+
+  /*
+   * The review of 1.8.2: such a run's session is kept, so a Subagent that it
+   * left at work would go on, counted for nobody. It is stopped with the
+   * run's last turn, and so is the turn that its end starts.
+   */
+  test("a run says that it failed while its Subagent works: the Subagent is stopped, and its session stays", async () => {
+    const name = `${job}-sayssub`
+    const mark = `SAYSSUB-${run}`
+    const file = `/tmp/says-failed-${run}`
+    const there = async (which: string) =>
+      (await dockerExec(nodes.at(-1)!, ["test", "-e", `${file}-${which}`]))
+        .code === 0
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Delegate and give up ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+    })
+    await new FakeModel(nodes.at(-1)!).script(
+      [
+        // the turn that the Subagent's end starts: it would run on
+        { match: SUBAGENT_RESULT, hang: true },
+        { match: "Finished run", reply: `gave up ${run}` },
+        {
+          match: `up-42-${run}`,
+          tool_calls: [
+            {
+              name: "autocode_me",
+              arguments: {
+                action: "finish",
+                failed: true,
+                result: `no way to ${run}`,
+              },
+            },
+          ],
+        },
+        {
+          match: "is working in the background",
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                // (what it prints is in no request before its end)
+                command:
+                  `until test -e ${file}-started; do sleep 0.2; done; ` +
+                  `echo up-$((40 + 2))-${run}`,
+                description: "w",
+              },
+            },
+          ],
+        },
+        {
+          match: `${mark} helper work`,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                command: `touch ${file}-started; sleep 20; touch ${file}-done`,
+                description: "w",
+              },
+            },
+          ],
+        },
+        { match: `${mark} helper work`, reply: "helper done" },
+        {
+          match: `Delegate and give up ${run}.`,
+          tool_calls: [
+            {
+              name: "subagent",
+              arguments: {
+                agent: "general",
+                description: "helper",
+                prompt: `${mark} helper work`,
+              },
+            },
+          ],
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const failed = await runOf(name, "failed")
+    expect(failed.reason).toBe(`it says so: no way to ${run}`)
+    expect(await there("started")).toBe(true)
+    const stopped = await until(
+      async () =>
+        (
+          (await admin("GET", "/v1/history?kind=run.stopped")).history as any[]
+        ).find((h) => h.data.id === failed.id && h.data.why === "subagents"),
+      { timeoutMs: 60_000, intervalMs: 500, what: "the Subagent's stop" },
+    )
+    expect(stopped.data.after).toBeLessThan(10_000)
+    // past the Subagent's 20 s: it was stopped before it wrote
+    await Bun.sleep(25_000)
+    expect(await there("done")).toBe(false)
+    const oc = new OpenCode(nodes.at(-1)!)
+    const busy = (s: any) => !!s?.time?.busy && !(s.time.idle >= s.time.busy)
+    const sub = (
+      await oc.api("GET", `/api/session?parentID=${failed.session}`)
+    )[0]
+    expect(busy(await oc.getSession(sub.id))).toBe(false)
+    const own = await oc.getSession(failed.session)
+    expect(own).toBeTruthy()
+    expect(busy(own)).toBe(false)
+    // the owner has the run's one alert, and none of the stop
+    const titles = (await admin("GET", "/v1/inbox?all=1")).items
+      .map((i: any) => String(i.title))
+      .filter((x: string) => x.includes(failed.id))
+    expect(titles).toEqual([
+      `Run ${failed.id} failed: it says so: no way to ${run}`,
+    ])
+    await admin("DELETE", `/v1/runs/${enc(failed.id)}/session`)
   }, 300_000)
 
   test("the owner starts a run; it ends with its last reply, which goes to the owner", async () => {

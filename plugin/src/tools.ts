@@ -64,6 +64,7 @@ export interface MeInput {
   running?: boolean
   n?: number
   result?: string
+  failed?: boolean
   id?: string
   description?: string
   pattern?: string
@@ -99,7 +100,7 @@ export const ME_TOOL = {
     "you started, or one of a job of yours; text: why): it ends at once, " +
     "with no result; of a batch: what has not started never does, running: " +
     "also what works; finish (result: a run of " +
-    "a job ends with it), job_set (job, model, prompt, trigger, run_usd; " +
+    "a job ends with it; failed: true if it could not do its work), job_set (job, model, prompt, trigger, run_usd; " +
     "optional host, to, timeout, variant, opencode_agent, keep_session, " +
     "max_runs, description: set a job of your own, <your ID>:<job>; of " +
     "one that exists only what you give changes; the owner may " +
@@ -240,7 +241,14 @@ export const ME_TOOL = {
       },
       result: {
         type: "string",
-        description: "finish: your run's result, for whom it goes to",
+        description:
+          "finish: your run's result, for whom it goes to; with failed, why",
+      },
+      failed: {
+        type: "boolean",
+        description:
+          "finish: true when the run could not do its work (no access, a " +
+          "missing tool or input); work done with a bad outcome is no failure",
       },
       id: {
         type: "string",
@@ -820,9 +828,12 @@ export async function runMe(
       if (!input.result) return "error: finish needs your result"
       const res = await call("POST", "/v1/me/finish", {
         result: input.result,
+        // (as it is given: one that is no boolean is refused, not a success)
+        ...(input.failed ? { failed: input.failed } : {}),
       })
       return (
-        `Finished run ${res.finished}; the result is on its way. End ` +
+        `Finished run ${res.finished}${input.failed ? " as failed" : ""}; ` +
+        "the result is on its way. End " +
         "your turn now, with no further tool call: a session that works " +
         "on is stopped."
       )

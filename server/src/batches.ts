@@ -14,7 +14,8 @@ import {
   onlyFields,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
-import type { Jobs } from "./jobs.ts"
+import { type Jobs, SAYS_SO } from "./jobs.ts"
+import { clip } from "./quote.ts"
 
 const MAX_TEXTS = 1000
 // a run's added text, as a run started by itself takes it
@@ -43,7 +44,7 @@ const cut = (text: string, most: number) => {
   // (one line, and nothing that a terminal would act on)
   // biome-ignore lint/suspicious/noControlCharactersInRegex: those go
   const line = text.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim()
-  return line.length > most ? `${line.slice(0, most - 1)}…` : line
+  return clip(line, most)
 }
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
 /*
@@ -57,6 +58,10 @@ const failedLine = (reason: string, said: string) => {
   const text = cut(said, FAILED_SHOWN - head.length - 2)
   return `${head}\`${text.replace(/`/g, "'").replace(/\|/g, "/")}\``
 }
+
+// What a run said of its own failure, without Autocode's words before it.
+const unsaid = (reason: string) =>
+  reason.startsWith(SAYS_SO) ? reason.slice(SAYS_SO.length) : reason
 
 export interface BatchesDeps {
   db: Database
@@ -169,14 +174,17 @@ export class Batches {
   /*
    * A run that called finish works until that turn is over: the step that
    * called it is not in the money yet. Once it counted as over it stays so
-   * (`over`), whatever turn starts in its session later.
+   * (`over`), whatever turn starts in its session later. The same holds for
+   * one that called it with failed=true (1.8.2), known by its reason: a run
+   * that failed otherwise is over at once.
    */
   private items(batch: string): Item[] {
     return this.db
       .query(
-        `SELECT *, CASE WHEN open AND ended = 'succeeded' THEN 'running'
-             ELSE ended END AS state
-         FROM (SELECT b.n, b.run_id, b.dropped, b.told, b.over, r.ended_at,
+        `SELECT *, CASE WHEN open AND (ended = 'succeeded' OR says)
+             THEN 'running' ELSE ended END AS state
+         FROM (SELECT b.n, COALESCE(r.state = 'failed'
+             AND substr(r.reason, 1, length(?3)) = ?3, 0) AS says, b.run_id, b.dropped, b.told, b.over, r.ended_at,
            r.state AS ended, COALESCE(r.turn_open = 1 AND r.ended_at > ?2
              AND b.over = 0, 0) AS open,
            COALESCE((SELECT SUM(c.usd) FROM run_costs c
@@ -184,7 +192,7 @@ export class Batches {
          FROM batch_runs b LEFT JOIN runs r ON r.id = b.run_id
          WHERE b.batch = ?1) ORDER BY n`,
       )
-      .all(batch, this.d.now() - LAST_TURN_MS) as Item[]
+      .all(batch, this.d.now() - LAST_TURN_MS, SAYS_SO) as Item[]
   }
 
   private sums(items: Item[]): Sums {
@@ -341,13 +349,14 @@ export class Batches {
       cost: r.spent as number,
       text: cut(r.text, TEXT_SHOWN),
       // the outcome in a line: why it is over (1.8.1: with what OpenCode
-      // said of a failed turn), else what it said first
+      // said of a failed turn), else what it said first (1.8.2: also of
+      // one that says itself that it failed; its state is beside it)
       line:
         r.state === "failed" && r.said
           ? failedLine(r.reason ?? "failed", r.said)
           : cut(
               r.state === "failed" || r.state === "cancelled"
-                ? (r.reason ?? "")
+                ? unsaid(r.reason ?? "")
                 : r.state === "succeeded"
                   ? String(r.result ?? "").split("\n")[0]!
                   : "",
@@ -658,6 +667,19 @@ export class Batches {
     return spent >= b.usd ? `its ceiling of ${usd(b.usd)} is reached` : null
   }
 
+  // Why it ends at its ceiling. (1.8.2: through 1.8.1 it "is reached", also
+  // with money left that the next run's cap does not fit in.)
+  private noRoom(b: any, spent: number): string {
+    const cap = this.d.jobs.row(b.job)?.run_usd ?? 0
+    return (
+      `its ceiling of ${usd(b.usd)} ` +
+      (cap && spent < b.usd
+        ? `has no room for another run of up to ${usd(cap)}`
+        : "is reached") +
+      ` (${usd(spent)} spent)`
+    )
+  }
+
   private paused(agent: string): string {
     return (
       (
@@ -723,11 +745,7 @@ export class Batches {
         this.startNext(b, items)
         return this.steps(b, items, sums)
       }
-      if (next.ceiling)
-        this.stop(
-          b,
-          `its ceiling of ${usd(b.usd)} is reached (${usd(sums.spent)} spent)`,
-        )
+      if (next.ceiling) this.stop(b, this.noRoom(b, sums.spent))
     }
     if (!sums.working && (b.stopped || !sums.waiting))
       return this.end(b, this.items(b.id), null)
@@ -822,7 +840,8 @@ export class Batches {
     )
   }
 
-  // Five failed runs in a row, and none that succeeded between them.
+  // Five failed runs in a row, and none that succeeded between them. (One
+  // that says it failed counts once its last turn is over.)
   private holds(b: any, items: Item[], sums: Sums): boolean {
     if (b.state === "held") return false
     let failed = 0
@@ -830,11 +849,14 @@ export class Batches {
       .filter((i) => i.ended_at && i.ended_at > (b.go_on_at ?? 0))
       .sort((x, y) => y.ended_at! - x.ended_at! || y.n - x.n)) {
       if (i.ended === "succeeded") break
-      if (i.ended === "failed") failed += 1
+      if (i.state === "failed") failed += 1
     }
     if (failed < FAILS) return false
     // those that no notice had yet, else the last ones
-    const lines = this.lines(b.id).filter((l) => l.state === "failed")
+    const over = new Set(
+      items.filter((i) => i.state === "failed").map((i) => i.n),
+    )
+    const lines = this.lines(b.id).filter((l) => over.has(l.n))
     const all = lines.some((l) => !l.told)
       ? lines.filter((l) => !l.told)
       : lines.slice(-FAILS)
@@ -965,6 +987,12 @@ export class Batches {
       .run(this.d.now(), b.id)
     b.state = "over"
     b.ended_at = this.d.now()
+    // (no pass looks at them any more: 1.8.2, the review)
+    this.db
+      .query(
+        "UPDATE batch_runs SET over = 1 WHERE batch = ? AND run_id IS NOT NULL",
+      )
+      .run(b.id)
     const { waiting: _, working: __, ...data } = sums
     this.d.history.record("batch.ended", {
       data: { id: b.id, job: b.job, ...data },

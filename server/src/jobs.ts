@@ -15,7 +15,8 @@
  * destination as a message (the inbox for the owner); then the agent is
  * unregistered and, with delete_session, its session removed once its last
  * turn ends. A run past its time limit or run_usd, or whose turn failed and
- * is not retried, fails: the destination is told, the owner gets an alert,
+ * is not retried, fails: the destination is told, the owner gets an alert
+ * (not for one that says itself that it failed: 1.8.2, saysFailed),
  * the session is kept for agent.run_keep_failed (a day; 1.6.7) and then
  * deleted. A run waits for its host (an unloaded folder is loaded again) up
  * to its time limit.
@@ -47,7 +48,7 @@ import {
 import { promptId } from "./delivery.ts"
 import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
-import { quote } from "./quote.ts"
+import { clip, quote } from "./quote.ts"
 import { said } from "./retries.ts"
 import { DEFAULT_TIMEOUT } from "./run-time.ts"
 
@@ -68,6 +69,11 @@ const STOP_AGAIN_MAX = 3_600_000
 // a turn that was only found at work in an ended run's session is stopped
 // this much later: the word of what started it may come behind (1.6.9)
 const FOUND_WAIT = 5000
+
+// How the reason begins of a run that ended itself as failed (1.8.2). No
+// other reason does: a batch tells such a run by it (batches.ts).
+export const SAYS_SO = "it says so: "
+const SAID_SHOWN = 120
 
 // A run's states once it is over, as SQL has them (skipped: it never was).
 const ENDED = "('succeeded', 'failed', 'cancelled')"
@@ -123,8 +129,14 @@ export interface JobsDeps {
   // a session is at work though its turn's start was not heard
   atWork: (session: string) => void
   // a message from autocode to an agent, or an inbox item for the owner;
-  // `but`: who of them is not told (the owner or an agent: it did it)
-  tell: (to: string, subject: string, text: string, but?: string | null) => void
+  // `but`: who of them is not told (the owner or an agent: it did it);
+  // to how many agents it went
+  tell: (
+    to: string,
+    subject: string,
+    text: string,
+    but?: string | null,
+  ) => number
   alert: (title: string, body: string) => void
   // the run's spend so far, all its days
   spent: (agent: string) => number
@@ -1099,6 +1111,12 @@ export class Jobs {
           ? `result>. ${this.inBatch(run, who)}`
           : `result>; the result goes to ` +
             `${dest === "owner" ? "the owner" : dest}.`) +
+        // 1.8.2: "failed" in a result alone was a success for Autocode (an
+        // older plugin's tool has no such field)
+        (this.canSayFailed(run, job)
+          ? " If you could not do the work, add failed=true and say why in " +
+            "the result; work done with a bad outcome is no failure."
+          : "") +
         // 1.6.13: it learned of its cap when it was stopped
         (cap
           ? ` This run may spend $${cap.toFixed(2)} (run_usd): past that it ` +
@@ -1112,6 +1130,13 @@ export class Jobs {
         "as the time runs out.",
     )
     return parts.join("\n\n")
+  }
+
+  private canSayFailed(run: any, job: any): boolean {
+    const host = this.db
+      .query("SELECT plugin_version AS plugin FROM hosts WHERE id = ?")
+      .get(this.hostOf(run, job) ?? "") as { plugin: string | null } | null
+    return pluginSince(host?.plugin, "1.8.2")
   }
 
   // What a run of a batch is told of it (1.8.0).
@@ -1588,14 +1613,14 @@ export class Jobs {
 
   // A turn of a session ended; when it was an ended run's last turn, the
   // session is removed (delete_session) or handed back.
-  sessionTurnEnded(session: string) {
+  sessionTurnEnded(session: string, left: number | null = null) {
     const run = this.db
       .query(
         "SELECT * FROM runs WHERE session_id = ? " +
           "AND (remove_pending = 1 OR turn_open = 1)",
       )
       .get(session) as any
-    if (run) this.lastTurnEnded(run)
+    if (run) this.lastTurnEnded(run, false, left)
   }
 
   /*
@@ -1695,7 +1720,7 @@ export class Jobs {
     // its session is gone, or its host's record is (a host forgotten long
     // after it went offline): nothing is left to stop
     if (!s || s.deleted_at || !s.host) return this.lastTurnEnded(run, true)
-    if (!s.busy) return this.lastTurnEnded(run)
+    if (!s.busy) return this.lastTurnEnded(run, false, null)
     if (!s.online) {
       // the time to the next try counts from the host's return
       if (run.stop_tries > 0 && now - (run.stop_tried_at ?? 0) >= 10_000)
@@ -1861,9 +1886,10 @@ export class Jobs {
    * removed when that was owed (delete_session); one that stays is the
    * plugin's no longer: it is told of the un-registration now (unless the
    * session is an agent's again). `gone`: the session was deleted, so
-   * there is nothing to remove or tell.
+   * there is nothing to remove or tell. `left`: how many of its Subagents
+   * still work (null: not known).
    */
-  private lastTurnEnded(run: any, gone = false) {
+  private lastTurnEnded(run: any, gone = false, left: number | null = 0) {
     this.found.delete(run.id)
     this.db
       .query(
@@ -1885,18 +1911,48 @@ export class Jobs {
       return
     }
     const host = this.hostOf(run, this.row(run.job))
-    if (host && run.session_id && !this.d.agentOf(run.session_id))
+    if (host && run.session_id && !this.d.agentOf(run.session_id)) {
+      this.stopLeft(run, host, left)
       this.d.enqueue(host, "registration", {
         session: run.session_id,
         agent: null,
       })
+    }
+  }
+
+  /*
+   * What a run that said it failed leaves at work (1.8.2, the review). After
+   * a finish that succeeds they go with the session; this one is kept, and
+   * its Subagents worked on, counted for nobody. The plugin's interrupt
+   * stops them first. (Not when the run's session was stopped already: that
+   * stopped them too. One that somebody typed in has no last turn any more,
+   * and an interrupt still on its way is taken back: turnStartedIn.)
+   */
+  private stopLeft(run: any, host: string, left: number | null) {
+    if (left === 0 || run.stopped_at) return
+    if (run.state !== "failed" || !run.reason?.startsWith(SAYS_SO)) return
+    this.d.enqueue(host, "interrupt", { session: run.session_id }, STOP_AGAIN)
+    if (!left) return
+    // (stopped_at: the turn that their end starts is told to nobody)
+    const now = this.d.now()
+    this.db
+      .query("UPDATE runs SET stopped_at = ?, cost = ? WHERE id = ?")
+      .run(now, this.d.spent(run.id), run.id)
+    this.d.history.record("run.stopped", {
+      data: {
+        id: run.id,
+        job: run.job,
+        after: now - (run.ended_at ?? now),
+        why: "subagents",
+      },
+    })
   }
 
   // autocode_me finish.
   finish(agent: string, body: any) {
     if (!body || typeof body !== "object")
       throw new AutocodeError("bad_request", "the body must be an object")
-    onlyFields(body, ["result"])
+    onlyFields(body, ["result", "failed"])
     const run = this.db
       .query("SELECT * FROM runs WHERE id = ? AND state = 'running'")
       .get(agent) as any
@@ -1908,20 +1964,27 @@ export class Jobs {
       )
     if (typeof body.result !== "string" || !body.result.trim())
       throw new AutocodeError("bad_request", "finish needs a result")
+    if (body.failed !== undefined && typeof body.failed !== "boolean")
+      throw new AutocodeError("bad_request", "failed is true or false")
     // it ends inside the step that called finish
-    this.succeed(run, body.result, true)
-    return { finished: run.id }
+    if (body.failed) this.saysFailed(run, body.result)
+    else this.succeed(run, body.result, true)
+    return { finished: run.id, state: body.failed ? "failed" : "succeeded" }
+  }
+
+  // finish is called inside a turn: the session is at work, also when that
+  // turn's start was not heard (1.6.6, the review: such a run had no last
+  // turn, and a kept session was watched by nothing).
+  private inTurn(run: any) {
+    if (!run.session_id) return
+    try {
+      this.d.atWork(run.session_id)
+    } catch {}
   }
 
   private succeed(run: any, result: string, inStep = false) {
     const job = this.row(run.job)
-    // finish is called inside a turn: the session is at work, also when
-    // that turn's start was not heard (1.6.6, the review: such a run had
-    // no last turn, and a kept session was watched by nothing)
-    if (inStep && run.session_id)
-      try {
-        this.d.atWork(run.session_id)
-      } catch {}
+    if (inStep) this.inTurn(run)
     // the whole result stays in the run; the message is cut
     const whole = result.slice(0, 1_000_000)
     // what it spent up to here. A run that ends with finish ends inside
@@ -1947,14 +2010,113 @@ export class Jobs {
         // with what the run cost (1.2.2; the owner, 2026-11-29): an agent
         // had no other way to read it
         `result of run ${run.id} (${said})`,
-        whole.slice(0, MAX_RESULT) +
-          (whole.length > MAX_RESULT
-            ? "\n\n(cut; the whole result is in the run: autocode job runs " +
-              `${run.job} --json, or the Jobs page)`
-            : ""),
+        this.cutResult(run, whole),
       )
     } catch {}
     this.end(run, this.deletes(run, job))
+  }
+
+  // A result as a message has it.
+  private cutResult(run: any, whole: string): string {
+    return (
+      whole.slice(0, MAX_RESULT) +
+      (whole.length > MAX_RESULT
+        ? "\n\n(cut; the whole result is in the run: autocode job runs " +
+          `${run.job} --json, or the Jobs page)`
+        : "")
+    )
+  }
+
+  /*
+   * A run ended itself as failed (1.8.2; the owner, 2026-12-29: "2 yes"):
+   * it could not do its work. Through 1.8.1 such a run was a success, so a
+   * batch neither held nor told of it. It ends as finish does, inside its
+   * step, and its session is kept as a failed run's. Nothing broke: whoever
+   * the run reports to reads why, and nobody else is alerted. The owner is
+   * when no such agent is registered.
+   */
+  private saysFailed(run: any, result: string) {
+    const job = this.row(run.job)
+    this.inTurn(run)
+    const whole = result.slice(0, 1_000_000)
+    const cost = this.d.spent(run.id)
+    const now = this.d.now()
+    const { keep, until } = this.keeps(run, job, now)
+    // (its first line with a word or a number in it: no "---", no code
+    // fence; and with nothing that a terminal would act on)
+    const line = whole
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: those go
+      .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]+/g, " ")
+      .split("\n")
+      .map((line) => line.replace(/^\s*#+\s/, "").trim())
+      .find((line) => /[\p{L}\p{N}]/u.test(line))
+    const reason = SAYS_SO + clip(line ?? "no reason given", SAID_SHOWN)
+    this.db
+      .query(
+        "UPDATE runs SET state = 'failed', reason = ?, ended_at = ?, " +
+          "cost = ?, drop_at = ?, result = ? WHERE id = ?",
+      )
+      .run(reason, now, cost, run.session_id ? until : null, whole, run.id)
+    this.d.history.record("run.failed", {
+      data: { id: run.id, job: run.job, reason, result: whole.slice(0, 2000) },
+    })
+    // (first of all: a job whose `to` matches its own runs tells the others)
+    this.end(run, keep === 0)
+    if (run.batch) return
+    const dest = this.dest(run, job)
+    const spent = `It cost $${cost.toFixed(2)}+.`
+    const shown = this.cutResult(run, whole)
+    let told = 0
+    try {
+      told = this.d.tell(
+        dest,
+        `run ${run.id} failed`,
+        `It says itself that it failed. ${spent} Its result:\n${quote(shown)}`,
+        "owner",
+      )
+    } catch {}
+    if (!told || dest.split(",").some((to) => to.trim() === "owner"))
+      this.d.alert(
+        `Run ${run.id} failed: ${reason}`,
+        // (its words last: they are markdown here, and a code fence that
+        // they leave open would take in what follows)
+        `It says itself that it failed. ${spent} ` +
+          `${this.keptSession(run, keep, until)}\n\nIts result:\n\n${shown}`,
+      )
+  }
+
+  // How long the session of a run that failed `now` is kept: `until` that
+  // hour, or null. A
+  // `keep` of 0: not at all; null: until it is deleted by hand.
+  private keeps(run: any, job: any, now: number) {
+    // how long its session is kept, for the owner to look at (1.6.7); null:
+    // until it is deleted by hand, as the job keeps its sessions. One that
+    // the run does not hold any more is not deleted at once (1.6.8); one
+    // that is another agent's loses its end at the next pass (dropSessions)
+    const time = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
+    const keep = time === 0 && !this.holds(run) ? null : time
+    return { keep, until: keep ? now + keep : null }
+  }
+
+  // What the owner reads of a failed run's session.
+  private keptSession(run: any, keep: number | null, until: number | null) {
+    const session = this.runRow(run.id)?.session_id
+    const other = this.takenBy(run)
+    const by = `with autocode job delete-session ${run.id}`
+    return !session
+      ? "No session was made."
+      : other
+        ? `Its session ${session} is the agent ${other} now, and stays.`
+        : keep === 0
+          ? "Its session is deleted (agent.run_keep_failed is 0)."
+          : until
+            ? `Its session ${session} is kept until ` +
+              `${localTime(until, this.d.tz())} for you to look at, then ` +
+              "Autocode deletes it (agent.run_keep_failed). Type into " +
+              "the session to keep it, or delete it now on the Jobs " +
+              `page or ${by}.`
+            : `Its session ${session} is kept for you to look at; delete ` +
+              `it on the Jobs page or ${by}.`
   }
 
   // `stopped`: its session was interrupted just now (the time limit)
@@ -1976,13 +2138,7 @@ export class Jobs {
     const job = this.row(run.job)
     const cost = this.d.spent(run.id)
     const now = this.d.now()
-    // how long its session is kept, for the owner to look at (1.6.7); null:
-    // until it is deleted by hand, as the job keeps its sessions. One that
-    // the run does not hold any more is not deleted at once (1.6.8); one
-    // that is another agent's loses its end at the next pass (dropSessions)
-    const time = this.deletes(run, job) ? this.d.keepFailed(run.id) : null
-    const keep = time === 0 && !this.holds(run) ? null : time
-    const until = keep ? now + keep : null
+    const { keep, until } = this.keeps(run, job, now)
     // what it said last (1.6.13): it may be the report of a run that was
     // done and waited, for a command or for its compaction
     const last: string | null = this.runRow(run.id)?.result ?? null
@@ -2036,25 +2192,10 @@ export class Jobs {
           "owner",
         )
       } catch {}
-    const other = this.takenBy(run)
-    const by = `with autocode job delete-session ${run.id}`
     this.d.alert(
       `Run ${run.id} failed: ${reason}`,
       said(message) +
-        (!session
-          ? "No session was made."
-          : other
-            ? `Its session ${session} is the agent ${other} now, and stays.`
-            : keep === 0
-              ? "Its session is deleted (agent.run_keep_failed is 0)."
-              : until
-                ? `Its session ${session} is kept until ` +
-                  `${localTime(until, this.d.tz())} for you to look at, then ` +
-                  "Autocode deletes it (agent.run_keep_failed). Type into " +
-                  "the session to keep it, or delete it now on the Jobs " +
-                  `page or ${by}.`
-                : `Its session ${session} is kept for you to look at; delete ` +
-                  `it on the Jobs page or ${by}.`) +
+        this.keptSession(run, keep, until) +
         still +
         (last
           ? " What it said last is kept as its result (the Jobs page, or " +

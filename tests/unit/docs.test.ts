@@ -1774,7 +1774,7 @@ test("the reference and the guide say how a run is cancelled, what comes of it, 
     "**When you delete the session of a run in OpenCode while it works, " +
       "the run is cancelled as well.**",
     "**To end one run now,** cancel it",
-    "`cancel` (`id`, `text`, `running`), `finish` (`result`)",
+    "`cancel` (`id`, `text`, `running`), `finish` (`result`, `failed`)",
     "| `run_over` | `job cancel`, or `action=cancel`: the run has ended " +
       "already.",
     // where an agent finds the ID

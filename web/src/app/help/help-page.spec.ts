@@ -1020,6 +1020,9 @@ describe('HelpPage', () => {
       "autocode_me action=status lists the agent's runs of today, each " +
         'with its state and cost',
       'autocode_me action=finish result=',
+      // 1.8.2: a run says itself that it failed
+      'autocode_me action=finish failed=true result=WHY: it counts as ' +
+        'failed, in a batch too',
       // 1.6.6: a run's end is the end of its session's work
       'A session that works on after it is stopped after 1 minute ' +
         "(agent.run_stop_after), or at the run's time limit when that " +

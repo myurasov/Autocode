@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.1-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.8.2-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.8.1/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.8.1-build1` runs the release `v1.8.1`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.8.2/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.8.2-build1` runs the release `v1.8.2`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.8.1-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.8.2-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.8.1-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.8.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -403,7 +403,7 @@ Each tool takes an `action`.
 
 | Tool | Actions, with their parameters |
 |---|---|
-| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`; or `texts`, `at_once`, `batch_usd`, `tell`: [a batch](#batches-of-runs)), `batch` (`id`, `n`; `at_once`, `batch_usd`, `tell`, `go_on`), `cancel` (`id`, `text`, `running`), `finish` (`result`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
+| `autocode_me` | `register` (`id`, `description`), `unregister`, `status`, `discover` (`pattern`), `help` (`topic`), `compact`, `jobs`, `job_show` (`job`), `run` (`job`, `text`; or `texts`, `at_once`, `batch_usd`, `tell`: [a batch](#batches-of-runs)), `batch` (`id`, `n`; `at_once`, `batch_usd`, `tell`, `go_on`), `cancel` (`id`, `text`, `running`), `finish` (`result`, `failed`), `job_set` (see [Jobs That Agents Set](#jobs-that-agents-set)), `job_delete` (`job`), `rename` (`id`), `model` (`agent`, `model`, `effort`, `token_file`): see [Changing an Agent's Model](#changing-an-agents-model) |
 | `autocode_wake` | `set` (`name`, `trigger`, `text`, `check`), `list`, `show` (`name`), `cancel` (`name`), `fire` (`agent`, `name`, `text`) |
 | `autocode_message` | `send` (`to`, `subject`, `text`, `reply_to`, `report`, `buffer`, `answer_by`, `remind`, `replaces`), `list`, `read` and `wait` (`id`, `from`, `reply_to`; wait: `seconds`), `answer` and `escalate` (`id`, `text`), `close` (`id`, `text`) |
 | `autocode_lock` | `acquire` (`name`, `ttl`, `max`, `mode`), `renew` (`name`, `ttl`), `release` (`name`), `list` (`pattern`) |
@@ -2225,8 +2225,8 @@ autocode batch start kaggle:lead:build --texts seeds.txt --at-once 8 --usd 80 --
 - **Cancel it:** `autocode_me action=cancel id=b_... text=WHY`, `autocode batch cancel ID`, or **Cancel Rest**: what has
   not started never does, and the runs that work go on. With `running=true` (`--running`, **Cancel All**) they are
   cancelled too.
-- **It ends early** at its ceiling, when its job is deleted, or when its starter is not registered any more: the rest
-  does not start. In the last case you get an alert.
+- **It ends early** at its ceiling (`its ceiling of $25.00 has no room for another run of up to $3.00`), when its job is
+  deleted, or when its starter is not registered any more: the rest does not start. In the last case you get an alert.
 - **Failed runs** of a batch make no alert each: you get one at its end that says how many failed.
 - **A run that started a batch** is not over when its turn ends, as long as the batch works. It cannot start one of its
   own job, nor of a job whose run waits for it: each would wait for the other. An agent that waits for a batch does not
@@ -2238,11 +2238,25 @@ The Jobs tab lists the batches under the jobs. An agent sees and changes its own
 
 **A run succeeds** in one of two ways:
 
-- it calls `autocode_me action=finish result="..."`. Its prompt ends by telling it so;
+- it calls `autocode_me action=finish result="..."`, without `failed`. Its prompt ends by telling it so;
 - it ends a turn with nothing left to wait for. Then its last reply is the result. Four things count as something
   to wait for: a Subagent of the run that is still at work in the background, an image that the run started to make,
   and, since 1.6.13, a command of the run that still runs, and a compaction that the run was told of or asked for.
   The run then ends with the reply of a later turn, once they are done.
+
+**A run can say itself that it failed** (1.8.2): `autocode_me action=finish result="WHY" failed=true`, for a run that
+could not do its work, like one without access, or whose tool or input is missing. Its prompt tells it so. Work that was
+done and found something bad is a success. Through 1.8.1 every `finish` was a success, whatever the result said.
+
+- **The run counts as failed,** also for a batch: in its table, in `tell=failed`, and for its hold after 5 in a row.
+- **Its reason** is `it says so: ` and the first line of its result. The result stays whole beside it.
+- **Whom the run reports to** gets the whole result in the notice `run X failed`. You get an alert only when it reports
+  to you, or when no agent that it reports to is registered: nothing broke.
+- **Its session is kept** like that of any failed run (below). Subagents that still work are stopped when its last turn
+  ends. A command that it left in the background goes on until the session is deleted, so a run ends it first.
+- **In a batch it counts once its last turn is over,** like any run that calls `finish`: its cost is whole then.
+- **A run that ends without `finish` is a success,** whatever its last reply says. Autocode does not read the words.
+- **Both sides need 1.8.2:** the server, and the plugin on the run's machine.
 
 **What a run said last is kept** when it fails (1.6.13), as its result beside the reason, and the agent that started it
 gets it with the news: it may be the report of a run that was done and only waited.
@@ -2269,8 +2283,8 @@ gets it with the news: it may be the report of a run that was done and only wait
 OpenCode starts its next turn when the command ends, with what the command wrote.
 
 - A command that ran past its own time limit counts too: OpenCode moves it to the background.
-- **`finish` does not wait.** The run is over, and its commands end with its session. So does everything that still
-  runs when a run is cancelled or passes its cap.
+- **`finish` does not wait.** The run is over, and its commands end with its session (after `failed=true` a day later).
+  So does everything that still runs when a run is cancelled or passes its cap.
 - **A process that is to stay:** detach it from its command (`nohup PROGRAM > out.log 2>&1 &`). OpenCode does not list
   it, and the run does not wait for it.
 - **At its time limit** a run that only waits for a command fails, and the reason says so. The command itself runs on
@@ -2400,7 +2414,7 @@ a job with `--keep-session` keeps every session.
   that began by themselves were stopped all the same.
 - A session that you register as an agent is that agent's from then on.
 
-**A run fails** in one of four ways:
+**A run fails** in one of five ways:
 
 | Cause | What happens |
 |---|---|
@@ -2408,10 +2422,12 @@ a job with `--keep-session` keeps every session.
 | it passes `run_usd` | it fails when the turn that passed the cap ends |
 | its session cannot start | for example, its host stayed offline for the whole time limit |
 | its turn fails and is not retried, or the retries ran out | see [When Things Fail](#when-things-fail) |
+| it says so itself, `finish` with `failed=true` | since 1.8.2, see above. You are alerted only when it reports to you |
 
 After a failure:
 
-1. You get an Inbox alert that says why and names the session. A destination other than the owner is told too.
+1. You get an Inbox alert that says why and names the session. A destination other than the owner is told too. (For a
+   run that says itself that it failed, only those it reports to are told.)
 2. The run's agent is unregistered.
 3. Its session is **kept for a day**, so that you can look at it. Open it in OpenCode on that host's folder: its title
    is the run's ID. The alert says until when it is kept.
@@ -4052,7 +4068,7 @@ and imported on another keeps its ID, so both OpenCodes have it, and both report
 | Symptom | Check |
 |---|---|
 | An agent seems to ignore Autocode | Ask it to load the `autocode` skill, or to call `autocode_me action=help` |
-| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn, with what OpenCode and the provider said of it (1.8.1). Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
+| A run failed | Its Inbox alert says why: `time limit`, `run cap`, `the session could not start`, or the error of its failed turn, with what OpenCode and the provider said of it (1.8.1). One that says itself that it failed told whoever it reports to (1.8.2): the Jobs tab has its words. Its session is kept for a day: see [How a Run Ends](#how-a-run-ends). A scheduled run that falls due while another is running is not a failure: it is `skipped` |
 | An agent or a run spends too much | A run: cancel it, see [How a Run Ends](#how-a-run-ends). An agent: see [Stop an Agent That Overspends](#stop-an-agent-that-overspends). No command interrupts the turn of one agent |
 | Registering says `id_taken` | The ID is registered already, to another session. Choose another ID, unregister the agent that holds it, or move the ID to the new session: `autocode agents register ID --session SES` (with `--force` when the old session still exists) |
 | A tool says `session_gone` | The session was deleted in OpenCode. A deleted session never gets a token again: use a new session |
