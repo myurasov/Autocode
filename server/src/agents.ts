@@ -119,8 +119,19 @@ export class Agents {
   }
 
   // The plugin of the session's host keeps the agent guide's line from these.
-  private notice(host: string | null, session: string, agent: string | null) {
-    if (host) this.hosts.enqueue(host, "registration", { session, agent })
+  // (`ended`: its run is over, and with it its token: 1.8.3)
+  private notice(
+    host: string | null,
+    session: string,
+    agent: string | null,
+    ended = false,
+  ) {
+    if (host)
+      this.hosts.enqueue(host, "registration", {
+        session,
+        agent,
+        ...(ended ? { ended } : {}),
+      })
   }
 
   /*
@@ -467,7 +478,7 @@ export class Agents {
     })
     this.onUnregister(id)
     if (!row.deleted_at && !quiet)
-      this.notice(row.host_id, row.session_id, null)
+      this.notice(row.host_id, row.session_id, null, by === "autocode")
     return { unregistered: id }
   }
 

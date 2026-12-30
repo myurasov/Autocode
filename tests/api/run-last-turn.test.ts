@@ -240,7 +240,7 @@ describe("the plugin keeps the session until the last turn ends", () => {
     expect(of(await sent(), "registration")).toEqual([])
     await turnEnds("succeeded")
     expect(of(await sent(), "registration")).toEqual([
-      { session: "ses_run1", agent: null },
+      { session: "ses_run1", agent: null, ended: true },
     ])
   })
 
@@ -266,7 +266,7 @@ describe("the plugin keeps the session until the last turn ends", () => {
     ])
     expect(await run_()).toMatchObject({ state: "succeeded", result: "done" })
     expect(of(await sent(), "registration")).toEqual([
-      { session: "ses_run1", agent: null },
+      { session: "ses_run1", agent: null, ended: true },
     ])
     t.clock.advance(5 * MIN)
     expect(of(await sent(), "interrupt")).toEqual([])
@@ -966,12 +966,16 @@ describe("what an ended run's session may do", () => {
     })
     const fin = await as(token, "POST", "/v1/me/finish", { result: "again" })
     expect(fin.body.error.code).toBe("run_ended")
-    // once the last turn has ended the session is as any other
+    // once the last turn has ended the session is as any other, but its
+    // token: that ended with the run (1.8.3)
     await turnEnds("succeeded")
-    const later = await as(token, "POST", "/v1/me/finish", { result: "x" })
+    const dead = await as(token, "POST", "/v1/me/finish", { result: "x" })
+    expect(dead.status).toBe(401)
+    const fresh = await sessionToken(t, HOST, "ses_run1")
+    const later = await as(fresh, "POST", "/v1/me/finish", { result: "x" })
     expect(later.body.error.code).toBe("not_registered")
     expect(
-      (await as(token, "POST", "/v1/agents", { id: "team:again" })).status,
+      (await as(fresh, "POST", "/v1/agents", { id: "team:again" })).status,
     ).toBe(201)
   })
 })

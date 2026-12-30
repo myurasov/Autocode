@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.2-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.8.3-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.8.2/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.8.2-build1` runs the release `v1.8.2`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.8.3/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.8.3-build1` runs the release `v1.8.3`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.8.2-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.8.3-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.8.2-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.8.3-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -587,7 +587,7 @@ shells get the values of the agent that started it.
 | Variable | Value |
 |---|---|
 | `AUTOCODE_URL` | the server's address |
-| `AUTOCODE_TOKEN` | the session token: whoever has it acts as that session |
+| `AUTOCODE_TOKEN` | the session token: whoever has it acts as that session. A command that prints it shows `[an Autocode token, hidden]` to the model, see [Tokens](#tokens) |
 | `AUTOCODE_SERVER_ID` | the server's ID |
 | `AUTOCODE_SESSION` | the ID of the session; for a Subagent, of its agent's session |
 
@@ -2231,6 +2231,10 @@ autocode batch start kaggle:lead:build --texts seeds.txt --at-once 8 --usd 80 --
 - **A run that started a batch** is not over when its turn ends, as long as the batch works. It cannot start one of its
   own job, nor of a job whose run waits for it: each would wait for the other. An agent that waits for a batch does not
   expire.
+- **A run that calls `finish` while its batch works** is refused once (`batch_open`, 1.8.3). The refusal says what would
+  not start any more, how to wait for the batch, and how to stop it. The next `finish` is taken, unless the run has
+  started another batch since. A batch that holds itself is no reason to refuse. A run that is past its cap, or that had
+  its last call, is not refused at all.
 
 The Jobs tab lists the batches under the jobs. An agent sees and changes its own; you see all of them.
 
@@ -2255,8 +2259,27 @@ done and found something bad is a success. Through 1.8.1 every `finish` was a su
 - **Its session is kept** like that of any failed run (below). Subagents that still work are stopped when its last turn
   ends. A command that it left in the background goes on until the session is deleted, so a run ends it first.
 - **In a batch it counts once its last turn is over,** like any run that calls `finish`: its cost is whole then.
-- **A run that ends without `finish` is a success,** whatever its last reply says. Autocode does not read the words.
+- **A run that ends without `finish` is a success,** whatever its last reply says. Autocode does not read the words,
+  but those of a run without its tools, see next.
 - **Both sides need 1.8.2:** the server, and the plugin on the run's machine.
+
+**A run on a provider without Autocode's tools** (`cursor`) has no `finish`. Since 1.8.3 its prompt says so: its last
+reply is its result, and a run that could not do its work writes a line of its own into that reply:
+
+```text
+RUN FAILED: the folder in/kit is not there
+```
+
+- **That line ends the run as failed,** just like `failed=true`: the text after the colon is the reason, and the whole
+  reply stays as the result.
+- **The words are in capitals, with no letter before them in their line.** Markdown, a number or a sign does not matter
+  (`**RUN FAILED:**`). A quoted line (`> RUN FAILED: ...`) does not count. Of several such lines the last one counts.
+- **What the run is told** of its cost, its time and a compaction names its last reply, not `finish`. Every prompt of
+  Autocode's ends with how such a run ends, in place of the word on `help`. So a run that the
+  [model fallback](#when-things-fail) moves to such a provider learns it too, and one that comes from there is told that
+  it has `finish` now.
+- **An ask that goes to such a job (`job:NAME`) is not answered:** the run has no tool for it, and the ask goes to you
+  when the run ends. Use a job on another provider for that.
 
 **What a run said last is kept** when it fails (1.6.13), as its result beside the reason, and the agent that started it
 gets it with the news: it may be the report of a run that was done and only waited.
@@ -2422,7 +2445,7 @@ a job with `--keep-session` keeps every session.
 | it passes `run_usd` | it fails when the turn that passed the cap ends |
 | its session cannot start | for example, its host stayed offline for the whole time limit |
 | its turn fails and is not retried, or the retries ran out | see [When Things Fail](#when-things-fail) |
-| it says so itself, `finish` with `failed=true` | since 1.8.2, see above. You are alerted only when it reports to you |
+| it says so itself: `finish` with `failed=true`, or a line `RUN FAILED: WHY` where it has no `finish` | since 1.8.2 and 1.8.3, see above. You are alerted only when it reports to you |
 
 After a failure:
 
@@ -2935,6 +2958,7 @@ A refused call names a code. The CLI prints `refused (CODE): reason`; a tool ans
 | `job_changed` | `job_set`: the owner changed or deleted the job, and the agent has not seen it. The reason has what the owner set. The same call again is taken, once the agent could have read this |
 | `effort_refused` | the job's model does not offer that effort on the job's machine. The reason has the ones it offers |
 | `not_a_run` | `finish`: the calling agent is not a run of a job |
+| `batch_open` | `finish`: a batch that the run started is not over. Said once: the next `finish` is taken, unless another batch was started since |
 | `run_ended` | the calling session was a run of a job that has ended, and a turn of it still runs: it should end its turn |
 | `bad_setting` | a setting's name or value is wrong. The reason says what is expected |
 | `bad_pattern` | a pattern is not IDs with `*`, separated by commas; or it names another server's agents |
@@ -3492,10 +3516,34 @@ Where the copies of each token are:
   of the session's shells.
 - **Deleting a session** in OpenCode revokes its tokens. Unregistering an agent does not: its session can register
   again.
+- **A job's run loses its token when its last turn ends** (1.8.3), also when its session is kept. A command that it
+  left running cannot call Autocode any more. If you type into the kept session later, the next command that its model
+  runs there gets a new token. A run that you unregistered while it worked keeps its token: somebody may go on there.
 - **Replacing the consumer token** makes every session token stop working too. So does the refusal of a too-old
   OpenCode, for the sessions of its hosts.
 
 To replace a token, see [Replace a Leaked Token](#replace-a-leaked-token).
+
+**Tokens are hidden from the models** (1.8.3). When a tool's result has one of Autocode's tokens in it, the plugin puts
+`[an Autocode token, hidden]` in its place. This holds in every session on a machine with the plugin, registered or not,
+and for Subagents. So a command that prints its environment, or a file with a token in it, puts none into a
+conversation.
+
+| Where the token stands | The model sees it | OpenCode's record has it |
+|---|---|---|
+| the result or the error of a tool, also in Code Mode | no | no |
+| what a wake's check printed | no | no |
+| what a background command or a Subagent sends when it ends | no | yes |
+| a command that you run with `!` | no | yes |
+| what you type, and what the model wrote itself | yes | yes |
+
+- **It guards against accidents, not against an agent that wants the token:** the token is in the agent's shells, where
+  its scripts need it.
+- **An agent cannot copy a token by reading it and writing it again:** it would write the note. Have it copy the file
+  with a command (`cp`, `scp`).
+- **Only tokens that Autocode made are known:** a prefix and 43 characters. One that you chose yourself at another
+  length is not hidden, nor is one with a letter or a digit right behind it. Very rarely a name that begins with
+  `acc_` and is just as long is taken for a token.
 
 ### What the Database Keeps
 

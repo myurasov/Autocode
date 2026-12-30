@@ -11,6 +11,10 @@ import { formatDuration, localTime } from "@autocode/shared"
 // A run's time limit when its job names none.
 export const DEFAULT_TIMEOUT = 3_600_000
 
+// How a line of its last reply begins with which a run without Autocode's
+// tools says that it failed (1.8.3).
+export const RUN_FAILED = "RUN FAILED:"
+
 export const RUN_TIME = "time left"
 // how far a run was told (runs.time_told)
 export const TIME_HALF = 1
@@ -69,16 +73,23 @@ export function timeFacts(
         `${hour}.`
 }
 
-export function timeAdvice(level: number): string {
+// (`bare`: it has no `finish`, and its last reply is its result: 1.8.3)
+export function timeAdvice(level: number, bare = false): string {
   if (level === TIME_LAST)
     return (
-      "Start nothing new: call autocode_me action=finish now with your " +
-      "whole result, also what you had already given, and say in it what is " +
+      "Start nothing new: " +
+      (bare
+        ? "end your turn now with your whole result as your last reply"
+        : "call autocode_me action=finish now with your whole result") +
+      ", also what you had already given, and say in it what is " +
       "missing. A run that is stopped counts as failed."
     )
   return level === TIME_LATE
-    ? "Go on with what matters most, and call autocode_me action=finish " +
-        "with your result before that: it is stopped whatever it does then, " +
+    ? "Go on with what matters most, and " +
+        (bare
+          ? "end your turn with your result as your last reply "
+          : "call autocode_me action=finish with your result ") +
+        "before that: it is stopped whatever it does then, " +
         "and counts as failed."
     : RUN_PLAN
 }

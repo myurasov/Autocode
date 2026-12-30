@@ -43,6 +43,7 @@ import {
   parseTrigger,
   pluginSince,
   type Trigger,
+  toolless,
   triggerEnd,
 } from "@autocode/shared"
 import { promptId } from "./delivery.ts"
@@ -50,7 +51,8 @@ import type { History } from "./history.ts"
 import type { OwnerEdits } from "./owner-edits.ts"
 import { clip, quote } from "./quote.ts"
 import { said } from "./retries.ts"
-import { DEFAULT_TIMEOUT } from "./run-time.ts"
+import { DEFAULT_TIMEOUT, RUN_FAILED, TIME_LAST } from "./run-time.ts"
+import { revokeSessionTokens } from "./tokens.ts"
 
 const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
@@ -73,6 +75,42 @@ const FOUND_WAIT = 5000
 // How the reason begins of a run that ended itself as failed (1.8.2). No
 // other reason does: a batch tells such a run by it (batches.ts).
 export const SAYS_SO = "it says so: "
+
+/*
+ * How a run without Autocode's tools says that it failed (1.8.3): a line of
+ * its last reply. That reply begins with what the model said on its way, so
+ * the line may stand anywhere in it, and no letter before the word: markdown,
+ * a number or a sign is no matter. A quoted line (`>`) is what somebody
+ * wrote before.
+ */
+// (nor is one that begins in the middle: middleOut's "…")
+const RUN_FAILED_LINE = /^[^\p{L}>…]*RUN FAILED[\s*_`]*:[\s*_`]*(.*)$/u
+
+// The first line of a text with a word or a number in it: no "---", no
+// code fence, and nothing that a terminal would act on.
+function firstWords(text: string): string | undefined {
+  return (
+    text
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: those go
+      .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]+/g, " ")
+      .split("\n")
+      .map((line) => line.replace(/^\s*#+\s/, "").trim())
+      .find((line) => /[\p{L}\p{N}]/u.test(line))
+  )
+}
+
+// What the last such line of a reply says; null: it has none.
+export function saidFailed(reply: string): string | null {
+  const lines = reply.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = RUN_FAILED_LINE.exec(lines[i]!)
+    if (!m) continue
+    let end = m[1]!.length
+    while (end && ' \t*_`"'.includes(m[1]![end - 1]!)) end--
+    return m[1]!.slice(0, end) || lines.slice(i + 1).join("\n")
+  }
+  return null
+}
 const SAID_SHOWN = 120
 
 // A run's states once it is over, as SQL has them (skipped: it never was).
@@ -1104,19 +1142,30 @@ export class Jobs {
       const ask = this.d.askText(run.ask_id)
       if (ask) parts.push(ask)
     }
+    // 1.8.3: a run without Autocode's tools was told to call one
+    const bare = toolless(run.model)
+    const reader = dest === "owner" ? "the owner" : dest
     parts.push(
       `— You are the run ${run.id} of job ${job.name}, started by ` +
-        "Autocode. End it with autocode_me action=finish result=<your " +
-        (run.batch
-          ? `result>. ${this.inBatch(run, who)}`
-          : `result>; the result goes to ` +
-            `${dest === "owner" ? "the owner" : dest}.`) +
-        // 1.8.2: "failed" in a result alone was a success for Autocode (an
-        // older plugin's tool has no such field)
-        (this.canSayFailed(run, job)
-          ? " If you could not do the work, add failed=true and say why in " +
-            "the result; work done with a bad outcome is no failure."
-          : "") +
+        "Autocode. " +
+        (bare
+          ? "Your last reply is your result: there is no tool to call for it" +
+            (run.batch
+              ? `. ${this.inBatch(run, who)}`
+              : `; it goes to ${reader}.`) +
+            " If you could not do the work, your last reply says so in a " +
+            `line of its own that begins with "${RUN_FAILED}" and says why; ` +
+            "work done with a bad outcome is no failure."
+          : "End it with autocode_me action=finish result=<your " +
+            (run.batch
+              ? `result>. ${this.inBatch(run, who)}`
+              : `result>; the result goes to ${reader}.`) +
+            // 1.8.2: "failed" in a result alone was a success for Autocode
+            // (an older plugin's tool has no such field)
+            (this.canSayFailed(run, job)
+              ? " If you could not do the work, add failed=true and say why " +
+                "in the result; work done with a bad outcome is no failure."
+              : "")) +
         // 1.6.13: it learned of its cap when it was stopped
         (cap
           ? ` This run may spend $${cap.toFixed(2)} (run_usd): past that it ` +
@@ -1130,6 +1179,16 @@ export class Jobs {
         "as the time runs out.",
     )
     return parts.join("\n\n")
+  }
+
+  // Whether a run has no `finish`: what it says last is read for its word
+  // that it failed (1.8.3). It started on such a model, and was told so, or
+  // is on one now (the model fallback).
+  private readsReply(run: any): boolean {
+    const now = this.db
+      .query("SELECT model FROM agents WHERE id = ?")
+      .get(run.id) as { model: string | null } | null
+    return toolless(run.model) || toolless(now?.model)
   }
 
   private canSayFailed(run: any, job: any): boolean {
@@ -1433,7 +1492,9 @@ export class Jobs {
       return
     }
     if (!pending && reply) {
-      this.succeed(this.runRow(run.id), reply)
+      const why = this.readsReply(run) ? saidFailed(reply) : null
+      if (why === null) this.succeed(this.runRow(run.id), reply)
+      else this.saysFailed(this.runRow(run.id), reply, why)
       return
     }
     /*
@@ -1657,10 +1718,12 @@ export class Jobs {
       if (run.drop_at !== null)
         this.db.query("UPDATE runs SET drop_at = NULL WHERE id = ?").run(run.id)
       if (how === "typed") {
-        if (run.taken_at === null)
+        if (run.taken_at === null) {
+          run.taken_at = this.d.now()
           this.db
             .query("UPDATE runs SET taken_at = ? WHERE id = ?")
-            .run(this.d.now(), run.id)
+            .run(run.taken_at, run.id)
+        }
         // (one for an agent that has the session now is Stop All's)
         if (!this.d.agentOf(session)) this.d.takeBackStop(session)
       }
@@ -1891,6 +1954,8 @@ export class Jobs {
    */
   private lastTurnEnded(run: any, gone = false, left: number | null = 0) {
     this.found.delete(run.id)
+    // (one that somebody typed in already has it in use)
+    const ended = run.taken_at === null && this.endTokens(run.session_id)
     this.db
       .query(
         "UPDATE runs SET turn_open = 0, stop_tries = 0, " +
@@ -1916,8 +1981,45 @@ export class Jobs {
       this.d.enqueue(host, "registration", {
         session: run.session_id,
         agent: null,
+        ...(ended ? { ended } : {}),
       })
     }
+  }
+
+  /*
+   * A run's token ends with the run (1.8.3; the owner, 2026-12-30: "a"), as
+   * its last turn is over. Through 1.8.2 it lived as long as the session,
+   * and one that was printed in a kept session went on working for nobody.
+   * The plugin forgets its copy (`ended`): whoever types there later gets a
+   * new one. Not in a session that is an agent's by then.
+   */
+  private endTokens(session: string | null): boolean {
+    if (!session || this.d.agentOf(session)) return false
+    revokeSessionTokens(this.db, session, this.d.now())
+    return true
+  }
+
+  /*
+   * Once, at the first start of 1.8.3: the same for the runs that ended
+   * before it. The plugins are not told: each is updated too, asks then
+   * whether its kept tokens still hold, and gets new ones. Where somebody
+   * typed since, the token is theirs, as is one made later.
+   */
+  endOldTokens() {
+    const first = this.db
+      .query("INSERT OR IGNORE INTO server (key, value) VALUES (?, ?)")
+      .run("run_tokens", "ended with their runs since 1.8.3")
+    if (!first.changes) return
+    this.db
+      .query(
+        `UPDATE tokens SET revoked_at = ? WHERE kind = 'session'
+           AND revoked_at IS NULL
+           AND session_id NOT IN (SELECT session_id FROM agents)
+           AND EXISTS (SELECT 1 FROM runs r
+             WHERE r.session_id = tokens.session_id AND r.turn_open = 0
+               AND r.taken_at IS NULL AND r.ended_at >= tokens.created_at)`,
+      )
+      .run(this.d.now())
   }
 
   /*
@@ -1966,10 +2068,72 @@ export class Jobs {
       throw new AutocodeError("bad_request", "finish needs a result")
     if (body.failed !== undefined && typeof body.failed !== "boolean")
       throw new AutocodeError("bad_request", "failed is true or false")
+    this.batchesLeft(run)
     // it ends inside the step that called finish
     if (body.failed) this.saysFailed(run, body.result)
     else this.succeed(run, body.result, true)
     return { finished: run.id, state: body.failed ? "failed" : "succeeded" }
+  }
+
+  // An agent's batches that are not over (batches.ts).
+  openBatches: (agent: string) => {
+    id: string
+    state: string
+    total: number
+    waiting: number
+    working: number
+    waits: string | null
+  }[] = () => []
+
+  // The batches that a run was told of when it called finish.
+  private readonly left = new Map<string, Set<string>>()
+
+  /*
+   * A run calls finish while a batch of its own is not over (1.8.3): once
+   * it is told what that stops, and how to wait for it. The next call is
+   * taken, unless a batch was started since. One past its cap, or that had
+   * its last call, has to end: it is taken at once. (A batch that holds
+   * itself has told of it, and tells nothing more: no reason to wait.)
+   */
+  private batchesLeft(run: any) {
+    const open = this.openBatches(run.id).filter((b) => b.state !== "held")
+    const told = this.left.get(run.id)
+    if (open.every((b) => told?.has(b.id))) return
+    const cap = this.limits(run, this.row(run.job)).usd
+    if (cap && this.d.spent(run.id) >= cap) return
+    if (run.time_told >= TIME_LAST) return
+    this.left.set(run.id, new Set(open.map((b) => b.id)))
+    const one = open.length === 1 ? open[0]!.id : null
+    const list = open.map((b) => {
+      const is = [
+        b.waiting
+          ? `${b.waiting} of ${b.total} not started` +
+            (b.waits ? `: ${b.waits}` : "")
+          : "",
+        b.working ? `${b.working} at work` : "",
+      ].filter(Boolean)
+      return `${b.id}${is.length ? ` (${is.join(", ")})` : ""}`
+    })
+    const last = list.pop()
+    const works = open.some((b) => b.working)
+    throw new AutocodeError(
+      "batch_open",
+      `not over yet: your batch${one ? "" : "es"} ` +
+        `${list.length ? `${list.join(", ")} and ` : ""}${last}. ` +
+        "Once this run ends, " +
+        (open.some((b) => b.waiting)
+          ? "what has not started never will, "
+          : "") +
+        (works ? "what works goes on, " : "") +
+        (works || open.some((b) => b.waiting) ? "and " : "") +
+        `nobody is told of the results. To wait for ${one ? "it" : "them"}, ` +
+        "end your turn without finish: " +
+        `${one ? "its notice" : "a notice of each"} brings you back. To stop ` +
+        `${one ? "it" : "one"}: autocode_me action=cancel ` +
+        `id=${one ?? "ID"} text=WHY${works ? " running=true" : ""}. To ` +
+        "finish all the same, call finish again.",
+      409,
+    )
   }
 
   // finish is called inside a turn: the session is at work, also when that
@@ -2033,23 +2197,17 @@ export class Jobs {
    * batch neither held nor told of it. It ends as finish does, inside its
    * step, and its session is kept as a failed run's. Nothing broke: whoever
    * the run reports to reads why, and nobody else is alerted. The owner is
-   * when no such agent is registered.
+   * when no such agent is registered. (`why`: said in its last reply, by a
+   * run without `finish`, whose turn is over: 1.8.3.)
    */
-  private saysFailed(run: any, result: string) {
+  private saysFailed(run: any, result: string, why?: string) {
     const job = this.row(run.job)
-    this.inTurn(run)
+    if (why === undefined) this.inTurn(run)
     const whole = result.slice(0, 1_000_000)
     const cost = this.d.spent(run.id)
     const now = this.d.now()
     const { keep, until } = this.keeps(run, job, now)
-    // (its first line with a word or a number in it: no "---", no code
-    // fence; and with nothing that a terminal would act on)
-    const line = whole
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: those go
-      .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]+/g, " ")
-      .split("\n")
-      .map((line) => line.replace(/^\s*#+\s/, "").trim())
-      .find((line) => /[\p{L}\p{N}]/u.test(line))
+    const line = firstWords(why ?? whole)
     const reason = SAYS_SO + clip(line ?? "no reason given", SAID_SHOWN)
     this.db
       .query(
@@ -2064,7 +2222,7 @@ export class Jobs {
     this.end(run, keep === 0)
     if (run.batch) return
     const dest = this.dest(run, job)
-    const spent = `It cost $${cost.toFixed(2)}+.`
+    const spent = `It cost $${cost.toFixed(2)}${why === undefined ? "+" : ""}.`
     const shown = this.cutResult(run, whole)
     let told = 0
     try {
@@ -2349,6 +2507,7 @@ export class Jobs {
    * run's any more; only the turn that was interrupted is watched.
    */
   private end(run: any, remove: boolean, stopped = false) {
+    this.left.delete(run.id)
     const r = this.runRow(run.id)
     // (a prompt that is on its way counts as busy too, and is no turn: one
     // that starts a turn after the run's end is stopped by turnStartedIn)
@@ -2362,7 +2521,8 @@ export class Jobs {
           )
           .get(r.session_id) as any
       )?.busy
-    const goes = remove && this.holds(run)
+    const held = this.holds(run)
+    const goes = remove && held
     // only while the ID is the run's (another session may hold it)
     const holder = this.sessionOf(run.id)
     if (holder && holder === r?.session_id)
@@ -2394,7 +2554,11 @@ export class Jobs {
           stopped ? now : null,
           run.id,
         )
-    } else if (goes) this.removeSession(r)
+      return
+    }
+    // (somebody may go on in one that the run did not hold any more)
+    if (held) this.endTokens(r.session_id)
+    if (goes) this.removeSession(r)
   }
 
   // The owner deletes a kept failed run's session.

@@ -459,7 +459,7 @@ describe("the session of a cancelled run", () => {
     const out = await sent()
     expect(of(out, "remove")).toEqual([])
     expect(of(out, "registration")).toEqual([
-      { session: "ses_run1", agent: null },
+      { session: "ses_run1", agent: null, ended: true },
     ])
   })
 
@@ -777,15 +777,17 @@ describe("a run that does not hold its session any more", () => {
       state: "failed",
       reason: "run cap ($1.50 of $1.00)",
     })
-    // over, its session is as any other
+    // over, its session is as any other (with a new token: 1.8.3)
     await sent()
+    expect((await as(self, "GET", "/v1/me")).status).toBe(401)
+    const later = await sessionToken(t, HOST, "ses_run1")
     expect(
-      (await as(self, "POST", "/v1/agents", { id: "team:own" })).status,
+      (await as(later, "POST", "/v1/agents", { id: "team:own" })).status,
     ).toBe(201)
-    expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+    expect((await as(later, "DELETE", "/v1/me")).status).toBe(200)
     // and the ended run's ID is no run at work
     await registered(t, HOST, "ses_run1", MAIL)
-    expect((await as(self, "DELETE", "/v1/me")).status).toBe(200)
+    expect((await as(later, "DELETE", "/v1/me")).status).toBe(200)
   })
 
   // (the third look: idle for longer than agent.expire_after, while it

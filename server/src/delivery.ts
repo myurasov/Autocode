@@ -42,7 +42,7 @@ import type { Loader } from "./loader.ts"
 import type { Inbox, Messages } from "./messages.ts"
 import { quote } from "./quote.ts"
 import type { Retries, RetryNote } from "./retries.ts"
-import { stopHour } from "./run-time.ts"
+import { RUN_FAILED, stopHour } from "./run-time.ts"
 import type { SettingsStore } from "./settings-store.ts"
 import type { WakeStats } from "./wake-stats.ts"
 import type { WakeItem, Wakes } from "./wakes.ts"
@@ -93,6 +93,7 @@ interface RunLine {
   usd: number
   run_usd: number | null
   ends_at: string | null
+  tools?: "none" | "again"
 }
 
 /*
@@ -137,7 +138,19 @@ export function statusLine(
             ? " (no daily cap)."
             : ` of your daily cap of ${usd(Number(cost.daily_usd))}.`),
   )
-  parts.push(HELP_POINTER)
+  // (1.8.3: a run without Autocode's tools has no help to call. The model
+  // fallback may have moved it there, or away: it was told another end)
+  if (run?.tools === "again")
+    parts.push(
+      "You have Autocode's tools now: end the run with autocode_me " +
+        "action=finish.",
+    )
+  parts.push(
+    run?.tools === "none"
+      ? "What you say last is your result; if you could not do the work, a " +
+          `line of it begins with "${RUN_FAILED}" and says why.`
+      : HELP_POINTER,
+  )
   return parts.join(" ")
 }
 

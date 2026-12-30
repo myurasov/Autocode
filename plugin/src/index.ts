@@ -42,6 +42,7 @@ import {
   SKILL_DESCRIPTION,
   SKILL_ID,
 } from "./guide.ts"
+import { hideInMessages, hideTokens } from "./hide.ts"
 import {
   agentTitle,
   Background,
@@ -1071,7 +1072,12 @@ export default {
           if (typeof p.agent === "string") {
             registered.set(session, p.agent)
             mine.add(session)
-          } else registered.delete(session)
+          } else {
+            registered.delete(session)
+            // its run is over, and its token with it (1.8.3): whoever types
+            // there later gets a new one
+            if (p.ended === true) await tokens.drop(session)
+          }
           // a new registration has no answering model yet: said anew
           said.forget(session)
           // its title "@<agent ID>" (the owner, 2026-11-17); a rename that
@@ -1302,6 +1308,36 @@ export default {
     })
 
     /*
+     * Autocode's tokens are hidden in what every session reads (1.8.3,
+     * hide.ts): in the results and errors of tools, for the model and for
+     * OpenCode's record; and in the ends of background work, which are
+     * messages, for the model alone (onRequest). What fails leaves the text
+     * as it was.
+     */
+    const hidden = (what: string, hide: () => void) => {
+      try {
+        hide()
+      } catch (err) {
+        log(`tokens in ${what} not hidden: ${(err as Error).message}`)
+      }
+    }
+    try {
+      await ctx.tool.hook("execute.after", async (event: any) =>
+        hidden(`a result of ${event?.tool}`, () => {
+          if (event.status === "completed")
+            event.result = hideTokens(event.result)
+          else if (typeof event.error?.message === "string") {
+            const message = hideTokens(event.error.message)
+            // (in place: OpenCode knows its errors by their class)
+            if (message !== event.error.message) event.error.message = message
+          }
+        }),
+      )
+    } catch (err) {
+      log(`no execute.after hook: ${(err as Error).message}`)
+    }
+
+    /*
      * The agent guide (spec, Agent Tools): the `autocode` skill for every
      * session, and one line of system text in each model call of a registered
      * session (a Subagent gets its top-level session's).
@@ -1326,7 +1362,11 @@ export default {
     } catch (err) {
       log(`no autocode skill: ${(err as Error).message}`)
     }
-    const addAgentLine = async (event: any) => {
+    const onRequest = async (event: any) => {
+      hidden("a request", () => {
+        if (Array.isArray(event?.messages))
+          event.messages = hideInMessages(event.messages)
+      })
       if (typeof event?.sessionID !== "string" || !registered.size) return
       let agent = registered.get(event.sessionID)
       if (!agent) {
@@ -1339,11 +1379,11 @@ export default {
           text: agentLine(agent, channel.serverId),
         })
     }
-    await ctx.session.hook("context", addAgentLine)
+    await ctx.session.hook("context", onRequest)
     // each on its own: if OpenCode refuses one, the others stay
     for (const name of ["compaction", "generate"])
       try {
-        await ctx.session.hook(name, addAgentLine)
+        await ctx.session.hook(name, onRequest)
       } catch (err) {
         log(`no agent line on ${name} requests: ${(err as Error).message}`)
       }

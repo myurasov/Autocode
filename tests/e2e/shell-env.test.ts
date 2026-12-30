@@ -178,11 +178,18 @@ async function sessionOf(
   ).session
 }
 
+// A shell says whose session its token is (the token itself is hidden in
+// what the model reads: 1.8.3).
+const WHOSE =
+  'curl -s --max-time 5 -H "Authorization: Bearer $AUTOCODE_TOKEN" ' +
+  '"$AUTOCODE_URL/v1/me"'
+const whose = (text: string) => /"session":"(ses_[^"]+)"/.exec(text)?.[1]
+
 test("two sessions running the same command at once each get their own session's token", async () => {
   const node = nodes[0]!
   const oc = new OpenCode(node)
   const fake = new FakeModel(node)
-  const cmd = 'sleep 1; echo "token=$AUTOCODE_TOKEN"'
+  const cmd = `sleep 1; ${WHOSE}`
   const a = await readySession(oc)
   const b = await readySession(oc)
   for (const s of [a, b])
@@ -198,19 +205,17 @@ test("two sessions running the same command at once each get their own session's
     )
   await Promise.all([oc.run(a.id, "token"), oc.run(b.id, "token")])
   const reqs = await fake.requests()
-  const ta = /token=(acs_\S+)/.exec(toolResults(reqs, a.id).join(""))?.[1]
-  const tb = /token=(acs_\S+)/.exec(toolResults(reqs, b.id).join(""))?.[1]
-  expect({ a: await sessionOf(ta), b: await sessionOf(tb) }).toEqual({
-    a: a.id,
-    b: b.id,
-  })
+  expect({
+    a: whose(toolResults(reqs, a.id).join("")),
+    b: whose(toolResults(reqs, b.id).join("")),
+  }).toEqual({ a: a.id, b: b.id })
 })
 
 test("a shell call that fails before its shell starts does not hand its token to another session's shell", async () => {
   const node = nodes[0]!
   const oc = new OpenCode(node)
   const fake = new FakeModel(node)
-  const cmd = `echo "stale-check token=$AUTOCODE_TOKEN"`
+  const cmd = `echo "stale-check"; ${WHOSE}`
   const a = await readySession(oc)
   const b = await readySession(oc)
   // ses A's call has an input the shell tool refuses (a timeout that is not a
@@ -232,7 +237,7 @@ test("a shell call that fails before its shell starts does not hand its token to
   // shell ran
   const refused = toolResults(await fake.requests(), a.id).join("")
   expect(refused).toContain("Invalid arguments")
-  expect(refused).not.toMatch(/stale-check token=acs_/)
+  expect(whose(refused)).toBeUndefined()
   /*
    * yet the plugin saw the call (execute.before runs before OpenCode checks the
    * input): it got A's token for it, so A's call was pending when B's shell
@@ -253,11 +258,159 @@ test("a shell call that fails before its shell starts does not hand its token to
     true,
   )
   await oc.run(b.id, "the same command in another session")
-  const token = /stale-check token=(acs_\S+)/.exec(
-    toolResults(await fake.requests(), b.id).join(""),
-  )?.[1]
-  expect(await sessionOf(token)).toBe(b.id)
+  expect(whose(toolResults(await fake.requests(), b.id).join(""))).toBe(b.id)
 })
+
+/*
+ * 1.8.3 (the owner, 2026-12-30: "a", to a list with "tokens hidden in tool
+ * output"): a run printed its environment, and its token stayed in the kept
+ * session. The shell writes the token to a file, for the test to know it;
+ * what the model is sent, and OpenCode's own record, do not have it.
+ */
+test("a session's token is hidden in what it reads: a command's output, an error, a Subagent's shell, a background command's end, a person's ! command", async () => {
+  const node = nodes[0]!
+  const oc = new OpenCode(node)
+  const fake = new FakeModel(node)
+  const s = await readySession(oc)
+  const mark = crypto.randomUUID().slice(0, 8)
+  const file = `/tmp/token-${mark}`
+  const NOTE = "[an Autocode token, hidden]"
+  const shell = (command: string, more: object = {}) => ({
+    tool_calls: [{ name: "shell", arguments: { command, ...more } }],
+  })
+  await fake.script(
+    [
+      {
+        session: s.id,
+        ...shell(
+          `echo "$AUTOCODE_TOKEN" | tee ${file}; env | grep AUTOCODE; exit 3`,
+        ),
+      },
+      { session: s.id, ...shell(`cat "$(cat ${file})"`) },
+      { session: s.id, reply: "printed" },
+    ],
+    true,
+  )
+  await oc.run(s.id, "print the environment")
+  const token = (await dockerExec(node, ["cat", file])).stdout.trim()
+  expect(token).toMatch(/^acs_[A-Za-z0-9_-]{43}$/)
+  expect(await sessionOf(token)).toBe(s.id)
+  const requests = async (session: string) =>
+    (await fake.requests()).filter((r) => r.session === session)
+  const results = toolResults(await requests(s.id), s.id)
+  expect(results[0]).toContain(`${NOTE}\n`)
+  expect(results[0]).toContain(`AUTOCODE_TOKEN=${NOTE}`)
+  // the rest of it is there, with how it ended
+  expect(results[0]).toContain(`AUTOCODE_SESSION=${s.id}`)
+  expect(results[0]).toContain("Exit code: 3")
+  expect(results[1]).toContain(`${NOTE}: No such file or directory`)
+  expect(JSON.stringify(await requests(s.id))).not.toContain(token)
+  expect(JSON.stringify(await oc.messages(s.id))).not.toContain(token)
+  // a file that the read tool shows
+  await fake.script(
+    [
+      {
+        session: s.id,
+        tool_calls: [{ name: "read", arguments: { path: file } }],
+      },
+      { session: s.id, reply: "read it" },
+      {
+        session: s.id,
+        ...shell(`sleep 2; echo "late ${mark}"; cat ${file}`, {
+          background: true,
+        }),
+      },
+      { session: s.id, reply: "I wait" },
+      { session: s.id, match: `late ${mark}`, reply: "it came" },
+    ],
+    true,
+  )
+  await oc.run(s.id, "read the file")
+  expect(toolResults(await requests(s.id), s.id).at(-1)).toContain(NOTE)
+  await oc.prompt(s.id, "and in the background")
+  const end = await until(
+    async () =>
+      (await requests(s.id))
+        .flatMap((r) => r.messages as any[])
+        .map((m) => (m?.role === "user" ? JSON.stringify(m.content) : ""))
+        .find((x) => x.includes("<background-result") && x.includes(mark)),
+    { timeoutMs: 60_000, what: "the background command's end" },
+  )
+  expect(end).toContain(NOTE)
+  expect(JSON.stringify(await requests(s.id))).not.toContain(token)
+  // a person's own command: OpenCode shows it to them as it is, the model
+  // reads it without the token
+  await until(async () => (await oc.getSession(s.id)).outcome || undefined, {
+    timeoutMs: 30_000,
+    what: "the turn to end",
+  })
+  // (what it wrote waits in OpenCode for the session's next prompt)
+  await oc.api("POST", `/api/session/${s.id}/shell`, {
+    command: `cat ${file}; touch ${file}-shown`,
+  })
+  await until(
+    async () =>
+      (await dockerExec(node, ["test", "-e", `${file}-shown`])).code === 0,
+    { what: "the ! command to run" },
+  )
+  await Bun.sleep(1500)
+  await fake.script([{ session: s.id, reply: "seen" }], true)
+  await oc.run(s.id, "what was that?")
+  const last = JSON.stringify((await requests(s.id)).at(-1))
+  expect(last).toContain("executed by the user")
+  expect(last).not.toContain(token)
+  // a Subagent's shell (its requests are the ones with the marker alone)
+  const marker = `SUBPRINT-${mark}`
+  await fake.script(
+    [
+      {
+        session: s.id,
+        match: `delegate ${mark}`,
+        tool_calls: [
+          {
+            name: "subagent",
+            arguments: { agent: "general", description: "x", prompt: marker },
+          },
+        ],
+      },
+      { match: `delegate ${mark}`, reply: "launched" },
+      { match: marker, ...shell(`echo ${marker}; cat ${file}`) },
+      { match: marker, reply: "child done" },
+      { match: `delegate ${mark}`, reply: "parent done" },
+    ],
+    true,
+  )
+  await oc.run(s.id, `delegate ${mark}`)
+  const child = await until(
+    async () =>
+      (await fake.requests())
+        .filter((r) => {
+          const text = JSON.stringify(r.messages)
+          return text.includes(marker) && !text.includes(`delegate ${mark}`)
+        })
+        .map((r) => JSON.stringify(r.messages))
+        .find((text) => text.includes('"role":"tool"')),
+    { timeoutMs: 30_000, what: "the Subagent's shell" },
+  )
+  expect(child).toContain(`${marker}\\n${NOTE}`)
+  expect(child).not.toContain(token)
+  await until(
+    async () =>
+      JSON.stringify(await oc.messages(s.id)).includes("parent done") ||
+      undefined,
+    { timeoutMs: 30_000, what: "the Subagent's end in its session" },
+  )
+  // the shell itself has the token as before
+  await fake.script(
+    [
+      { session: s.id, ...shell(WHOSE) },
+      { session: s.id, reply: "done" },
+    ],
+    true,
+  )
+  await oc.run(s.id, "who am I?")
+  expect(whose(toolResults(await requests(s.id), s.id).at(-1) ?? "")).toBe(s.id)
+}, 240_000)
 
 /*
  * The owner, 2026-11-08 ("reproduce/fix"): a session's shell lost

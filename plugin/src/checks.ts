@@ -7,6 +7,7 @@
  */
 
 import { spawn } from "node:child_process"
+import { hideTokens } from "./hide.ts"
 
 export interface CheckResult {
   exit: number | null
@@ -70,7 +71,8 @@ export async function runCheck(input: {
     : out
   return {
     exit: late ? null : (first as number | null),
-    output: joined.slice(0, limit),
+    // (it comes with the wake's prompt: without Autocode's tokens, 1.8.3)
+    output: hideTokens(joined).slice(0, limit),
     timed_out: late,
   }
 }

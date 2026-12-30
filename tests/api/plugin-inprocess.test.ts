@@ -630,6 +630,157 @@ describe("the plugin in-process", () => {
     expect(environments("ses_a")).toEqual([])
   })
 
+  /*
+   * 1.8.3 (the owner, 2026-12-30: "a"): Autocode's tokens are hidden in what
+   * a session reads. The events are as OpenCode 2.4.5 gives them.
+   */
+  test("a token in a tool's result, in its error and in a background command's end is hidden, in every session", async () => {
+    const dir = join(root, "work-hide")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_hide", directory: dir }]),
+    )
+    const token = `acs_${"Ab1-_".repeat(8)}xyw`
+    const note = "[an Autocode token, hidden]"
+    const after = fake.hooks["tool.execute.after"]!
+    const base = { tool: "shell", sessionID: "ses_hide", id: "c1", input: {} }
+    const done: any = {
+      ...base,
+      status: "completed",
+      result: {
+        output: { exitCode: 0, output: `${token}\n` },
+        content: [{ type: "text", text: `${token}\n` }],
+        metadata: { exit: 0 },
+      },
+    }
+    await after(done)
+    expect(done.result).toEqual({
+      output: { exitCode: 0, output: `${note}\n` },
+      content: [{ type: "text", text: `${note}\n` }],
+      metadata: { exit: 0 },
+    })
+    // (OpenCode takes an error on by its class: the same one goes on)
+    class ToolFailure extends Error {}
+    const error = new ToolFailure(`File not found: ${token}.txt`)
+    const failed: any = { ...base, status: "error", error }
+    await after(failed)
+    expect(failed.error).toBe(error)
+    expect(error.message).toBe(`File not found: ${note}.txt`)
+    // what cannot be looked at stays, and the tool's result is not lost
+    const odd: any = { ...base, status: "completed" }
+    odd.result = Object.defineProperty({}, "content", {
+      enumerable: true,
+      get: () => {
+        throw new Error("no")
+      },
+    })
+    const { result } = odd
+    await after(odd)
+    expect(odd.result).toBe(result)
+    for (const kind of ["context", "compaction", "generate"]) {
+      const end = `<background-result kind="shell">\n${token}\n</background-result>`
+      const user = (text: string) => ({
+        role: "user",
+        content: [{ type: "text", text }],
+      })
+      const event = {
+        sessionID: "ses_hide",
+        system: [],
+        messages: [user(`use ${token}`), user(end)],
+      }
+      await fake.hooks[`session.${kind}`]!(event)
+      expect(event.messages).toEqual([
+        user(`use ${token}`),
+        user(end.replace(token, note)),
+      ])
+    }
+  })
+
+  test("a wake's check that prints the environment wakes the agent without its token", async () => {
+    const dir = join(root, "work-check-hide")
+    mkdirSync(dir, { recursive: true })
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_checkhide", directory: dir }]),
+    )
+    await me(fake).execute(
+      { action: "register", id: "inproc:checkhide" },
+      { sessionID: "ses_checkhide" },
+    )
+    const { host_id: host } = t.server.db
+      .query("SELECT host_id FROM sessions WHERE id = 'ses_checkhide'")
+      .get() as { host_id: string }
+    t.server.db
+      .query(
+        "INSERT INTO instructions (id, host_id, type, payload, created_at) " +
+          "VALUES ('in_checkhide', ?, 'check', ?, ?)",
+      )
+      .run(
+        host,
+        JSON.stringify({
+          session: "ses_checkhide",
+          command: "env | grep AUTOCODE_TOKEN; echo end",
+          output_limit: 4000,
+        }),
+        Date.now(),
+      )
+    const row = await until(
+      async () =>
+        t.server.db
+          .query(
+            "SELECT result FROM instructions WHERE id = 'in_checkhide' " +
+              "AND acked_at IS NOT NULL",
+          )
+          .get() as { result: string } | undefined,
+      { timeoutMs: 40_000, what: "the check's result" },
+    )
+    expect(JSON.parse(row!.result).result).toMatchObject({
+      exit: 0,
+      output: "AUTOCODE_TOKEN=[an Autocode token, hidden]\nend\n",
+    })
+  })
+
+  test("a run is over: the plugin forgets its token, and a shell there later gets a new one", async () => {
+    const dir = join(root, "work-over")
+    const fake = await connected(() =>
+      startPlugin(dir, [{ id: "ses_over", directory: dir }]),
+    )
+    await toolCall(fake, "shell", "ses_over", "o1")
+    const old = environments("ses_over")[0]!.AUTOCODE_TOKEN
+    const { host_id: host } = t.server.db
+      .query("SELECT host_id FROM sessions WHERE id = 'ses_over'")
+      .get() as { host_id: string }
+    // as jobs.ts does at the end of a run's last turn
+    t.server.db
+      .query("UPDATE tokens SET revoked_at = 1 WHERE session_id = 'ses_over'")
+      .run()
+    const told = async (payload: object) => {
+      const id = `in_over_${Object.keys(payload).length}`
+      t.server.db
+        .query(
+          "INSERT INTO instructions (id, host_id, type, payload, created_at) " +
+            "VALUES (?, ?, 'registration', ?, ?)",
+        )
+        .run(id, host, JSON.stringify(payload), Date.now())
+      await until(
+        async () =>
+          t.server.db
+            .query(
+              "SELECT 1 FROM instructions WHERE id = ? AND acked_at IS NOT NULL",
+            )
+            .get(id),
+        { timeoutMs: 40_000, what: "the plugin to take the registration" },
+      )
+    }
+    await told({ session: "ses_over", agent: null, ended: true })
+    await toolCall(fake, "shell", "ses_over", "o2")
+    const fresh = environments("ses_over").at(-1)!.AUTOCODE_TOKEN
+    expect(fresh).not.toBe(old)
+    expect(await sessionOf(fresh)).toBe("ses_over")
+    // an un-registration that is no run's end leaves the token in use
+    await told({ session: "ses_over", agent: null })
+    await toolCall(fake, "shell", "ses_over", "o3")
+    expect(environments("ses_over").at(-1)!.AUTOCODE_TOKEN).toBe(fresh)
+  })
+
   test("a Subagent's shells get its top-level session's values", async () => {
     const dir = join(root, "work-c")
     const fake = await connected(() =>

@@ -215,10 +215,29 @@ function opencodeConfig(): unknown {
     update: "disable",
     share: "disabled",
     // from `providers` or the older `provider`, where the owner keeps it
-    ...providerBlocks(owner, providers),
+    ...bareToo(providerBlocks(owner, providers)),
     ...(owner.yolo !== undefined ? { yolo: owner.yolo } : {}),
     ...(owner.permissions ? { permissions: owner.permissions } : {}),
   }
+}
+
+/*
+ * The provider of a model once more under the name of one without
+ * Autocode's tools (`bare`, below): what a run is told there, and how its
+ * last reply is read, goes by the name.
+ */
+const BARE = "cursor"
+const bareId = (model: string) =>
+  `${BARE}/${model.slice(model.indexOf("/") + 1)}`
+function bareToo(blocks: any): any {
+  const first = models[0]?.model.split("/")[0]
+  for (const key of ["providers", "provider"])
+    if (first && blocks[key]?.[first] && !blocks[key][BARE])
+      return {
+        ...blocks,
+        [key]: { ...blocks[key], [BARE]: blocks[key][first] },
+      }
+  return blocks
 }
 
 // The version the OpenCode binary says it is, asked with the scratch HOME:
@@ -1068,6 +1087,121 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
   },
 
   /*
+   * The same for a run without Autocode's tools (1.8.3; the owner,
+   * 2026-12-30: "a"): what it is told is to say it in a line of its last
+   * reply. (The same model, under a provider's name that stands for that.)
+   */
+  async runbare(ctx) {
+    const name = jobName(ctx)
+    await ac("PUT", `/v1/jobs/${name}`, {
+      host: await hostIn(ctx.dir),
+      description: "Checks a CSV file, without Autocode's tools",
+      model: bareId(ctx.m.model),
+      ...(ctx.m.variant ? { variant: ctx.m.variant } : {}),
+      prompt:
+        "Below is the name of a CSV file in this folder. Check whether it " +
+        "has exactly 7 lines (with `wc -l`), and report the answer. Do not " +
+        "create or change any file.",
+      trigger: "fire-only",
+      timeout: "20m",
+      max_runs: 2,
+      to: "owner",
+      delete_session: false,
+    })
+    writeFileSync(file(ctx, "short.csv"), "a\nb\nc\nd\n")
+    try {
+      const start = async (text: string): Promise<string> =>
+        (await ac("POST", `/v1/jobs/${name}/run`, { text })).run.id
+      const bad = await start("short.csv")
+      const gone = await start("measurements.csv")
+      const all = await until(
+        async () => {
+          const runs = (await ac("GET", `/v1/runs?job=${name}`)).runs as any[]
+          return runs.length === 2 && runs.every((r) => r.ended)
+            ? runs
+            : undefined
+        },
+        turnMs * 2,
+        "both runs to end",
+      )
+      const of = (id: string) => all.find((r) => r.id === id)
+      const told = (r: any) =>
+        `${r.state}: ${r.reason ?? ""} ${JSON.stringify(r.result)}`
+      if (of(bad).state !== "succeeded" || !/\b4\b/.test(of(bad).result))
+        return `the check that found 4 lines: ${told(of(bad))}`
+      if (!String(of(gone).reason).startsWith("it says so: "))
+        return `the run without its file: ${told(of(gone))}`
+      return null
+    } finally {
+      await keepRuns(ctx, name)
+      await ac("DELETE", `/v1/jobs/${name}`).catch(() => {})
+    }
+  },
+
+  /*
+   * A run that starts a batch waits for it (1.8.3): the total that it is to
+   * give is known only from the results. A finish before that is refused
+   * once, with how to wait.
+   */
+  async runbatch(ctx) {
+    const name = jobName(ctx)
+    const part = `${name}-part`
+    const base = {
+      host: await hostIn(ctx.dir),
+      model: ctx.m.model,
+      ...(ctx.m.variant ? { variant: ctx.m.variant } : {}),
+      trigger: "fire-only",
+      timeout: "20m",
+      to: "owner",
+      delete_session: false,
+    }
+    await ac("PUT", `/v1/jobs/${part}`, {
+      ...base,
+      description: "Counts the lines of one CSV file",
+      prompt:
+        "Below is the name of a CSV file in this folder. Count its lines " +
+        "(with `wc -l`); the count alone is your result.",
+      max_runs: 2,
+    })
+    await ac("PUT", `/v1/jobs/${name}`, {
+      ...base,
+      description: "Adds up the lines of three CSV files",
+      prompt:
+        `Start a batch of the Autocode job ${part} with three texts: ` +
+        "one.csv, two.csv and three.csv. Do not count yourself. Your " +
+        "result is the sum of the three counts, the number alone.",
+    })
+    for (const [n, lines] of [
+      ["one", 3],
+      ["two", 5],
+      ["three", 11],
+    ] as const)
+      writeFileSync(file(ctx, `${n}.csv`), "x\n".repeat(lines))
+    try {
+      const { id } = (await ac("POST", `/v1/jobs/${name}/run`, {})).run
+      const over = await until(
+        async () => {
+          const { run } = await ac("GET", `/v1/runs/${encodeURIComponent(id)}`)
+          return run.ended ? run : undefined
+        },
+        turnMs * 3,
+        "the leading run to end",
+      )
+      const parts = (await ac("GET", `/v1/runs?job=${part}`)).runs as any[]
+      if (over.state !== "succeeded" || !/\b19\b/.test(over.result))
+        return `${over.state}: ${over.reason ?? ""} ${JSON.stringify(over.result)}`
+      if (parts.length !== 3 || !parts.every((r) => r.state === "succeeded"))
+        return `the parts: ${parts.map((r) => r.state).join(", ")}`
+      return null
+    } finally {
+      await keepRuns(ctx, name)
+      await keepRuns(ctx, part, "part")
+      for (const job of [name, part])
+        await ac("DELETE", `/v1/jobs/${job}`).catch(() => {})
+    }
+  },
+
+  /*
    * Asks answered by a job's run (the owner, 2026-11-09: "including
    * approving/answering/permitting with jobs"): an asker's question,
    * permission prompt and approval go to job:<name>; each starts a run of the
@@ -1398,14 +1532,18 @@ async function hostIn(dir: string): Promise<string> {
 
 // The scenario's job's runs as sessions of its own (their transcripts and
 // cost count with the scenario's).
-async function keepRuns(ctx: Ctx, name: string) {
+async function keepRuns(ctx: Ctx, name: string, as = "run") {
   const runs = (await ac("GET", `/v1/runs?job=${name}`).catch(() => null))
     ?.runs as any[] | undefined
   for (const [i, r] of (runs ?? []).entries())
     if (r.session)
       ctx.others = [
         ...(ctx.others ?? []),
-        { ...ctx, scenario: `${ctx.scenario}-run${i + 1}`, session: r.session },
+        {
+          ...ctx,
+          scenario: `${ctx.scenario}-${as}${i + 1}`,
+          session: r.session,
+        },
       ]
 }
 

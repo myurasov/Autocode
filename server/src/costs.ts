@@ -20,6 +20,7 @@ import {
   compactFor,
   parseDuration,
   resolveSettings,
+  toolless,
   wallTime,
 } from "@autocode/shared"
 import type { History } from "./history.ts"
@@ -136,6 +137,16 @@ const RUN_COST_ADVICE = [
   "Call autocode_me action=finish with your whole result now, in this turn: " +
     "if the turn ends without it, the run counts as failed.",
 ] as const
+// The same for a run without Autocode's tools: its last reply is its result
+// (1.8.3). Past the cap nothing saves it.
+const RUN_COST_ADVICE_BARE = [
+  RUN_PLAN,
+  "Go on with what matters most, and end your turn with your result as your " +
+    "last reply before the cap: past it the run is stopped when its turn " +
+    "ends, and counts as failed.",
+  "End your turn now, with your whole result as your last reply: the run " +
+    "counts as failed, and what you say is kept.",
+] as const
 /*
  * A run of a job and its compaction (1.6.13; the owner, 2026-12-26: "b").
  * What a run says last is its result, and "compaction next" tells it to end
@@ -165,9 +176,18 @@ const RUN_OVER =
   "left to do, call autocode_me action=finish with your whole result. While " +
   "a command or a Subagent of yours still works in the background, end your " +
   "turn instead: its end brings you back."
+const RUN_FINISH_BARE =
+  "You are a job's run: it goes on after the compaction, also when your " +
+  "work is done. What you say last then is its result."
+const RUN_OVER_BARE =
+  "You are a job's run, and what you say last is its result. If nothing is " +
+  "left to do, end your turn with your whole result as your last reply."
 
 interface Run {
   job: string
+  // the model it is on now, and the one it started on
+  model: string | null
+  first_model: string | null
   compact_state: number
   compact_since: number | null
   compact_fails: number
@@ -455,8 +475,18 @@ export class Costs {
   }
 
   // The same, of a run that works (1.6.13: the last line of its prompts).
+  // `tools` (1.8.3): "none", it has none of Autocode's where it is now;
+  // "again", it started without them, and was told so.
   runWorking(agent: string) {
-    return this.runOf(agent) ? this.runOwn(agent) : null
+    const run = this.runOf(agent)
+    const own = run && this.runOwn(agent)
+    if (!own) return null
+    const tools: "none" | "again" | undefined = toolless(run.model)
+      ? "none"
+      : toolless(run.first_model)
+        ? "again"
+        : undefined
+    return { ...own, tools }
   }
 
   // The runs with a step that was not looked at for its cost yet.
@@ -557,7 +587,9 @@ export class Costs {
       due: cap !== knew || mark > run.cost_told,
       stage,
       facts: facts.join(" "),
-      advice: !cap ? RUN_ON : RUN_COST_ADVICE[stage],
+      advice: !cap
+        ? RUN_ON
+        : (toolless(run.model) ? RUN_COST_ADVICE_BARE : RUN_COST_ADVICE)[stage],
       mark,
       cap,
     }
@@ -587,7 +619,7 @@ export class Costs {
         stopHour(this.runEnds(run), now, tz),
         limit === knew ? undefined : knew,
       ),
-      advice: timeAdvice(level),
+      advice: timeAdvice(level, toolless(run.model)),
       level,
       limit,
     }
@@ -1681,8 +1713,15 @@ export class Costs {
         // 1.6.4
         "If this turn goes on instead, Autocode tells you again, three " +
         "times, and then compacts the session in the middle of the turn." +
-        (this.runOf(agent) ? ` ${RUN_FINISH}` : ""),
+        this.runFinish(agent),
     }
+  }
+
+  // What a run is told with it: to finish first, if it can.
+  private runFinish(agent: string): string {
+    const run = this.runOf(agent)
+    if (!run) return ""
+    return ` ${toolless(run.model) ? RUN_FINISH_BARE : RUN_FINISH}`
   }
 
   // Which threshold a notice names (1.6.0: the learned window's, when the
@@ -1729,7 +1768,7 @@ export class Costs {
               ? "at your next step"
               : `${NOTICE_STEPS} steps from now`) +
             ", Autocode compacts the session in the middle of it.") +
-        (this.runOf(agent) ? ` ${RUN_FINISH}` : ""),
+        this.runFinish(agent),
     }
   }
 
@@ -1976,7 +2015,9 @@ export class Costs {
   private runOf(agent: string): Run | null {
     return this.db
       .query(
-        "SELECT r.job, r.compact_state, r.compact_since, r.compact_fails, " +
+        "SELECT r.job, COALESCE((SELECT a.model FROM agents a " +
+          "WHERE a.id = r.id), r.model) AS model, r.model AS first_model, " +
+          "r.compact_state, r.compact_since, r.compact_fails, " +
           "r.cost_told, r.cost_cap, r.run_usd, r.time_told, r.time_limit, " +
           `r.timeout_ms, r.started_at, ${RUN_LIMIT} AS limit_now, r.result ` +
           "FROM runs r WHERE r.id = ? AND r.state = 'running'",
@@ -2058,9 +2099,10 @@ export class Costs {
   runWord(agent: string): string | null {
     const run = this.runOf(agent)
     if (run?.compact_state !== RUN_HELD || this.compactDue(agent)) return null
+    const over = toolless(run.model) ? RUN_OVER_BARE : RUN_OVER
     return run.result
-      ? `${RUN_OVER} Your last reply was:\n${quote(run.result)}`
-      : RUN_OVER
+      ? `${over} Your last reply was:\n${quote(run.result)}`
+      : over
   }
 
   runSaid(agent: string) {

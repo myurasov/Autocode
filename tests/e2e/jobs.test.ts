@@ -28,7 +28,7 @@ import {
   settingsTold,
 } from "../helpers/autocode.ts"
 import { dockerExec } from "../helpers/docker.ts"
-import { nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
+import { autocodeUrl, nodes, SUBAGENT_RESULT } from "../helpers/env.ts"
 import { FakeModel } from "../helpers/fake.ts"
 import { OpenCode } from "../helpers/opencode.ts"
 import { until } from "../helpers/wait.ts"
@@ -73,6 +73,10 @@ afterAll(async () => {
     `${job}-failed`,
     `${job}-cancel`,
     `${job}-theirs`,
+    `${job}-token`,
+    `${job}-chief`,
+    `${job}-part`,
+    `${job}-bare`,
     `${starter?.id}:own-${run}`,
     `${starter?.id}:edits-${run}`,
   ])
@@ -270,6 +274,200 @@ describe("jobs across machines", () => {
         String(i.title).includes(id),
       ),
     ).toEqual([])
+    await admin("DELETE", `/v1/runs/${enc(id)}/session`)
+  }, 300_000)
+
+  /*
+   * 1.8.3 (the owner, 2026-12-30: "a"): a run's token ends with the run,
+   * though its session is kept; whoever goes on there gets a new one.
+   */
+  test("a run's token is dead once its last turn is over; a shell in its kept session gets a new one after a prompt there", async () => {
+    const name = `${job}-token`
+    const node = nodes.at(-1)!
+    const oc = new OpenCode(node)
+    const file = `/tmp/run-token-${run}`
+    const save = (to: string) => ({
+      tool_calls: [
+        {
+          name: "shell",
+          arguments: { command: `echo "$AUTOCODE_TOKEN" > ${file}-${to}` },
+        },
+      ],
+    })
+    const token = async (which: string) =>
+      (await dockerExec(node, ["cat", `${file}-${which}`])).stdout.trim()
+    const status = async (value: string) =>
+      (
+        await fetch(`${autocodeUrl}/v1/me`, {
+          headers: { authorization: `Bearer ${value}` },
+        })
+      ).status
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: jobHost,
+      model: "fake/main",
+      prompt: `Keep the token ${run}.`,
+      trigger: "fire-only",
+      to: "owner",
+      delete_session: false,
+    })
+    await new FakeModel(node).script(
+      [
+        { match: `Go on ${run}`, ...save("later") },
+        { match: `Go on ${run}`, reply: "went on" },
+        { match: `Keep the token ${run}.`, ...save("run") },
+        { match: `Keep the token ${run}.`, reply: `kept ${run}` },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await runOf(name, "succeeded")
+    const first = await token("run")
+    expect(first).toStartWith("acs_")
+    await until(async () => (await status(first)) === 401 || undefined, {
+      timeoutMs: 20_000,
+      what: "the run's token to end",
+    })
+    await oc.run(done.session, `Go on ${run}`)
+    const second = await token("later")
+    expect(second).toStartWith("acs_")
+    expect(second).not.toBe(first)
+    expect(await status(second)).toBe(200)
+    // that turn's end does not take it: the session is somebody's now
+    await Bun.sleep(3000)
+    expect(await status(second)).toBe(200)
+  }, 300_000)
+
+  /*
+   * 1.8.3: finish while the run's own batch is not over is refused once,
+   * with what it stops.
+   */
+  test("a run that calls finish while its batch works is told so once; the second finish is taken", async () => {
+    const name = `${job}-chief`
+    const base = {
+      host: jobHost,
+      model: "fake/main",
+      trigger: "fire-only",
+      to: "owner",
+    }
+    await admin("PUT", `/v1/jobs/${job}-part`, {
+      ...base,
+      prompt: `Part of ${run}.`,
+      timeout: "5m",
+    })
+    await admin("PUT", `/v1/jobs/${name}`, {
+      ...base,
+      prompt: `Lead the parts ${run}.`,
+    })
+    const me = (args: Record<string, unknown>) => ({
+      tool_calls: [{ name: "autocode_me", arguments: args }],
+    })
+    const finish = me({ action: "finish", result: `led ${run}` })
+    const model = new FakeModel(nodes.at(-1)!)
+    await model.script(
+      [
+        { match: `Part of ${run}.`, hang: true },
+        { match: "Finished run", reply: "bye" },
+        { match: "not over yet: your batch", ...finish },
+        { match: "Started batch b_", ...finish },
+        {
+          match: `Lead the parts ${run}.`,
+          ...me({ action: "run", job: `${job}-part`, texts: ["a", "b"] }),
+        },
+      ],
+      true,
+    )
+    await admin("POST", `/v1/jobs/${name}/run`)
+    const done = await runOf(name, "succeeded")
+    expect(done.result).toBe(`led ${run}`)
+    const read = await seen(nodes.at(-1)!, done.session)
+    expect(read).toMatch(
+      /batch_open.*not over yet: your batch b_[0-9a-f]{8} \((2 of 2 not started|1 of 2 not started, 1 at work)\)/s,
+    )
+    expect(read).toContain("To finish all the same, call finish again.")
+    // what had not started never does
+    const stopped = await until(
+      async () =>
+        (await admin("GET", `/v1/batches?job=${job}-part`)).batches[0].reason,
+      { timeoutMs: 20_000, what: "the rest of the batch to be dropped" },
+    )
+    expect(stopped).toContain("is not registered any more")
+    for (const r of (await admin("GET", `/v1/runs?job=${job}-part`)).runs)
+      await admin("POST", `/v1/runs/${enc(r.id)}/cancel`, {}).catch(() => {})
+  }, 300_000)
+
+  /*
+   * 1.8.3: a run on a provider without Autocode's tools (Cursor's; here the
+   * fake model under that name, set in the folder's own OpenCode config)
+   * says in its last reply that it failed.
+   */
+  test("a run without Autocode's tools is told to say it in its last reply, and is failed by that line", async () => {
+    const name = `${job}-bare`
+    const node = nodes.at(-1)!
+    const folder = `/home/dev/bare-${run}`
+    const config = JSON.stringify({
+      providers: {
+        cursor: {
+          name: "Fake Cursor",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: {
+            baseURL: `http://fake-model:9000/${node}/v1`,
+            apiKey: "fake",
+          },
+          models: {
+            main: { limit: { context: 200_000, output: 8192 } },
+          },
+        },
+      },
+    })
+    const made = await dockerExec(node, [
+      "sh",
+      "-c",
+      `mkdir -p ${folder} && printf '%s' '${config}' > ${folder}/opencode.json`,
+    ])
+    expect(made.code).toBe(0)
+    await new OpenCode(node).loadLocation(folder)
+    const host = await until(
+      async () =>
+        (await admin("GET", "/v1/hosts")).hosts.find(
+          (h: any) => h.machine === node && h.directory === folder && h.online,
+        ),
+      { timeoutMs: 30_000, what: "the folder's host" },
+    )
+    await admin("PUT", `/v1/jobs/${name}`, {
+      host: host.id,
+      model: "cursor/main",
+      prompt: `Fetch the bare word ${run}.`,
+      trigger: "fire-only",
+    })
+    await new FakeModel(node).script(
+      [
+        {
+          match: `Fetch the bare word ${run}.`,
+          reply: `I will look first.\n\n**RUN FAILED:** no word ${run}\n`,
+        },
+      ],
+      true,
+    )
+    const started = await callTool(starter.oc, starter.session, "autocode_me", {
+      action: "run",
+      job: name,
+    })
+    const id = /Started run (\S+);/.exec(started)![1]!
+    expect(await runOf(name, "failed")).toMatchObject({
+      id,
+      reason: `it says so: no word ${run}`,
+      session_kept: true,
+    })
+    const { prompt } = (await admin("GET", `/v1/runs/${enc(id)}`)).run
+    expect(prompt).toContain('a line of its own that begins with "RUN FAILED:"')
+    expect(prompt).not.toContain("finish")
+    await until(
+      async () =>
+        (await seen(starter.node, starter.session)).includes(
+          `[autocode] run ${id} failed`,
+        ),
+      { timeoutMs: 60_000, intervalMs: 1000, what: "the notice" },
+    )
     await admin("DELETE", `/v1/runs/${enc(id)}/session`)
   }, 300_000)
 

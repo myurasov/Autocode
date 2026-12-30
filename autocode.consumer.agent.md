@@ -662,6 +662,11 @@ prompt and a schedule. Each run is a fresh session, an agent of its own.
   that you did and that found something bad is no failure. End commands
   that you left in the background first: your session is kept for a day,
   and they would run on in it.
+  A batch that you started ends with you: its texts that wait never
+  start, its runs at work go on, and nobody reads the results. So
+  `finish` is refused once while it is not over. To wait for it, end your
+  turn without `finish`; its notice brings you back. (A batch that holds
+  tells you nothing more: let it go on or cancel it, then finish.)
   A Subagent of yours that still works in the background, and a
   command of yours that still runs there, count as waiting: the run goes
   on until the last one has ended and you have replied. So you may end
@@ -769,6 +774,11 @@ That is all a script has; wakes, messages and locks are the tools'.
 Use the CLI only in code that runs without you; in the conversation,
 use the tools. If a shell of yours has no AUTOCODE_TOKEN, use the
 tools and tell the owner.
+
+Autocode's tokens are hidden in what you read: a command that prints one
+shows `[an Autocode token, hidden]`. The shell itself has it whole. So
+copy a file that holds a token with a command, never by reading it and
+writing it again.
 
 <!-- topic: trouble -->
 

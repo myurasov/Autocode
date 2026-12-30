@@ -18,6 +18,7 @@ import {
 } from "@autocode/shared"
 import { unpromptedCause } from "./causes.ts"
 import type { History } from "./history.ts"
+import { middleOut } from "./quote.ts"
 import { revokeSessionTokens } from "./tokens.ts"
 
 /*
@@ -101,6 +102,8 @@ function linePoll(body: any): {
 // What starts a turn that the server did not hear of: it is in the plugin's
 // list of the sessions at work.
 const FOUND = Symbol("found at work")
+// How much is kept of a run's last reply, its result: its start and its end.
+const MAX_REPLY = 32_000
 
 const superseded = (id: string, instance: string | null) =>
   new AutocodeError(
@@ -1469,7 +1472,9 @@ export class Hosts {
         const message =
           outcome === "failed" ? errorText(event.error_message) : undefined
         const reply =
-          typeof event.reply === "string" ? event.reply.slice(0, 32_000) : null
+          typeof event.reply === "string"
+            ? middleOut(event.reply, MAX_REPLY)
+            : null
         const many = (n: unknown): number =>
           Number.isInteger(n) && (n as number) > 0 && (n as number) < 10_000
             ? (n as number)

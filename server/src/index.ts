@@ -1267,6 +1267,8 @@ export async function startServer(
     tell: (to, subject, text, but) => jobs.tell(to, subject, text, but),
     alert: (title, body) => inbox.open("alert", { title, body }),
   })
+  jobs.openBatches = (agent) => batches.open(agent)
+  jobs.endOldTokens()
   asks.jobIdle = (job) => jobs.idle(job)
   asks.setJob = (def, agent) => jobs.approved(def as ProposedJob, agent)
   // 1.6.7: a failed run's session whose time is over was deleted, or not
