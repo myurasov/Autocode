@@ -1153,9 +1153,14 @@ export class Jobs {
             (run.batch
               ? `. ${this.inBatch(run, who)}`
               : `; it goes to ${reader}.`) +
-            " If you could not do the work, your last reply says so in a " +
-            `line of its own that begins with "${RUN_FAILED}" and says why; ` +
-            "work done with a bad outcome is no failure."
+            // (what the line is for: with "says so in a line that begins
+            // with" alone, one small model left it out in 11 of 15 runs)
+            " If you could not do the work (no access, a missing tool or " +
+            "input), put a line into that reply that begins with " +
+            `"${RUN_FAILED}" and says why, like: ${RUN_FAILED} no access to ` +
+            "the server. Without that line the run counts as a success, " +
+            "whatever else the reply says. Work done with a bad outcome is " +
+            "no failure."
           : "End it with autocode_me action=finish result=<your " +
             (run.batch
               ? `result>. ${this.inBatch(run, who)}`

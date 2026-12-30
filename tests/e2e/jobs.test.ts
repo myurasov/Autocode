@@ -459,7 +459,8 @@ describe("jobs across machines", () => {
       session_kept: true,
     })
     const { prompt } = (await admin("GET", `/v1/runs/${enc(id)}`)).run
-    expect(prompt).toContain('a line of its own that begins with "RUN FAILED:"')
+    expect(prompt).toContain('that begins with "RUN FAILED:" and says why')
+    expect(prompt).toContain("Without that line the run counts as a success")
     expect(prompt).not.toContain("finish")
     await until(
       async () =>

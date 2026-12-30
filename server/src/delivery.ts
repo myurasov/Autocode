@@ -147,8 +147,9 @@ export function statusLine(
     )
   parts.push(
     run?.tools === "none"
-      ? "What you say last is your result; if you could not do the work, a " +
-          `line of it begins with "${RUN_FAILED}" and says why.`
+      ? "What you say last is your result. If you could not do the work, " +
+          `put a line into it that begins with "${RUN_FAILED}" and says why: ` +
+          "without that line the run counts as a success."
       : HELP_POINTER,
   )
   return parts.join(" ")

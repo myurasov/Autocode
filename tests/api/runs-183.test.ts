@@ -440,9 +440,12 @@ describe("a run without Autocode's tools (provider cursor)", () => {
     expect(prompt).toContain(
       `— You are the run ${id} of job build, started by Autocode. Your last ` +
         "reply is your result: there is no tool to call for it; it goes to " +
-        "team:lead. If you could not do the work, your last reply says so in " +
-        'a line of its own that begins with "RUN FAILED:" and says why; ' +
-        "work done with a bad outcome is no failure. This run may spend $5.00",
+        "team:lead. If you could not do the work (no access, a missing tool " +
+        'or input), put a line into that reply that begins with "RUN ' +
+        'FAILED:" and says why, like: RUN FAILED: no access to the server. ' +
+        "Without that line the run counts as a success, whatever else the " +
+        "reply says. Work done with a bad outcome is no failure. This run " +
+        "may spend $5.00",
     )
     expect(prompt).not.toContain("finish")
     expect(prompt).not.toContain("autocode_me")
@@ -592,8 +595,9 @@ describe("a run without Autocode's tools (provider cursor)", () => {
 
   test("each prompt ends with how such a run ends; one that the fallback moved learns it from its next prompt", async () => {
     const END =
-      "What you say last is your result; if you could not do the work, a " +
-      'line of it begins with "RUN FAILED:" and says why.'
+      "What you say last is your result. If you could not do the work, put " +
+      'a line into it that begins with "RUN FAILED:" and says why: without ' +
+      "that line the run counts as a success."
     const last = async (from: string, to: string) => {
       await setJob({ model: from })
       const { id, session } = await begin()
