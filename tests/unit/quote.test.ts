@@ -16,7 +16,7 @@ test("a longer one keeps its start and whole lines of its end, within the limit"
   expect(out.length).toBeGreaterThan(9900)
   expect(out).toStartWith("line 0\nline 1\n")
   expect(out).toMatch(
-    /…\n\n\(\d+ characters left out\)\n\nline \d+\n[^]*\nline 2999$/,
+    /…\n\n\(\d+ characters left out\)\n\nline \d+\n[\s\S]*\nline 2999$/,
   )
 })
 
