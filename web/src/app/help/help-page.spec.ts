@@ -270,7 +270,9 @@ describe('HelpPage', () => {
         .find((r) => r[0] === status)!
         .slice(1)
         .join(' ');
-    expect(todo('working')).toContain('Messages join it at its next step');
+    expect(todo('working')).toContain(
+      'Messages and wakes join it at its next step.',
+    );
     expect(todo('waiting')).toContain('It has an ask open');
     expect(todo('waiting')).toContain('Answer the ask in The Inbox');
     expect(todo('error')).toContain('Its last turn failed');
@@ -389,10 +391,11 @@ describe('HelpPage', () => {
     expect(wakes).not.toContain('end time');
     // no End field or column: a periodic trigger says `until` (1.1.0-rc5)
     expect(section(page, 'web-wakes')).not.toMatch(/\bEnd\b/);
-    // the review of 0b2: Fire waits for an idle session too
+    // the review of 0b2: Fire waits like a wake that fell due (1.9.0: it
+    // goes into a running turn as well)
     expect(wakes).not.toContain('Fire delivers a wake at once');
     expect(wakes).toContain(
-      'Fire delivers a wake as soon as the session is idle',
+      'Fire delivers a wake in the same way, without its check.',
     );
     // so nothing says that Fire delivers "now"
     expect(page.textContent).not.toMatch(/delivers? (a|the) wake now/);
@@ -428,8 +431,17 @@ describe('HelpPage', () => {
     );
     // an offline agent's wakes wait, like a paused one's
     expect(wakes).toContain(
-      'a wake waits while the agent works, waits for an answer, is paused or ' +
-        'is offline',
+      'It waits while the agent waits for an answer, is paused or is offline.',
+    );
+    // 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled
+    // at")
+    expect(wakes).toContain(
+      'At its time. If the agent works, the wake goes into the running turn ' +
+        'at its next step; else it starts a turn.',
+    );
+    expect(wakes).toContain(
+      'Its check runs when the wake falls due, also while the agent works ' +
+        'or waits for an answer.',
     );
     // what you type is in the server's zone, what you read in the browser's
     expect(section(page, 'web-wakes')).toContain(
@@ -1886,8 +1898,7 @@ describe('HelpPage', () => {
       'Autocode retries by itself',
       'agent.retry_interval',
       'agent.retry_attempts',
-      'The messages and the wakes that waited come with it; a wake with a ' +
-        'check waits until the agent works again',
+      'The messages and the wakes that waited come with it.',
       'A blocked reply has "blocked:" before it',
       'not retried',
       'retries ran out',

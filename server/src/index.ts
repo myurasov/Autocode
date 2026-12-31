@@ -36,7 +36,7 @@ import { promptCause, usageCause } from "./causes.ts"
 import { ensureDataDir, resolveServerId, tailscaleAddress } from "./config.ts"
 import { addSplits, CostParts, splitStep, stepTokens } from "./cost-parts.ts"
 import { Costs } from "./costs.ts"
-import { Delivery } from "./delivery.ts"
+import { Delivery, NO_TURN_MS } from "./delivery.ts"
 import { EffortBack } from "./effort-back.ts"
 import { FailingCalls } from "./failing.ts"
 import { Fallbacks } from "./fallback.ts"
@@ -318,6 +318,7 @@ export async function startServer(
     )
   hosts.onHello = (host, body) => {
     loader.online(host)
+    jobs.hostBack(host)
     // the forms and requests OpenCode still has (the review of 0d)
     if (body?.pending && typeof body.pending === "object")
       asks.stillPending(heldBy(host, body.pending))
@@ -594,6 +595,7 @@ export async function startServer(
       jobs.turnStartedIn(session, how)
     } catch {}
     wakeStats.turnStarted(cause)
+    jobs.goesOn(session)
     const run = runOf(session)
     const agent = run ?? agents.agentOfSession(session)
     // 1.6.5: nothing is on its way into a turn that starts now
@@ -652,10 +654,14 @@ export async function startServer(
   }
   // 1.6.5: what was on its way into a running turn is in it, or was
   // cancelled; or its host's plugin can no longer say
-  hosts.onInputDelivered = (session, prompt) =>
+  hosts.onInputDelivered = (session, prompt) => {
+    delivery.inputDelivered(session, prompt)
     messages.delivered(session, prompt)
-  hosts.onInputCancelled = (session, prompt) =>
+  }
+  hosts.onInputCancelled = (session, prompt) => {
+    delivery.inputCancelled(session, prompt)
     messages.cancelled(session, prompt)
+  }
   hosts.onInputsUnknown = (host) => messages.hostUnknown(host)
   /*
    * The owner changed an agent's model to another (1.4.2; the owner,
@@ -897,36 +903,46 @@ export async function startServer(
      * answer that it waits for by a set time, no Subagent of its own still
      * working in the background: OpenCode 2.3).
      */
-    const pending =
+    const works =
       background > 0 ||
       // 1.6.13: nor a command of its own
       commands > 0 ||
       lost ||
-      compacts ||
+      compacts
+    jobs.turnEnded(
+      agent,
+      worked ? reply : null,
+      works || runWaits(agent, now()),
+      says ? commands : null,
+      works,
+    )
+  }
+  // What a run at rest waits for, that will start a turn of its. `since`:
+  // when its last turn ended.
+  const runWaits = (agent: string, since: number): boolean => {
+    const at = db
+      .query(
+        "SELECT s.id, s.inject_pending_at AS prompt FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id WHERE a.id = ?",
+      )
+      .get(agent) as { id: string; prompt: number | null } | null
+    return (
       !!db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) ||
       !!db.query("SELECT 1 FROM wakes WHERE agent_id = ?").get(agent) ||
       !!db
         .query("SELECT 1 FROM lock_entries WHERE agent_id = ? AND held = 0")
         .get(agent) ||
-      !!(
-        db
-          .query(
-            "SELECT s.inject_pending_at FROM agents a JOIN sessions s " +
-              "ON s.id = a.session_id WHERE a.id = ?",
-          )
-          .get(agent) as any
-      )?.inject_pending_at ||
+      !!at?.prompt ||
+      (!!at && delivery.promptOnItsWay(at.id)) ||
+      // 1.9.0: a wake that was on its way into the turn that ended; one
+      // that starts no turn in two minutes was in it after all
+      (!!at && now() - since < NO_TURN_MS && delivery.wakeOnItsWay(at.id)) ||
       asks.of(agent).length > 0 ||
       // an answer that it waits for by a set time (1.7.0): it comes, or
       // the word that none did
       answers.waits(agent) ||
       // a batch of its own that works (1.8.0)
       batches.works(agent)
-    jobs.turnEnded(
-      agent,
-      worked ? reply : null,
-      pending,
-      says ? commands : null,
     )
   }
   /*
@@ -1258,6 +1274,7 @@ export async function startServer(
       if (h) loader.load(h)
     },
   })
+  jobs.waits = (run, since) => runWaits(run, since)
   const batches = new Batches({
     db,
     history,

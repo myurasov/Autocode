@@ -1482,6 +1482,32 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE hosts ADD COLUMN tool_providers TEXT;
   ALTER TABLE runs ADD COLUMN bare INTEGER;
   `,
+  /*
+   * 53 (1.9.0; the owner, 2026-12-31: "wake should run when it is scheduled
+   * at"): agents.last_wake_at: when a prompt last carried a wake of its;
+   * queue.check_outputs: what the checks of a waiting wake said, run by run
+   * (check-outputs.ts; it was one text), and queue.ready_at: since when
+   * nothing but its delivery is left of a waiting wake.
+   * injections.delivered_at: when OpenCode put a prompt into the turn that
+   * ran; runs.held_at: since when a run that gave its reply is held only by
+   * something of its own that waits.
+   */
+  `
+  ALTER TABLE agents ADD COLUMN last_wake_at INTEGER;
+  ALTER TABLE injections ADD COLUMN delivered_at INTEGER;
+  ALTER TABLE runs ADD COLUMN held_at INTEGER;
+  ALTER TABLE queue ADD COLUMN ready_at INTEGER;
+  ALTER TABLE queue RENAME COLUMN check_output TO check_outputs;
+  UPDATE queue SET check_outputs = CASE
+    WHEN check_cmd IS NULL AND check_outputs <> '' THEN
+      json_object('left', 0, 'runs', json_array(json_object(
+        'at', created_at, 'until', created_at, 'n', 1,
+        'text', check_outputs)))
+    END;
+  UPDATE queue SET ready_at = created_at, check_instruction = NULL,
+      check_sent_at = NULL
+    WHERE kind = 'wake' AND check_cmd IS NULL;
+  `,
 ]
 
 export function schemaVersion(db: Database): number {

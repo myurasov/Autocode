@@ -128,7 +128,7 @@ while the holder is online, and never by merely having it: see
 
 ### How Delivery Works
 
-Autocode types a prompt into an agent's session only when all of these hold:
+Autocode types a prompt into an agent's session, which starts a turn, only when all of these hold:
 
 1. No turn runs in the session: it is idle.
 2. The agent is not paused, and none of its asks is open.
@@ -137,16 +137,16 @@ Autocode types a prompt into an agent's session only when all of these hold:
 
 Whatever falls due meanwhile waits. Then it arrives together, in one prompt that starts with `[autocode]`.
 
-- **Messages and notices do not wait for an idle session.** While a turn of the agent runs, they join it at its next
-  step: after the tool call or model step that runs now. So a long tool call holds them until it ends. OpenCode
-  calls this steer delivery. Rules 2 and 3 still apply: a paused, waiting or offline agent gets no messages until
+- **While a turn of the agent runs,** messages, notices and wakes do not wait for its end: they join it at its next
+  step, after the tool call or model step that runs now. So a long tool call holds them until it ends. OpenCode
+  calls this steer delivery. Rules 2 and 3 still apply: a paused, waiting or offline agent gets nothing until
   that ends. The agent's own `autocode_message wait` ends early for what is in the turn already: see
   [List, Read and Wait](#list-read-and-wait).
 - **Messages that are not urgent** start no turn before their time, and come along with what does: see
   [Buffered Messages](#buffered-messages).
-- **Wakes** always wait for the turn to end.
-- **An agent in `error`** gets only retry prompts. Each carries the messages that waited, and the wakes without a
-  check.
+- **Wakes** join a turn at most once per `agent.min_interval`, and their checks run when they fall due (since 1.9.0):
+  see [When a Wake Comes](#when-a-wake-comes).
+- **An agent in `error`** gets only retry prompts. Each carries the messages and the wakes that waited.
 - **Two prompts do not wait for `agent.min_interval`:** the retry prompt after a failed turn, and the resume prompt
   after a turn that a restart of OpenCode cut (see [When Things Fail](#when-things-fail)).
 - What waits is kept in the database, also across server restarts.
@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.4-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.9.0-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.8.4/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.8.4-build1` runs the release `v1.8.4`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.9.0/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.9.0-build1` runs the release `v1.9.0`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.8.4-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.9.0-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -374,7 +374,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.8.4-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.9.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -736,14 +736,43 @@ autocode_wake  action=fire  agent=kaggle:worker-1  name=new-fold  text="Folds v3
   wake that is gone already (`in`, `at`, `fire-only once`). A periodic wake runs until it is cancelled, or until
   its end if its trigger has one (`until`): cancel a wake when it is no longer needed. Unregistering removes all of
   an agent's wakes.
-- **`fire`** delivers a wake now. Any agent may fire any agent's wake. A fired wake skips its check. It still waits
-  for an idle session and for `agent.min_interval`. The prompt says who fired it, and quotes the extra text as theirs.
-- **Merging.** A wake that falls due several times before it can be delivered arrives once. Different wakes never
-  merge, even with the same text, and neither do messages.
+- **`fire`** delivers a wake now. Any agent may fire any agent's wake. A fired wake skips its check. It comes like a
+  wake that fell due: see [When a Wake Comes](#when-a-wake-comes). The prompt says who fired it, and quotes the extra
+  text as theirs.
+- **Merging.** A wake that falls due several times before it can be delivered arrives once, with what the check of each
+  run said. Different wakes never merge, even with the same text, and neither do messages.
 - **After a server outage,** a wake that fell due meanwhile is delivered once. A wake whose end passed meanwhile is
   removed without a late run.
 - **You** set, cancel and fire any agent's wakes: `autocode wake set`, `autocode wake cancel`, `autocode fire`, or
   the Wakes tab.
+
+### When a Wake Comes
+
+At its time, whatever the agent does (since 1.9.0; before, a wake and its check waited for the end of a running turn).
+
+| The agent | The check | The prompt |
+|---|---|---|
+| is idle | runs at once | a new turn |
+| works | runs at once | goes into the running turn at its next step, as `[autocode] wake "NAME", during your turn` |
+| waits for an answer to a question, a permission or an approval | runs at once | comes when that is closed |
+| is in the error state | runs at once | comes with the next retry |
+| is paused, or its machine is away | runs once, when that ends | comes then |
+
+- **Not too often.** Wakes start a turn, or go into one, at most once per `agent.min_interval` (1 minute). What is
+  ready sooner waits, and comes with the next prompt. A message takes along what is ready.
+- **Its next step** is after the tool call or model step that runs now: a command of ten minutes is not interrupted.
+- **`idle` wakes** never go into a running turn: they are for a session that does nothing.
+- **Not into a turn that has to end.** Past `agent.daily_usd` or a run's `run_usd` no wake goes into the running turn:
+  the caps act when a turn ends, and wakes that keep coming would keep it going. Nor once a compaction is next, also
+  one that the agent asked for: the wake comes after it.
+- **An agent that waits for messages** (`autocode_message action=wait`) gets the wake at once: its wait ends.
+- **A job's run** at rest that gave its reply and waited only for a wake ends with that reply when the wake goes without
+  a turn: its check said no, or it was cancelled. A check that failed does not end it.
+- **A prompt that OpenCode cancels** before it is in the turn comes again a minute later or after the turn, with
+  everything that it carried.
+- **What it costs.** A wake that goes into a running turn starts no turn of its own, so it does not count under
+  [What a Wake Costs](#what-a-wake-costs).
+- **The plugin.** With a plugin from before 1.6.5 a wake's prompt still waits for the turn's end; its check does not.
 
 ### Your Approval of Periodic Wakes
 
@@ -799,8 +828,8 @@ with 1 while no file has arrived.
 
 When and where it runs:
 
-- It runs when the wake is due and Autocode is about to deliver: the session is idle, the agent is not paused, and
-  `agent.min_interval` has passed.
+- It runs when the wake falls due, also while the agent works or waits for an answer. A pause and a machine that is
+  away hold it: it runs once when they end.
 - The plugin runs it on the agent's machine, in the session's folder, with `bash -c`.
 - A check is not a tool call of OpenCode: OpenCode's permission prompts do not apply to it. The agent that sets
   the wake chooses the command. `agent.wake_mode` does not gate a check: a one-time wake has its check too, with
@@ -825,6 +854,10 @@ What its exit code means:
   exits 0 or 1, and when the wake is set again. The agent is told also when you set the wake, since the check
   runs in its folder.
 - One check runs at a time per wake. If the wake falls due again meanwhile, the two count as one.
+- **No output is lost.** A check may do something once and say so once: a run may exit with 0 before the prompt of the
+  run before could come. Then the prompt has them all, oldest first, each with its time. The same output several times
+  in a row is counted. One prompt carries up to 32,000 characters of them and the next one the rest. At most 200
+  different outputs wait for one wake: then the oldest are left out, and the prompt says how many.
 - **A check may do the routine pass.** A wake that mostly finds nothing to do costs a whole turn each time. Put
   its script in the check instead: the script does what needs no judgement and exits 1, and it exits 0, with what
   the agent must know in its output, only when something needs the agent. A pass that ends with 1 costs no model
@@ -833,9 +866,9 @@ What its exit code means:
   `autocode_wake action=set`, or `--check-timeout 5m`. The most a wake may ask for is `agent.check_timeout_max`, 10
   minutes unless you set another, for an agent, a pattern or the server. A wake without its own limit gets
   `agent.check_timeout`.
-- **A check must be safe to run again, and while a turn runs.** A turn can start during a long check: you write
-  to the agent, or a message comes. Messages and other wakes wait for a running check no longer than
-  `agent.check_timeout`; the check's own wake comes after that turn.
+- **A check must be safe to run again, and while a turn runs.** It runs beside the agent's own work whenever its wake
+  falls due in a turn. A script that must not do that takes a lock (`flock`), which the agent's own commands take too.
+  Messages and other wakes wait for a check that began before them no longer than `agent.check_timeout`.
 
 ```
 autocode_wake  action=set  name=hourly  trigger="every 1h"  text="The hourly pass found work: read its output."
@@ -1363,8 +1396,8 @@ type:
 - **It needs the plugin of 1.6.0 on the agent's machine.** With an older plugin there is the type alone, as
   before, and the text is in the agent's session.
 
-**Retries.** Every `agent.retry_interval` (1 minute) Autocode types a retry prompt. It carries the messages that waited,
-and the wakes without a check. A wake with a check waits until a turn has succeeded: its check runs then.
+**Retries.** Every `agent.retry_interval` (1 minute) Autocode types a retry prompt. It carries the messages and the
+wakes that waited. The checks of wakes run meanwhile, at their times.
 
 ```
 [autocode] retry 2
@@ -2634,7 +2667,7 @@ Server time 2026-11-03 09:00 PST. Context: 61,000 tokens, 61% of agent.compact_a
 | Part | What it holds |
 |---|---|
 | Header | the reasons. Into a running turn it ends with `, during your turn` |
-| Wakes | what kind each wake is and when it runs next, then its text. `Added by ...:` carries the extra text of a fired wake. `Its check said:` carries the check's output |
+| Wakes | what kind each wake is and when it runs next, then its text. `Added by ...:` carries the extra text of a fired wake. `Its check said:` carries the check's output, with its time when it waited, or those of several runs |
 | Messages | `Message <id> from agent X, subject "...":`, or `from the owner`, then the text |
 | Status line | the server's time in its zone; the agent's context and its share of `agent.compact_at`, once a step has reported one; today's spend, and the daily cap where the agent has one; for a job's run, what the run spent so far and its own cap (since 1.6.13), and when it is stopped (since 1.6.14). So an agent need not call `autocode_me action=status` to learn them. It ends with how an agent gets help: `"autocode_me action=help" for more info.` |
 
@@ -2898,9 +2931,9 @@ by one kind, or by a group such as `wake.*`.
 | `wake.set`, `wake.cancelled` | a wake was set or cancelled |
 | `wake.due`, `wake.fired` | a wake fell due; somebody fired a wake |
 | `wake.skipped`, `wake.check_failed` | a wake's check exited 1; it failed or ran too long |
-| `wake.merged` | a wake fell due again while it still waited: the two became one |
+| `wake.merged` | a wake fell due again while it still waited: the two became one, with what both checks said |
 | `wake.ended` | a wake reached the end of its trigger (`until`) and was removed |
-| `injection.sent` | Autocode typed a prompt, or put messages into a running turn |
+| `injection.sent` | Autocode typed a prompt, or put messages or wakes into a running turn (`steer`) |
 | `injection.failed`, `injection.no_turn` | a prompt did not reach its session; it reached OpenCode, but no turn started |
 | `injection.delivered` | OpenCode put a prompt that Autocode had sent into a running turn into that turn (`ms`: how long it was on its way; `ended_wait`: a wait of the agent's ended early for it). Only from a machine whose plugin is 1.6.5 or later |
 | `message.sent`, `message.dropped` | a message was sent; a waiting message was dropped, because its agent unregistered or its sender took it back (the data says why) |
@@ -3381,7 +3414,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 
 | Setting | Default | What it does |
 |---|---|---|
-| `agent.min_interval` | `1m` | at most one prompt per session this often |
+| `agent.min_interval` | `1m` | a prompt starts a turn at most this often; so do wakes that go into a running turn |
 | `agent.max_tool_wait` | `5m` | the longest a tool waits inside a turn: `autocode_message action=wait`, `autocode_approval action=wait` |
 | `agent.buffer_every` | `10m` | messages that are not urgent come together, in one prompt, at most this often; `0`: as all others (1.7.0) |
 | `agent.buffer_from` | `none` | whose messages to the agent count as not urgent: IDs or patterns with commas between them, such as `kaggle:*, myserver/*` (1.7.0) |
@@ -4070,12 +4103,13 @@ Run `autocode wakes AGENT`, or open the Wakes tab: it shows when the wake falls 
 Then check, in order:
 
 1. **The agent's status**, in `autocode agents`. A `paused`, `offline` or `waiting` agent gets no prompts. For an
-   agent in `error`, a wake without a check comes with the next retry prompt; a wake with a check waits until a
-   turn has succeeded.
-2. **A long turn.** A wake waits for the running turn to end.
+   agent in `error`, a wake comes with the next retry prompt.
+2. **A long command.** A wake goes into a running turn at its next step, so a tool call that takes long holds it up.
+   An `idle` wake waits for the turn's end.
 3. **The check.** Exit 1 skips the wake quietly: History shows `wake.skipped`. A failed check shows
    `wake.check_failed`.
-4. **`agent.min_interval`.** Was the last prompt less than `agent.min_interval` ago? The wake comes when it has passed.
+4. **`agent.min_interval`.** Was the last prompt, or the last one with a wake, less than `agent.min_interval` ago? The
+   wake comes when it has passed.
 5. **History:** `autocode history --agent AGENT --kind 'wake.*'` shows whether the wake fell due (`wake.due`).
 
 ### A Message Does Not Arrive

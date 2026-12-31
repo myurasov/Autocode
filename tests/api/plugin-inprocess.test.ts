@@ -2390,11 +2390,16 @@ describe("the plugin in-process, tier 0b", () => {
         "step: 1 message.",
     )
     fake.emit(event("session.inbox.cancelled", { inboxID: another.input.id }))
-    await until(
-      async () =>
-        (await run({ action: "list" })).text === "No messages wait for you.",
-      { what: "the cancelled prompt to be off its way" },
+    // (1.9.0: its message waits again; through 1.8.4 it was lost)
+    const list = await until(
+      async () => {
+        const { text } = await run({ action: "list" })
+        return text.startsWith("No messages wait") ? undefined : text
+      },
+      { what: "the cancelled prompt's message to wait again" },
     )
+    expect(list).toStartWith("Waiting: m_")
+    expect(list).not.toContain("On its way into your turn")
     expect(await deliveries()).toHaveLength(1)
     fake.emit(event("session.execution.succeeded"))
   })
@@ -3206,7 +3211,10 @@ describe("the plugin in-process, tier 0b", () => {
         { action: "fire", agent: "tools:a", name: "daily", text: "now" },
         "ses_tool_b",
       ),
-    ).toBe('Fired wake "daily" of tools:a: it comes when that session is idle.')
+    ).toBe(
+      'Fired wake "daily" of tools:a: it comes into that session\'s running ' +
+        "turn at its next step, else as a new turn.",
+    )
     // text only (the owner, 2026-11-07): no file, no path
     expect(
       await run(

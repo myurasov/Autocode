@@ -21,6 +21,7 @@ import {
   type Trigger,
   triggerEnd,
 } from "@autocode/shared"
+import type { Outputs } from "./check-outputs.ts"
 import type { History } from "./history.ts"
 import { aliasOf } from "./rename.ts"
 import type { WakeStats, WakeWeek } from "./wake-stats.ts"
@@ -35,6 +36,11 @@ export interface WakeItem {
   extra?: string | null
   // the wake's trigger (stored JSON), so its prompt can say what it was
   trigger?: string | null
+  // one that a prompt carried which did not arrive (1.9.0): what its checks
+  // said, and since when it was ready
+  back?: boolean
+  outputs?: Outputs
+  ready_at?: number | null
 }
 
 export type Enqueue = (agent: string, item: WakeItem) => void

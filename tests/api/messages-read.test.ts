@@ -154,7 +154,7 @@ describe("steer: into a running turn", () => {
     expect(h[0].data).toMatchObject({ steer: true, messages: [second] })
   })
 
-  test("Autocode's notices steer too; wakes wait for the turn's end", async () => {
+  test("Autocode's notices steer too, and wakes since 1.9.0; not into the turn of a plugin from before 1.6.5", async () => {
     await owner("PUT", "/v1/agents/team:b/wakes/w", {
       trigger: "fire-only",
       text: "Wake text.",

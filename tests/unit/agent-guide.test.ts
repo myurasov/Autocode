@@ -110,11 +110,17 @@ describe("the tools' descriptions", () => {
       "until 2027-03-01",
     ])
       expect(WAKE_TOOL.description).toContain(trigger)
-    expect(WAKE_TOOL.description).toContain("only while the session is idle")
+    // 1.9.0: at its time, also into a running turn
+    expect(WAKE_TOOL.description).toContain(
+      "at its time: into your running turn at its next step, else as a new " +
+        "turn; at most once per agent.min_interval (an idle wake only while " +
+        "the session is idle)",
+    )
     // how a job of yours wakes you (Haiku 5.5 and GLM 5.3 missed it,
     // 2026-11-03)
     expect(WAKE_TOOL.description).toContain(
-      "a job you start fires it by ending with: autocode fire me NAME",
+      "a job you start fires it: put ; autocode fire me NAME at the end of " +
+        "the job's own command, and do not fire it yourself",
     )
     expect(WAKE_TOOL.description).toContain(
       "fire-only once (the same, removed once it is fired)",
@@ -268,8 +274,9 @@ describe("autocode_me", () => {
         "Registered as team:a: Lead.",
         "Status idle on machine m1.",
         "Server api-test; its time 2026-10-28 05:00 PDT (America/Los_Angeles).",
-        "Delivery: only while this session is idle, at most once per 1m; " +
-          "messages come whole, into a running turn at its next step.",
+        "Delivery: wakes and messages come into a running turn at its next " +
+          "step, else as a new turn; wakes at most once per 1m. Messages " +
+          "come whole.",
         'Wakes: 2; next "sooner" at 2026-10-28 05:30 PDT (in 30m). ' +
           "See autocode_wake list.",
         "Messages waiting: 1. See autocode_message list or read.",
@@ -533,9 +540,10 @@ describe("autocode_wake", () => {
       ),
     ).toBe(
       'Wake "tick" set: every 30m. Next run 2026-10-28 05:30 PDT (in 30m). ' +
-        "Before each run its check runs in your folder: exit 0 wakes you " +
-        "with its output, exit 1 skips that run. Delivered only while your " +
-        "session is idle, at most once per 1m.",
+        "When it falls due its check runs in your folder, also while a turn " +
+        "of yours runs: exit 0 wakes you with its output, exit 1 skips that " +
+        "run. It comes into your running turn at its next step, else as a " +
+        "new turn, at most once per 1m.",
     )
   })
 
@@ -674,8 +682,9 @@ describe("autocode_wake", () => {
       },
     ])
     expect(set).toContain(
-      "Before each run its check runs in your folder, for up to 5m: exit " +
-        "0 wakes you with its output, exit 1 skips that run.",
+      "When it falls due its check runs in your folder, also while a turn " +
+        "of yours runs, for up to 5m: exit 0 wakes you with its output, " +
+        "exit 1 skips that run.",
     )
     expect(await runWake({ action: "list" }, call)).toContain(
       "check: ./hourly.sh (up to 5m); last set",
@@ -905,7 +914,7 @@ describe("the guide", () => {
       // a check's environment
       "AUTOCODE_TOKEN",
       // a wake that falls due during a turn
-      "right after the turn ends",
+      '`[autocode] wake "NAME", during your turn`',
       // a loop spaced from the end of each run
       "`in 30m`",
       // a job that wakes you, in the wakes part itself

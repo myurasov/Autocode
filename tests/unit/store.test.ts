@@ -1489,6 +1489,8 @@ describe("store", () => {
         compact_forced: 0,
         // (migration 43)
         owner_edits: null,
+        // (migration 53)
+        last_wake_at: null,
       })),
     )
     expect(
@@ -1940,6 +1942,70 @@ describe("store", () => {
     db.close()
   })
 
+  test("migration 53: what waits stays as it was: a wake that is ready with what its check said, one whose check works, a message", () => {
+    const path = tempDb()
+    const old = openStore(path, MIGRATIONS.slice(0, 52))
+    old.run(
+      "INSERT INTO hosts (id, machine, directory, instance, first_seen, " +
+        "last_seen) VALUES ('m:1', 'm', '/work', 'i', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO sessions (id, host_id, created_at, last_seen) " +
+        "VALUES ('ses_a', 'm:1', 1, 1)",
+    )
+    old.run(
+      "INSERT INTO agents (id, session_id, description, registered_at, " +
+        "last_active) VALUES ('team:a', 'ses_a', '', 1, 1)",
+    )
+    for (const [kind, wake, cmd, instruction, output] of [
+      ["wake", "said", null, "ins_1", 'a "quoted"\nline'],
+      ["wake", "silent", null, "ins_2", ""],
+      ["wake", "plain", null, null, null],
+      ["wake", "works", "./c.sh", "ins_3", null],
+      ["message", null, null, null, null],
+    ])
+      old
+        .query(
+          "INSERT INTO queue (agent_id, kind, wake, text, check_cmd, " +
+            "check_instruction, check_output, created_at) " +
+            "VALUES ('team:a', ?, ?, 'Go.', ?, ?, ?, 7)",
+        )
+        .run(kind!, wake!, cmd!, instruction!, output!)
+    old.close()
+    const db = openStore(path)
+    expect(schemaVersion(db)).toBe(53)
+    expect(MIGRATIONS.length).toBe(53)
+    const rows = db.query("SELECT * FROM queue ORDER BY id").all() as any[]
+    // (a check that has answered no longer counts as at work)
+    expect(rows.map((r) => r.check_instruction)).toEqual([
+      null,
+      null,
+      null,
+      "ins_3",
+      null,
+    ])
+    expect(
+      rows.map((r) => [r.wake, r.ready_at, JSON.parse(r.check_outputs)]),
+    ).toEqual([
+      [
+        "said",
+        7,
+        {
+          left: 0,
+          runs: [{ at: 7, until: 7, n: 1, text: 'a "quoted"\nline' }],
+        },
+      ],
+      ["silent", 7, null],
+      ["plain", 7, null],
+      ["works", null, null],
+      [null, null, null],
+    ])
+    expect(db.query("SELECT last_wake_at FROM agents").get()).toEqual({
+      last_wake_at: null,
+    })
+    db.close()
+  })
+
   test("migration 52: no host has said anything of a provider's tools, and it is not known what a run from before was told of them", () => {
     const path = tempDb()
     const old = openStore(path, MIGRATIONS.slice(0, 51))
@@ -1953,8 +2019,7 @@ describe("store", () => {
     )
     old.close()
     const db = openStore(path)
-    expect(schemaVersion(db)).toBe(52)
-    expect(MIGRATIONS.length).toBe(52)
+    expect(schemaVersion(db)).toBe(MIGRATIONS.length)
     expect(db.query("SELECT bare FROM runs").get()).toEqual({ bare: null })
     expect(db.query("SELECT tool_providers FROM hosts").all()).toEqual([
       { tool_providers: null },

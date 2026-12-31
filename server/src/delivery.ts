@@ -1,9 +1,10 @@
 /*
  * The injection queue and the scheduler (spec, Wakes: Delivery and Debounce;
  * Messages: Delivery): what waits for each agent, merged by wake name; checks
- * run by the plugin before a wake is injected; at most one injection per
- * agent.min_interval, only while the session is idle, its host online and the
- * agent not paused; each injection one prompt with the [autocode] header, in
+ * run by the plugin before a wake is injected; a prompt that starts a turn at
+ * most once per agent.min_interval, while the session is idle, its host online
+ * and the agent not paused; each injection one prompt with the [autocode]
+ * header, in
  * which what agents wrote is quoted, each wake says what kind it is and when it
  * runs next, and the last line says the server's time, the agent's context and
  * today's spend (1.1.0), and how to get help (1.1.0-rc5: no footer line after
@@ -13,9 +14,11 @@
  * agent.compact_at an agent is told first, then compacted after that turn (tier
  * 0g), also when idle with nothing waiting (the owner, 2026-11-09). Messages
  * and notices for an agent whose own turn runs go into it at once, with
- * OpenCode's steer delivery (the owner, 2026-11-09); wakes, retries, resumes
- * and compaction notices wait for the turn's end. A carried copy is read; a
- * lost injection's wait again.
+ * OpenCode's steer delivery (the owner, 2026-11-09), and so do wakes since
+ * 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled at"),
+ * whose checks run when they fall due, whatever the agent does; retries and
+ * resumes wait for the turn's end. A carried copy is read; a lost
+ * injection's wait again.
  */
 
 import type { Database } from "bun:sqlite"
@@ -29,6 +32,15 @@ import {
   triggerEnd,
 } from "@autocode/shared"
 import { promptCause } from "./causes.ts"
+import {
+  added,
+  joined,
+  kept as keptOutputs,
+  type Outputs,
+  outputLines,
+  outputsOf,
+  shares,
+} from "./check-outputs.ts"
 import {
   type CompactAgain,
   type CompactDue,
@@ -49,18 +61,33 @@ import type { WakeItem, Wakes } from "./wakes.ts"
 
 // The header of the notice before a compaction (Costs.compactNotice).
 const COMPACT_NEXT = "compaction next"
+// How often it is noted that a check's machine is still away.
+const AWAY_MS = 30_000
 // How long a sent check may go unanswered beyond its own limit.
 const CHECK_GRACE_MS = 120_000
 // How long an injected prompt may go without starting a turn.
-const NO_TURN_MS = 120_000
+export const NO_TURN_MS = 120_000
 // How long a resume prompt that did not arrive waits before it goes again
 // (1.6.13): it may fail again.
 const RESUME_AGAIN_MS = 55_000
 // What a resume prompt that was not typed is kept with (1.4.3).
 const NOT_TYPED = "not typed: its session worked already"
+// A prompt that a pause took back before the plugin had it; one that
+// OpenCode cancelled before it was in the turn.
+const TAKEN_BACK = "cancelled"
+const OPENCODE_CANCELLED = "OpenCode cancelled it"
+// How long nothing goes into a turn after that.
+const CANCELLED_MS = 60_000
 // How much message text one prompt carries (Phase 1): one message's limit,
 // so a single message always fits.
 const MESSAGES_PER_PROMPT = 32_000
+// And how much of what checks said (1.9.0).
+const OUTPUTS_PER_PROMPT = 32_000
+// Checks that begin this close together began together.
+const TOGETHER_MS = 2000
+// How long a wake that is ready for a running turn waits for the checks that
+// began with it, to come in one prompt.
+const TURN_WAIT_MS = 5000
 const DAY = 86_400_000
 // a run's note on its way, by its header (1.6.13, 1.6.14)
 const RUN_NOTES = /^(cost so far|time left)/
@@ -154,6 +181,15 @@ export function statusLine(
   )
   return parts.join(" ")
 }
+
+// Whether something of a queue's item can be delivered now: a wake's row may
+// have a check to run, something to say, or both (1.9.0).
+const isReady = (i: any): boolean => i.kind !== "wake" || i.ready_at !== null
+
+// A wake that says that its agent did nothing for so long: not for a turn
+// that runs. One that somebody fired is like any other.
+const forIdle = (i: any): boolean =>
+  !i.fired_by && !!i.trigger && JSON.parse(i.trigger).kind === "idle"
 
 const who = (id: string) =>
   id === "owner" ? "the owner" : id === "autocode" ? "Autocode" : `agent ${id}`
@@ -261,6 +297,8 @@ export class Delivery {
     resumeAgain(agent: string, commands: boolean, wait: number): void
     // the resume prompt was not typed: its session worked already (1.4.3)
     resumeNotTyped(agent: string): void
+    // past its daily cap (whoever pays), or a run past its own (1.9.0)
+    overCap(agent: string): boolean
   }
 
   // What each wake costs (1.1.0): a check's skips are counted.
@@ -271,72 +309,92 @@ export class Delivery {
   }
 
   /*
-   * Queues a wake for an agent. One that waits with the same name takes the
-   * new one's text and keeps its own place in line; a fire's text and its
-   * skipped check stay. One whose check runs now keeps running: a fire turns
-   * it into a fired item, anything else merges into it.
+   * Queues a wake for an agent: one row for each name. A run that falls due
+   * while one waits takes its place in line, with its own text; what is
+   * ready of the wake stays ready beside the check that the new run brings
+   * (1.9.0), and a check that works is the new run's too. A fire skips a
+   * check that has not begun. What a prompt carried that did not arrive
+   * (`back`) comes before what the wake has to say since. A wake that was
+   * set again with another check or text while its old check works gets a
+   * second row, which waits for that one (the review before 1.9.0: the old
+   * check's "no" ended the new run too).
    */
   enqueueWake = (agent: string, item: WakeItem) => {
-    const same = this.db
+    const now = this.now()
+    const [oldest, behind] = this.db
       .query(
         `SELECT * FROM queue
          WHERE agent_id = ? AND kind = 'wake' AND wake = ?
          ORDER BY id`,
       )
       .all(agent, item.wake) as any[]
-    const [first, ...rest] = same
+    const check = item.back || item.fired_by ? null : (item.check ?? null)
+    const again =
+      !!oldest?.check_instruction &&
+      !!check &&
+      (check !== oldest.check_cmd || item.text !== oldest.text)
+    const first =
+      again || (behind && !item.back && !item.fired_by) ? behind : oldest
     if (!first) {
       this.db
         .query(
           `INSERT INTO queue (agent_id, kind, wake, text, check_cmd,
-             check_timeout_ms, fired_by, extra, trigger, created_at)
-           VALUES (?, 'wake', ?, ?, ?, ?, ?, ?, ?, ?)`,
+             check_timeout_ms, fired_by, extra, trigger, created_at,
+             ready_at, check_outputs)
+           VALUES (?, 'wake', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           agent,
           item.wake,
           item.text,
-          item.check ?? null,
-          item.check ? (item.check_timeout_ms ?? null) : null,
+          check,
+          check ? (item.check_timeout_ms ?? null) : null,
           item.fired_by ?? null,
           item.extra ?? null,
           item.trigger ?? null,
-          this.now(),
+          now,
+          check ? null : (item.ready_at ?? now),
+          item.outputs ? keptOutputs(item.outputs) : null,
         )
       return
     }
-    const firedBy = item.fired_by ?? first.fired_by ?? null
-    const extra = item.extra ?? first.extra ?? null
-    if (first.check_instruction && !item.fired_by) {
-      // its check runs: this run is the same one
-    } else
-      this.db
-        .query(
-          `UPDATE queue SET wake = ?, text = ?, check_cmd = ?,
-             check_timeout_ms = ?, fired_by = ?,
-             extra = ?, check_instruction = ?, check_sent_at = ?,
-             check_output = ?, trigger = ? WHERE id = ?`,
-        )
-        .run(
-          item.wake,
-          item.text,
-          firedBy ? null : (item.check ?? null),
-          firedBy || !item.check ? null : (item.check_timeout_ms ?? null),
-          firedBy,
-          extra,
-          firedBy ? null : first.check_instruction,
-          firedBy ? null : first.check_sent_at,
-          firedBy ? null : first.check_output,
-          item.trigger ?? first.trigger ?? null,
-          first.id,
-        )
-    for (const r of rest)
-      this.db.query("DELETE FROM queue WHERE id = ?").run(r.id)
-    for (const r of same)
-      this.history.record("wake.merged", {
-        agent,
-        data: { name: r.wake, into: item.wake },
-      })
+    const works = first.check_instruction !== null
+    // (its check works: this run is the same one)
+    const same = works && !!check
+    const keeps = item.back || same
+    const [cmd, limit] =
+      item.back || works
+        ? [first.check_cmd, first.check_timeout_ms]
+        : [check, check ? (item.check_timeout_ms ?? null) : null]
+    this.db
+      .query(
+        `UPDATE queue SET text = ?, trigger = ?, check_cmd = ?,
+           check_timeout_ms = ?, fired_by = ?, extra = ?, ready_at = ?,
+           check_outputs = ? WHERE id = ?`,
+      )
+      .run(
+        keeps ? first.text : item.text,
+        keeps ? first.trigger : (item.trigger ?? first.trigger ?? null),
+        cmd,
+        limit,
+        (item.back ? first.fired_by : item.fired_by) ??
+          item.fired_by ??
+          first.fired_by ??
+          null,
+        (item.back ? first.extra : item.extra) ??
+          item.extra ??
+          first.extra ??
+          null,
+        check ? first.ready_at : (first.ready_at ?? item.ready_at ?? now),
+        item.outputs
+          ? keptOutputs(joined(item.outputs, outputsOf(first.check_outputs)))
+          : first.check_outputs,
+        first.id,
+      )
+    this.history.record("wake.merged", {
+      agent,
+      data: { name: first.wake, into: item.wake },
+    })
   }
 
   // Messages are never merged: each copy waits for its own announcement.
@@ -571,9 +629,71 @@ export class Delivery {
       return
     const items = JSON.parse(inj.items ?? "[]") as any[]
     for (const it of items)
-      if (it.kind === "wake") this.enqueueWake(inj.agent_id, it)
+      if (it.kind === "wake")
+        this.enqueueWake(inj.agent_id, { ...it, back: true })
       else if (it.kind === "message" && this.messages().requeue(it.id))
         this.enqueueMessage(inj.agent_id, it.id)
+  }
+
+  /*
+   * OpenCode put a prompt into the turn that ran, or cancelled it before it
+   * could (1.9.0; through 1.8.4 what a cancelled one carried was lost): it
+   * goes back in line then, for after this turn.
+   */
+  inputDelivered(session: string, prompt: string) {
+    this.db
+      .query(
+        "UPDATE injections SET delivered_at = ? WHERE id = ? " +
+          "AND session_id = ?",
+      )
+      .run(this.now(), prompt, session)
+  }
+  inputCancelled(session: string, prompt: string) {
+    const inj = this.db
+      .query(
+        "SELECT * FROM injections WHERE id = ? AND session_id = ? " +
+          "AND error IS NULL AND delivered_at IS NULL",
+      )
+      .get(prompt, session) as any
+    if (inj && this.reasonsOf(inj).steer) this.close(inj, OPENCODE_CANCELLED)
+  }
+
+  /*
+   * Whether a prompt with a wake went into the session's turn and is not
+   * known to have reached it (1.9.0): once the turn has ended, it starts one
+   * of its own. In the database: a server that started again knows it too.
+   * (Not the one that started this turn.)
+   */
+  wakeOnItsWay(session: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM injections i JOIN sessions s ON s.id = i.session_id " +
+          "WHERE i.session_id = ? AND i.error IS NULL " +
+          "AND i.delivered_at IS NULL " +
+          "AND i.created_at >= COALESCE(s.turn_started_at, 0) " +
+          "AND i.id IS NOT s.turn_cause " +
+          "AND i.reasons LIKE '%\"steer\":true%' " +
+          "AND json_array_length(i.reasons, '$.wakes') > 0",
+      )
+      .get(session)
+  }
+
+  /*
+   * Whether a prompt that is to start a turn is on its way to the session
+   * (1.9.0): its machine has not fetched it (the watchdog frees the session
+   * after two minutes all the same), or typed it just now.
+   */
+  promptOnItsWay(session: string): boolean {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM injections i JOIN sessions s ON s.id = i.session_id " +
+          "WHERE i.session_id = ? AND i.error IS NULL " +
+          "AND (i.settled_at IS NULL OR i.settled_at > ?) " +
+          "AND i.created_at >= COALESCE(s.turn_started_at, 0) " +
+          "AND i.id IS NOT s.turn_cause " +
+          "AND i.reasons NOT LIKE '%\"steer\":true%'",
+      )
+      .get(session, this.now() - NO_TURN_MS)
   }
 
   // Whether an injection was a retry prompt.
@@ -632,7 +752,7 @@ export class Delivery {
     if (!this.hosts.cancel(inj.instruction_id)) return false
     this.db
       .query("UPDATE injections SET settled_at = ?, error = ? WHERE id = ?")
-      .run(this.now(), "cancelled", inj.id)
+      .run(this.now(), TAKEN_BACK, inj.id)
     if (this.reasonsOf(inj).steer) this.messages().undelivered(inj.id)
     else
       this.db
@@ -902,7 +1022,8 @@ export class Delivery {
   private deliver(agent: string) {
     const row = this.db
       .query(
-        `SELECT a.id, a.paused, a.last_injection_at, a.session_id, a.error,
+        `SELECT a.id, a.paused, a.last_injection_at, a.last_wake_at,
+                a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
                 a.filter_step, a.filter_compacting, a.overflow,
                 a.model_step,
@@ -933,9 +1054,18 @@ export class Delivery {
         directory: row.host_directory,
         process_kind: row.process_kind,
       })
-    if (!row || row.paused || !row.online || row.deleted_at) return
+    if (!row || row.deleted_at) return
+    const values = this.values(agent)
+    const now = this.now()
+    const minInterval = parseDuration(String(values["agent.min_interval"]))
+    const timeout = parseDuration(String(values["agent.check_timeout"]))
+    // 1.9.0: a wake's check runs when the wake falls due, whatever its agent
+    // does; a pause and a machine that is away hold what has not begun
+    const away = !!row.paused || !row.online
+    this.checks(row, values, timeout, !away)
+    if (away) return
     if (row.busy) {
-      this.steer(row)
+      this.steer(row, minInterval)
       return
     }
     /*
@@ -956,9 +1086,6 @@ export class Delivery {
       this.lastCall(row, () => [])
       return
     }
-    const values = this.values(agent)
-    const now = this.now()
-    const minInterval = parseDuration(String(values["agent.min_interval"]))
     // A context past agent.compact_at (or a compaction asked for) is compacted
     // first: a turn of its own; what waits goes after it (tier 0e). Past
     // agent.compact_at the agent is told first, in a prompt of its own (tier
@@ -969,8 +1096,7 @@ export class Delivery {
       // with nothing waiting (the owner's own turns passed it), the notice
       // is like a wake: at most one per agent.min_interval
       const waits =
-        (!!this.db.query("SELECT 1 FROM queue WHERE agent_id = ?").get(agent) &&
-          !this.held(agent)) ||
+        (this.waiting(agent).some(isReady) && !this.held(agent)) ||
         !!this.db
           .query("SELECT 1 FROM agents WHERE id = ? AND cut_at IS NOT NULL")
           .get(agent)
@@ -1004,18 +1130,13 @@ export class Delivery {
     // ready (agent.min_interval does not apply), like a retry.
     const resume = !row.error && this.costs?.resumeNote(agent)
     if (resume) {
-      const ready = (
-        this.db
-          .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
-          .all(agent) as any[]
-      ).filter((i) => !i.check_cmd)
+      const ready = this.waiting(agent).filter(isReady)
       this.inject(row, ready, { n: 0, of: 0, ...resume })
       this.costs!.resumed(agent)
       return
     }
     // In the error state only retries go, every agent.retry_interval, with what
-    // waits and is ready (wakes whose checks have not run wait until the
-    // error clears); agent.min_interval does not apply to them.
+    // waits and is ready; agent.min_interval does not apply to them.
     if (row.error) {
       // 1.4.0: a session whose effort is no longer offered: the plugin
       // looks at its model, in place of a retry prompt that would fail the
@@ -1062,46 +1183,57 @@ export class Delivery {
       const tz = String(this.settings.value("server.timezone")) || "UTC"
       const note = this.retries.note(row, tz)
       if (!note) return
-      const ready = (
-        this.db
-          .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
-          .all(agent) as any[]
-      ).filter((i) => !i.check_cmd)
+      const ready = this.waiting(agent).filter(isReady)
       this.inject(row, ready, note)
       return
     }
     // 1.6.14: a run at rest whose time is nearly over: with what waits and
     // is ready; it does not sit out a long agent.min_interval
-    const ready = () =>
-      (
-        this.db
-          .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
-          .all(agent) as any[]
-      ).filter((i) => !i.check_cmd)
-    if (this.lastCall(row, ready)) return
+    if (this.lastCall(row, () => this.waiting(agent).filter(isReady))) return
     if (row.last_injection_at && now < row.last_injection_at + minInterval)
       return
     // (kept messages only: they wait for their time, or for what comes)
     if (this.held(agent)) return
-    const timeout = parseDuration(String(values["agent.check_timeout"]))
-    const running = this.checks(row, values, timeout)
-    const items = this.db
+    const items = this.waiting(agent)
+    const ready = items.filter(isReady)
+    // wakes alone: also not that soon after one that went into a turn
+    if (
+      ready.every((i) => i.kind === "wake") &&
+      now < (row.last_wake_at ?? 0) + minInterval
+    )
+      return
+    const early = this.early(agent)
+    if (
+      ready.some(
+        (i) => !(i.later && early) && !this.waitsFor(i, items, timeout),
+      )
+    )
+      this.inject(row, ready)
+  }
+
+  private waiting(agent: string): any[] {
+    return this.db
       .query("SELECT * FROM queue WHERE agent_id = ? ORDER BY id")
       .all(agent) as any[]
-    if (!running) {
-      // (a check that skipped its wake may leave kept messages alone)
-      if (items.length && !this.held(agent)) this.inject(row, items)
-      return
-    }
-    // checks still run: what does not wait for them (a message, a fired
-    // wake, a wake without a check or whose check passed) goes once one of
-    // them has waited as long as agent.check_timeout. Not a wake's
-    // own, longer one (1.1.0): a check that does the routine pass for
-    // minutes never holds the rest back; its result comes after that turn
-    const free = items.filter((i) => !i.check_cmd)
-    const early = this.early(agent)
-    if (free.some((i) => now - i.created_at >= timeout && !(i.later && early)))
-      this.inject(row, free)
+  }
+
+  /*
+   * What is ready waits for the checks of other wakes that began before it,
+   * to come in one prompt, for `limit` at most: agent.check_timeout, not a
+   * wake's own, longer one (1.1.0): a check that does the routine pass for
+   * minutes never holds the rest back. Not for later ones (1.9.0): checks
+   * begin at any time, so an agent with many wakes would always have one at
+   * work.
+   */
+  private waitsFor(item: any, items: any[], limit: number): boolean {
+    const since = item.kind === "wake" ? item.ready_at : item.created_at
+    if (this.now() - since >= limit) return false
+    return items.some(
+      (i) =>
+        i.id !== item.id &&
+        i.check_instruction !== null &&
+        i.check_sent_at <= since + TOGETHER_MS,
+    )
   }
 
   /*
@@ -1114,20 +1246,35 @@ export class Delivery {
    * agent.min_interval stay as they are. A context past agent.compact_at goes
    * first, the same way: its notice into the turn (the owner, 2026-11-09), and
    * the compaction when the turn ends.
+   *
+   * 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled
+   * at"): a wake that is ready goes the same way, alone at most once per
+   * agent.min_interval, and none while the one before is on its way. None
+   * into a turn that has to end (the review before 1.9.0): past a cost cap,
+   * which acts at a turn's end (wakes that keep coming would keep the turn
+   * going), and before a compaction that is next.
    */
-  private steer(row: any) {
+  private steer(row: any, minInterval: number) {
     // (a compaction that waits behind this turn, 3, holds nothing: the
     // review before 1.6.4)
     if (row.inject_pending_at || row.error) return
     if (row.compacting && row.compacting !== 3) return
+    // (one that OpenCode cancelled: for a minute only)
     const failed = (
       this.db
         .query(
           "SELECT MAX(created_at) AS at FROM injections WHERE session_id = ? " +
-            "AND error IS NOT NULL AND created_at >= ? " +
+            "AND error IS NOT NULL AND error <> ? AND created_at >= ? " +
+            "AND (error <> ? OR settled_at > ?) " +
             "AND reasons LIKE '%\"steer\":true%'",
         )
-        .get(row.session_id, row.turn_started_at ?? 0) as { at: number | null }
+        .get(
+          row.session_id,
+          TAKEN_BACK,
+          row.turn_started_at ?? 0,
+          OPENCODE_CANCELLED,
+          this.now() - CANCELLED_MS,
+        ) as { at: number | null }
     ).at
     const told = this.costs?.runNote(row.id)
     /*
@@ -1194,22 +1341,29 @@ export class Delivery {
         .some((header) => RUN_NOTES.test(header))
         ? told
         : null
+    const all = this.waiting(row.id)
+    // (messages stay with a wait of the agent's; a wake ends it)
     const waits = this.messages().waitingFor(row.id)
-    if (waits && !note?.last) return
-    const items = waits
-      ? []
-      : (this.db
-          .query(
-            "SELECT * FROM queue WHERE agent_id = ? AND kind = 'message' " +
-              "ORDER BY id",
-          )
-          .all(row.id) as any[])
+    const items = waits ? [] : all.filter((i) => i.kind === "message")
     // (1.7.0: messages that are not urgent go in with others, not alone)
-    if (note || items.some((i) => !i.later))
+    const goes = (note && (note.last || !waits)) || items.some((i) => !i.later)
+    // (a plugin from before 1.6.5 does not say when a prompt is in its turn)
+    const wakes =
+      row.compacting ||
+      due ||
+      this.costs?.overCap(row.id) ||
+      this.messages().wakeComing(row.session_id) ||
+      !this.messages().reportsDelivery(row.id)
+        ? []
+        : all.filter((i) => i.kind === "wake" && isReady(i) && !forIdle(i))
+    const time =
+      this.now() >= (row.last_wake_at ?? 0) + minInterval &&
+      wakes.some((i) => !this.waitsFor(i, all, TURN_WAIT_MS))
+    if (goes || time)
       this.inject(
         row,
-        items,
-        note ? this.runPrompt(row.id, note) : undefined,
+        [...wakes, ...items],
+        note && goes ? this.runPrompt(row.id, note) : undefined,
         true,
       )
   }
@@ -1242,29 +1396,68 @@ export class Delivery {
 
   /*
    * Runs the checks of the waiting wakes (through the plugin), one per wake,
-   * and applies their results; true while any still runs.
+   * and applies their results. `begin`: false while the agent is paused or
+   * its machine away: only what has answered is taken.
    */
   private checks(
     row: any,
     values: Record<string, unknown>,
     timeout: number,
-  ): boolean {
-    const items = this.db
-      .query(
-        "SELECT * FROM queue WHERE agent_id = ? AND kind = 'wake' " +
-          "AND check_cmd IS NOT NULL ORDER BY id",
-      )
-      .all(row.id) as any[]
+    begin: boolean,
+  ) {
+    const rows = () => this.waiting(row.id).filter((i) => i.kind === "wake")
     const limit = Number(values["agent.check_output"]) || 0
     // a wake's own limit (1.1.0), at most agent.check_timeout_max as
     // it is now; without one, agent.check_timeout
     const max = parseDuration(String(values["agent.check_timeout_max"]))
-    let running = false
-    for (const item of items) {
+    /*
+     * A check is over. What the wake has to say stays (`said`: also what
+     * this check printed), in the row that waits behind it if there is one;
+     * without any, the row goes.
+     */
+    const over = (item: any, said?: string) => {
+      const outputs = outputsOf(item.check_outputs)
+      const o = said === undefined ? outputs : added(outputs, said, this.now())
+      const ready = item.ready_at ?? (said === undefined ? null : this.now())
+      const behind = rows().find((i) => i.wake === item.wake && i.id > item.id)
+      if (behind && ready !== null)
+        this.db
+          .query(
+            "UPDATE queue SET ready_at = ?, check_outputs = ?, " +
+              "fired_by = COALESCE(fired_by, ?), extra = COALESCE(extra, ?) " +
+              "WHERE id = ?",
+          )
+          .run(
+            ready,
+            keptOutputs(joined(o, outputsOf(behind.check_outputs))),
+            item.fired_by,
+            item.extra,
+            behind.id,
+          )
+      if (behind || ready === null)
+        this.db.query("DELETE FROM queue WHERE id = ?").run(item.id)
+      else
+        this.db
+          .query(
+            "UPDATE queue SET check_cmd = NULL, check_timeout_ms = NULL, " +
+              "check_instruction = NULL, check_sent_at = NULL, " +
+              "ready_at = ?, check_outputs = ? WHERE id = ?",
+          )
+          .run(ready, keptOutputs(o), item.id)
+    }
+    for (const { id: rowId } of rows()) {
+      // (as it is now: what one row's check said may have changed another's)
+      const item = rows().find((i) => i.id === rowId)
+      if (!item || item.check_cmd === null) continue
       const own = item.check_timeout_ms
         ? Math.min(item.check_timeout_ms, max)
         : timeout
       if (!item.check_instruction) {
+        // (an idle wake that a turn overtook: its check waits with it)
+        if (!begin || (row.busy && forIdle(item))) continue
+        // (one at a time: it waits behind the wake's old one)
+        if (rows().some((i) => i.wake === item.wake && i.check_instruction))
+          continue
         const id = this.hosts.enqueue(row.host_id, "check", {
           session: row.session_id,
           directory: row.directory,
@@ -1278,34 +1471,33 @@ export class Delivery {
               "WHERE id = ?",
           )
           .run(id, this.now(), item.id)
-        running = true
         continue
       }
       const state = this.hosts.instruction(item.check_instruction)
-      // the limit counts from when the plugin fetched it (or it was made)
-      const since =
-        this.hosts.sentAt(item.check_instruction) ??
-        item.check_sent_at ??
-        this.now()
-      const late = this.now() - since > own + CHECK_GRACE_MS
-      if (state && !state.acked && !late) {
-        running = true
+      if (!begin && !state?.acked) {
+        // the time that its machine is away does not count
+        if (!row.online && this.now() - item.check_sent_at >= AWAY_MS)
+          this.db
+            .query("UPDATE queue SET check_sent_at = ? WHERE id = ?")
+            .run(this.now(), item.id)
         continue
       }
+      // the limit counts from when the plugin fetched it (or it was made)
+      const since = Math.max(
+        this.hosts.sentAt(item.check_instruction) ?? 0,
+        item.check_sent_at ?? 0,
+      )
+      const late = this.now() - since > own + CHECK_GRACE_MS
+      if (state && !state.acked && !late) continue
       if (state && !state.acked) this.hosts.cancel(item.check_instruction)
       const result: any = state?.acked && state.ok ? state.result : null
       const exit = result?.exit
       if (exit === 0) {
-        const output = String(result.output ?? "").slice(0, limit)
-        this.db
-          .query(
-            "UPDATE queue SET check_cmd = NULL, check_output = ? WHERE id = ?",
-          )
-          .run(output, item.id)
+        over(item, String(result.output ?? "").slice(0, limit))
         this.wakes.checkRan(row.id, item.wake)
         continue
       }
-      this.db.query("DELETE FROM queue WHERE id = ?").run(item.id)
+      over(item)
       if (exit === 1) {
         this.wakes.checkRan(row.id, item.wake)
         this.stats?.skipped(row.id, item.wake)
@@ -1315,6 +1507,8 @@ export class Delivery {
         })
         continue
       }
+      // (a run at rest that waited for it does not end as a success)
+      this.db.query("UPDATE runs SET held_at = NULL WHERE id = ?").run(row.id)
       const failures = this.wakes.checkFailed(row.id, item.wake)
       const why = !state?.acked
         ? "no answer in time"
@@ -1342,7 +1536,6 @@ export class Delivery {
         this.checkFails(row.id, item.wake, why, output, item.check_cmd)
       }
     }
-    return running
   }
 
   /*
@@ -1464,22 +1657,52 @@ export class Delivery {
       }
     }
     // Runs of one wake left waiting: only the newest goes in.
-    const seen = new Set<string>()
-    const wakes = items
+    const seen = new Map<string, any>()
+    const waits = new Set<number>()
+    const older: { id: number; wake: string; check_cmd: string | null }[] = []
+    const newest = items
       .filter((i) => i.kind === "wake")
       .reverse()
       .filter((i) => {
-        if (seen.has(i.wake)) {
+        const newer = seen.get(i.wake)
+        if (newer) {
+          // what the older one has to say comes with it (1.9.0)
+          newer.check_outputs = keptOutputs(
+            joined(outputsOf(i.check_outputs), outputsOf(newer.check_outputs)),
+          )
+          newer.fired_by ??= i.fired_by
+          newer.extra ??= i.extra
+          older.push(i)
           this.history.record("wake.merged", {
             agent: row.id,
             data: { name: i.wake },
           })
           return false
         }
-        seen.add(i.wake)
+        const own = { ...i }
+        seen.set(i.wake, own)
         return true
       })
       .reverse()
+      .map((i) => seen.get(i.wake))
+    // 1.9.0: with what their checks said, as far as one prompt carries it; a
+    // wake of which nothing fits waits for the next one
+    const parts = shares(
+      newest.map((w) => outputsOf(w.check_outputs)),
+      OUTPUTS_PER_PROMPT,
+    )
+    const wakes = newest.flatMap((w, i) => {
+      const { now: outputs, rest } = parts[i]!
+      if (rest.runs.length && !outputs.runs.length) {
+        waits.add(w.id)
+        return []
+      }
+      return [{ ...w, outputs, rest }]
+    })
+    // (an older one whose newer one waits stays as it is; one whose check
+    // works stays in line for its answer)
+    const said = older.filter((o) => !waits.has(seen.get(o.wake).id))
+    for (const o of older) if (o.check_cmd || !said.includes(o)) waits.add(o.id)
     /*
      * Messages come whole (Phase 1): one prompt carries their text up to
      * MESSAGES_PER_PROMPT characters together, oldest first (one always
@@ -1527,7 +1750,12 @@ export class Delivery {
     if (retry) reasons.unshift(retry.header)
     if (steer && reasons.length)
       reasons[reasons.length - 1] += ", during your turn"
-    const used = items.map((i) => i.id).filter((id) => !later.has(id))
+    // (a wake with more to say, or with a check at work, stays in line)
+    const stays = wakes.filter((w) => w.rest.runs.length || w.check_cmd)
+    for (const w of stays) waits.add(w.id)
+    const used = items
+      .map((i) => i.id)
+      .filter((id) => !later.has(id) && !waits.has(id))
     if (!reasons.length) {
       for (const id of used)
         this.db.query("DELETE FROM queue WHERE id = ?").run(id)
@@ -1540,7 +1768,7 @@ export class Delivery {
       const about = this.about(row.id, w, tz)
       const lines = [`Wake "${w.wake}"${about ? ` ${about}` : ""}:`, w.text]
       if (w.extra) lines.push(`Added by ${who(w.fired_by)}:`, quote(w.extra))
-      if (w.check_output) lines.push("Its check said:", quote(w.check_output))
+      lines.push(...outputLines(w.outputs, w.rest, this.now(), tz))
       sections.push(lines.join("\n"))
     }
     for (const m of messages) {
@@ -1614,7 +1842,8 @@ export class Delivery {
         fired_by: w.fired_by,
         extra: w.extra,
         trigger: w.trigger,
-        check: null,
+        outputs: w.outputs as Outputs,
+        ready_at: w.ready_at,
       })),
       ...all.map((m) => ({ kind: "message", id: m.id })),
     ]
@@ -1638,6 +1867,37 @@ export class Delivery {
         )
       for (const qid of used)
         this.db.query("DELETE FROM queue WHERE id = ?").run(qid)
+      for (const { id } of said)
+        this.db
+          .query(
+            "UPDATE queue SET fired_by = NULL, extra = NULL, " +
+              "ready_at = NULL, check_outputs = NULL WHERE id = ?",
+          )
+          .run(id)
+      // (a row of the wake whose old check still works: what that says, or
+      // this prompt when it fails, comes with the newer text)
+      for (const w of wakes)
+        this.db
+          .query(
+            "UPDATE queue SET text = ?, trigger = ? WHERE agent_id = ? " +
+              "AND kind = 'wake' AND wake = ? AND id < ?",
+          )
+          .run(w.text, w.trigger, row.id, w.wake, w.id)
+      for (const w of stays)
+        this.db
+          .query(
+            "UPDATE queue SET fired_by = NULL, extra = NULL, ready_at = ?, " +
+              "check_outputs = ? WHERE id = ?",
+          )
+          .run(
+            w.rest.runs.length ? w.ready_at : null,
+            keptOutputs(w.rest),
+            w.id,
+          )
+      if (wakes.length)
+        this.db
+          .query("UPDATE agents SET last_wake_at = ? WHERE id = ?")
+          .run(now, row.id)
       if (steer) return
       this.db
         .query("UPDATE agents SET last_injection_at = ? WHERE id = ?")
@@ -1659,7 +1919,14 @@ export class Delivery {
      * would be that step, ends at once.
      */
     if (steer)
-      this.messages().steered(row.id, row.session_id, row.host_id, id, reasons)
+      this.messages().steered(
+        row.id,
+        row.session_id,
+        row.host_id,
+        id,
+        reasons,
+        wakes.length > 0,
+      )
     this.history.record("injection.sent", {
       agent: row.id,
       session: row.session_id,

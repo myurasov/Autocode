@@ -240,6 +240,37 @@ test("README, the reference and Help say messages steer into a running turn, and
     expect(ref).toContain(action)
 })
 
+// 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled at"):
+// no text says any more that a wake or its check waits for an idle session.
+test("a wake comes at its time, also into a running turn: every doc, and none says it waits for the turn's end", () => {
+  for (const path of [
+    "README.md",
+    "reference.md",
+    "autocode.consumer.agent.md",
+    "web/src/app/help/help-page.html",
+  ]) {
+    const text = flat(path)
+    for (const old of [
+      /never interrupts a turn with a wake/,
+      /only while (the|that|your) session is idle(?! \(an idle)[^.]*agent\.min_interval/,
+      /Wakes\W+always wait for the turn/,
+      /A wake waits for the running turn/,
+      /A wake waits until the session is idle/,
+      /a wake waits while the agent works/,
+      /\(idle, not paused/,
+      /never typed into a running turn/,
+      /wakes wait until it ends/,
+      /wake with a check waits until/i,
+      /wakes without a check/,
+    ])
+      expect(text, `${path} ${old}`).not.toMatch(old)
+  }
+  expect(flat("reference.md")).toContain("### When a Wake Comes")
+  expect(flat("autocode.consumer.agent.md")).toContain(
+    '`[autocode] wake "NAME", during your turn`',
+  )
+})
+
 test("README and the reference name the Costs tab and autocode costs", () => {
   for (const path of ["README.md", "reference.md"]) {
     const text = read(path)

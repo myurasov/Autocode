@@ -81,8 +81,8 @@ describe("a wake with an end", () => {
     ).toBe(
       'Wake "w" set: every 1d until 2027-03-02 00:00 PST. Next run ' +
         "2026-10-29 05:00 PDT (in 1d). It ends 2027-03-02 00:00 PST: then " +
-        "it is removed, and a notice tells you. Delivered only while your " +
-        "session is idle, at most once per 1m.",
+        "it is removed, and a notice tells you. It comes into your running " +
+        "turn at its next step, else as a new turn, at most once per 1m.",
     )
   })
 
@@ -110,7 +110,7 @@ describe("a wake with an end", () => {
       'Wake "w" set: idle 2h repeat until 2026-10-29 00:00 PDT. It falls ' +
         "due if your session stays idle, at 2026-10-28 07:00 PDT (in 2h), " +
         "and again every 2h while you stay idle. It ends 2026-10-29 00:00 " +
-        "PDT: then it is removed, and a notice tells you. Delivered only " +
+        "PDT: then it is removed, and a notice tells you. It comes only " +
         "while your session is idle, at most once per 1m.",
     )
   })
@@ -140,7 +140,7 @@ describe("a wake with an end", () => {
       'Wake "w" set: idle 2h until 2026-10-29 00:00 PDT. It falls due once ' +
         "per idle stretch: if your session stays idle, at 2026-10-28 07:00 " +
         "PDT (in 2h). It ends 2026-10-29 00:00 PDT: then it is removed, " +
-        "and a notice tells you. Delivered only while your session is " +
+        "and a notice tells you. It comes only while your session is " +
         "idle, at most once per 1m.",
     )
   })

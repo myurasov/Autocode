@@ -70,9 +70,8 @@ that fell due and messages that came. It delivers all of it as one
 prompt (a user message starting with `[autocode]`) when all of these
 hold, and waits until they do:
 
-- your session is idle: no turn runs. A wake (or a retry) is never
-  typed into a running turn; what falls due during a turn comes right
-  after the turn ends;
+- your session is idle: no turn runs. (While one runs, wakes and
+  messages go into it: see below.) A retry waits for the turn's end;
 - you are not paused (by the owner, or by Stop All);
 - your machine's OpenCode is connected to the server;
 - at least `agent.min_interval` (1 minute unless the owner set another;
@@ -80,17 +79,24 @@ hold, and waits until they do:
   you.
 
 While things wait, runs of the same wake are merged: only the newest
-is delivered. Different wakes are never merged (even with the same
-text), and messages never are. After a
+is delivered, with what each run's check said. Different wakes are
+never merged (even with the same text), and messages never are. After a
 prompt is handed over, your session counts as busy until that turn
 ends (or two minutes pass without a turn starting). Your wakes and
 what waits are kept by the server across restarts; a timed run missed
 while the server was down comes once when it is back.
 
-Messages and Autocode's notices are the exception: while a turn of
-yours runs, they go into it at once, at its next step (after the tool
-call or model step that runs now), as `[autocode] 1 message, during
-your turn`. Take them into account and go on with your work.
+While a turn of yours runs, messages, Autocode's notices and wakes go
+into it, at its next step (after the tool call or model step that
+runs now), as `[autocode] wake "NAME", during your turn` or
+`[autocode] 1 message, during your turn`. Take them into account and
+go on with your work: do what a wake asks when it fits, before your
+turn ends. Messages go at once; wakes at most once per
+`agent.min_interval`, and an `idle` wake never (it comes when you are
+idle). None comes once a compaction is next, also one that you asked
+for: end your turn, and it comes after the compaction. While a
+question, a permission or an approval of yours is open, all of it
+waits; the checks of your wakes run all the same.
 
 A turn cut off because your OpenCode restarted is resumed by one of
 two prompts: `[autocode] resume`, or OpenCode's own line that the
@@ -239,10 +245,12 @@ More:
   refused. One-time wakes stay free in both, but do not rebuild a
   periodic wake from one-time ones to get around the setting: ask the
   owner.
-- `fire` delivers a wake now (any agent's, by name; still only while
-  that session is idle and after its `agent.min_interval`). A fired wake
-  skips its check; the prompt says who fired it, and your text is
-  quoted as yours.
+- `fire` delivers a wake now (any agent's, by name): into that
+  session's running turn or as a new one, like a wake that fell due,
+  so at most once per its `agent.min_interval`. A fired wake skips its
+  check; the prompt says who fired it, and your text is quoted as
+  yours. Do not fire your own `fire-only` wake for a job: the job's own
+  command fires it at its end.
 - Unregistering removes all your wakes.
 
 <!-- topic: checks -->
@@ -252,10 +260,11 @@ More:
 A check is a shell command that decides whether a run of a wake is
 worth waking you for. It costs no model calls.
 
-- It runs when the wake is due and Autocode is about to deliver to
-  you (idle, not paused, `agent.min_interval` passed), before the prompt is
-  built: by the plugin, on your machine, in your session's folder
-  (`bash -c`).
+- It runs when the wake falls due, whatever you do then: also while a
+  turn of yours runs, while you wait for an answer and inside
+  `agent.min_interval`. Not while you are paused or your machine is
+  away: then once, when that ends. The plugin runs it, on your
+  machine, in your session's folder (`bash -c`).
 - Its environment: OpenCode's own, plus AUTOCODE_URL, AUTOCODE_TOKEN,
   AUTOCODE_SERVER_ID and AUTOCODE_SESSION, so `autocode ...` in a
   check acts as you.<!-- if no shell values --> (Your shells do not get these.)<!-- end -->
@@ -271,6 +280,10 @@ worth waking you for. It costs no model calls.
   it, also if it works again by now.
 - One check at a time per wake; runs that fall due while it runs are
   the same run.
+- Nothing that a check said with exit 0 is lost. When a prompt cannot
+  come at once, the outputs of all runs wait and come together, each
+  with its time (`Its check said, in 3 runs:`); the same output again
+  is counted. At most 200 different ones wait for one wake.
 - A check may do the routine pass itself. Put the script that looks
   at your data, files or queues in the check: it does what needs no
   judgement, prints what you need to know and exits 0 only when
@@ -279,9 +292,10 @@ worth waking you for. It costs no model calls.
   the wake (`check_timeout=5m`; at most the owner's
   `agent.check_timeout_max`, 10m by default).
 - A check must be safe to run again, and while a turn of yours runs:
-  a turn can start during it (the owner writes, a message comes).
-  While a long check runs, your messages and other wakes are not
-  held back for more than `agent.check_timeout`.
+  it does so whenever its wake falls due during one. A script that
+  must not work beside you takes a lock (`flock`) or looks for a file
+  that you make. While a long check runs, your messages and other wakes
+  are not held back for more than `agent.check_timeout`.
 - A fired wake skips its check.
 
 <!-- topic: recipes -->

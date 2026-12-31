@@ -67,17 +67,19 @@ beforeEach(async () => {
 afterEach(() => t.stop())
 
 describe("checks", () => {
+  // (since 1.9.0 a check waits only for a paused agent or its machine: a
+  // turn, which this test had, no longer holds it)
   test("a check's time limit counts from when it was sent, not from when its wake fell due", async () => {
     await as(a, "PUT", "/v1/me/wakes/w", {
       text: "Work.",
       trigger: "every 1h",
       check: "./has-work.sh",
     })
-    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
-    t.clock.advance(60 * MIN) // due while busy
+    await owner("POST", "/v1/agents/team:a/pause")
+    t.clock.advance(60 * MIN) // due while paused
     t.server.tick()
     t.clock.advance(10 * MIN)
-    await turnEnds()
+    await owner("POST", "/v1/agents/team:a/resume")
     const [check] = (await tickSent()).filter((i) => i.type === "check")
     expect(check).toBeDefined()
     t.server.tick() // no answer yet: still waiting, not failed
@@ -198,24 +200,31 @@ describe("pause and failures", () => {
     expect(again.payload.text).toContain("Again.")
   })
 
-  test("a scheduled run merging into a fired one keeps the fire's text and skips the check", async () => {
+  // 1.9.0: "skips the check" no more. A check that acts once and says so
+  // once runs at its time, also where a fire of its wake waits.
+  test("a scheduled run merging into a fired one keeps the fire's text; its check runs, and what it says comes with it", async () => {
     await as(a, "PUT", "/v1/me/wakes/w", {
       text: "Work.",
       trigger: "every 1m",
       check: "./has-work.sh",
     })
-    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    const { approval } = (
+      await as(a, "POST", "/v1/me/approvals", { text: "Go on?" })
+    ).body
     await as(b, "POST", "/v1/agents/team:a/wakes/w/fire", {
       text: "now please",
     })
     t.clock.advance(MIN)
-    t.server.tick()
-    await turnEnds()
-    const out = await tickSent()
-    expect(out.filter((i) => i.type === "check")).toEqual([])
-    const [prompt] = injects(out)
+    const [check] = (await tickSent()).filter((i) => i.type === "check")
+    await ack(t, HOST, check.id, { exit: 0, output: "3 new files" })
+    expect(injects(await tickSent())).toEqual([])
+    await owner("POST", `/v1/asks/${approval.id}/answer`, {
+      decision: "approve",
+    })
+    const [prompt] = injects(await tickSent())
     expect(prompt.payload.text).toContain('wake "w" fired by team:b')
     expect(prompt.payload.text).toContain("now please")
+    expect(prompt.payload.text).toContain("> 3 new files\n")
   })
 
   test("pausing an agent stop-all paused makes it the owner's pause", async () => {

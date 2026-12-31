@@ -66,7 +66,9 @@ export const SETTINGS: Record<string, SettingDef> = {
     scope: "agent",
     topic: "Delivery",
     default: "1m",
-    help: "at most one injection per session this often",
+    help:
+      "a prompt starts a turn at most this often; so do wakes that go into a " +
+      "running turn",
   },
   "agent.max_tool_wait": {
     kind: "duration",

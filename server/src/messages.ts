@@ -159,6 +159,8 @@ interface OnWay {
   header: string[]
   at: number
   said?: number
+  // it carries a wake (1.9.0)
+  wake?: boolean
 }
 
 // How a wait says the forced compaction that is on its way.
@@ -1385,9 +1387,10 @@ export class Messages {
   /*
    * Whether the plugin of the agent's machine reports the delivery of a
    * prompt it steered: 1.6.5 and later. For an older one nothing counts
-   * as on its way: its report would never come.
+   * as on its way: its report would never come. (Nor does a wake go into
+   * a turn there: 1.9.0.)
    */
-  private reportsDelivery(agent: string): boolean {
+  reportsDelivery(agent: string): boolean {
     const row = this.db
       .query(
         "SELECT h.plugin_version AS v FROM agents a " +
@@ -1414,6 +1417,7 @@ export class Messages {
     host: string,
     id: string,
     header: string[],
+    wake = false,
   ) {
     if (!this.reportsDelivery(agent)) return
     const before = this.now() - ON_WAY_KEPT_MS
@@ -1428,6 +1432,7 @@ export class Messages {
       host,
       header: header.map((h) => h.replace(/, during your turn$/, "")),
       at: this.now(),
+      wake,
     })
     this.onWay.set(session, list)
     this.wake(agent)
@@ -1477,6 +1482,11 @@ export class Messages {
   // The session's turn ended, or one started: nothing is on its way into it.
   turnOver(session: string) {
     this.onWay.delete(session)
+  }
+
+  // Whether a prompt with a wake is on its way into the session's turn.
+  wakeComing(session: string): boolean {
+    return [...(this.onWay.get(session)?.values() ?? [])].some((i) => i.wake)
   }
 
   /*

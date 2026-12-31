@@ -572,9 +572,9 @@ export async function runMe(
       const wakeMode = ownSetting(me, "wake_mode")
       if (set)
         lines.push(
-          "Delivery: only while this session is idle, at most once per " +
-            `${ownSetting(me, "min_interval")}; messages come whole, into ` +
-            "a running turn at its next step.",
+          "Delivery: wakes and messages come into a running turn at its " +
+            "next step, else as a new turn; wakes at most once per " +
+            `${ownSetting(me, "min_interval")}. Messages come whole.`,
         )
       const w = me.wakes
       if (w)
@@ -911,8 +911,9 @@ export const WAKE_TOOL = {
   name: "autocode_wake",
   description:
     "Autocode wakes: a prompt Autocode types into your session later (a user " +
-    "message starting with [autocode]), only while the session is idle " +
-    "(never into a running turn) and at most once per agent.min_interval. " +
+    "message starting with [autocode]), at its time: into your running turn " +
+    "at its next step, else as a new turn; at most once per " +
+    "agent.min_interval (an idle wake only while the session is idle). " +
     "Actions: set (name, trigger, text; optional check, check_timeout; the " +
     "same name replaces the wake; it is set at once and you ask nobody, " +
     "unless autocode_me status says that the owner approves periodic wakes " +
@@ -922,8 +923,9 @@ export const WAKE_TOOL = {
     "(once); at 09:00 or " +
     'at 2026-11-30 18:00 (once); cron "*/30 8-16 * * 1-5" [zone]; idle 30m ' +
     "[repeat] (after that long idle, counted from your last turn's end); " +
-    "fire-only (a job you start fires it by ending with: autocode fire me " +
-    "NAME); fire-only once (the same, removed once it is fired). every, " +
+    "fire-only (a job you start fires it: put ; autocode fire me NAME at " +
+    "the end of the job's own command, and do not fire it yourself); " +
+    "fire-only once (the same, removed once it is fired). every, " +
     "cron and idle may end: add until 2027-03-01 (through that day) or " +
     "until 2027-03-01 18:00; at its end the wake is removed and a notice " +
     "tells you. Times are in the server's zone (see autocode_me status). " +
@@ -959,7 +961,8 @@ export const WAKE_TOOL = {
         type: "string",
         description:
           "set, optional: a shell command run in your folder when the wake " +
-          "is due; exit 0 wakes you with its output, exit 1 skips the run " +
+          "is due, also while a turn of yours runs; exit 0 wakes you with " +
+          "its output, exit 1 skips the run " +
           "(no model call), other exits fail; time limit: " +
           "agent.check_timeout, 60 s by default, or this wake's " +
           "check_timeout. " +
@@ -1734,14 +1737,17 @@ function setText(w: any, me: any): string {
     )
   if (w.check)
     parts.push(
-      "Before each run its check runs in your folder" +
+      "When it falls due its check runs in your folder, also while a turn " +
+        "of yours runs" +
         (w.check_timeout ? `, for up to ${w.check_timeout}` : "") +
         ": exit 0 wakes you with its output, exit 1 skips that run.",
     )
   const every = ownSetting(me, "min_interval")
   parts.push(
-    "Delivered only while your session is idle" +
-      (every ? `, at most once per ${every}.` : "."),
+    (String(w.trigger ?? "").startsWith("idle")
+      ? "It comes only while your session is idle"
+      : "It comes into your running turn at its next step, else as a new " +
+        "turn") + (every ? `, at most once per ${every}.` : "."),
   )
   return parts.join(" ")
 }
@@ -1888,8 +1894,8 @@ export async function runWake(input: WakeInput, call: Call): Promise<string> {
         input.text ? { text: input.text } : {},
       )
       return (
-        `Fired wake "${input.name}" of ${agent}: it comes when that session ` +
-        "is idle."
+        `Fired wake "${input.name}" of ${agent}: it comes into that ` +
+        "session's running turn at its next step, else as a new turn."
       )
     }
     default:

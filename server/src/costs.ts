@@ -1588,6 +1588,24 @@ export class Costs {
     })
   }
 
+  /*
+   * Whether an agent's turn has to end for a cap to act (1.9.0): it is past
+   * its daily cap (its payer, for a run) and the owner has not resumed it
+   * for today, or it is a run past its own.
+   */
+  overCap(agent: string): boolean {
+    const payer = this.billTo(agent) ?? agent
+    const cap = payer.startsWith("job:") ? null : this.cap(payer)
+    if (cap !== null && this.today(payer) > cap) {
+      const row = this.db
+        .query("SELECT cap_override FROM agents WHERE id = ?")
+        .get(payer) as { cap_override: string | null } | null
+      if (row && row.cap_override !== this.day()) return true
+    }
+    const run = this.runWorking(agent)
+    return !!run && run.run_usd !== null && run.usd > run.run_usd
+  }
+
   // A cap's pause ends with a new day or a higher cap.
   tick() {
     for (const row of this.db

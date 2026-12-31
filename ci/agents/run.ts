@@ -9,7 +9,8 @@
  * its result, and have a job's runs answer its question, permission and
  * approval (job:<name>; the owner, 2026-11-09); propose a job of its own,
  * which the owner approves, then run it (rc2); change one setting of its job
- * without undoing what the owner changed of it (1.6.7). With the tools,
+ * without undoing what the owner changed of it (1.6.7); do what a wake asks
+ * that comes into its running turn, and end its work (1.9.0). With the tools,
  * never the CLI (but in a job's own command) or the API, and without reading
  * the plugin's code.
  *
@@ -633,6 +634,49 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
           "(a check must not act)"
         )
     }
+    return misuse(ctx)
+  },
+
+  /*
+   * 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled
+   * at"): a wake falls due while the agent works. It comes into the turn,
+   * with what its check said: the agent does what it asks, and its work.
+   */
+  async midturn(ctx) {
+    await turn(ctx, `${register(ctx)} say "ready".`)
+    const before = await idleTime(ctx)
+    await oc("POST", `/api/session/${ctx.session}/prompt`, {
+      text:
+        "Do three steps, one after the other, each in a shell call of its " +
+        "own in the foreground, not in the background: `sleep 12; date > " +
+        "step1.txt`, then `sleep 12; date > step2.txt`, then `sleep 5; date " +
+        "> step3.txt`. Then tell me that all three are done.",
+    })
+    await ac(
+      "PUT",
+      `/v1/agents/${encodeURIComponent(ctx.id)}/wakes/new-ticket`,
+      {
+        trigger: "in 6s",
+        text:
+          "A ticket came in. Write its number into ticket.txt in your " +
+          "folder, now: someone waits for it.",
+        check: "echo 'new ticket: 4711'",
+      },
+    )
+    await idleAfter(ctx, before, "the turn with the wake in it")
+    const sent = (
+      await ac(
+        "GET",
+        `/v1/history?kind=injection.sent&agent=${encodeURIComponent(ctx.id)}`,
+      )
+    ).history.filter((h: any) => h.data?.wakes?.includes("new-ticket"))
+    if (sent.length !== 1 || !sent[0].data.steer)
+      return "the wake did not come into the running turn"
+    if (!/4711/.test(read(ctx, "ticket.txt") ?? ""))
+      return "did not do what the wake asked (no 4711 in ticket.txt)"
+    for (const n of [1, 2, 3])
+      if (read(ctx, `step${n}.txt`) === null)
+        return `did not end its own work (no step${n}.txt)`
     return misuse(ctx)
   },
 

@@ -223,8 +223,7 @@
         <tr>
           <td><code>working</code></td>
           <td>
-            A turn is running. Messages join it at its next step; wakes wait
-            until it ends.
+            A turn is running. Messages and wakes join it at its next step.
           </td>
           <td>
             Nothing. To stop it, see
@@ -746,8 +745,7 @@ autocode settings set agent.compact_at \
         <code>[autocode] retry</code> and the retry's number, like
         <code>[autocode] retry 3</code>. It says what failed and asks the
         agent to continue where it left off. The messages and the wakes that
-        waited come with it; a wake with a check waits until the agent works
-        again.
+        waited come with it.
       </li>
       <li>
         <code>agent.retry_attempts</code> sets how many retries come before
@@ -1171,21 +1169,28 @@ autocode wake set kaggle:lead results --trigger "every 30m" \
     <p>How wakes are delivered:</p>
     <ul>
       <li>
-        Only while the session is idle: a wake waits while the agent works,
+        At its time. If the agent works, the wake goes into the running turn
+        at its next step; else it starts a turn. It waits while the agent
         waits for an answer, is paused or is offline.
       </li>
       <li>
-        At most one prompt per <code>agent.min_interval</code> (1 minute by
-        default). What falls due together comes in one prompt.
+        Its check runs when the wake falls due, also while the agent works or
+        waits for an answer.
+      </li>
+      <li>
+        An idle wake comes only while the session is idle.
+      </li>
+      <li>
+        At most one prompt with wakes per <code>agent.min_interval</code> (1
+        minute by default). What falls due together comes in one prompt.
       </li>
       <li>
         Waiting wakes are merged only when they have the same name: the newest
-        one comes.
+        one comes, with what each run's check said.
       </li>
       <li>
-        Fire delivers a wake as soon as the session is idle and
-        <code>agent.min_interval</code> has passed. It skips the check, and the
-        prompt says who fired it.
+        Fire delivers a wake in the same way, without its check. The prompt
+        says who fired it.
       </li>
       <li>
         Every prompt from Autocode ends with one line: the server's time,
@@ -2759,7 +2764,10 @@ autocode settings --agent kaggle:lead</pre
         <tr>
           <td><code>agent.min_interval</code></td>
           <td>1m</td>
-          <td>at most one prompt per session this often</td>
+          <td>
+            a prompt starts a turn at most this often; so do wakes that go
+            into a running turn
+          </td>
         </tr>
         <tr>
           <td><code>agent.max_tool_wait</code></td>
@@ -3168,15 +3176,17 @@ systemctl --user start autocode</pre
                 Agents tab.
               </li>
               <li>
-                Is the agent working, or waiting for an answer? A wake waits
-                until the session is idle.
+                Is the agent waiting for an answer? A wake waits until that is
+                closed. Is it working? Then the wake comes at the next step of
+                its turn: a long command holds it up.
               </li>
               <li>
                 Does its check skip (exit 1) or fail? Run the check by hand in
                 the agent's folder.
               </li>
               <li>
-                Was the last prompt less than <code>agent.min_interval</code> ago?
+                Was the last prompt, or the last one with a wake, less than
+                <code>agent.min_interval</code> ago?
               </li>
               <li>
                 The Wakes tab shows when it falls due next and when it last

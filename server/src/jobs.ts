@@ -55,6 +55,9 @@ import { said } from "./retries.ts"
 import { DEFAULT_TIMEOUT, RUN_FAILED, TIME_LAST } from "./run-time.ts"
 import { revokeSessionTokens } from "./tokens.ts"
 
+// How long a run at rest is left alone after its reply, or after its
+// machine came back (1.9.0): what happened may still be on its way.
+const HELD_MS = 10_000
 const MAX_PROMPT = 32_000
 // how much of a prompt History keeps of a job's change (1.6.7)
 const PROMPT_KEPT = 4000
@@ -1227,6 +1230,7 @@ export class Jobs {
   // due jobs start (a run that just failed no longer counts as working).
   tick() {
     const now = this.d.now()
+    this.held()
     for (const run of this.db
       .query("SELECT * FROM runs WHERE state = 'starting'")
       .all() as any[]) {
@@ -1478,6 +1482,7 @@ export class Jobs {
     reply: string | null,
     pending: boolean,
     commands: number | null = 0,
+    works = false,
   ) {
     // (a finished run's session is seen to by sessionTurnEnded, which runs
     // first and goes by the session: the run's ID may be another's by now)
@@ -1503,11 +1508,14 @@ export class Jobs {
       return
     }
     if (!pending && reply) {
-      const why = this.readsReply(run) ? saidFailed(reply) : null
-      if (why === null) this.succeed(this.runRow(run.id), reply)
-      else this.saysFailed(this.runRow(run.id), reply, why)
+      this.endsWith(this.runRow(run.id), reply)
       return
     }
+    // (1.9.0: it gave its reply, and nothing of its own works: when what it
+    // waits for goes away without a turn, it is over: see held)
+    this.db
+      .query("UPDATE runs SET held_at = ? WHERE id = ?")
+      .run(reply && !works ? this.d.now() : null, run.id)
     /*
      * 1.6.13: it goes on, with commands of its own at work or none. (Its
      * last reply is kept above: a run that did its work and left a command
@@ -1517,6 +1525,58 @@ export class Jobs {
     this.db
       .query("UPDATE runs SET waits = ?, waits_at = ? WHERE id = ?")
       .run(commands || null, commands ? this.d.now() : null, run.id)
+  }
+
+  // A run ends with its last reply.
+  private endsWith(run: any, reply: string) {
+    const why = this.readsReply(run) ? saidFailed(reply) : null
+    if (why === null) this.succeed(run, reply)
+    else this.saysFailed(run, reply, why)
+  }
+
+  /*
+   * The runs that gave their reply and waited for something of their own
+   * that is gone without a turn (1.9.0): a wake whose check said no or that
+   * somebody cancelled, a message that was taken back. Through 1.8.4 they
+   * stayed `running` until their time limit. (`waits` is set by the server.)
+   * Not in the seconds after a hello: see hostBack.
+   */
+  waits: (run: string, since: number) => boolean = () => true
+  private held() {
+    for (const run of this.db
+      .query(
+        "SELECT r.* FROM runs r JOIN agents a ON a.id = r.id " +
+          "JOIN sessions s ON s.id = a.session_id " +
+          "JOIN hosts h ON h.id = s.host_id " +
+          "WHERE r.state = 'running' AND r.held_at IS NOT NULL " +
+          "AND r.result IS NOT NULL AND s.busy = 0 AND h.online = 1",
+      )
+      .all() as any[])
+      if (
+        this.d.now() - run.held_at >= HELD_MS &&
+        !this.waits(run.id, run.held_at)
+      )
+        this.endsWith(run, run.result)
+  }
+
+  /*
+   * A machine is back: its plugin has stored what happened meanwhile, a
+   * whole turn of the run's perhaps, and says it after its hello.
+   */
+  hostBack(host: string) {
+    this.db
+      .query(
+        "UPDATE runs SET held_at = ? WHERE held_at IS NOT NULL " +
+          "AND session_id IN (SELECT id FROM sessions WHERE host_id = ?)",
+      )
+      .run(this.d.now(), host)
+  }
+
+  // A turn started in a run's session: its end says how the run goes on.
+  goesOn(session: string) {
+    this.db
+      .query("UPDATE runs SET held_at = NULL WHERE session_id = ?")
+      .run(session)
   }
 
   /*

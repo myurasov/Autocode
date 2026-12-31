@@ -73,9 +73,9 @@ The parts:
 - **The plugin** connects every project folder that OpenCode opens to the server. It reports when turns start and
   end, types Autocode's prompts into agents' sessions, and gives agents their tools, named `autocode_*`. You do not
   call the tools: you ask the agent in plain words. A session that has not registered gets no prompts from Autocode.
-- **Delivery:** Autocode never interrupts a turn with a wake. It waits until the session is idle, and sends at most
-  one prompt a minute (the `agent.min_interval` setting). Wakes that pile up arrive in one prompt, which starts with
-  `[autocode]`. Messages do not wait: they join a running turn at its next step, the model's next call.
+- **Delivery:** a wake comes at its time. If the agent works, wakes and messages join the running turn at its next step,
+  the model's next call; else they start a turn. Autocode sends wakes at most once a minute (the `agent.min_interval`
+  setting): those that pile up arrive in one prompt, which starts with `[autocode]`.
 
 ## Install
 
@@ -109,7 +109,7 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.8.4-build1`. The archive holds the
+It worked if the second line prints the release and its build, like `v1.9.0-build1`. The archive holds the
 binary, `autocode`, and its license files. `tar -xz autocode` unpacks the binary alone, so no file of yours is
 replaced.
 
@@ -189,7 +189,7 @@ scp -p machine-a:.autocode/consumer.token ~/.autocode/consumer.token
 
 - Write the archive of `machine-b`'s kind in the `curl` line: a Mac takes `autocode-darwin-arm64.tar.gz`.
 - Every machine runs the same release as the server. If the server is not the newest release, write
-  `download/v1.8.4` in place of `latest/download`, with the server's release: the version that `autocode info`
+  `download/v1.9.0` in place of `latest/download`, with the server's release: the version that `autocode info`
   prints on `machine-a`, without `-buildN`. Releases before 1.3.3 carry no binaries: upgrade the server first.
 - `--server-id` makes this machine refuse a server that has another ID.
 - Keep the copied token file: an upgrade runs the same command again.
@@ -251,8 +251,8 @@ An agent that wakes itself every 30 minutes.
    autocode fire demo:lead tick
    ```
 
-   It answers `fired tick of demo:lead`. Once the session is idle, it gets a prompt like this within a minute, and
-   the agent adds a line to `wake.log`. The line after `Wake "tick"` is the text that the agent gave its wake:
+   It answers `fired tick of demo:lead`. The session gets a prompt like this within a minute, and the agent adds a
+   line to `wake.log`. The line after `Wake "tick"` is the text that the agent gave its wake:
 
    ```
    [autocode] wake "tick" fired by the owner

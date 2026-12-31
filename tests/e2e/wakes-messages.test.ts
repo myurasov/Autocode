@@ -217,6 +217,63 @@ describe("wakes on real sessions", () => {
     await wake(a, { action: "cancel", name: "checked" })
   })
 
+  /*
+   * 1.9.0 (the owner, 2026-12-31: "wake should run when it is scheduled
+   * at"): a wake that falls due while its agent's turn runs. Its check runs
+   * then, and the turn's next model request has the wake with what it said.
+   */
+  test("a wake that falls due during a turn: its check runs at once, and the wake reaches the model in that turn", async () => {
+    const a = agents[1]!
+    const fake = new FakeModel(a.node)
+    const made = `/tmp/on-time-${run}`
+    await fake.script(
+      [
+        {
+          session: a.session,
+          tool_calls: [
+            {
+              name: "shell",
+              arguments: {
+                // the command itself sees that the check ran meanwhile
+                command: `sleep 8; test -e ${made} && echo ran-${run}`,
+              },
+            },
+          ],
+        },
+        { session: a.session, reply: "saw the wake" },
+      ],
+      true,
+    )
+    const turn = a.oc.run(a.session, `busy turn ${run}`, 90_000)
+    await until(
+      async () =>
+        (await admin("GET", `/v1/agents/${a.id}`)).agent.status === "working",
+      { timeoutMs: 15_000, intervalMs: 200, what: "the turn to start" },
+    )
+    await admin("PUT", `/v1/agents/${a.id}/wakes/on-time`, {
+      trigger: "in 2s",
+      text: `On time ${run}.`,
+      check: `touch ${made}; echo "opened-${run}"`,
+    })
+    await turn
+    const requests = (await fake.requests()).filter(
+      (r) => r.session === a.session && r.kind === "primary",
+    )
+    const i = requests.findIndex((r) =>
+      JSON.stringify(r.messages).includes(`busy turn ${run}`),
+    )
+    // one turn: its second model request has the command's word and the wake
+    const next = JSON.stringify(requests[i + 1]?.messages ?? "")
+    expect(next).toContain(`ran-${run}`)
+    expect(next).toContain(`On time ${run}.`)
+    expect(next).toContain(`> opened-${run}`)
+    expect(next).toContain('wake \\"on-time\\", during your turn')
+    const sent = (
+      await admin("GET", `/v1/history?kind=injection.sent&agent=${a.id}`)
+    ).history.filter((h: any) => h.data.wakes?.includes("on-time"))
+    expect(sent.map((h: any) => h.data.steer)).toEqual([true])
+  }, 120_000)
+
   test("wakes fired while paused merge into one prompt after resume", async () => {
     const a = agents[1]!
     await wake(a, {

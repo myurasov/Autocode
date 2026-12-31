@@ -46,7 +46,7 @@ function view(change: Partial<SettingsView> = {}): SettingsView {
         scope: 'agent',
         topic: 'Delivery',
         default: '1m',
-        help: 'at most one injection per session this often',
+        help: 'a prompt starts a turn at most this often; so do wakes that go into a running turn',
       },
       'agent.question_mode': {
         kind: 'enum',
@@ -478,7 +478,7 @@ describe('SettingsPage', () => {
     // the group says whose a setting is: no Scope column
     expect(min.querySelector('td.scope')).toBeNull();
     expect(text(min.querySelector('td.help'))).toBe(
-      'at most one injection per session this often',
+      'a prompt starts a turn at most this often; so do wakes that go into a running turn',
     );
     const days = row(page, 'server.history_days');
     expect(text(days.querySelector('td.key'))).toBe('history_days');
