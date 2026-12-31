@@ -54,7 +54,7 @@ test.skipIf(!existsSync(config))(
     const note = join(out, ".scratch")
     try {
       const proc = Bun.spawn(
-        ["bun", "ci/agents/run.ts", "--out", out, "--models", "opus-5.5"],
+        ["bun", "ci/agents/run.ts", "--out", out, "--models", "opus-5.6"],
         {
           cwd: root,
           env: {

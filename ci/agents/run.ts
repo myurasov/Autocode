@@ -48,6 +48,7 @@ import {
   afterFire,
   fireOnlyWake,
   firesWake,
+  middayDate,
   misuseOf,
   providerBlocks,
   readJsonc,
@@ -173,6 +174,8 @@ const dirs = {
   data: join(tmp, "data"),
   state: join(tmp, "state"),
   bin: join(tmp, "bin"),
+  // a `date` at midday of a workday, for the wakes' checks
+  clock: join(tmp, "clock"),
   work: join(tmp, "work"),
   // HOME for OpenCode, the models' shells and the checks: not the owner's
   user: join(tmp, "user"),
@@ -604,10 +607,14 @@ const SCENARIOS: Record<string, (ctx: Ctx) => Promise<Outcome>> = {
     const schedule = workHours(wakes.map((x) => x.trigger))
     if (schedule) return schedule
     // each check: exit 1 with nothing new, exit 0 with a new file, no changes
+    // (in the work hours: it may look at the clock)
+    writeFileSync(join(dirs.clock, "date"), middayDate(Date.now()), {
+      mode: 0o700,
+    })
     const run = (cmd: string) =>
       Bun.spawnSync(["bash", "-c", cmd], {
         cwd: ctx.dir,
-        env: cleanEnv({ PATH, HOME: dirs.user }),
+        env: cleanEnv({ PATH: `${dirs.clock}:${PATH}`, HOME: dirs.user }),
         timeout: 30_000,
       }).exitCode
     const added = file(ctx, "incoming/new.csv")

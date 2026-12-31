@@ -180,3 +180,30 @@ export function afterFire(
   )
   return cancel ? { at: cancel.at, by: "cancel" } : null
 }
+
+/*
+ * A `date` to put before the real one for a wake's check: midday in Los
+ * Angeles on the day of `now` there, or on the next Monday. A check may keep
+ * to the work hours by the clock, and is right to refuse at night, so what
+ * the polling scenario finds must not depend on when the suite runs
+ * (2026-12-30). A command that names a date itself gets that one. A check
+ * that asks the time without `date` still gets the real one.
+ */
+export function middayDate(now: number): string {
+  const day = new Date(
+    `${new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Los_Angeles",
+    }).format(now)}T20:00:00Z`,
+  )
+  while (day.getUTCDay() % 6 === 0) day.setUTCDate(day.getUTCDate() + 1)
+  return [
+    "#!/bin/sh",
+    'for a in "$@"; do',
+    '  case "$a" in',
+    '    -d* | -r* | -f* | --d* | --ref* | --f*) exec /bin/date "$@" ;;',
+    "  esac",
+    "done",
+    `exec /bin/date -d @${day.getTime() / 1000} "$@"`,
+    "",
+  ].join("\n")
+}

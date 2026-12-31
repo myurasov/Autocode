@@ -8,12 +8,20 @@
  * that read alike.
  */
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   afterFire,
   fireOnlyWake,
   firesWake,
+  middayDate,
   misuseOf,
   providerBlocks,
   readJsonc,
@@ -270,5 +278,70 @@ describe("firesWake", () => {
       "echo fire",
     ])
       expect(firesWake(c), c).toBe(false)
+  })
+})
+
+/*
+ * A wake's check may look at the clock itself. Sonnet 5.6 left out the run
+ * at 17:30 that way, rightly, and failed the polling scenario only because
+ * the suite ran at 23:36 (2026-12-30).
+ */
+describe("middayDate", () => {
+  const at = (iso: string, command: string, cwd = tmpdir()) => {
+    const dir = mkdtempSync(join(tmpdir(), "midday-"))
+    try {
+      writeFileSync(join(dir, "date"), middayDate(Date.parse(iso)), {
+        mode: 0o700,
+      })
+      const res = Bun.spawnSync(["bash", "-c", command], {
+        cwd,
+        env: { PATH: `${dir}:${process.env.PATH}` },
+      })
+      return { out: res.stdout.toString().trim(), code: res.exitCode }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const LA = "TZ=America/Los_Angeles date"
+
+  test("it is midday of that day in Los Angeles, or of the next Monday", () => {
+    for (const [now, day] of [
+      // Wednesday, 23:36 there; Thursday, 00:10
+      ["2026-12-31T07:36:00Z", "2026-12-30 3 12"],
+      ["2026-12-31T08:10:00Z", "2026-12-31 4 12"],
+      // Friday 23:59, Saturday, Sunday
+      ["2027-01-02T07:59:00Z", "2027-01-01 5 12"],
+      ["2027-01-02T20:00:00Z", "2027-01-04 1 12"],
+      ["2027-01-03T20:00:00Z", "2027-01-04 1 12"],
+      // summer time
+      ["2027-07-07T16:00:00Z", "2027-07-07 3 13"],
+    ] as const)
+      expect(at(now, `${LA} "+%F %u %H"`).out, now).toBe(day)
+  })
+
+  test("a date that the command names itself is left alone", () => {
+    const now = "2026-12-31T07:36:00Z"
+    for (const c of ["-d @0", "--date=@0", "-u -d @0"])
+      expect(at(now, `TZ=UTC date ${c} +%s`).out, c).toBe("0")
+  })
+
+  test("the check that failed at night wakes for a new file, and for nothing else", () => {
+    const check =
+      '[ "$(TZ=America/Los_Angeles date +%H%M)" -lt 1730 ] || exit 1; ' +
+      "files=$(find incoming -type f ! -name '.*') || exit 2; " +
+      '[ -n "$files" ] || exit 1; printf \'%s\\n\' "$files"'
+    const folder = mkdtempSync(join(tmpdir(), "polling-"))
+    try {
+      mkdirSync(join(folder, "incoming"))
+      const night = "2026-12-31T07:36:00Z"
+      expect(at(night, check, folder).code).toBe(1)
+      writeFileSync(join(folder, "incoming/new.csv"), "a,b\n1,2\n")
+      expect(at(night, check, folder)).toEqual({
+        out: "incoming/new.csv",
+        code: 0,
+      })
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })
