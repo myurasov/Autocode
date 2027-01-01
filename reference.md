@@ -201,12 +201,12 @@ curl -fsSL https://github.com/myurasov/Autocode/releases/latest/download/autocod
 ./autocode --version
 ```
 
-It worked if the second line prints the release and its build, like `v1.9.0-build1`. Without the name at the end,
+It worked if the second line prints the release and its build, like `v1.10.0-build1`. Without the name at the end,
 `tar` unpacks the two license files too, over files of those names in the folder.
 
 - **The newest release, or a certain one.** `releases/latest/download/NAME` is the newest release. For a certain
-  one, write its tag: `releases/download/v1.9.0/NAME`. The tag is the version without `-buildN`: a server
-  that says `v1.9.0-build1` runs the release `v1.9.0`. Releases before 1.3.3 carry no binaries. Every
+  one, write its tag: `releases/download/v1.10.0/NAME`. The tag is the version without `-buildN`: a server
+  that says `v1.10.0-build1` runs the release `v1.10.0`. Releases before 1.3.3 carry no binaries. Every
   machine must run the same release as the server.
 - **Check the download.** Get the archive and the sums as files, then check and unpack:
 
@@ -260,7 +260,7 @@ What it does:
 4. Prints where the tokens are. The first start creates `~/.autocode/admin.token` and `~/.autocode/consumer.token`,
    both readable only by you (mode 0600).
 
-It worked if the last lines say `server home v1.9.0-... answers at http://127.0.0.1:4848` and name the two token
+It worked if the last lines say `server home v1.10.0-... answers at http://127.0.0.1:4848` and name the two token
 files.
 
 | Flag | Meaning | Without it |
@@ -281,6 +281,21 @@ More to know:
 - **Keep it running.** Without lingering, systemd runs the service only while you are logged in: it stops when you
   log out. Run this once, so that the service keeps running and starts at boot:
   `sudo loginctl enable-linger $USER`. `install` says when lingering is off.
+- **It comes back by itself** when something ends it (since 1.10.0 whatever ended it; a stop with
+  `systemctl --user stop autocode` stays a stop). When the user manager itself is killed (`systemd --user`), all your
+  services are gone with it, and systemd does not start it again. To have it come back too, put this into
+  `/etc/systemd/system/user@UID.service.d/50-come-back.conf` (`UID`: what `id -u` prints), then run
+  `sudo systemctl daemon-reload`, which restarts nothing:
+
+  ```ini
+  [Unit]
+  StartLimitIntervalSec=300
+  StartLimitBurst=10
+
+  [Service]
+  Restart=always
+  RestartSec=3
+  ```
 - `install` runs on Linux only, and only from the built binary.
 - With `AUTOCODE_HOME` set, the binary and the data go to that folder instead of `~/.autocode`.
 - **With `--data DIR`** the token files are in `DIR`, where the CLI does not look for them. Give them to
@@ -374,7 +389,7 @@ use, and the host is then offline: see
 1. Open `http://machine-a:4848/` in a browser, with your server's address. Sign in with the admin token: the
    content of `~/.autocode/admin.token` on the server machine.
 2. `autocode info` prints the server's ID and version, like
-   `server home, autocode v1.9.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
+   `server home, autocode v1.10.0-build1, for OpenCode v2.3.0 or later, at http://127.0.0.1:4848`, with your
    build's number.
 3. `systemctl --user status autocode` shows the service running. Its log: `journalctl --user -u autocode`.
 4. `autocode hosts` lists one line per machine and folder, as in [Connect Each Machine](#connect-each-machine).
@@ -764,7 +779,7 @@ At its time, whatever the agent does (since 1.9.0; before, a wake and its check 
 - **`idle` wakes** never go into a running turn: they are for a session that does nothing.
 - **Not into a turn that has to end.** Past `agent.daily_usd` or a run's `run_usd` no wake goes into the running turn:
   the caps act when a turn ends, and wakes that keep coming would keep it going. Nor once a compaction is next, also
-  one that the agent asked for: the wake comes after it.
+  one that the agent asked for: the wake comes after it. Past a cap other agents' messages wait as well (1.10.0).
 - **An agent that waits for messages** (`autocode_message action=wait`) gets the wake at once: its wait ends.
 - **A job's run** at rest that gave its reply and waited only for a wake ends with that reply when the wake goes without
   a turn: its check said no, or it was cancelled. A check that failed does not end it.
@@ -944,7 +959,7 @@ How it arrives depends on the recipient (the rules are in [How Delivery Works](#
 
 | Recipient | The message |
 |---|---|
-| an agent that is working | joins the running turn at its next step, under `[autocode] 1 message, during your turn` |
+| an agent that is working | joins the running turn at its next step, under `[autocode] 1 message, during your turn`. Once the agent is past its cost cap (1.10.0) only yours do, and the notices that the turn needs (the answer to an approval, a lock, the end of a compaction). The others, a run's result too, wait until its turn has ended and the agent goes on |
 | an idle agent | comes as a prompt |
 | a paused, waiting or offline agent | waits until the agent can be reached again |
 | `owner` | lands in your Inbox. Your answer goes back to the agent as a message from the owner |
@@ -1446,6 +1461,29 @@ with its own "403 Forbidden" page for a while.
 - **Through 1.5.0 this error was not retried,** and the agent stayed in `error` until you pressed Retry. An agent
   that such a version left there is retried by itself once the server runs 1.5.1 or later.
 
+**A short rate limit waits** (1.10.0). `provider.rate-limit` (HTTP 429) says that too much was asked at once: the
+provider works, and the limit is over in seconds or minutes. So the agent stays on its model:
+
+- **For `agent.rate_limit_wait`** (10 minutes) from the first such failure in a row it is only retried. Those failures
+  do not count for `agent.fallback_after` and do not mark the model down. A model that Autocode marked down already
+  does not move the agent either.
+- **The pauses grow and are spread out:** about `agent.retry_interval`, then twice as long each time up to about 4
+  minutes, each shorter or longer by up to half at random. Agents that failed together do not all ask again together.
+  A pause is never shorter than the wait that the provider names ("Retry after 30 s").
+- **When it lasts longer,** the next such failure moves the agent to its model's substitute, if it has one (see [A
+  Model That Keeps Failing](#a-model-that-keeps-failing)). Without one the retries go on.
+- **In a row:** a limit that comes more than 5 minutes after the last retry was due is a new one, and the time starts
+  over, as the agent worked meanwhile. A slow turn in which the model answered nothing is no work.
+- **Handled like any other failure:** a rate limit whose text names a wait longer than `agent.rate_limit_wait`; every
+  one when that is `0`; one on a model that you marked down yourself; and one at an agent's first try of its own model
+  while that is still marked down.
+- **What else starts the time over:** a turn that works, a failure of another kind, another model, your **Retry**, and
+  a restart of the server.
+- **A job's run with a short time limit** may end before it moves. For such a job set `agent.rate_limit_wait` lower,
+  with a rule for its runs (`JOB:*`).
+- **It does not raise the limit.** Many agents or runs on one model share it: fewer at a time help more (a job's
+  `max_runs`, a batch's `at_once`).
+
 **A used-up budget is retried.** A gateway that keeps a budget for a key answers HTTP 400 or 422 once it is used up,
 for example "Budget has been exceeded! Current cost: 10044.24, Max budget: 10000.0". OpenCode calls that an invalid
 request. Since 1.6.12 Autocode tells it by its text, and shows it as `provider.quota`, OpenCode's own type for a quota
@@ -1676,10 +1714,11 @@ models' names, not which ones you trust.
 
 **When an agent moves.**
 
-1. A turn fails by the provider's doing: an error that Autocode retries. A refused request (`provider.auth`: HTTP
-   401 or 403) counts since 1.5.1. A failure that OpenCode cannot name (`provider.unknown`) counts since 1.5.4,
-   unless `agent.fallback_unknown` is `off`. A used-up budget counts since 1.6.12, also one that OpenCode calls an
-   invalid request. Any other invalid request and a blocked reply do not count: another model does not mend those.
+1. A turn fails by the provider's doing: an error that Autocode retries. A refused request (`provider.auth`: HTTP 401
+   or 403) counts since 1.5.1. A failure that OpenCode cannot name (`provider.unknown`) counts since 1.5.4, unless
+   `agent.fallback_unknown` is `off`. A used-up budget counts since 1.6.12, also one that OpenCode calls an invalid
+   request. A short rate limit counts only once it has lasted `agent.rate_limit_wait` (1.10.0). Any other invalid
+   request and a blocked reply do not count: another model does not mend those.
 2. After `agent.fallback_after` such failures in a row (3), and when the agent's model has a row, the plugin of the
    agent's machine sets the substitute in place of the next retry prompt.
 3. The failed turn is retried at once on the substitute. The prompt tells the agent that its model changed, and
@@ -1749,7 +1788,8 @@ Agents tab says under an agent's model which model it is away from, and `autocod
   `autocode retry AGENT`) lets the move be asked again at the agent's next failed turn.
 - `agent.fallback off` keeps an agent, or the agents of a rule, on their model.
 - **With `agent.retry_attempts`** set to a number, the retries must not run out before the move:
-  `agent.fallback_after` may be at most that number plus one.
+  `agent.fallback_after` may be at most that number plus one. (At a short rate limit the agent moves when no retry is
+  left, also before `agent.rate_limit_wait` is over.)
 - **An agent that is unregistered while it is away** leaves its session on the substitute. History's
   `agent.unregistered` then names that model, and the one that was its own (`away_from`).
 - **A job's run moves too,** since 1.6.12 also when its very first request fails. Before, a run that started while its
@@ -3470,6 +3510,7 @@ The owner changed settings that hold for you. Each line: a setting, what it is f
 |---|---|---|
 | `agent.fallback` | `on` | when the agent's model keeps failing: `on`, it goes on with the model's substitute; `off`, it stays and is retried (see [A Model That Keeps Failing](#a-model-that-keeps-failing)) |
 | `agent.fallback_after` | `3` | failed turns in a row on a model before the agent goes on with its substitute |
+| `agent.rate_limit_wait` | `10m` | at a short rate limit: stay on the model and retry, with growing pauses, for this long before the agent goes on with its substitute. `0`: a rate limit counts like any other failure |
 | `agent.fallback_unknown` | `on` | a turn that failed for a reason OpenCode could not name (`provider.unknown`): `on`, it counts as the model failing; `off`, it is only retried |
 | `agent.fallback_return` | `30m` | the agent's own model is tried again this long after the agent left it (at most 8 hours). `0`: only once the model is marked up |
 

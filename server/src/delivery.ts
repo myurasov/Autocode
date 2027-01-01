@@ -678,6 +678,18 @@ export class Delivery {
       .get(session)
   }
 
+  // Whether the plugin has not answered a prompt for the session yet. (Its
+  // answer itself: the injection is settled only at the next tick.)
+  promptOpen(session: string): boolean {
+    const open = this.db
+      .query(
+        "SELECT instruction_id AS id FROM injections WHERE session_id = ? " +
+          "AND settled_at IS NULL AND reasons NOT LIKE '%\"steer\":true%'",
+      )
+      .all(session) as { id: string }[]
+    return open.some(({ id }) => this.hosts.instruction(id)?.acked === false)
+  }
+
   /*
    * Whether a prompt that is to start a turn is on its way to the session
    * (1.9.0): its machine has not fetched it (the watchdog frees the session
@@ -1026,7 +1038,7 @@ export class Delivery {
                 a.session_id, a.error,
                 a.error_since, a.error_at, a.retries, a.retry_at,
                 a.filter_step, a.filter_compacting, a.overflow,
-                a.model_step,
+                a.model_step, a.model_instruction,
                 a.fallback_step, a.fallback_to, a.lost_instruction,
                 a.compacting, s.busy, s.inject_pending_at, s.turn_started_at,
                 s.deleted_at, s.directory, s.host_id, h.online,
@@ -1128,7 +1140,16 @@ export class Delivery {
     }
     // A turn cut by a lost OpenCode: a resume prompt, with what waits and is
     // ready (agent.min_interval does not apply), like a retry.
-    const resume = !row.error && this.costs?.resumeNote(agent)
+    // 1.10.0: also in the error state, when the cut turn was its retry (no
+    // other is planned) and no step of a recovery is under way (3: a move
+    // that was refused; it is not asked again while the agent is in error)
+    const resume =
+      (!row.error ||
+        (row.retry_at == null &&
+          (!row.fallback_step || row.fallback_step === 3) &&
+          !row.filter_compacting &&
+          !row.model_instruction)) &&
+      this.costs?.resumeNote(agent)
     if (resume) {
       const ready = this.waiting(agent).filter(isReady)
       this.inject(row, ready, { n: 0, of: 0, ...resume })
@@ -1344,14 +1365,20 @@ export class Delivery {
     const all = this.waiting(row.id)
     // (messages stay with a wait of the agent's; a wake ends it)
     const waits = this.messages().waitingFor(row.id)
-    const items = waits ? [] : all.filter((i) => i.kind === "message")
+    const capped = this.costs?.overCap(row.id)
+    const items = waits
+      ? []
+      : all.filter(
+          (i) =>
+            i.kind === "message" && (!capped || this.ownersWord(i.message_id)),
+        )
     // (1.7.0: messages that are not urgent go in with others, not alone)
     const goes = (note && (note.last || !waits)) || items.some((i) => !i.later)
     // (a plugin from before 1.6.5 does not say when a prompt is in its turn)
     const wakes =
       row.compacting ||
       due ||
-      this.costs?.overCap(row.id) ||
+      capped ||
       this.messages().wakeComing(row.session_id) ||
       !this.messages().reportsDelivery(row.id)
         ? []
@@ -1366,6 +1393,25 @@ export class Delivery {
         note && goes ? this.runPrompt(row.id, note) : undefined,
         true,
       )
+  }
+
+  /*
+   * Whether a message goes into a turn that has to end for a cost cap to
+   * act (1.10.0; the owner, 2026-12-31: "2 yes", to messages that respect
+   * the caps while "your own messages would always get through"): the
+   * owner's, and those of Autocode's notices that the turn needs: the answer
+   * to an approval, a lock that is granted or lost, the word that a
+   * compaction is done. Each comes of something the agent did, so they are
+   * no stream. The others (a run's result too) wait for the turn's end, as
+   * the wakes do.
+   */
+  private ownersWord(message: string): boolean {
+    const m = this.messages().row(message)
+    return (
+      m?.from_id === "owner" ||
+      (m?.from_id === "autocode" &&
+        /^(approval "|lock "|compaction done)/.test(String(m.subject ?? "")))
+    )
   }
 
   /*

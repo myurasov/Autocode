@@ -485,8 +485,11 @@ export async function startServer(
   fallbacks.onHome = (agent, was) => {
     if (modelTold(agent) === undefined) tellModel(agent, was, "fallback")
   }
-  retries.onProviderFailed = (agent, row, error) =>
-    fallbacks.failed(agent, row, error, fallbacks.count(agent, row))
+  retries.onProviderFailed = (agent, row, error, times) => {
+    const n = Math.max(fallbacks.count(agent, row), times ?? 0)
+    return fallbacks.failed(agent, row, error, n, times !== undefined)
+  }
+  retries.waits = (row) => fallbacks.waits(row)
   retries.onFailed = (agent) => fallbacks.turnFailed(agent)
   retries.mayMove = (row) => fallbacks.mayMove(row)
   retries.onWorked = (agent, row) => fallbacks.worked(agent, row)
@@ -1144,7 +1147,14 @@ export async function startServer(
   }
   hosts.onCut = (session) => {
     const agent = agents.agentOfSession(session)
-    if (agent) costs.cut(agent)
+    if (agent && !retries.compactionCut(agent)) costs.cut(agent)
+  }
+  // (1.10.0: a retry that began no turn: without this none came any more)
+  hosts.onNoTurn = (session) => {
+    const agent = agents.agentOfSession(session)
+    // (not while the plugin has not said what became of the prompt)
+    if (!agent || delivery.promptOpen(session)) return
+    if (!retries.compactionCut(agent)) retries.noTurn(agent)
   }
   hosts.onAsk = (host, event) => {
     if (event.type === "asks.pending") {
@@ -1172,6 +1182,7 @@ export async function startServer(
       inbox.closeForAgent(agent)
       wakeStats.forget(agent)
       turnWork.forget(agent)
+      retries.forget(agent)
       locks.unregistered(agent)
       asks.unregistered(agent)
       messages.dropNotices(agent)

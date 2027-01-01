@@ -766,13 +766,30 @@ export class Fallbacks {
     return knows(row?.v)
   }
 
+  // Whether an agent waits for a short rate limit (1.10.0, retries.ts): not
+  // on a model that the owner marked down, nor at the first try of its home
+  // while that is still marked down on its machine.
+  waits(row: any): boolean {
+    const f = this.get(row?.model)
+    if (!f) return true
+    if (f.down_since != null) return false
+    return !row.home_trial || !this.mark(f.model, this.machine(row.id))
+  }
+
   /*
    * A turn of an agent failed by its provider's doing, for the `failures`th
    * time in a row on its model (`row`: the agent's, with the error just
    * set). True when the fallback takes it from here: the switch is due at
-   * once, in place of a retry prompt.
+   * once, in place of a retry prompt. `now`: it was waited for long enough
+   * (a rate limit, 1.10.0): agent.fallback_after does not hold it.
    */
-  failed(agent: string, row: any, error: string, failures: number): boolean {
+  failed(
+    agent: string,
+    row: any,
+    error: string,
+    failures: number,
+    now = false,
+  ): boolean {
     // asked (to move, or to go home), and not answered: the retry comes
     // with the plugin's answer; nothing else is asked meanwhile. (A move
     // that was due and had not gone out is decided anew: retries.ts.)
@@ -786,8 +803,8 @@ export class Fallbacks {
     // down: by the owner's hand, or by Autocode on the agent's machine
     const machine = this.machine(agent)
     const down = this.isDown(f.model, machine)
-    if (!down && failures < (Number(values["agent.fallback_after"]) || 3))
-      return false
+    const after = Number(values["agent.fallback_after"]) || 3
+    if (!down && !now && failures < after) return false
     /*
      * 1.6.12, in a ring (without one the last model that the rows lead to
      * has no row, is not down, and nothing here applies). Its home is no

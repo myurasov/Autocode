@@ -243,6 +243,9 @@ export class Hosts {
   workCause: (session: string, ref: unknown) => string | null | undefined =
     () => undefined
   onCut: (session: string) => void = () => {}
+  // A prompt was on its way to a session, and its OpenCode went away before
+  // a turn began (1.10.0).
+  onNoTurn: (session: string) => void = () => {}
   // a turn started with a notice of OpenCode's: the end of a command or of
   // a Subagent (`ref`, its ID), 1.6.13
   onNotice: (session: string, ref: string) => void = () => {}
@@ -769,9 +772,10 @@ export class Hosts {
           )
           .run(now, r.id)
         // a prompt handed over that started no turn is not a cut turn
-        if (atHello && !r.inject_pending_at)
+        if (atHello)
           try {
-            this.onCut(r.id)
+            if (r.inject_pending_at) this.onNoTurn(r.id)
+            else this.onCut(r.id)
           } catch {}
       }
     }

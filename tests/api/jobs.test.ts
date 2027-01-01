@@ -1659,7 +1659,8 @@ describe("review of 0f", () => {
       (await owner("GET", "/v1/agents/mail:2026-10-28T12:00")).body.agent,
     ).toMatchObject({ status: "error" })
     // its retry comes, the model answers: the run ends with that reply
-    t.clock.advance(MIN)
+    // (a rate limit's pause is spread: up to half an interval more, 1.10.0)
+    t.clock.advance(2 * MIN)
     const retry = (await sent()).find((i) => i.type === "inject")
     expect(retry.payload.text).toStartWith("[autocode] retry 1")
     await report(t, HOST, [{ type: "turn.started", session: "ses_run1" }])

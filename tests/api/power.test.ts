@@ -188,6 +188,308 @@ describe("a turn running at the cut", () => {
     expect((await kinds("turn.resumed")).length).toBe(1)
   })
 
+  // 1.10.0: seen in the outage of 2026-12-31: a job stood still
+  test("the retry of an agent in the error state: it is resumed too", async () => {
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.clock.advance(MIN)
+    t.server.tick()
+    const [retry] = await instructions(t, HOST)
+    expect(retry.payload.text).toStartWith("[autocode] retry 1")
+    await ack(t, HOST, retry.id, { ok: true })
+    await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])
+    await powerCycle(5 * MIN)
+    await pass()
+    await back()
+    const got = await promptsAfterWait()
+    expect(got.length).toBe(1)
+    expect(got[0]).toStartWith("[autocode] resume\n\n")
+    expect((await kinds("turn.resumed")).length).toBe(1)
+  })
+
+  // (the review before 1.10.0)
+  test("also when a move to another model was refused before", async () => {
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.server.db.run("UPDATE agents SET retry_at = NULL, fallback_step = 3")
+    await events([{ type: "turn.started", session: "ses_a" }])
+    await back()
+    expect((await promptsAfterWait())[0]).toStartWith("[autocode] resume\n\n")
+  })
+
+  // only OpenCode went away; the server ran on
+  test("a retry prompt that was typed and had started no turn when OpenCode went away: the next retry comes", async () => {
+    await back()
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.clock.advance(MIN)
+    expect((await prompts())[0]).toStartWith("[autocode] retry 1")
+    t.server.tick()
+    await back()
+    const got: string[] = []
+    for (let i = 0; i < 5; i++) {
+      got.push(...(await prompts()))
+      t.clock.advance(MIN)
+    }
+    expect(got.length).toBe(1)
+    expect(got[0]).toStartWith("[autocode] retry 2")
+  })
+
+  test("a retry prompt that was typed and started no turn before the cut: the next retry comes", async () => {
+    await report(t, HOST, [
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.internal",
+      },
+    ])
+    t.clock.advance(MIN)
+    t.server.tick()
+    const [retry] = await instructions(t, HOST)
+    await ack(t, HOST, retry.id, { ok: true })
+    t.server.tick()
+    await powerCycle(5 * MIN)
+    await pass()
+    await back()
+    await promptsAfterWait()
+    t.clock.advance(MIN)
+    const got = await prompts()
+    expect(got.length).toBe(1)
+    expect(got[0]).toStartWith("[autocode] retry 2")
+  })
+
+  // The compaction of a context that was too long goes out. `begun`: its
+  // turn runs already.
+  async function compacting(begun = true) {
+    await back()
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      {
+        type: "turn.ended",
+        session: "ses_a",
+        outcome: "failed",
+        error: "provider.invalid-request",
+        error_message: "prompt is too long: 210000 tokens > 200000 maximum",
+      },
+    ])
+    t.server.tick()
+    const [compact] = await next()
+    expect(compact.type).toBe("compact")
+    await done(compact.id)
+    t.server.tick()
+    if (begun) await events([COMPACTION])
+  }
+  const COMPACTION = {
+    type: "turn.started",
+    session: "ses_a",
+    by: "compaction",
+  }
+  const ENDED = { type: "turn.ended", session: "ses_a", outcome: "succeeded" }
+  const sent = async () => {
+    t.server.tick()
+    const out = await next()
+    for (const i of out) await done(i.id)
+    return out.map((i) => i.type as string)
+  }
+
+  test("a recovery's compaction was at work: it goes again, not before OpenCode could go on by itself, and the retry after it", async () => {
+    for (const begun of [true, false]) {
+      await compacting(begun)
+      await back()
+      expect(await sent(), `${begun}`).toEqual([])
+      t.clock.advance(5000)
+      expect(await sent(), `${begun}`).toEqual(["compact"])
+      await events([COMPACTION, ENDED])
+      expect((await prompts())[0]).toStartWith("[autocode] retry 1")
+      await events([{ type: "turn.started", session: "ses_a" }, ENDED])
+      t.clock.advance(MIN)
+      await sent()
+    }
+  })
+
+  test("it ended while the plugin was away, or OpenCode goes on with it: that is its end, and the retry comes", async () => {
+    for (const list of [[ENDED], [COMPACTION, ENDED]]) {
+      await compacting()
+      await back()
+      await events(list)
+      expect((await prompts())[0]).toStartWith("[autocode] retry 1")
+      await events([{ type: "turn.started", session: "ses_a" }, ENDED])
+      t.clock.advance(MIN)
+      await sent()
+    }
+  })
+
+  test("OpenCode goes away in it each time: once more, then the owner is told", async () => {
+    await compacting()
+    await back()
+    t.clock.advance(5000)
+    expect(await sent()).toEqual(["compact"])
+    await events([COMPACTION])
+    await back()
+    for (let i = 0; i < 5; i++) {
+      t.clock.advance(MIN)
+      expect(await sent()).toEqual([])
+    }
+    const open = (await owner("GET", "/v1/inbox")).body.items.filter(
+      (i: any) => i.kind === "alert" && i.agent === "team:a",
+    )
+    expect(open.length).toBe(1)
+  })
+
+  test("the last retry of agent.retry_attempts began no turn: the owner is told", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
+    await back()
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      { ...ENDED, outcome: "failed", error: "provider.internal" },
+    ])
+    t.clock.advance(MIN)
+    expect((await prompts())[0]).toStartWith("[autocode] retry 1 of 1")
+    t.server.tick()
+    await back()
+    const open = (await owner("GET", "/v1/inbox")).body.items.filter(
+      (i: any) => i.kind === "alert" && i.agent === "team:a",
+    )
+    expect(open.length).toBe(1)
+  })
+
+  // The third look before 1.10.0.
+  const alerts = async () =>
+    (await owner("GET", "/v1/inbox")).body.items
+      .filter((i: any) => i.kind === "alert" && i.agent === "team:a")
+      .map((i: any) => i.title)
+
+  test("the plugin has not answered the last retry's prompt when it says hello again: nobody is told, it is still on its way", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
+    await back()
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      { ...ENDED, outcome: "failed", error: "provider.internal" },
+    ])
+    t.clock.advance(MIN)
+    t.server.tick()
+    expect((await next())[0].payload.text).toStartWith(
+      "[autocode] retry 1 of 1",
+    )
+    await back()
+    expect(await alerts()).toEqual([])
+  })
+
+  // (the last look: the answer is stored at once, and taken at a tick)
+  test("the plugin answered the retry's prompt just before its OpenCode went away, with no tick between: the next retry comes", async () => {
+    await back()
+    await events([
+      { type: "turn.started", session: "ses_a" },
+      { ...ENDED, outcome: "failed", error: "provider.internal" },
+    ])
+    t.clock.advance(MIN)
+    expect((await prompts())[0]).toStartWith("[autocode] retry 1")
+    await back()
+    const got: string[] = []
+    for (let i = 0; i < 5; i++) {
+      got.push(...(await prompts()))
+      t.clock.advance(MIN)
+    }
+    expect(got[0]).toStartWith("[autocode] retry 2")
+  })
+
+  test("a compaction that was lost once and then refused: a later one that is lost goes again too", async () => {
+    await compacting()
+    await back()
+    t.clock.advance(5000)
+    t.server.tick()
+    const [again] = await next()
+    await events([{ type: "ack", id: again.id, ok: false, error: "refused" }])
+    t.server.tick()
+    await events([
+      { type: "turn.started", session: "ses_a", by: "user" },
+      ENDED,
+    ])
+    await compacting()
+    await back()
+    t.clock.advance(5000)
+    expect(await sent()).toEqual(["compact"])
+  })
+
+  test("a turn of the owner's before a lost compaction goes again is not its end", async () => {
+    const own = { type: "turn.started", session: "ses_a", by: "user" }
+    // it works: nothing is left to do
+    await compacting()
+    await back()
+    await events([own, ENDED])
+    for (let i = 0; i < 3; i++) {
+      expect(await sent()).toEqual([])
+      t.clock.advance(MIN)
+    }
+    // it fails: the agent is not given up
+    await compacting()
+    await back()
+    await events([
+      own,
+      { ...ENDED, outcome: "failed", error: "provider.internal" },
+    ])
+    t.clock.advance(MIN)
+    expect((await sent()).length).toBe(1)
+    expect(await alerts()).toEqual([])
+  })
+
+  test("the retry after the compaction began no turn: it comes again", async () => {
+    await compacting()
+    await events([ENDED])
+    expect((await prompts())[0]).toStartWith("[autocode] retry 1")
+    t.server.tick()
+    await back()
+    const got: string[] = []
+    for (let i = 0; i < 3; i++) {
+      got.push(...(await prompts()))
+      t.clock.advance(MIN)
+    }
+    expect(got[0]).toStartWith("[autocode] retry 2")
+  })
+
+  test("the last retry after the compaction began no turn: no other comes, and the owner is told", async () => {
+    await owner("PATCH", "/v1/settings", {
+      server: { "agent.retry_attempts": 1 },
+    })
+    await compacting()
+    await events([ENDED])
+    expect((await prompts())[0]).toStartWith("[autocode] retry 1 of 1")
+    t.server.tick()
+    await back()
+    for (let i = 0; i < 3; i++) {
+      expect(await prompts()).toEqual([])
+      t.clock.advance(MIN)
+    }
+    expect((await alerts()).length).toBe(1)
+  })
+
   test("OpenCode resumes it itself (a turn starts in the session right after the hello): no resume prompt, and what waited comes after that turn", async () => {
     await as(a, "PUT", "/v1/me/wakes/w", { text: "Go.", trigger: "in 2m" })
     await report(t, HOST, [{ type: "turn.started", session: "ses_a" }])

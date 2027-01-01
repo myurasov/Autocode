@@ -23,9 +23,11 @@ import {
   resolveSettings,
 } from "@autocode/shared"
 import { budgetUsedUp } from "./budget.ts"
+import { RESUME_WAIT_MS } from "./costs.ts"
 import type { History } from "./history.ts"
 import type { Inbox } from "./messages.ts"
 import { contextTooLong } from "./overflow.ts"
+import { namedWait, pause, RATE_LIMIT } from "./rate-limit.ts"
 import type { SettingsStore } from "./settings-store.ts"
 
 // A request that is wrong, in OpenCode's words. Some that it calls so are
@@ -68,6 +70,10 @@ const UNKNOWN_WAIT_MAX = 60 * 60_000
 // request whose text says so (1.6.12, budget.ts): retried with waits that
 // double as well, and the owner is told.
 export const QUOTA = "provider.quota"
+
+// So long after a rate limit's retry was due the next one is not in a row
+// with it (1.10.0).
+const LIMIT_GAP = 5 * 60_000
 
 /*
  * A turn that could not start because OpenCode has no way to run the
@@ -240,9 +246,18 @@ export class Retries {
    * here (the agent goes on with its model's substitute). `onWorked`: a
    * turn worked (`row`: the agent's, before).
    */
-  onProviderFailed: (agent: string, row: any, error: string) => boolean = () =>
-    false
+  onProviderFailed: (
+    agent: string,
+    row: any,
+    error: string,
+    // 1.10.0: a rate limit that was waited for long enough: the move is due
+    // at this failure, its `times`th in a row
+    times?: number,
+  ) => boolean = () => false
   onWorked: (agent: string, row: any) => void = () => {}
+  // 1.10.0: whether an agent waits for a short rate limit of its model (not
+  // one that came home to try it, nor on a model the owner marked down)
+  waits: (row: any) => boolean = () => true
   // 1.6.12: a turn failed, whatever the reason
   onFailed: (agent: string) => void = () => {}
   // 1.6.12: whether the fallback may still move the agent of this row
@@ -324,10 +339,14 @@ export class Retries {
    * retry that failed, at most an hour: one that does not pass (a login
    * that is missing) is not asked about every minute without end. So it
    * does for a used-up budget that OpenCode called a bad request (1.6.12):
-   * it may stay so until the month's end.
+   * it may stay so until the month's end. A short rate limit has pauses of
+   * its own (1.10.0, rate-limit.ts).
    */
   private wait(agent: string, row: any): number {
     const interval = this.interval(agent)
+    const limited = this.limited.get(agent)
+    if (limited && row.error === RATE_LIMIT)
+      return pause(limited.n, interval, limited.named, Math.random())
     const run = this.unnamed.get(agent)
     if (row.error !== UNKNOWN && !run) return interval
     const most = Math.max(interval, UNKNOWN_WAIT_MAX)
@@ -350,6 +369,117 @@ export class Retries {
     { model: string | null; n: number }
   >()
 
+  /*
+   * An agent's short rate limits in a row on its model (1.10.0): since when,
+   * how many, the wait that the last one named, and when its retry was due.
+   * One that comes LIMIT_GAP after that or later is a new one: the agent
+   * worked meanwhile, or it was paused (the review before 1.10.0). A turn in
+   * which the model answered nothing is no work, however long it took: its
+   * start counts. Started over, and kept in memory, as the failures above.
+   */
+  private readonly limited = new Map<
+    string,
+    {
+      model: string | null
+      since: number
+      n: number
+      named: number | null
+      due: number
+    }
+  >()
+
+  // agent.rate_limit_wait for an agent, in ms.
+  private limitWait(agent: string): number {
+    return parseDuration(String(this.values(agent)["agent.rate_limit_wait"]))
+  }
+
+  // One more failed turn: whether it is a short rate limit, which waits,
+  // and whether those have lasted as long as an agent waits for them.
+  private limitedOne(
+    agent: string,
+    row: any,
+    type: string,
+    text: string | null,
+  ): "waits" | "lasted" | null {
+    const most = this.limitWait(agent)
+    const named = type === RATE_LIMIT ? namedWait(text) : null
+    const short = type === RATE_LIMIT && most > 0 && (named ?? 0) <= most
+    if (!short || !this.waits(row)) {
+      this.limited.delete(agent)
+      return null
+    }
+    const now = this.now()
+    const model = row?.model ?? null
+    const run = this.limited.get(agent)
+    const turn = this.db
+      .query(
+        "SELECT s.turn_started_at AS at, s.turn_steps AS steps FROM agents a " +
+          "JOIN sessions s ON s.id = a.session_id WHERE a.id = ?",
+      )
+      .get(agent) as { at: number | null; steps: number } | null
+    const at = turn?.steps === 0 ? (turn.at ?? now) : now
+    const same =
+      run && run.model === model && at - run.due < LIMIT_GAP ? run : undefined
+    const since = same?.since ?? now
+    const n = (same?.n ?? 0) + 1
+    this.limited.set(agent, { model, since, n, named, due: now })
+    // (no retry is left to wait with: agent.retry_attempts)
+    const max = this.attempts(agent)
+    const spent = max > 0 && (row?.retries ?? 0) >= max
+    return spent || now - since >= most ? "lasted" : "waits"
+  }
+
+  // An agent is unregistered: what was counted for it in memory goes.
+  forget(agent: string) {
+    this.again.delete(agent)
+    this.unnamed.delete(agent)
+    this.limited.delete(agent)
+  }
+
+  /*
+   * The agents whose recovery's compaction was lost with its OpenCode and
+   * goes once more (1.10.0). In memory: a server that starts again may send
+   * it a second time.
+   */
+  private readonly again = new Set<string>()
+
+  // Whether a recovery's compaction is at work, or was when its OpenCode
+  // went away: OpenCode may have ended it, or go on with it. A turn of the
+  // owner's in that time is his own (the third look).
+  private compacts(row: any): boolean {
+    if (!recovers(row)) return false
+    if (row.filter_compacting) return true
+    if (row.filter_step !== 2 || !this.again.has(row.id)) return false
+    const turn = this.db
+      .query("SELECT turn_kind FROM sessions WHERE id = ?")
+      .get(row.session_id) as { turn_kind: string | null } | null
+    return turn?.turn_kind === "compaction"
+  }
+
+  /*
+   * A recovery's compaction was on its way or at work when its OpenCode went
+   * away (1.10.0): it goes once more, after the time in which OpenCode may
+   * go on with it by itself. True when it was so. (Before, the agent stood
+   * in "compacting" for good.) Not a third time: it may be what ends that
+   * OpenCode, and each costs a read of the context (the second look).
+   */
+  compactionCut(agent: string): boolean {
+    const row = this.row(agent)
+    if (!row?.filter_compacting || !recovers(row)) return false
+    if (this.again.has(agent)) {
+      this.compactFailed(agent, "its OpenCode went away in it, twice")
+      return true
+    }
+    this.again.add(agent)
+    this.set(agent, {
+      filter_compacting: 0,
+      filter_instruction: null,
+      filter_step: 2,
+      retry_at: this.now() + RESUME_WAIT_MS,
+    })
+    return true
+  }
+
   // One more such failure of an agent on the model its row has.
   private unnamedOne(agent: string, row: any) {
     const model = row?.model ?? null
@@ -362,7 +492,10 @@ export class Retries {
   private plan(agent: string, row: any) {
     const max = this.attempts(agent)
     if (!retryable(row.error) || (max && row.retries >= max)) return false
-    this.set(agent, { retry_at: this.now() + this.wait(agent, row) })
+    const at = this.now() + this.wait(agent, row)
+    this.set(agent, { retry_at: at })
+    const limited = this.limited.get(agent)
+    if (limited) limited.due = at
     return true
   }
 
@@ -485,7 +618,7 @@ export class Retries {
    */
   compactionEnded(agent: string, ok: boolean, error?: string, input?: string) {
     const row = this.row(agent)
-    if (!row?.filter_compacting || !recovers(row)) return
+    if (!row || !this.compacts(row)) return
     const mine = row.filter_instruction
       ? (this.instruction(row.filter_instruction)?.result as any)?.id
       : this.inputs.get(agent)
@@ -506,6 +639,7 @@ export class Retries {
   // The compaction failed (or never reached the session): the owner is told.
   compactFailed(agent: string, why: string) {
     const row = this.row(agent)
+    this.again.delete(agent)
     if (!recovers(row)) return
     this.set(agent, { filter_compacting: 0, retry_at: null, filter_step: 4 })
     // 1.6.0: the compaction of a context that is too long
@@ -759,7 +893,8 @@ export class Retries {
     if (!row) return
     const now = this.now()
     // a recovery's compaction ended (its own turn): the retry now
-    if (row.filter_compacting && recovers(row)) {
+    if (this.compacts(row)) {
+      this.again.delete(agent)
       // 1.6.4: OpenCode said that it failed, whatever its turn came to
       const said = this.saidFailed.get(agent)
       this.saidFailed.delete(agent)
@@ -778,11 +913,13 @@ export class Retries {
       this.set(agent, { filter_compacting: 0, filter_step: 3, retry_at: now })
       return
     }
+    if (outcome === "succeeded") this.again.delete(agent)
     if (outcome === "succeeded") {
       try {
         this.onWorked(agent, row)
       } catch {}
       this.unnamed.delete(agent)
+      this.limited.delete(agent)
       if (!row.error) {
         if (row.filter_step || row.model_step)
           this.set(agent, { filter_step: 0, model_step: 0 })
@@ -832,6 +969,7 @@ export class Retries {
     const first = !row.error
     if (type === UNKNOWN || budget) this.unnamedOne(agent, row)
     else this.unnamed.delete(agent)
+    const limited = this.limitedOne(agent, row, type, text)
     /*
      * 1.5.0: a move to the model's substitute that fell due and did not go
      * out yet (the agent was paused, its machine was away, or its session
@@ -979,10 +1117,16 @@ export class Retries {
       type !== UNKNOWN || this.values(agent)["agent.fallback_unknown"] !== "off"
     // 1.5.0: the provider keeps failing, and the agent's model has a
     // substitute: the agent goes on with it, in place of a retry
-    if (error && type !== NO_ROUTE && counts) {
+    // (1.10.0: not at a short rate limit, before that has lasted)
+    if (error && type !== NO_ROUTE && counts && limited !== "waits") {
       let taken = false
       try {
-        taken = this.onProviderFailed(agent, failed, type)
+        taken = this.onProviderFailed(
+          agent,
+          failed,
+          type,
+          limited === "lasted" ? this.limited.get(agent)?.n : undefined,
+        )
       } catch {}
       if (taken) return
     }
@@ -1191,7 +1335,9 @@ export class Retries {
     const max = this.attempts(agent)
     const stopped = !retryable(row.error) || (max && row.retries >= max)
     // the waits of a failure without a name start over
+    this.again.delete(agent)
     this.unnamed.delete(agent)
+    this.limited.delete(agent)
     this.set(agent, {
       retry_at: this.now(),
       ...(stopped ? { retries: 0 } : {}),
@@ -1325,12 +1471,22 @@ export class Retries {
       this.compactFailed(agent, "it started no turn")
       return
     }
-    this.plan(agent, row)
+    // (1.10.0: a recovery's own retry comes again too, whatever its error's
+    // type; and when the last one was lost, the owner is told)
+    const step =
+      recovers(row) && (row.filter_step === 1 || row.filter_step === 3)
+    const max = this.attempts(agent)
+    if (step && (!max || row.retries < max))
+      this.set(agent, { retry_at: this.now() + this.interval(agent) })
+    else if (step || (!this.plan(agent, row) && retryable(row.error)))
+      this.exhausted(agent, row, row.error)
   }
 
   // An agent moved to another session: its old session's error goes.
   clear(agent: string) {
+    this.again.delete(agent)
     this.unnamed.delete(agent)
+    this.limited.delete(agent)
     this.set(agent, {
       error: null,
       error_message: null,

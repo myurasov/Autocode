@@ -48,6 +48,8 @@ const NAMES = [
   // 1.5.0 (the owner, 2026-12-12): the model fallback
   "agent.fallback",
   "agent.fallback_after",
+  // 1.10.0 (the owner, 2026-12-31): a short rate limit waits
+  "agent.rate_limit_wait",
   // 1.5.4 (the owner, 2026-12-18): a failure OpenCode cannot name counts
   "agent.fallback_unknown",
   "agent.fallback_return",
@@ -70,8 +72,9 @@ describe("the settings' names and groups", () => {
       Object.values(SETTINGS).filter((d) => d.scope === "agent").length,
       // 24 since 1.6.0: agent.overflow_recovery; 25 since 1.6.6:
       // agent.run_stop_after; 26 since 1.6.7: agent.run_keep_failed; 28
-      // since 1.7.0: agent.buffer_every, agent.buffer_from
-    ).toBe(28)
+      // since 1.7.0: agent.buffer_every, agent.buffer_from; 29 since
+      // 1.10.0: agent.rate_limit_wait
+    ).toBe(29)
   })
 
   test("the agents' settings have a topic each, in the topics' order; the server's have none", () => {
@@ -131,6 +134,7 @@ describe("the settings' names and groups", () => {
     expect(of("Model Fallback")).toEqual([
       "agent.fallback",
       "agent.fallback_after",
+      "agent.rate_limit_wait",
       "agent.fallback_unknown",
       "agent.fallback_return",
     ])
@@ -265,6 +269,7 @@ describe("a name from before 1.3.0", () => {
       "server.active_threshold",
       "agent.fallback",
       "agent.fallback_after",
+      "agent.rate_limit_wait",
       "agent.fallback_unknown",
       "agent.fallback_return",
       "agent.effort_return",

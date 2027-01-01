@@ -33,8 +33,9 @@ describe("the settings' names over the API", () => {
     // effort's way back; 29 since 1.5.4: agent.fallback_unknown; 30
     // since 1.6.0: agent.overflow_recovery; 31 since 1.6.6:
     // agent.run_stop_after; 32 since 1.6.7: agent.run_keep_failed; 33
-    // since 1.6.10: server.free_models; 35 since 1.7.0: the buffer's two
-    expect(names.length).toBe(35)
+    // since 1.6.10: server.free_models; 35 since 1.7.0: the buffer's two;
+    // 36 since 1.10.0: agent.rate_limit_wait
+    expect(names.length).toBe(36)
     expect(view.schema["agent.run_keep_failed"]).toMatchObject({
       scope: "agent",
       topic: "Wakes and Jobs",

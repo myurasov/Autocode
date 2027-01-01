@@ -73,7 +73,7 @@ describe("plugin install keeps the binary where agents' scripts find it", () => 
 })
 
 describe("systemd user unit", () => {
-  test("runs the installed binary's serve with the given flags, restarts on failure, starts with the user manager", () => {
+  test("runs the installed binary's serve with the given flags, comes back whatever ended it, starts with the user manager", () => {
     const text = unitFile("/home/ac/.autocode/bin/autocode", [
       "--listen",
       "127.0.0.1:4848",
@@ -81,7 +81,8 @@ describe("systemd user unit", () => {
     expect(text).toContain(
       "ExecStart=/home/ac/.autocode/bin/autocode serve --listen 127.0.0.1:4848",
     )
-    expect(text).toContain("Restart=on-failure")
+    // (1.10.0: a stray SIGTERM ends it cleanly, which is no failure)
+    expect(text).toContain("Restart=always")
     expect(text).toContain("WantedBy=default.target")
     expect(text).toMatch(/^\[Unit\]/)
   })

@@ -510,7 +510,7 @@ describe("an effort that is no longer offered", () => {
   })
 
   test("another kind of failure is retried as before: no look at the model", async () => {
-    await fails("provider.rate-limit")
+    await fails("provider.internal")
     expect(types(await sent())).toEqual([])
     t.clock.advance(MIN)
     expect(types(await sent())).toEqual(["inject"])

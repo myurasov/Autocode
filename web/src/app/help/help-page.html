@@ -2991,6 +2991,16 @@ autocode settings --agent kaggle:lead</pre
           </td>
         </tr>
         <tr>
+          <td><code>agent.rate_limit_wait</code></td>
+          <td>10m</td>
+          <td>
+            at a short rate limit: the agent stays on its model and is
+            retried, with growing pauses, for this long before it goes on
+            with the substitute (<code>0</code>: a rate limit counts like any
+            other failure)
+          </td>
+        </tr>
+        <tr>
           <td><code>agent.fallback_unknown</code></td>
           <td>on</td>
           <td>

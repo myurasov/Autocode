@@ -91,7 +91,8 @@ into it, at its next step (after the tool call or model step that
 runs now), as `[autocode] wake "NAME", during your turn` or
 `[autocode] 1 message, during your turn`. Take them into account and
 go on with your work: do what a wake asks when it fits, before your
-turn ends. Messages go at once; wakes at most once per
+turn ends. Messages go at once (past your cost cap only the owner's: then
+end your turn, the others come when you go on); wakes at most once per
 `agent.min_interval`, and an `idle` wake never (it comes when you are
 idle). None comes once a compaction is next, also one that you asked
 for: end your turn, and it comes after the compaction. While a

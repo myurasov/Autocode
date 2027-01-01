@@ -761,6 +761,8 @@ describe('HelpPage', () => {
       ['agent.effort_return', '10m'],
       ['agent.fallback', 'on'],
       ['agent.fallback_after', '3'],
+      // 1.10.0 (the owner, 2026-12-31): a short rate limit waits
+      ['agent.rate_limit_wait', '10m'],
       ['agent.fallback_unknown', 'on'],
       ['agent.fallback_return', '30m'],
     ]);

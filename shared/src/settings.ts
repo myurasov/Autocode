@@ -337,6 +337,18 @@ export const SETTINGS: Record<string, SettingDef> = {
       "failed turns in a row on a model before the agent goes on with " +
       "its substitute",
   },
+  // 1.10.0 (the owner, 2026-12-31: a short rate limit had moved 23 sessions
+  // to another provider, some at their first failure).
+  "agent.rate_limit_wait": {
+    kind: "duration",
+    scope: "agent",
+    topic: "Model Fallback",
+    default: "10m",
+    help:
+      "at a short rate limit: stay on the model and retry, with growing " +
+      "pauses, for this long before the agent goes on with its " +
+      "substitute (0: count it like any other failure)",
+  },
   // 1.5.4 (the owner, 2026-12-18, of an agent that stood in the error
   // state after the program that runs its model exited: "lets do retries
   // and if the error persist, switch to another model (add setting for

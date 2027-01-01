@@ -57,7 +57,8 @@ export function unitFile(binary: string, args: string[]): string {
     "",
     "[Service]",
     `ExecStart=${exec}`,
-    "Restart=on-failure",
+    // (always: a stray SIGTERM ends it cleanly, which is no failure)
+    "Restart=always",
     "RestartSec=3",
     "",
     "[Install]",

@@ -218,7 +218,8 @@ describe("an empty turn after a failed one", () => {
       error: {
         type: "provider.rate-limit",
         retries: 0,
-        next_retry: "2026-10-28T12:01:00.000Z",
+        // (spread around a minute, 1.10.0)
+        next_retry: expect.stringMatching(/^2026-10-28T12:0[01]:/),
         retryable: true,
       },
     })
@@ -230,7 +231,7 @@ describe("an empty turn after a failed one", () => {
     ])
     // the retry comes when it was planned, and fails the same way: the
     // retries ran out, with an alert that the empty turn leaves open
-    t.clock.advance(MIN)
+    t.clock.advance(2 * MIN)
     const [retry] = await tick()
     expect(retry).toStartWith("[autocode] retry 1 of 1\n\n")
     expect(retry).toContain("Your last turn failed: provider.rate-limit (at ")
@@ -346,7 +347,7 @@ describe("an empty turn after a failed one", () => {
       server: { "agent.retry_interval": "2s" },
     })
     await fail("provider.rate-limit")
-    t.clock.advance(2 * SEC)
+    t.clock.advance(3 * SEC)
     const [retry] = await tick()
     expect(retry).toStartWith("[autocode] retry 1\n\n")
     await started()
